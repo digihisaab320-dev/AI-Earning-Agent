@@ -108,6 +108,7 @@ private fun MyEarningApp() {
                     "More" -> MoreScreen { page = it }
                     "Approvals" -> EmptyScreen(Icons.Default.VerifiedUser, "No pending approvals", "Public publishing, paid promotion and financial actions will appear here for your confirmation.")
                     "Finance" -> EmptyScreen(Icons.Default.AccountBalanceWallet, "No sales recorded yet", "Actual sales and platform fees can be tracked here later. No sample income is being displayed.")
+                    "Trading" -> TradingAssistantScreen { page = "More" }
                     "Settings" -> SettingsScreen(paused, {
                         paused = it
                         context.getSharedPreferences("myearning", Context.MODE_PRIVATE).edit().putBoolean("paused", it).apply()
@@ -252,6 +253,7 @@ private fun StudioScreen(title: String, subtitle: String, steps: List<String>, b
 private fun MoreScreen(navigate: (String) -> Unit) {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item { Text("Business Management", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold); Text("Manage approvals, records and agent preferences.", color = Muted) }
+        item { MenuItem("XAUUSD Trading Assistant", "MT5 trader • TradingView Free-compatible workflow", Icons.Default.ShowChart) { navigate("Trading") } }
         item { MenuItem("Approval Center", "Review actions requiring your permission", Icons.Default.VerifiedUser) { navigate("Approvals") } }
         item { MenuItem("Sales & Finance", "Track actual sales, fees and refunds", Icons.Default.AccountBalanceWallet) { navigate("Finance") } }
         item { MenuItem("Settings", "Automation pause, budget and privacy", Icons.Default.Settings) { navigate("Settings") } }
@@ -266,6 +268,36 @@ private fun MenuItem(title: String, subtitle: String, icon: ImageVector, click: 
             Column(Modifier.weight(1f)) { Text(title, fontWeight = FontWeight.SemiBold); Text(subtitle, color = Muted, style = MaterialTheme.typography.bodySmall) }
             Icon(Icons.Default.ChevronRight, null)
         }
+    }
+}
+
+
+@Composable
+private fun TradingAssistantScreen(back: () -> Unit) {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item {
+            TextButton(onClick = back) { Icon(Icons.Default.ArrowBack, null); Text("  More") }
+            Text("XAUUSD Trading Assistant", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+            Text("Exness MT5 • Android-first • Manual execution only", color = Muted)
+        }
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = Color(0xFFFFF4DF))) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.Info, null, tint = Color(0xFF9A6700))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Not connected yet", fontWeight = FontWeight.Bold, color = Color(0xFF805500))
+                    }
+                    Text("No live market feed or verified trade setup is connected. This screen does not generate live BUY/SELL calls.", color = Color(0xFF805500))
+                }
+            }
+        }
+        item { InfoCard("Market", "XAUUSD (Gold)", "Use the closest available XAUUSD symbol and compare its quote with your Exness MT5 price. Broker feeds and spreads can differ.") }
+        item { InfoCard("Analysis timeframes", "H4 • H1 • M15 • M5", "Higher timeframes for directional context; M15/M5 for confirmation. Signals must be checked on a closed candle.") }
+        item { InfoCard("TradingView Free limitation", "3 price alerts • No webhooks", "The Free plan does not provide technical alerts or webhook delivery for automatic agent ingestion. A separate permitted data feed is needed for unattended monitoring.") }
+        item { InfoCard("Setup quality gate", "BUY / SELL / NO TRADE", "Require multi-timeframe alignment, structure confirmation, volatility and spread checks, and a defined invalidation level. If conditions are unclear, return NO TRADE.") }
+        item { InfoCard("Risk protection", "Manual approval only", "The assistant will show entry, stop-loss, targets and risk/reward only when supported by data. It will never place, modify or close MT5 orders.") }
+        item { InfoCard("Current development stage", "UI foundation only", "Live feed, scheduled monitoring, backtesting, setup scoring, notifications and trade journal are not implemented yet.") }
     }
 }
 
