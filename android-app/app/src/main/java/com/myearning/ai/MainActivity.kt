@@ -444,6 +444,7 @@ private fun TradingAssistantScreen(back: () -> Unit) {
         item { InfoCard("Setup quality gate", "BUY / SELL / NO TRADE", "Require multi-timeframe alignment, structure confirmation, volatility and spread checks, and a defined invalidation level. If conditions are unclear, return NO TRADE.") }
         item { InfoCard("Risk protection", "Manual approval only", "The assistant will show entry, stop-loss, targets and risk/reward only when supported by data. It will never place, modify or close MT5 orders.") }
         item { InfoCard("Current development stage", "UI foundation only", "Live feed, scheduled monitoring, backtesting, setup scoring, notifications and trade journal are not implemented yet.") }
+        item { XauTradeJournal() }
     }
 }
 
