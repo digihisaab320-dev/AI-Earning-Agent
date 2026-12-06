@@ -66,8 +66,29 @@ private fun writeShortDraft(context: Context, draft: ShortDraft) {
         put("script", draft.script); put("title", draft.title)
         put("description", draft.description); put("status", draft.status)
     }
-    context.getSharedPreferences("myearning", Context.MODE_PRIVATE).edit()
-        .putString("short_draft", value.toString()).apply()
+    val prefs = context.getSharedPreferences("myearning", Context.MODE_PRIVATE)
+    prefs.edit().putString("short_draft", value.toString()).apply()
+
+    // Keep one review-queue item per calendar day; updating today's candidate updates the same item.
+    val queue = try { JSONArray(prefs.getString("approval_queue", "[]") ?: "[]") } catch (_: Exception) { JSONArray() }
+    val id = "short_${draft.date}"
+    val updated = JSONArray()
+    var found = false
+    for (i in 0 until queue.length()) {
+        val item = queue.getJSONObject(i)
+        if (item.optString("id") == id) {
+            item.put("title", draft.title.ifBlank { draft.topic })
+            item.put("details", "Review today's 40-second Short draft, facts, sources and copyright before production.")
+            if (item.optString("status") == "Pending") item.put("status", "Pending")
+            found = true
+        }
+        updated.put(item)
+    }
+    if (!found) updated.put(JSONObject().put("id", id).put("type", "youtube_short")
+        .put("title", draft.title.ifBlank { draft.topic })
+        .put("details", "Review today's 40-second Short draft, facts, sources and copyright before production.")
+        .put("status", "Pending"))
+    prefs.edit().putString("approval_queue", updated.toString()).apply()
 }
 
 private fun readIdeas(context: Context): List<Idea> {
