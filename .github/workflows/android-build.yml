@@ -28,12 +28,16 @@ jobs:
           java-version: "17"
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          tools: ""
+          packages: "platform-tools,platforms;android-35,build-tools;35.0.0"
+          accept-android-sdk-licenses: true
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.9"
       - name: Build debug APK
-        run: gradle -p android-app assembleDebug
+        run: gradle --no-daemon -p android-app assembleDebug
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
