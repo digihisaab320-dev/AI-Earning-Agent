@@ -272,7 +272,7 @@ private fun MenuItem(title: String, subtitle: String, icon: ImageVector, click: 
 @Composable
 private fun SettingsScreen(paused: Boolean, changePaused: (Boolean) -> Unit) {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item { Text("Settings & Safety", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold); Text("Starting budget: $0. No paid action is enabled.", color = Muted) }
+        item { Text("Settings & Safety", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold); Text("Starting budget: \$0. No paid action is enabled.", color = Muted) }
         item {
             Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
                 Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -281,7 +281,7 @@ private fun SettingsScreen(paused: Boolean, changePaused: (Boolean) -> Unit) {
                 }
             }
         }
-        item { InfoCard("Budget cap", "$0", "No paid API, hosting, advertising or marketplace expenses without permission.") }
+        item { InfoCard("Budget cap", "\$0", "No paid API, hosting, advertising or marketplace expenses without permission.") }
         item { InfoCard("Publishing protection", "Approval required", "Public publishing, paid promotion, refunds, withdrawals and legal declarations stay under your control.") }
         item { InfoCard("Privacy", "No accounts connected", "Phase 1 does not request API keys, store passwords or banking details.") }
         item { InfoCard("Current capability", "Local foundation only", "AI research, cloud scheduling and store integrations are not active yet.") }
