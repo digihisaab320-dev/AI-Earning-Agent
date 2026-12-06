@@ -63,6 +63,18 @@ Build an Android-first personal earning-workflow agent that researches opportuni
 - Approval is one-time and action-specific; no blanket consent for future transactions.
 - Provide cancel, pause, and emergency stop.
 
+
+### 8. XAUUSD Trading Assistant (owner-approved)
+- User trades XAUUSD through Exness MT5 on Android and wants one evidence-backed candidate setup per day at most.
+- TradingView Basic/Free is the preferred charting companion. Its current plan table lists 3 active price alerts but no active technical alerts or webhook notifications; do not promise automatic TradingView-to-agent ingestion on this plan.
+- Add a read-only, provider-agnostic market-data adapter only when the source terms permit automated use and quote freshness/coverage are adequate. Do not scrape TradingView charts or assume free spot-gold APIs are real-time.
+- Analyse H4/H1 context and M15/M5 confirmation; account for source differences, spread, volatility, sessions, high-impact news, and stale data.
+- Output BUY / SELL / NO TRADE with timestamp/source, entry zone, invalidation/SL, targets, risk/reward, rationale, and data-quality warnings. At most one candidate setup daily; NO TRADE is acceptable.
+- Validate with realistic backtests including spread, slippage, commissions, sample size, drawdown, expectancy, and out-of-sample results. Never claim a guaranteed or high win rate without statistically defensible evidence.
+- Android notifications only after a reliable data source and scheduled worker are implemented. Mobile background execution alone is not continuous monitoring.
+- No MT5 order execution, account login, trade modification/closure, withdrawal, or financial transaction. User independently executes trades and checks broker quote, spread, margin, contract size, and order parameters.
+- Start in paper/research mode; store no broker passwords, OTPs, master/investor passwords, or trading API secrets in source control.
+
 ## Recommended architecture
 - Android client: Kotlin + Jetpack Compose, local encrypted database for drafts/preferences, offline-first UI.
 - Backend/scheduler: add only after the Android foundation is stable; use a free-tier-compatible, replaceable service or self-hosted runner with explicit quota/cost monitoring.
