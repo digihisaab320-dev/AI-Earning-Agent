@@ -134,8 +134,9 @@ private fun MyEarningApp() {
                 when (page) {
                     "Home" -> HomeScreen(ideas.size, paused, { page = "Research" }, { page = "Studios" }, { page = "Approvals" })
                     "Research" -> ResearchScreen(ideas, { addDialog = true })
-                    "Studios" -> StudiosScreen({ page = "Book Studio" }, { page = "Product Studio" }, { page = "Shorts Studio" })
+                    "Studios" -> StudiosScreen({ page = "Book Studio" }, { page = "Product Studio" }, { page = "Shorts Studio" }, { page = "App Build Studio" })
                     "Shorts Studio" -> ShortsStudioScreen()
+                    "App Build Studio" -> StudioScreen("Android App Opportunity & Build Studio", "Global app research, validation, build planning and Play release preparation", listOf("Research global Play Store categories, reviews and user complaints", "Compare competitors and identify a clear unmet need", "Score demand evidence, competition, effort, policy and AdMob fit", "Recommend only one strongest app opportunity each month — or NO LAUNCH", "After your approval, prepare MVP specification and development tasks", "Build Android app, run tests and prepare debug APK for your phone", "Prepare AdMob test ads, privacy disclosures, AAB and Play listing", "Ask your approval before Play Console submission or public release"), { page = "Studios" })
                     "Book Studio" -> StudioScreen("Book Publishing Studio", "Demand-led English ebooks, paperbacks and workbooks", listOf("Research reader problems and search demand", "Validate competing books and buyer intent", "Create an original outline and manuscript", "Fact-check, edit and proofread", "Format ebook and paperback files", "Prepare the store listing"), { page = "Studios" })
                     "Product Studio" -> StudioScreen("Digital Product Studio", "Useful downloadable products and business tools", listOf("Find a real customer problem", "Validate demand and competition", "Create templates, spreadsheets or guides", "Test formulas and usability", "Prepare previews and listing copy"), { page = "Studios" })
                     "More" -> MoreScreen { page = it }
@@ -250,12 +251,13 @@ private fun ResearchScreen(ideas: List<Idea>, add: () -> Unit) {
 }
 
 @Composable
-private fun StudiosScreen(books: () -> Unit, products: () -> Unit, shorts: () -> Unit) {
+private fun StudiosScreen(books: () -> Unit, products: () -> Unit, shorts: () -> Unit, apps: () -> Unit) {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item { Text("Creation Studios", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold); Text("Choose what you want to create. Nothing is published automatically.", color = Muted) }
         item { StudioCard("Book Publishing Studio", "Research-led English ebooks, paperbacks, workbooks and original fiction/nonfiction.", Icons.Default.MenuBook, books) }
         item { StudioCard("Digital Product Studio", "Templates, spreadsheets, planners, business kits and downloadable guides.", Icons.Default.Inventory2, products) }
         item { StudioCard("YouTube Shorts Studio", "One 40-second English Short candidate per day, with preview and manual approval safeguards.", Icons.Default.SmartDisplay, shorts) }
+        item { StudioCard("Android App Opportunity & Build Studio", "Find one evidence-backed global app opportunity, then plan, build, test and prepare its Play release.", Icons.Default.Android, apps) }
     }
 }
 
@@ -374,6 +376,8 @@ private fun MoreScreen(navigate: (String) -> Unit) {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item { Text("Business Management", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold); Text("Manage approvals, records and agent preferences.", color = Muted) }
         item { MenuItem("XAUUSD Trading Assistant", "MT5 trader • TradingView Free-compatible workflow", Icons.Default.ShowChart) { navigate("Trading") } }
+        item { MenuItem("Android App Opportunity & Build Studio", "Global app research, Android build and Play release workflow", Icons.Default.Android) { navigate("App Build Studio") } }
+        item { MenuItem("YouTube Shorts Studio", "One 40-second English Short candidate per day", Icons.Default.SmartDisplay) { navigate("Shorts Studio") } }
         item { MenuItem("Approval Center", "Review actions requiring your permission", Icons.Default.VerifiedUser) { navigate("Approvals") } }
         item { MenuItem("Sales & Finance", "Track actual sales, fees and refunds", Icons.Default.AccountBalanceWallet) { navigate("Finance") } }
         item { MenuItem("Settings", "Automation pause, budget and privacy", Icons.Default.Settings) { navigate("Settings") } }
