@@ -38,6 +38,38 @@ class MainActivity : ComponentActivity() {
 
 private data class Idea(val title: String, val category: String, val demand: String, val competition: String, val source: String)
 
+private data class ShortDraft(
+    val date: String,
+    val topic: String,
+    val hook: String,
+    val script: String,
+    val title: String,
+    val description: String,
+    val status: String
+)
+
+private fun readShortDraft(context: Context): ShortDraft? {
+    val raw = context.getSharedPreferences("myearning", Context.MODE_PRIVATE).getString("short_draft", null) ?: return null
+    return try {
+        val o = JSONObject(raw)
+        ShortDraft(
+            o.optString("date"), o.optString("topic"), o.optString("hook"),
+            o.optString("script"), o.optString("title"), o.optString("description"),
+            o.optString("status", "Draft saved")
+        )
+    } catch (_: Exception) { null }
+}
+
+private fun writeShortDraft(context: Context, draft: ShortDraft) {
+    val value = JSONObject().apply {
+        put("date", draft.date); put("topic", draft.topic); put("hook", draft.hook)
+        put("script", draft.script); put("title", draft.title)
+        put("description", draft.description); put("status", draft.status)
+    }
+    context.getSharedPreferences("myearning", Context.MODE_PRIVATE).edit()
+        .putString("short_draft", value.toString()).apply()
+}
+
 private fun readIdeas(context: Context): List<Idea> {
     val raw = context.getSharedPreferences("myearning", Context.MODE_PRIVATE).getString("ideas", "[]") ?: "[]"
     return try {
@@ -89,7 +121,7 @@ private fun MyEarningApp() {
                 NavigationBar(containerColor = Color.White) {
                     nav.forEachIndexed { i, label ->
                         NavigationBarItem(
-                            selected = page == label || (label == "Studios" && page in listOf("Book Studio", "Product Studio")),
+                            selected = page == label || (label == "Studios" && page in listOf("Book Studio", "Product Studio", "Shorts Studio")),
                             onClick = { page = label },
                             icon = { Icon(navIcons[i], null) },
                             label = { Text(label) }
@@ -102,7 +134,8 @@ private fun MyEarningApp() {
                 when (page) {
                     "Home" -> HomeScreen(ideas.size, paused, { page = "Research" }, { page = "Studios" }, { page = "Approvals" })
                     "Research" -> ResearchScreen(ideas, { addDialog = true })
-                    "Studios" -> StudiosScreen({ page = "Book Studio" }, { page = "Product Studio" })
+                    "Studios" -> StudiosScreen({ page = "Book Studio" }, { page = "Product Studio" }, { page = "Shorts Studio" })
+                    "Shorts Studio" -> ShortsStudioScreen()
                     "Book Studio" -> StudioScreen("Book Publishing Studio", "Demand-led English ebooks, paperbacks and workbooks", listOf("Research reader problems and search demand", "Validate competing books and buyer intent", "Create an original outline and manuscript", "Fact-check, edit and proofread", "Format ebook and paperback files", "Prepare the store listing"), { page = "Studios" })
                     "Product Studio" -> StudioScreen("Digital Product Studio", "Useful downloadable products and business tools", listOf("Find a real customer problem", "Validate demand and competition", "Create templates, spreadsheets or guides", "Test formulas and usability", "Prepare previews and listing copy"), { page = "Studios" })
                     "More" -> MoreScreen { page = it }
@@ -217,11 +250,96 @@ private fun ResearchScreen(ideas: List<Idea>, add: () -> Unit) {
 }
 
 @Composable
-private fun StudiosScreen(books: () -> Unit, products: () -> Unit) {
+private fun StudiosScreen(books: () -> Unit, products: () -> Unit, shorts: () -> Unit) {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item { Text("Creation Studios", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold); Text("Choose what you want to create. Nothing is published automatically.", color = Muted) }
         item { StudioCard("Book Publishing Studio", "Research-led English ebooks, paperbacks, workbooks and original fiction/nonfiction.", Icons.Default.MenuBook, books) }
         item { StudioCard("Digital Product Studio", "Templates, spreadsheets, planners, business kits and downloadable guides.", Icons.Default.Inventory2, products) }
+        item { StudioCard("YouTube Shorts Studio", "One 40-second English Short candidate per day, with preview and manual approval safeguards.", Icons.Default.SmartDisplay, shorts) }
+    }
+}
+
+
+@Composable
+private fun ShortsStudioScreen() {
+    val context = LocalContext.current
+    val today = java.time.LocalDate.now().toString()
+    val saved = remember { readShortDraft(context) }
+    val isToday = saved?.date == today
+    var topic by rememberSaveable { mutableStateOf(if (isToday) saved?.topic.orEmpty() else "") }
+    var hook by rememberSaveable { mutableStateOf(if (isToday) saved?.hook.orEmpty() else "") }
+    var script by rememberSaveable { mutableStateOf(if (isToday) saved?.script.orEmpty() else "") }
+    var title by rememberSaveable { mutableStateOf(if (isToday) saved?.title.orEmpty() else "") }
+    var description by rememberSaveable { mutableStateOf(if (isToday) saved?.description.orEmpty() else "") }
+    var status by rememberSaveable { mutableStateOf(if (isToday) saved?.status ?: "Not started" else "Not started") }
+    val wordCount = script.trim().split(Regex("\\s+")).filter { it.isNotBlank() }.size
+    val hasSavedToday = isToday && saved != null
+
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item {
+            Text("YouTube Shorts Studio", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+            Text("Daily creator workspace • English • 40-second target", color = Muted)
+        }
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = Color(0xFFEAF2FF))) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Daily limit: 1 candidate", fontWeight = FontWeight.Bold, color = Blue)
+                    Text("This local studio lets you prepare and save one candidate for today. It does not fetch trends, generate AI content, render a video or upload to YouTube yet.", color = Color(0xFF31577F), style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+        item {
+            OutlinedTextField(topic, { topic = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Topic / category") }, placeholder = { Text("Science, AI & tech, history, mysteries, useful life hacks…") }, minLines = 1)
+        }
+        item {
+            OutlinedTextField(hook, { hook = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Opening hook") }, placeholder = { Text("The first 2–3 seconds should make viewers curious.") }, minLines = 2)
+        }
+        item {
+            OutlinedTextField(script, { script = it }, modifier = Modifier.fillMaxWidth(), label = { Text("English voiceover script") }, placeholder = { Text("Write the narration here…") }, minLines = 5)
+            Text("$wordCount words • Aim roughly 80–100 words for a 40-second narration; actual timing depends on speaking pace.", color = Muted, style = MaterialTheme.typography.bodySmall)
+        }
+        item {
+            OutlinedTextField(title, { title = it }, modifier = Modifier.fillMaxWidth(), label = { Text("YouTube title") }, singleLine = true)
+        }
+        item {
+            OutlinedTextField(description, { description = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Description and hashtags") }, minLines = 3)
+        }
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Preview checklist", fontWeight = FontWeight.Bold)
+                    Text("• One clear idea and original script")
+                    Text("• Fact-check claims and source notes before production")
+                    Text("• Check copyright, safety and misleading-content risks")
+                    Text("• Add visuals, narration, captions and thumbnail before approval")
+                    Text("• Public upload remains disabled until you approve the final video")
+                }
+            }
+        }
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Today's draft status", fontWeight = FontWeight.Bold)
+                    Text(status, color = Purple, fontWeight = FontWeight.SemiBold)
+                    Text(if (hasSavedToday) "One candidate is already saved for $today. You can update this same candidate; a second one cannot be created today." else "No candidate saved for $today yet.", color = Muted, style = MaterialTheme.typography.bodySmall)
+                    Button(
+                        onClick = {
+                            val updated = ShortDraft(today, topic.trim(), hook.trim(), script.trim(), title.trim(), description.trim(), "Draft saved locally")
+                            writeShortDraft(context, updated)
+                            status = updated.status
+                        },
+                        enabled = topic.isNotBlank() && hook.isNotBlank() && script.isNotBlank() && title.isNotBlank(),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Default.Save, null); Spacer(Modifier.width(8.dp))
+                        Text(if (hasSavedToday) "Update today's candidate" else "Save today's candidate")
+                    }
+                }
+            }
+        }
+        item {
+            Text("Current stage: local draft only. Trend research, AI script generation, video rendering, approval queue integration, YouTube OAuth and upload are future phases. No automatic publishing or paid service is enabled.", color = Muted, style = MaterialTheme.typography.bodySmall)
+        }
     }
 }
 
