@@ -272,8 +272,9 @@ private fun ShortsStudioScreen() {
     var title by rememberSaveable { mutableStateOf(if (isToday) saved?.title.orEmpty() else "") }
     var description by rememberSaveable { mutableStateOf(if (isToday) saved?.description.orEmpty() else "") }
     var status by rememberSaveable { mutableStateOf(if (isToday) saved?.status ?: "Not started" else "Not started") }
+    var savedForToday by rememberSaveable { mutableStateOf(isToday && saved != null) }
     val wordCount = script.trim().split(Regex("\\s+")).filter { it.isNotBlank() }.size
-    val hasSavedToday = isToday && saved != null
+    val hasSavedToday = savedForToday
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
@@ -327,6 +328,7 @@ private fun ShortsStudioScreen() {
                             val updated = ShortDraft(today, topic.trim(), hook.trim(), script.trim(), title.trim(), description.trim(), "Draft saved locally")
                             writeShortDraft(context, updated)
                             status = updated.status
+                            savedForToday = true
                         },
                         enabled = topic.isNotBlank() && hook.isNotBlank() && script.isNotBlank() && title.isNotBlank(),
                         modifier = Modifier.fillMaxWidth()
