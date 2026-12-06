@@ -258,7 +258,7 @@ private fun StudiosScreen(books: () -> Unit, products: () -> Unit, shorts: () ->
         item { StudioCard("Digital Product Studio", "Templates, spreadsheets, planners, business kits and downloadable guides.", Icons.Default.Inventory2, products) }
         item { StudioCard("YouTube Shorts Studio", "One 40-second English Short candidate per day, with preview and manual approval safeguards.", Icons.Default.SmartDisplay, shorts) }
         item { StudioCard("Android App Opportunity & Build Studio", "Find one evidence-backed global app opportunity, then plan, build, test and prepare its Play release.", Icons.Default.Android, apps) }
-        item { StudioCard("XAUUSD Trading Assistant", "Daily XAUUSD market analysis, one validated setup at most, or NO TRADE. Manual Exness MT5 execution only.", Icons.Default.ShowChart) trading }
+        item { StudioCard("XAUUSD Trading Assistant", "Daily XAUUSD market analysis, one validated setup at most, or NO TRADE. Manual Exness MT5 execution only.", Icons.Default.ShowChart, trading) }
     }
 }
 
