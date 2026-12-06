@@ -2,12 +2,12 @@ name: Android Phase 1 Build
 
 on:
   push:
-    branches: [android-phase1]
+    branches: [android-phase1, "feature/**"]
     paths:
       - "android-app/**"
       - ".github/workflows/android-build.yml"
   pull_request:
-    branches: [main]
+    branches: [main, android-phase1]
     paths:
       - "android-app/**"
       - ".github/workflows/android-build.yml"
