@@ -136,12 +136,12 @@ private fun MyEarningApp() {
                     "Research" -> ResearchScreen(ideas, { addDialog = true })
                     "Studios" -> StudiosScreen({ page = "Book Studio" }, { page = "Product Studio" }, { page = "Shorts Studio" }, { page = "App Build Studio" }, { page = "Trading" })
                     "Shorts Studio" -> ShortsStudioScreen()
-                    "App Build Studio" -> StudioScreen("Android App Opportunity & Build Studio", "Global app research, validation, build planning and Play release preparation", listOf("Research global Play Store categories, reviews and user complaints", "Compare competitors and identify a clear unmet need", "Score demand evidence, competition, effort, policy and AdMob fit", "Recommend only one strongest app opportunity each month — or NO LAUNCH", "After your approval, prepare MVP specification and development tasks", "Build Android app, run tests and prepare debug APK for your phone", "Prepare AdMob test ads, privacy disclosures, AAB and Play listing", "Ask your approval before Play Console submission or public release"), { page = "Studios" })
-                    "Book Studio" -> StudioScreen("Book Publishing Studio", "Demand-led English ebooks, paperbacks and workbooks", listOf("Research reader problems and search demand", "Validate competing books and buyer intent", "Create an original outline and manuscript", "Fact-check, edit and proofread", "Format ebook and paperback files", "Prepare the store listing"), { page = "Studios" })
-                    "Product Studio" -> StudioScreen("Digital Product Studio", "Useful downloadable products and business tools", listOf("Find a real customer problem", "Validate demand and competition", "Create templates, spreadsheets or guides", "Test formulas and usability", "Prepare previews and listing copy"), { page = "Studios" })
+                    "App Build Studio" -> WorkspaceEditorScreen("app_build", "Android App Opportunity & Build Studio", "Global app opportunity", "Describe the customer problem, evidence, competitors, MVP scope, privacy and AdMob plan.", { page = "Studios" })
+                    "Book Studio" -> WorkspaceEditorScreen("book", "Book Publishing Studio", "Book concept / working title", "Reader problem, target audience, research sources, chapter outline and manuscript notes.", { page = "Studios" })
+                    "Product Studio" -> WorkspaceEditorScreen("digital_product", "Digital Product Studio", "Digital product idea", "Customer problem, target user, deliverables, validation evidence, test checklist and listing notes.", { page = "Studios" })
                     "More" -> MoreScreen { page = it }
-                    "Approvals" -> EmptyScreen(Icons.Default.VerifiedUser, "No pending approvals", "Public publishing, paid promotion and financial actions will appear here for your confirmation.")
-                    "Finance" -> EmptyScreen(Icons.Default.AccountBalanceWallet, "No sales recorded yet", "Actual sales and platform fees can be tracked here later. No sample income is being displayed.")
+                    "Approvals" -> ApprovalCenterScreen()
+                    "Finance" -> FinanceScreen()
                     "Trading" -> TradingAssistantScreen { page = "Studios" }
                     "Settings" -> SettingsScreen(paused, {
                         paused = it
