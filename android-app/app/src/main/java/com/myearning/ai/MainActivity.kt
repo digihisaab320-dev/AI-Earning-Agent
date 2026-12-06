@@ -121,7 +121,7 @@ private fun MyEarningApp() {
                 NavigationBar(containerColor = Color.White) {
                     nav.forEachIndexed { i, label ->
                         NavigationBarItem(
-                            selected = page == label || (label == "Studios" && page in listOf("Book Studio", "Product Studio", "Shorts Studio", "App Build Studio")),
+                            selected = page == label || (label == "Studios" && page in listOf("Book Studio", "Product Studio", "Shorts Studio", "App Build Studio", "Trading")),
                             onClick = { page = label },
                             icon = { Icon(navIcons[i], null) },
                             label = { Text(label) }
@@ -134,7 +134,7 @@ private fun MyEarningApp() {
                 when (page) {
                     "Home" -> HomeScreen(ideas.size, paused, { page = "Research" }, { page = "Studios" }, { page = "Approvals" })
                     "Research" -> ResearchScreen(ideas, { addDialog = true })
-                    "Studios" -> StudiosScreen({ page = "Book Studio" }, { page = "Product Studio" }, { page = "Shorts Studio" }, { page = "App Build Studio" })
+                    "Studios" -> StudiosScreen({ page = "Book Studio" }, { page = "Product Studio" }, { page = "Shorts Studio" }, { page = "App Build Studio" }, { page = "Trading" })
                     "Shorts Studio" -> ShortsStudioScreen()
                     "App Build Studio" -> StudioScreen("Android App Opportunity & Build Studio", "Global app research, validation, build planning and Play release preparation", listOf("Research global Play Store categories, reviews and user complaints", "Compare competitors and identify a clear unmet need", "Score demand evidence, competition, effort, policy and AdMob fit", "Recommend only one strongest app opportunity each month — or NO LAUNCH", "After your approval, prepare MVP specification and development tasks", "Build Android app, run tests and prepare debug APK for your phone", "Prepare AdMob test ads, privacy disclosures, AAB and Play listing", "Ask your approval before Play Console submission or public release"), { page = "Studios" })
                     "Book Studio" -> StudioScreen("Book Publishing Studio", "Demand-led English ebooks, paperbacks and workbooks", listOf("Research reader problems and search demand", "Validate competing books and buyer intent", "Create an original outline and manuscript", "Fact-check, edit and proofread", "Format ebook and paperback files", "Prepare the store listing"), { page = "Studios" })
@@ -142,7 +142,7 @@ private fun MyEarningApp() {
                     "More" -> MoreScreen { page = it }
                     "Approvals" -> EmptyScreen(Icons.Default.VerifiedUser, "No pending approvals", "Public publishing, paid promotion and financial actions will appear here for your confirmation.")
                     "Finance" -> EmptyScreen(Icons.Default.AccountBalanceWallet, "No sales recorded yet", "Actual sales and platform fees can be tracked here later. No sample income is being displayed.")
-                    "Trading" -> TradingAssistantScreen { page = "More" }
+                    "Trading" -> TradingAssistantScreen { page = "Studios" }
                     "Settings" -> SettingsScreen(paused, {
                         paused = it
                         context.getSharedPreferences("myearning", Context.MODE_PRIVATE).edit().putBoolean("paused", it).apply()
@@ -251,13 +251,14 @@ private fun ResearchScreen(ideas: List<Idea>, add: () -> Unit) {
 }
 
 @Composable
-private fun StudiosScreen(books: () -> Unit, products: () -> Unit, shorts: () -> Unit, apps: () -> Unit) {
+private fun StudiosScreen(books: () -> Unit, products: () -> Unit, shorts: () -> Unit, apps: () -> Unit, trading: () -> Unit) {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item { Text("Creation Studios", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold); Text("Choose what you want to create. Nothing is published automatically.", color = Muted) }
         item { StudioCard("Book Publishing Studio", "Research-led English ebooks, paperbacks, workbooks and original fiction/nonfiction.", Icons.Default.MenuBook, books) }
         item { StudioCard("Digital Product Studio", "Templates, spreadsheets, planners, business kits and downloadable guides.", Icons.Default.Inventory2, products) }
         item { StudioCard("YouTube Shorts Studio", "One 40-second English Short candidate per day, with preview and manual approval safeguards.", Icons.Default.SmartDisplay, shorts) }
         item { StudioCard("Android App Opportunity & Build Studio", "Find one evidence-backed global app opportunity, then plan, build, test and prepare its Play release.", Icons.Default.Android, apps) }
+        item { StudioCard("XAUUSD Trading Assistant", "Daily XAUUSD market analysis, one validated setup at most, or NO TRADE. Manual Exness MT5 execution only.", Icons.Default.ShowChart) trading }
     }
 }
 
@@ -375,7 +376,7 @@ private fun StudioScreen(title: String, subtitle: String, steps: List<String>, b
 private fun MoreScreen(navigate: (String) -> Unit) {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item { Text("Business Management", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold); Text("Manage approvals, records and agent preferences.", color = Muted) }
-        item { MenuItem("XAUUSD Trading Assistant", "MT5 trader • TradingView Free-compatible workflow", Icons.Default.ShowChart) { navigate("Trading") } }
+        
         item { MenuItem("Android App Opportunity & Build Studio", "Global app research, Android build and Play release workflow", Icons.Default.Android) { navigate("App Build Studio") } }
         item { MenuItem("YouTube Shorts Studio", "One 40-second English Short candidate per day", Icons.Default.SmartDisplay) { navigate("Shorts Studio") } }
         item { MenuItem("Approval Center", "Review actions requiring your permission", Icons.Default.VerifiedUser) { navigate("Approvals") } }
