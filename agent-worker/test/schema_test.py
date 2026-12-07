@@ -55,3 +55,51 @@ except sqlite3.IntegrityError:
     pass
 
 print("Schema, migration, foreign keys, per-user data partitioning and constraints passed.")
+
+
+# Owner migration is intentionally additive and repeatable: legacy rows remain
+# intact while a copy is made into the owner's user-scoped tables.
+owner_id = "owner-1"
+db.execute(
+    "INSERT INTO users(id,email,password_hash,password_salt,created_at) VALUES(?,?,?,?,?)",
+    (owner_id, "owner@example.test", "hash", "salt", "2026-12-07T00:00:00Z"),
+)
+db.execute(
+    """INSERT INTO jobs(id,studio,trigger_type,status,created_at,updated_at)
+       VALUES('legacy-job','shorts','daily_schedule','ready_for_review','2026-12-07','2026-12-07')"""
+)
+db.execute(
+    """INSERT INTO scheduled_tasks(id,local_date,studio,topic,reason,priority,status,job_id,created_at)
+       VALUES('legacy-task','2026-12-07','shorts','','daily',60,'completed','legacy-job','2026-12-07')"""
+)
+db.execute(
+    """INSERT INTO daily_runs(local_date,status,created_at)
+       VALUES('2026-12-07','planned','2026-12-07')"""
+)
+db.execute(
+    "INSERT INTO daily_limits(day_utc,jobs_created,model_calls) VALUES('2026-12-07',1,2)"
+)
+db.execute(
+    "INSERT INTO audit_log(job_id,event,detail_json,created_at) VALUES('legacy-job','created','{}','2026-12-07')"
+)
+db.execute("INSERT INTO user_agent_settings(user_id,automation_paused,emergency_stop,updated_at) VALUES(?,1,0,'now')", (owner_id,))
+
+migration_statements = [
+    ("INSERT OR IGNORE INTO user_jobs(id,user_id,studio,trigger_type,status,title,summary,evidence_json,qa_json,artifact_json,artifact_mime,artifact_bytes,error_code,created_at,updated_at,reviewed_at,review_decision) SELECT id,?,studio,trigger_type,status,title,summary,evidence_json,qa_json,artifact_json,artifact_mime,artifact_bytes,error_code,created_at,updated_at,reviewed_at,review_decision FROM jobs", (owner_id,)),
+    ("INSERT OR IGNORE INTO user_scheduled_tasks(id,user_id,local_date,studio,topic,reason,priority,status,job_id,error_code,created_at,started_at,finished_at) SELECT id,?,local_date,studio,topic,reason,priority,status,job_id,error_code,created_at,started_at,finished_at FROM scheduled_tasks", (owner_id,)),
+    ("INSERT OR IGNORE INTO user_daily_runs(user_id,local_date,status,planned_at,completed_at,plan_json,report_json,created_at) SELECT ?,local_date,status,planned_at,completed_at,plan_json,report_json,created_at FROM daily_runs", (owner_id,)),
+    ("INSERT OR IGNORE INTO user_daily_limits(user_id,day_local,jobs_created,model_calls) SELECT ?,day_utc,jobs_created,model_calls FROM daily_limits", (owner_id,)),
+    ("INSERT OR IGNORE INTO user_audit_log(legacy_id,user_id,job_id,event,detail_json,created_at) SELECT id,?,job_id,event,detail_json,created_at FROM audit_log", (owner_id,)),
+]
+for sql, values in migration_statements:
+    db.execute(sql, values)
+for sql, values in migration_statements:
+    db.execute(sql, values)
+
+assert db.execute("SELECT COUNT(*) FROM user_jobs WHERE user_id=? AND id='legacy-job'", (owner_id,)).fetchone()[0] == 1
+assert db.execute("SELECT COUNT(*) FROM user_scheduled_tasks WHERE user_id=? AND id='legacy-task'", (owner_id,)).fetchone()[0] == 1
+assert db.execute("SELECT COUNT(*) FROM user_daily_runs WHERE user_id=? AND local_date='2026-12-07'", (owner_id,)).fetchone()[0] == 1
+assert db.execute("SELECT COUNT(*) FROM user_daily_limits WHERE user_id=? AND day_local='2026-12-07'", (owner_id,)).fetchone()[0] == 1
+assert db.execute("SELECT COUNT(*) FROM user_audit_log WHERE user_id=? AND legacy_id=1", (owner_id,)).fetchone()[0] == 1
+assert db.execute("SELECT COUNT(*) FROM jobs WHERE id='legacy-job'").fetchone()[0] == 1
+assert db.execute("SELECT COUNT(*) FROM audit_log").fetchone()[0] == 1
