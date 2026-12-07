@@ -46,13 +46,17 @@ except sqlite3.IntegrityError:
 db.execute(
     "INSERT INTO provider_credentials(user_id,provider,encrypted_api_key,updated_at) VALUES('u1','gemini','cipher','now')"
 )
+db.execute(
+    "INSERT INTO provider_credentials(user_id,provider,encrypted_api_key,updated_at) VALUES('u1','openai','cipher2','now')"
+)
 try:
     db.execute(
-        "INSERT INTO provider_credentials(user_id,provider,encrypted_api_key,updated_at) VALUES('u1','openai','cipher2','now')"
+        "INSERT INTO provider_credentials(user_id,provider,encrypted_api_key,updated_at) VALUES('u1','gemini','duplicate','later')"
     )
-    raise AssertionError("Only one active provider per user should be stored")
+    raise AssertionError("A user should have only one key per provider")
 except sqlite3.IntegrityError:
     pass
+assert db.execute("SELECT COUNT(*) FROM provider_credentials WHERE user_id='u1'").fetchone()[0] == 2
 
 print("Schema, migration, foreign keys, per-user data partitioning and constraints passed.")
 
