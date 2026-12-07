@@ -244,7 +244,7 @@ async function authRoute(request, env, url) {
     const user = await env.DB.prepare("SELECT id,email,EXISTS(SELECT 1 FROM verified_emails v WHERE v.user_id=users.id) AS email_verified FROM users WHERE email=?").bind(email).first();
     if (user && !user.email_verified) {
       try { await createEmailAction(env, user.id, "verify", user.email, request.url); }
-      catch { return reply({ error: "EMAIL_DELIVERY_FAILED" }, 503); }
+      catch { /* Keep responses indistinguishable for known and unknown addresses. */ }
     }
     return reply({ ok: true, message: "If the account needs verification, an email has been sent." });
   }
@@ -256,7 +256,7 @@ async function authRoute(request, env, url) {
     const user = await env.DB.prepare("SELECT id,email,email_verified_at FROM users WHERE email=?").bind(email).first();
     if (user && user.email_verified) {
       try { await createEmailAction(env, user.id, "reset", user.email, request.url); }
-      catch { return reply({ error: "EMAIL_DELIVERY_FAILED" }, 503); }
+      catch { /* Keep responses indistinguishable for known and unknown addresses. */ }
     }
     return reply({ ok: true, message: "If a verified account exists, a password reset email has been sent." });
   }
