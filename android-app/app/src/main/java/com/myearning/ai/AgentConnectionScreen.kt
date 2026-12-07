@@ -29,6 +29,7 @@ fun AgentConnectionScreen(back: () -> Unit) {
     var availableProviders by remember { mutableStateOf(emptyList<String>()) }
     var migrationToken by remember { mutableStateOf("") }
     var configured by remember { mutableStateOf(false) }
+    var backendReady by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("Sign in or create your MyEarning AI account.") }
     var statusColor by remember { mutableStateOf(false) }
@@ -37,6 +38,7 @@ fun AgentConnectionScreen(back: () -> Unit) {
         busy = true
         executor.execute {
             val result = try { action() } catch (error: Exception) {
+                if (error.message?.contains("UNAUTHORIZED") == true) store.clear()
                 "Error: " + (error.message ?: "Request failed.")
             }
             Handler(Looper.getMainLooper()).post {
@@ -52,6 +54,7 @@ fun AgentConnectionScreen(back: () -> Unit) {
             runTask {
                 val health = api.health()
                 if (!health.optBoolean("ok")) throw IllegalStateException("Agent service is unavailable.")
+                backendReady = health.optBoolean("configured")
                 val saved = api.providerStatus()
                 provider = saved.optString("provider", "gemini").ifBlank { "gemini" }
                 configured = saved.optBoolean("configured")
@@ -100,6 +103,7 @@ fun AgentConnectionScreen(back: () -> Unit) {
                             password = ""
                             val health = api.health()
                             if (!health.optBoolean("ok")) throw IllegalStateException("Account created, but the agent service did not respond.")
+                            backendReady = health.optBoolean("configured")
                             val saved = api.providerStatus()
                             provider = saved.optString("provider", "gemini").ifBlank { "gemini" }
                             configured = saved.optBoolean("configured")
@@ -120,6 +124,9 @@ fun AgentConnectionScreen(back: () -> Unit) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text("Account connected", fontWeight = FontWeight.Bold)
                         Text("Your session token is protected by Android Keystore. Your password is not saved.", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                        if (!backendReady) {
+                            Text("Server-side API-key encryption is not configured yet. You can sign in, but provider keys cannot be saved until the backend administrator completes setup.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                        }
                     }
                 }
             }
@@ -147,7 +154,7 @@ fun AgentConnectionScreen(back: () -> Unit) {
                     Text("OpenAI" + if (availableProviders.contains("openai")) " (saved)" else " (add key first)")
                 }
                 Button(
-                    enabled = !busy && availableProviders.contains(provider) &&
+                    enabled = !busy && backendReady && availableProviders.contains(provider) &&
                         (fallbackProvider == "none" || (fallbackProvider != provider && availableProviders.contains(fallbackProvider))),
                     onClick = { runTask {
                         api.selectProvider(provider, fallbackProvider.takeIf { it != "none" })
@@ -161,7 +168,7 @@ fun AgentConnectionScreen(back: () -> Unit) {
                     singleLine = true, visualTransformation = PasswordVisualTransformation()
                 )
                 Button(
-                    enabled = !busy && apiKey.length >= 20,
+                    enabled = !busy && backendReady && apiKey.length >= 20,
                     onClick = {
                         val submittedKey = apiKey
                         runTask {
@@ -208,7 +215,7 @@ fun AgentConnectionScreen(back: () -> Unit) {
                     singleLine = true, visualTransformation = PasswordVisualTransformation()
                 )
                 Button(
-                    enabled = !busy && configured && migrationToken.length >= 32,
+                    enabled = !busy && backendReady && configured && migrationToken.length >= 32,
                     onClick = {
                         val submittedToken = migrationToken
                         runTask {
