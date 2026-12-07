@@ -453,13 +453,30 @@ private fun TradingAssistantScreen(back: () -> Unit) {
 
 @Composable
 private fun SettingsScreen(paused: Boolean, changePaused: (Boolean) -> Unit) {
+    val context = LocalContext.current
+    val agentStore = remember { AgentConnectionStore(context) }
+    val executor = remember { java.util.concurrent.Executors.newSingleThreadExecutor() }
+    var remoteStatus by remember { mutableStateOf("Automation pause is stored locally until the agent backend is connected.") }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item { Text("Settings & Safety", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold); Text("Starting budget: \$0. No paid action is enabled.", color = Muted) }
         item {
             Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
                 Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) { Text("Pause automation", fontWeight = FontWeight.SemiBold); Text("Future scheduled jobs remain paused until configured.", color = Muted, style = MaterialTheme.typography.bodySmall) }
-                    Switch(checked = paused, onCheckedChange = changePaused)
+                    Switch(checked = paused, onCheckedChange = { value ->
+                        changePaused(value)
+                        if (agentStore.isConfigured()) {
+                            remoteStatus = "Updating server pause control…"
+                            executor.execute {
+                                try {
+                                    AgentApiClient(agentStore).setAutomationPaused(value)
+                                    android.os.Handler(android.os.Looper.getMainLooper()).post { remoteStatus = if (value) "Server automation paused." else "Server automation enabled." }
+                                } catch (e: Exception) {
+                                    android.os.Handler(android.os.Looper.getMainLooper()).post { remoteStatus = "Server update failed: ${e.message}" }
+                                }
+                            }
+                        } else remoteStatus = "Local setting saved. Connect the backend later to control scheduled jobs."
+                    })
                 }
             }
         }
