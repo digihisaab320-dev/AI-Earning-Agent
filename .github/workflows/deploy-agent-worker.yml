@@ -42,6 +42,7 @@ jobs:
             python3 -c 'import os,pathlib; p=pathlib.Path("wrangler.toml"); p.write_text(p.read_text().replace("SET_AFTER_CREATE_D1_DATABASE", os.environ["CLOUDFLARE_D1_DATABASE_ID"]))'
           command: |
             d1 execute myearning-agent --remote --file=schema.sql
+            d1 execute myearning-agent --remote --file=migrations/0002_user_scoped_data.sql
             deploy
         env:
           CLOUDFLARE_D1_DATABASE_ID: ${{ secrets.CLOUDFLARE_D1_DATABASE_ID }}
