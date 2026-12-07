@@ -231,13 +231,13 @@ test("user scheduler uses one global queue and rotates by least recently started
   const env = { DB: {
     prepare(sql) {
       sqlStatements.push(sql);
-      return {
-        bind() {
-          if (sql.includes("RETURNING id,user_id,studio,topic")) return { first: async () => null };
-          if (sql.startsWith("SELECT id FROM")) return { first: async () => null };
-          return { run: async () => ({ meta: { changes: 0 } }), first: async () => null };
-        }
+      const statement = {
+        bind() { return statement; },
+        first: async () => null,
+        run: async () => ({ meta: { changes: 0 } }),
+        all: async () => ({ results: [] })
       };
+      return statement;
     }
   } };
   const result = await processNextUserScheduledTask(env);
