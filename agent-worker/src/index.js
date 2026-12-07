@@ -197,12 +197,12 @@ export default {
   async scheduled(event, env, ctx) {
     if (!env.APP_ACCESS_TOKEN || !env.GEMINI_API_KEY || !env.DB || !env.ARTIFACTS) return;
     if (event.cron === "0 5 * * *") {
-      if (await dailyBudget(env)) await createJob(env, "shorts", "daily_schedule");
+      ctx.waitUntil(createJob(env, "shorts", "daily_schedule").catch(() => undefined));
     } else if (event.cron === "0 6 1 * *") {
-      if (await dailyBudget(env)) {
-        await createJob(env, "book", "monthly_schedule");
-        await createJob(env, "product", "monthly_schedule");
-      }
+      ctx.waitUntil((async () => {
+        try { await createJob(env, "book", "monthly_schedule"); } catch {}
+        try { await createJob(env, "product", "monthly_schedule"); } catch {}
+      })());
     }
   }
 };
