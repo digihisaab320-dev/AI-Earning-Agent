@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { authenticateUser } from "../src/auth.js";
+import { authenticateUser, routeUserAuth as routeUserAuthForTest } from "../src/auth.js";
 
 function fakeDb(row) {
   let sql = "";
@@ -142,4 +142,46 @@ test("provider selection validates both primary and optional fallback keys", asy
   assert.deepEqual(await response.json(), { ok: true, provider: "openai", fallbackProvider: "gemini" });
   assert.equal(updates.length, 1);
   assert.deepEqual(updates[0].values.slice(0, 2), ["openai", "gemini"]);
+});
+
+
+test("new registrations fail closed until transactional email delivery is configured", async () => {
+  const db = { prepare(sql) {
+    assert.ok(sql.includes("auth_rate_limits"));
+    return { bind() { return { first: async () => ({ attempts: 1 }) }; } };
+  } };
+  const response = await routeUserAuthForTest(new Request("https://agent.example/v1/auth/register", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ email: "new@example.com", password: "long-enough-password" })
+  }), { DB: db }, new URL("https://agent.example/v1/auth/register"));
+  assert.equal(response.status, 503);
+  assert.deepEqual(await response.json(), { error: "EMAIL_DELIVERY_NOT_CONFIGURED" });
+});
+
+test("correct password is still rejected until email ownership is verified", async () => {
+  const password = "a-long-enough-password";
+  const salt = Buffer.alloc(16, 9);
+  const material = await crypto.subtle.importKey("raw", new TextEncoder().encode(password), "PBKDF2", false, ["deriveBits"]);
+  const bits = await crypto.subtle.deriveBits(
+    { name: "PBKDF2", salt, iterations: 310000, hash: "SHA-256" }, material, 256
+  );
+  const passwordHash = Buffer.from(bits).toString("base64");
+  const db = { prepare(sql) {
+    return {
+      bind() {
+        if (sql.includes("auth_rate_limits")) return { first: async () => ({ attempts: 1 }) };
+        if (sql.includes("FROM users")) return { first: async () => ({
+          id: "unverified-user", email: "unverified@example.com", password_hash: passwordHash,
+          password_salt: salt.toString("base64"), email_verified: 0
+        }) };
+        throw new Error("Unexpected SQL: " + sql);
+      }
+    };
+  } };
+  const response = await routeUserAuthForTest(new Request("https://agent.example/v1/auth/login", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ email: "unverified@example.com", password })
+  }), { DB: db }, new URL("https://agent.example/v1/auth/login"));
+  assert.equal(response.status, 403);
+  assert.deepEqual(await response.json(), { error: "EMAIL_NOT_VERIFIED" });
 });
