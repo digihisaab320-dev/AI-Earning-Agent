@@ -46,14 +46,6 @@ class ShortVideoRenderer(context: Context) {
             require(script.trim().split(Regex("\\s+")).size in 70..115) { "Script length is outside the 40-second target." }
 
             val dir = File(app.getExternalFilesDir(Environment.DIRECTORY_MOVIES) ?: app.filesDir, "MyEarningShorts").apply { mkdirs() }
-            val imageFiles = (0 until scenes.length()).map { index ->
-                val scene = scenes.getJSONObject(index)
-                val file = File(dir, "scene_${System.currentTimeMillis()}_${index}.png")
-                val bitmap = renderScene(title, scene.optString("caption"), scene.optString("visualBrief"), index)
-                FileOutputStream(file).use { stream -> bitmap.compress(Bitmap.CompressFormat.PNG, 100, stream) }
-                bitmap.recycle()
-                file
-            }
             val jobSuffix = artifact.optString("jobId").filter { it.isLetterOrDigit() || it == '-' || it == '_' }.take(12).ifBlank { System.currentTimeMillis().toString() }
             val audioFile = File(dir, "narration_${jobSuffix}.wav")
             val videoFile = File(dir, "MyEarning_Short_${jobSuffix}.mp4")
@@ -68,6 +60,14 @@ class ShortVideoRenderer(context: Context) {
                     return
                 }
                 videoFile.delete()
+            }
+            val imageFiles = (0 until scenes.length()).map { index ->
+                val scene = scenes.getJSONObject(index)
+                val file = File(dir, "scene_${System.currentTimeMillis()}_${index}.png")
+                val bitmap = renderScene(title, scene.optString("caption"), scene.optString("visualBrief"), index)
+                FileOutputStream(file).use { stream -> bitmap.compress(Bitmap.CompressFormat.PNG, 100, stream) }
+                bitmap.recycle()
+                file
             }
             synthesize(script, audioFile, videoFile, imageFiles, seconds, callback)
         } catch (e: Exception) {
