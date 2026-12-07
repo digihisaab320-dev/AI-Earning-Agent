@@ -52,16 +52,19 @@ class AgentConnectionStore(private val context: Context) {
         if (prefs.getString("user_id", null).isNullOrBlank()) {
             val legacy = contextPrefs()
             val account = context.getSharedPreferences("myearning_account_" + accountId, Context.MODE_PRIVATE)
-            if (legacy.all.isNotEmpty() && account.all.isEmpty()) {
+            if (legacy.all.isNotEmpty()) {
                 val editor = account.edit()
+                val existingKeys = account.all.keys
                 legacy.all.forEach { (key, value) ->
-                    when (value) {
-                        is String -> editor.putString(key, value)
-                        is Boolean -> editor.putBoolean(key, value)
-                        is Int -> editor.putInt(key, value)
-                        is Long -> editor.putLong(key, value)
-                        is Float -> editor.putFloat(key, value)
-                        is Set<*> -> editor.putStringSet(key, value.filterIsInstance<String>().toSet())
+                    if (key !in existingKeys) {
+                        when (value) {
+                            is String -> editor.putString(key, value)
+                            is Boolean -> editor.putBoolean(key, value)
+                            is Int -> editor.putInt(key, value)
+                            is Long -> editor.putLong(key, value)
+                            is Float -> editor.putFloat(key, value)
+                            is Set<*> -> editor.putStringSet(key, value.filterIsInstance<String>().toSet())
+                        }
                     }
                 }
                 editor.apply()
