@@ -54,8 +54,21 @@ class ShortVideoRenderer(context: Context) {
                 bitmap.recycle()
                 file
             }
-            val audioFile = File(dir, "narration_${System.currentTimeMillis()}.wav")
-            val videoFile = File(dir, "MyEarning_Short_${System.currentTimeMillis()}.mp4")
+            val jobSuffix = artifact.optString("jobId").filter { it.isLetterOrDigit() || it == '-' || it == '_' }.take(12).ifBlank { System.currentTimeMillis().toString() }
+            val audioFile = File(dir, "narration_${jobSuffix}.wav")
+            val videoFile = File(dir, "MyEarning_Short_${jobSuffix}.mp4")
+            if (videoFile.exists() && videoFile.length() > 1000) {
+                val retriever = MediaMetadataRetriever()
+                val duration = try {
+                    retriever.setDataSource(videoFile.absolutePath)
+                    retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+                } finally { retriever.release() }
+                if (duration in 39000L..41000L) {
+                    callback(videoFile, "Previously rendered 40-second MP4 is ready.")
+                    return
+                }
+                videoFile.delete()
+            }
             synthesize(script, audioFile, videoFile, imageFiles, seconds, callback)
         } catch (e: Exception) {
             callback(null, e.message ?: "Could not prepare Short video.")
