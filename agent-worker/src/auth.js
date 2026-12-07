@@ -135,9 +135,9 @@ export async function authenticateUser(request, env) {
 }
 async function authRoute(request, env, url) {
   if (url.pathname === "/v1/auth/register" && request.method === "POST") {
-    if (await isRateLimited(env, "register:" + requestIp(request), 5)) return reply({ error: "RATE_LIMITED_TRY_LATER" }, 429);
     const body = await readJson(request);
     if (!body) return reply({ error: "INVALID_JSON" }, 400);
+    if (await isRateLimited(env, "register:" + requestIp(request), 5)) return reply({ error: "RATE_LIMITED_TRY_LATER" }, 429);
     const email = cleanEmail(body.email);
     const password = typeof body.password === "string" ? body.password : "";
     if (!EMAIL_RE.test(email)) return reply({ error: "INVALID_EMAIL" }, 400);
