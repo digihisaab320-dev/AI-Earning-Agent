@@ -10,7 +10,7 @@ db.executescript((root / "migrations/0002_user_scoped_data.sql").read_text())
 tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
 required = {"users", "user_sessions", "provider_credentials", "user_agent_settings",
             "user_jobs", "user_scheduled_tasks", "user_daily_runs",
-            "user_daily_limits", "user_audit_log", "auth_rate_limits"}
+            "user_daily_limits", "user_audit_log", "auth_rate_limits", "user_migration_state"}
 assert required <= tables, f"Missing tables: {required - tables}"
 
 for user_id, email in (("u1", "one@example.test"), ("u2", "two@example.test")):
@@ -107,3 +107,21 @@ assert db.execute("SELECT COUNT(*) FROM user_daily_limits WHERE user_id=? AND da
 assert db.execute("SELECT COUNT(*) FROM user_audit_log WHERE user_id=? AND legacy_id=1", (owner_id,)).fetchone()[0] == 1
 assert db.execute("SELECT COUNT(*) FROM jobs WHERE id='legacy-job'").fetchone()[0] == 1
 assert db.execute("SELECT COUNT(*) FROM audit_log").fetchone()[0] == 1
+
+
+# Re-running the owner migration must not reset automation settings changed
+# by the owner after the first migration.
+db.execute(
+    "INSERT OR IGNORE INTO user_migration_state(user_id,migration_key,migrated_at) VALUES(?,'legacy_owner_v1','first')",
+    (owner_id,),
+)
+db.execute("UPDATE user_agent_settings SET automation_paused=0 WHERE user_id=?", (owner_id,))
+db.execute(
+    """UPDATE user_agent_settings SET automation_paused=COALESCE((SELECT automation_paused FROM agent_settings WHERE id=1),1),
+       emergency_stop=COALESCE((SELECT emergency_stop FROM agent_settings WHERE id=1),0),updated_at='second'
+       WHERE user_id=? AND NOT EXISTS(
+         SELECT 1 FROM user_migration_state WHERE user_id=? AND migration_key='legacy_owner_v1'
+       )""",
+    (owner_id, owner_id),
+)
+assert db.execute("SELECT automation_paused FROM user_agent_settings WHERE user_id=?", (owner_id,)).fetchone()[0] == 0
