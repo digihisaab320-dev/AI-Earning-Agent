@@ -162,11 +162,11 @@ async function createJob(env, studio, triggerType) {
   if (!ALLOWED_STUDIOS.has(studio)) throw new Error("INVALID_STUDIO");
   const current = new Date();
   const start = studio === "book"
-    ? new Date(Date.UTC(current.getUTCFullYear(), current.getUTCMonth(), current.getUTCDate()))
-    : new Date(Date.UTC(current.getUTCFullYear(), current.getUTCMonth(), 1));
+    ? new Date(Date.UTC(current.getUTCFullYear(), current.getUTCMonth(), 1))
+    : new Date(Date.UTC(current.getUTCFullYear(), current.getUTCMonth(), current.getUTCDate()));
   const end = studio === "book"
-    ? new Date(start.getTime() + 86400000)
-    : new Date(Date.UTC(current.getUTCFullYear(), current.getUTCMonth() + 1, 1));
+    ? new Date(Date.UTC(current.getUTCFullYear(), current.getUTCMonth() + 1, 1))
+    : new Date(start.getTime() + 86400000);
   const existing = await env.DB.prepare(
     "SELECT id FROM jobs WHERE studio=? AND created_at>=? AND created_at<? ORDER BY created_at DESC LIMIT 1"
   ).bind(studio, start.toISOString(), end.toISOString()).first();
