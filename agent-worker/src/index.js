@@ -434,4 +434,4 @@ export default {
   }
 };
 
-export { validateOutput, localClock, scheduledTaskResult, buildDailyReport };
+export { validateOutput, localClock, scheduledTaskResult, buildDailyReport, callModel };
