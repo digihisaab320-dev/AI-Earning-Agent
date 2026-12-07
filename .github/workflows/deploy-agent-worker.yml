@@ -1,12 +1,9 @@
 name: Deploy MyEarning Agent Worker
 
 on:
+  # Production deployment is manual-only. Merging a PR must never deploy
+  # or apply production D1 migrations without the owner's explicit approval.
   workflow_dispatch:
-  push:
-    branches: ["feature/xauusd-trading-assistant"]
-    paths:
-      - "agent-worker/**"
-      - ".github/workflows/deploy-agent-worker.yml"
 
 permissions:
   contents: read
