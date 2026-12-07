@@ -269,3 +269,5 @@ export default {
     }
   }
 };
+
+export { validateOutput };
