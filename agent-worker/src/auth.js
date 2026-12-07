@@ -255,7 +255,7 @@ async function authRoute(request, env, url) {
     if (await isRateLimited(env, "forgot-password:" + requestIp(request), 5)) return reply({ error: "RATE_LIMITED_TRY_LATER" }, 429);
     if (!authEmailConfigured(env)) return reply({ error: "EMAIL_DELIVERY_NOT_CONFIGURED" }, 503);
     const email = cleanEmail(body.email);
-    const user = await env.DB.prepare("SELECT id,email,email_verified_at FROM users WHERE email=?").bind(email).first();
+    const user = await env.DB.prepare("SELECT id,email,EXISTS(SELECT 1 FROM verified_emails v WHERE v.user_id=users.id) AS email_verified FROM users WHERE email=?").bind(email).first();
     if (user && user.email_verified) {
       try { await createEmailAction(env, user.id, "reset", user.email, request.url); }
       catch { /* Keep responses indistinguishable for known and unknown addresses. */ }
