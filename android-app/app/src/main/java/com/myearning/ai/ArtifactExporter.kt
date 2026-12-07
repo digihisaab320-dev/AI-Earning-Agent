@@ -140,8 +140,7 @@ object ArtifactExporter {
                 manifest.append("""<item id="c${i + 1}" href="$name" media-type="application/xhtml+xml"/>""")
                 spine.append("""<itemref idref="c${i + 1}"/>""")
                 nav.append("""<li><a href="$name">${xml(chapter.optString("title"))}</a></li>""")
-                val html = """<?xml version="1.0" encoding="UTF-8"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>${xml(chapter.optString("title"))}</title><meta charset="utf-8"/></head><body><h1>${xml(chapter.optString("title"))}</h1><p>${xml(chapter.optString("body")).replace("
-", "</p><p>")}</p></body></html>"""
+                val html = """<?xml version="1.0" encoding="UTF-8"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>${xml(chapter.optString("title"))}</title><meta charset="utf-8"/></head><body><h1>${xml(chapter.optString("title"))}</h1><p>${xml(chapter.optString("body")).replace(10.toChar().toString(), "</p><p>")}</p></body></html>"""
                 addBytes(zip, "OEBPS/$name", html.toByteArray(Charsets.UTF_8))
             }
             addBytes(zip, "OEBPS/nav.xhtml", """<?xml version="1.0" encoding="UTF-8"?><html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><head><title>Contents</title></head><body><nav epub:type="toc"><h1>Contents</h1><ol>$nav</ol></nav></body></html>""".toByteArray())
