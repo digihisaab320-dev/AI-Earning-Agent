@@ -51,6 +51,15 @@ class AgentSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
             Result.success()
         } catch (_: IOException) {
             Result.retry()
+        } catch (error: IllegalStateException) {
+            // A revoked or expired session is not a transient network failure.
+            // Clear the stale encrypted session and stop retrying until the user signs in again.
+            if (error.message == "UNAUTHORIZED") {
+                store.clear()
+                Result.success()
+            } else {
+                Result.retry()
+            }
         } catch (_: Exception) {
             Result.retry()
         }
