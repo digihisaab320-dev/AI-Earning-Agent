@@ -246,3 +246,42 @@ test("user scheduler uses one global queue and rotates by least recently started
   assert.ok(claim.includes("MAX(previous.started_at)"));
   assert.ok(claim.includes("NOT EXISTS(SELECT 1 FROM scheduled_tasks WHERE status='running')"));
 });
+
+
+test("owner migration requires its private token and copies legacy data additively", async () => {
+  const batched = [];
+  const env = {
+    OWNER_MIGRATION_TOKEN: "owner-migration-test-token-with-32-plus-chars",
+    DB: {
+      prepare(sql) {
+        return {
+          bind(...values) {
+            if (sql.includes("FROM user_sessions")) return { first: async () => ({ id: "owner-1", email: "owner@example.com" }) };
+            if (sql.includes("FROM provider_credentials")) return { first: async () => ({ user_id: "owner-1" }) };
+            return { sql, values };
+          }
+        };
+      },
+      async batch(statements) {
+        batched.push(...statements);
+        return statements.map(() => ({ meta: { changes: 1 } }));
+      }
+    }
+  };
+  const denied = await worker.fetch(new Request("https://agent.example/v2/owner-migration", {
+    method: "POST",
+    headers: { authorization: "Bearer owner-session", "x-owner-migration-token": "wrong-token" }
+  }), env);
+  assert.equal(denied.status, 403);
+
+  const response = await worker.fetch(new Request("https://agent.example/v2/owner-migration", {
+    method: "POST",
+    headers: { authorization: "Bearer owner-session", "x-owner-migration-token": env.OWNER_MIGRATION_TOKEN }
+  }), env);
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.equal(body.ok, true);
+  assert.equal(body.legacyDataPreserved, true);
+  assert.equal(batched.length, 6);
+  assert.ok(batched.some(statement => statement.sql.includes("legacy_id")));
+});
