@@ -160,6 +160,8 @@ async function generateJob(env, job) {
 }
 async function createJob(env, studio, triggerType) {
   if (!ALLOWED_STUDIOS.has(studio)) throw new Error("INVALID_STUDIO");
+  const control = await env.DB.prepare("SELECT emergency_stop FROM agent_settings WHERE id=1").first();
+  if (Number(control?.emergency_stop || 0) !== 0) throw new Error("EMERGENCY_STOP_ACTIVE");
   const current = new Date();
   const start = studio === "book"
     ? new Date(Date.UTC(current.getUTCFullYear(), current.getUTCMonth(), 1))
@@ -189,25 +191,30 @@ async function getJob(env, jobId) {
   return { id: row.id, studio: row.studio, trigger: row.trigger_type, status: row.status, title: row.title, summary: row.summary, evidence: JSON.parse(row.evidence_json || "[]"), qualityChecks: JSON.parse(row.qa_json || "{}"), artifact, errorCode: row.error_code, createdAt: row.created_at, updatedAt: row.updated_at, reviewDecision: row.review_decision };
 }
 async function automationPaused(env) {
-  const row = await env.DB.prepare("SELECT automation_paused FROM agent_settings WHERE id=1").first();
-  return !row || Number(row.automation_paused) !== 0;
+  const row = await env.DB.prepare("SELECT automation_paused,emergency_stop FROM agent_settings WHERE id=1").first();
+  return !row || Number(row.automation_paused) !== 0 || Number(row.emergency_stop) !== 0;
 }
 async function handle(request, env) {
   const url = new URL(request.url);
   if (url.pathname === "/health" && request.method === "GET") return json({ ok: true, service: "MyEarning AI Agent", configured: Boolean(env.APP_ACCESS_TOKEN && env.GEMINI_API_KEY && env.DB) });
   if (!await authorized(request, env)) return json({ error: "UNAUTHORIZED" }, 401);
   if (url.pathname === "/v1/control" && request.method === "GET") {
-    const row = await env.DB.prepare("SELECT automation_paused,updated_at FROM agent_settings WHERE id=1").first();
-    return json({ automationPaused: !row || Number(row.automation_paused) !== 0, updatedAt: row?.updated_at || null });
+    const row = await env.DB.prepare("SELECT automation_paused,emergency_stop,updated_at FROM agent_settings WHERE id=1").first();
+    return json({ automationPaused: !row || Number(row.automation_paused) !== 0 || Number(row.emergency_stop) !== 0, emergencyStop: !row || Number(row.emergency_stop) !== 0, updatedAt: row?.updated_at || null });
   }
   if (url.pathname === "/v1/control" && request.method === "POST") {
     let body;
     try { body = await request.json(); } catch { return json({ error: "INVALID_JSON" }, 400); }
     if (typeof body.paused !== "boolean") return json({ error: "PAUSED_MUST_BE_BOOLEAN" }, 400);
-    await env.DB.prepare("UPDATE agent_settings SET automation_paused=?,updated_at=? WHERE id=1")
-      .bind(body.paused ? 1 : 0, now()).run();
-    await audit(env, null, "automation_pause_changed", { paused: body.paused });
-    return json({ ok: true, automationPaused: body.paused });
+    const current = await env.DB.prepare("SELECT emergency_stop FROM agent_settings WHERE id=1").first();
+    const emergencyStop = typeof body.emergencyStop === "boolean" ? body.emergencyStop : Number(current?.emergency_stop || 0) !== 0;
+    if (Number(current?.emergency_stop || 0) !== 0 && !emergencyStop && body.clearEmergencyStop !== true) return json({ error: "CLEAR_EMERGENCY_STOP_EXPLICITLY" }, 409);
+    if (emergencyStop && !body.paused) return json({ error: "EMERGENCY_STOP_REQUIRES_PAUSED" }, 409);
+    const paused = body.paused || emergencyStop;
+    await env.DB.prepare("UPDATE agent_settings SET automation_paused=?,emergency_stop=?,updated_at=? WHERE id=1")
+      .bind(paused ? 1 : 0, emergencyStop ? 1 : 0, now()).run();
+    await audit(env, null, emergencyStop ? "emergency_stop_changed" : "automation_pause_changed", { paused, emergencyStop });
+    return json({ ok: true, automationPaused: paused, emergencyStop });
   }
   if (url.pathname === "/v1/jobs" && request.method === "GET") {
     const studio = url.searchParams.get("studio");
