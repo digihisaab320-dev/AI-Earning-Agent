@@ -83,7 +83,7 @@ export async function authenticateUser(request, env) {
   if (!match) return null;
   const tokenHash = toBase64(await digest(match[1]));
   const row = await env.DB.prepare(
-    "SELECT u.id,u.email FROM user_sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.revoked_at IS NULL AND s.expires_at>?"
+    "SELECT u.id,u.email FROM user_sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.revoked_at IS NULL AND s.expires_at>? AND u.disabled_at IS NULL"
   ).bind(tokenHash, new Date().toISOString()).first();
   return row || null;
 }
