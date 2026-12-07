@@ -1,0 +1,200 @@
+package com.myearning.ai
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.Shader
+import android.graphics.Typeface
+import android.media.MediaMetadataRetriever
+import android.net.Uri
+import android.os.Bundle
+import android.os.Environment
+import android.os.Handler
+import android.os.Looper
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.transformer.Composition
+import androidx.media3.transformer.EditedMediaItem
+import androidx.media3.transformer.EditedMediaItemSequence
+import androidx.media3.transformer.ExportException
+import androidx.media3.transformer.ExportResult
+import androidx.media3.transformer.Transformer
+import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
+import java.util.Locale
+
+class ShortVideoRenderer(context: Context) {
+    private val app = context.applicationContext
+    private val main = Handler(Looper.getMainLooper())
+
+    fun render(artifact: JSONObject, callback: (File?, String) -> Unit) {
+        try {
+            val output = artifact.optJSONObject("output") ?: error("Short artifact is missing.")
+            val title = output.optString("title").ifBlank { "Daily Knowledge Short" }
+            val script = output.optString("script")
+            val scenes = output.optJSONArray("scenes") ?: error("Scene plan is missing.")
+            require(scenes.length() == 5) { "Exactly five scenes are required." }
+            val seconds = (0 until scenes.length()).map { scenes.getJSONObject(it).optInt("seconds") }
+            require(seconds.sum() == 40 && seconds.all { it > 0 }) { "Scene timing must total exactly 40 seconds." }
+            require(script.trim().split(Regex("\\s+")).size in 70..115) { "Script length is outside the 40-second target." }
+
+            val dir = File(app.getExternalFilesDir(Environment.DIRECTORY_MOVIES) ?: app.filesDir, "MyEarningShorts").apply { mkdirs() }
+            val imageFiles = (0 until scenes.length()).map { index ->
+                val scene = scenes.getJSONObject(index)
+                val file = File(dir, "scene_${System.currentTimeMillis()}_${index}.png")
+                FileOutputStream(file).use { stream -> renderScene(title, scene.optString("caption"), scene.optString("visualBrief"), index).compress(Bitmap.CompressFormat.PNG, 100, stream) }
+                file
+            }
+            val audioFile = File(dir, "narration_${System.currentTimeMillis()}.wav")
+            val videoFile = File(dir, "MyEarning_Short_${System.currentTimeMillis()}.mp4")
+            synthesize(script, audioFile, videoFile, imageFiles, seconds, callback)
+        } catch (e: Exception) {
+            callback(null, e.message ?: "Could not prepare Short video.")
+        }
+    }
+
+    private fun synthesize(script: String, audioFile: File, videoFile: File, images: List<File>, seconds: List<Int>, callback: (File?, String) -> Unit) {
+        lateinit var tts: TextToSpeech
+        tts = TextToSpeech(app) { status ->
+            if (status != TextToSpeech.SUCCESS) {
+                main.post { callback(null, "English text-to-speech is unavailable on this device.") }
+                tts.shutdown()
+                return@TextToSpeech
+            }
+            val language = tts.setLanguage(Locale.US)
+            if (language == TextToSpeech.LANG_MISSING_DATA || language == TextToSpeech.LANG_NOT_SUPPORTED) {
+                main.post { callback(null, "An English TTS voice is not installed. Install an English voice and retry.") }
+                tts.shutdown()
+                return@TextToSpeech
+            }
+            tts.setSpeechRate(1.08f)
+            tts.setPitch(1.0f)
+            tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                override fun onStart(utteranceId: String) = Unit
+                override fun onDone(utteranceId: String) {
+                    main.post {
+                        try {
+                            if (!audioFile.exists() || audioFile.length() < 1024) error("Narration audio was not created.")
+                            val duration = MediaMetadataRetriever().run {
+                                setDataSource(audioFile.absolutePath)
+                                val value = extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+                                release()
+                                value
+                            }
+                            if (duration > 40500L) error("Narration is longer than 40 seconds. Regenerate a shorter script before export.")
+                            exportVideo(audioFile, videoFile, images, seconds, callback)
+                        } catch (e: Exception) { callback(null, e.message ?: "Narration validation failed.") }
+                        finally { tts.shutdown() }
+                    }
+                }
+                override fun onError(utteranceId: String) {
+                    main.post { callback(null, "Device text-to-speech failed while creating narration."); tts.shutdown() }
+                }
+            })
+            val result = tts.synthesizeToFile(script, Bundle(), audioFile, "myearning_short_narration")
+            if (result == TextToSpeech.ERROR) {
+                main.post { callback(null, "Could not start English narration synthesis."); tts.shutdown() }
+            }
+        }
+    }
+
+    @OptIn(UnstableApi::class)
+    private fun exportVideo(audio: File, output: File, images: List<File>, seconds: List<Int>, callback: (File?, String) -> Unit) {
+        try {
+            val videoItems = images.mapIndexed { index, file ->
+                val item = MediaItem.Builder().setUri(Uri.fromFile(file)).setImageDurationMs(seconds[index] * 1000L).build()
+                EditedMediaItem.Builder(item).setFrameRate(30).build()
+            }
+            val videoSequence = EditedMediaItemSequence.withVideoFrom(videoItems)
+            val audioItem = EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(audio))).build()
+            val audioSequence = EditedMediaItemSequence.withAudioFrom(listOf(audioItem))
+            val composition = Composition.Builder(videoSequence, audioSequence).build()
+            val transformer = Transformer.Builder(app)
+                .setVideoMimeType(MimeTypes.VIDEO_H264)
+                .setAudioMimeType(MimeTypes.AUDIO_AAC)
+                .addListener(object : Transformer.Listener {
+                    override fun onCompleted(composition: Composition, exportResult: ExportResult) {
+                        try {
+                            val retriever = MediaMetadataRetriever()
+                            retriever.setDataSource(output.absolutePath)
+                            val duration = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+                            retriever.release()
+                            if (duration !in 39000L..41000L) {
+                                output.delete()
+                                callback(null, "Rendered video duration was ${duration}ms, not the required 40 seconds.")
+                            } else callback(output, "40-second MP4 rendered with original captions and English narration.")
+                        } catch (e: Exception) { callback(null, e.message ?: "Could not verify exported video.") }
+                    }
+                    override fun onError(composition: Composition, exportResult: ExportResult, exportException: ExportException) {
+                        callback(null, "Video rendering failed: " + (exportException.message ?: "device encoder error"))
+                    }
+                }).build()
+            transformer.start(composition, output.absolutePath)
+        } catch (e: Exception) { callback(null, e.message ?: "Video rendering could not start.") }
+    }
+
+    private fun renderScene(title: String, caption: String, visual: String, index: Int): Bitmap {
+        val width = 1080
+        val height = 1920
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        val colors = arrayOf(
+            intArrayOf(0xFF111C3A.toInt(), 0xFF3A2B75.toInt()),
+            intArrayOf(0xFF073B4C.toInt(), 0xFF118AB2.toInt()),
+            intArrayOf(0xFF34213D.toInt(), 0xFF8D4E73.toInt()),
+            intArrayOf(0xFF183A37.toInt(), 0xFF2F6B54.toInt()),
+            intArrayOf(0xFF252B48.toInt(), 0xFF5B4B8A.toInt())
+        )
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        paint.shader = LinearGradient(0f, 0f, width.toFloat(), height.toFloat(), colors[index % colors.size][0], colors[index % colors.size][1], Shader.TileMode.CLAMP)
+        canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
+        paint.shader = null
+        paint.color = 0x22FFFFFF
+        for (i in 0..5) canvas.drawCircle(120f + i * 190f, 260f + (i % 2) * 120f, 55f + (i % 3) * 22f, paint)
+        paint.color = 0x44FFFFFF
+        canvas.drawRoundRect(RectF(70f, 390f, 1010f, 1510f), 48f, 48f, paint)
+        paint.color = 0xFFFFFFFF.toInt()
+        paint.typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+        paint.textSize = 38f
+        canvas.drawText("MYEARNING AI  •  KNOWLEDGE SHORT", 80f, 125f, paint)
+        paint.textSize = 30f
+        canvas.drawText("SCENE ${index + 1} / 5", 82f, 205f, paint)
+        paint.textSize = 56f
+        drawWrapped(canvas, title, 90f, 570f, 900f, paint, 66f, 3)
+        paint.color = 0xFFFFD166.toInt()
+        paint.textSize = 58f
+        drawWrapped(canvas, caption, 90f, 1000f, 900f, paint, 74f, 5)
+        paint.color = 0xFFE6EAF5.toInt()
+        paint.textSize = 31f
+        drawWrapped(canvas, visual, 90f, 1450f, 900f, paint, 42f, 4)
+        paint.color = 0xCCFFFFFF.toInt()
+        paint.textSize = 28f
+        canvas.drawText("Follow for more useful ideas", 90f, 1800f, paint)
+        return bitmap
+    }
+
+    private fun drawWrapped(canvas: Canvas, text: String, x: Float, startY: Float, maxWidth: Float, paint: Paint, lineHeight: Float, maxLines: Int) {
+        val words = text.replace("\\n", " ").split(Regex("\\s+"))
+        var line = ""
+        var y = startY
+        var count = 0
+        for (word in words) {
+            val candidate = if (line.isEmpty()) word else "$line $word"
+            if (paint.measureText(candidate) > maxWidth && line.isNotEmpty()) {
+                canvas.drawText(line, x, y, paint)
+                y += lineHeight
+                count++
+                line = word
+                if (count >= maxLines) break
+            } else line = candidate
+        }
+        if (count < maxLines && line.isNotBlank()) canvas.drawText(line, x, y, paint)
+    }
+}
