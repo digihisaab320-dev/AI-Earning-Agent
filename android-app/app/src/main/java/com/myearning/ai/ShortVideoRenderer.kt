@@ -115,7 +115,7 @@ class ShortVideoRenderer(context: Context) {
             val videoSequence = EditedMediaItemSequence.withVideoFrom(videoItems)
             val audioItem = EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(audio))).build()
             val audioSequence = EditedMediaItemSequence.withAudioFrom(listOf(audioItem))
-            val composition = Composition.Builder(videoSequence, audioSequence).build()
+            val composition = Composition.Builder(listOf(videoSequence, audioSequence)).build()
             val transformer = Transformer.Builder(app)
                 .setVideoMimeType(MimeTypes.VIDEO_H264)
                 .setAudioMimeType(MimeTypes.AUDIO_AAC)
