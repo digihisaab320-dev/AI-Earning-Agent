@@ -423,8 +423,11 @@ async function planUserLocalDay(env, userId, localDate) {
 }
 async function processNextUserScheduledTask(env) {
   const day = localClock().date;
+  const leaseExpiredAt = new Date(Date.now() - 60 * 60 * 1000).toISOString();
   await env.DB.prepare("UPDATE user_scheduled_tasks SET status='failed',error_code='WORKER_LEASE_EXPIRED',finished_at=? WHERE status='running' AND started_at < ?")
-    .bind(now(), new Date(Date.now() - 60 * 60 * 1000).toISOString()).run();
+    .bind(now(), leaseExpiredAt).run();
+  await env.DB.prepare("UPDATE scheduled_tasks SET status='failed',error_code='WORKER_LEASE_EXPIRED',finished_at=? WHERE status='running' AND started_at < ?")
+    .bind(now(), leaseExpiredAt).run();
   const activeUserTask = await env.DB.prepare("SELECT id FROM user_scheduled_tasks WHERE status='running' LIMIT 1").first();
   const activeLegacyTask = await env.DB.prepare("SELECT id FROM scheduled_tasks WHERE status='running' LIMIT 1").first();
   if (activeUserTask || activeLegacyTask) return { status: "busy" };
