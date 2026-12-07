@@ -1,4 +1,4 @@
-name = "myearning-agent"
+name = "myearning-ai-backend"
 main = "src/index.js"
 compatibility_date = "2026-12-01"
 
