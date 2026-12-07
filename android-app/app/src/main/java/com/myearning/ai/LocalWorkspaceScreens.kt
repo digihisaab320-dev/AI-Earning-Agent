@@ -15,7 +15,7 @@ import androidx.compose.ui.unit.dp
 import org.json.JSONArray
 import org.json.JSONObject
 
-private fun prefs(context: Context) = context.getSharedPreferences("myearning", Context.MODE_PRIVATE)
+private fun prefs(context: Context) = accountPrefs(context)
 
 @Composable
 fun WorkspaceEditorScreen(key: String, title: String, label: String, hint: String, back: () -> Unit) {
