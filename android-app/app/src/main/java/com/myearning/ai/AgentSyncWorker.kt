@@ -46,7 +46,7 @@ class AgentSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
             val seen = prefs.getStringSet("seen_job_ids", emptySet())?.toMutableSet() ?: mutableSetOf()
             val fresh = if (seen.isEmpty()) emptyList() else jobs.filter { it.id !in seen && it.reviewDecision.isBlank() }
             jobs.forEach { seen.add(it.id) }
-            prefs.edit().putStringSet("seen_job_ids", seen.takeLast(150).toSet()).apply()
+            prefs.edit().putStringSet("seen_job_ids", seen.toList().takeLast(150).toSet()).apply()
             if (fresh.isNotEmpty()) notifyReady(fresh.size, fresh.first().title)
             Result.success()
         } catch (_: IOException) {
