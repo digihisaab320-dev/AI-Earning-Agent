@@ -40,7 +40,7 @@ class AgentSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
         if (paused || !store.isConfigured()) return Result.success()
         return try {
             val api = AgentApiClient(store)
-            val jobs = listOf("shorts", "book", "product").flatMap { api.listJobs(it) }
+            val jobs = listOf("shorts", "book", "product").flatMap { api.listJobSummaries(it) }
                 .filter { it.status == "ready_for_review" }
             val prefs = app.getSharedPreferences("agent_sync", Context.MODE_PRIVATE)
             val seen = prefs.getStringSet("seen_job_ids", emptySet())?.toMutableSet() ?: mutableSetOf()
