@@ -745,6 +745,7 @@ export default {
   fetch: handle,
   async scheduled(event, env, ctx) {
     if (!env.DB) return;
+    ctx.waitUntil(env.DB.prepare("DELETE FROM auth_rate_limits WHERE window_started_at < unixepoch()-86400").run().catch(() => undefined));
     const local = localClock();
     if (local.hour === 0 && local.minute === 0) {
       const previousDay = new Date(Date.UTC(Number(local.date.slice(0,4)), Number(local.date.slice(5,7))-1, Number(local.date.slice(8,10))-1)).toISOString().slice(0,10);
