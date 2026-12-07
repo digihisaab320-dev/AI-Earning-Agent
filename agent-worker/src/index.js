@@ -103,7 +103,10 @@ async function generateJob(env, job) {
     let books = [];
     const trendTopics = evidence[0].topics;
     const topic = trendTopics[0];
-    if (job.studio === "book") books = await bookEvidence(topic);
+    if (job.studio === "book") {
+      books = await bookEvidence(topic);
+      evidence.push({ kind: "google_books_catalog", query: topic, retrievedAt: now(), results: books });
+    }
     const context = JSON.stringify({ trendTopics, bookCatalog: books, evidence });
     await env.DB.prepare("UPDATE jobs SET status='generating',updated_at=?,evidence_json=? WHERE id=?")
       .bind(now(), JSON.stringify(evidence), job.id).run();
