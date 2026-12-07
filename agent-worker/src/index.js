@@ -83,9 +83,16 @@ function validateOutput(studio, value) {
   const title = safeText(value.title, 180);
   const summary = safeText(value.summary, 1200);
   if (!title || !summary) throw new Error("OUTPUT_MISSING_TITLE_OR_SUMMARY");
-  if (studio === "shorts" && (!Array.isArray(value.scenes) || value.scenes.length < 4 || !safeText(value.script, 12000))) throw new Error("SHORTS_OUTPUT_INCOMPLETE");
-  if (studio === "book" && (!Array.isArray(value.chapters) || value.chapters.length < 4 || value.chapters.some(c => !safeText(c.title, 160) || safeText(c.body, 100).length < 80))) throw new Error("BOOK_OUTPUT_INCOMPLETE");
-  if (studio === "product" && (!Array.isArray(value.files) || !value.files.length || value.files.some(f => !safeText(f.name, 100) || !safeText(f.content, 100).length))) throw new Error("PRODUCT_OUTPUT_INCOMPLETE");
+  if (studio === "shorts") {
+    const words = safeText(value.script, 12000).split(/\\s+/).filter(Boolean).length;
+    const sceneSeconds = Array.isArray(value.scenes) ? value.scenes.reduce((sum, scene) => sum + Number(scene.seconds || 0), 0) : 0;
+    if (!Array.isArray(value.scenes) || value.scenes.length !== 5 || words < 70 || words > 115 || sceneSeconds !== 40 ||
+        value.scenes.some(scene => !safeText(scene.visualBrief, 500) || !safeText(scene.caption, 180))) throw new Error("SHORTS_OUTPUT_INCOMPLETE_OR_NOT_40_SECONDS");
+  }
+  if (studio === "book" && (!Array.isArray(value.chapters) || value.chapters.length < 4 || value.chapters.length > 8 ||
+      value.chapters.some(chapter => !safeText(chapter.title, 160) || safeText(chapter.body, 20000).split(/\\s+/).filter(Boolean).length < 500))) throw new Error("BOOK_OUTPUT_INCOMPLETE");
+  if (studio === "product" && (!Array.isArray(value.files) || value.files.length < 2 ||
+      value.files.some(file => !safeText(file.name, 100) || safeText(file.content, 30000).length < 100))) throw new Error("PRODUCT_OUTPUT_INCOMPLETE");
   return { ...value, title, summary };
 }
 async function generateJob(env, job) {
@@ -116,7 +123,7 @@ async function generateJob(env, job) {
       { check: "source_traceability", passed: evidence.length > 0, detail: "Research feed captured with retrieval timestamp; it is a trend signal, not validated sales demand." },
       { check: "human_fact_review", passed: false, detail: "Independent human fact and source review is still required." },
       { check: "copyright_review", passed: false, detail: "Automated originality checks cannot guarantee non-infringement; human review is required." },
-      { check: "media_rendering", passed: job.studio !== "shorts", detail: job.studio === "shorts" ? "Script and scene plan only; playable video has not been rendered." : "Structured text files generated; final export formatting still requires app-side QA." }
+      { check: "final_deliverable_export", passed: false, detail: job.studio === "shorts" ? "Playable MP4 has not yet been rendered on the Android device." : "Final EPUB/PDF or packaged product files have not yet been exported and tested on the Android device." }
     ];
     const artifact = { schemaVersion: 1, jobId: job.id, studio: job.studio, generatedAt: now(), research: evidence, output: generated, qualityChecks: qa, publishable: false };
     const key = "jobs/" + job.id + "/artifact.json";
