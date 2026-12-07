@@ -157,3 +157,64 @@ test("provider key routes do not accept unauthenticated writes", async () => {
   }), {});
   assert.equal(response.status, 401);
 });
+
+
+test("v2 job listing is scoped to the authenticated user", async () => {
+  const calls = [];
+  const env = { DB: {
+    prepare(sql) {
+      calls.push(sql);
+      return {
+        bind(...values) {
+          if (sql.includes("FROM user_sessions")) {
+            assert.equal(values.length, 2);
+            return { first: async () => ({ id: "user-A", email: "a@example.com" }) };
+          }
+          if (sql.includes("FROM user_jobs")) {
+            assert.match(sql, /WHERE user_id=\?/);
+            assert.deepEqual(values, ["user-A"]);
+            return { all: async () => ({ results: [{ id: "job-A", studio: "shorts", status: "ready_for_review", title: "A", summary: "A summary", review_decision: null, error_code: null, created_at: "now", updated_at: "now" }] }) };
+          }
+          throw new Error("Unexpected SQL: " + sql);
+        }
+      };
+    }
+  } };
+  const response = await worker.fetch(new Request("https://agent.example/v2/jobs?summary=1", {
+    headers: { authorization: "Bearer session-token-A" }
+  }), env);
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.equal(body.jobs.length, 1);
+  assert.equal(body.jobs[0].id, "job-A");
+  assert.ok(calls.some(sql => sql.includes("user_sessions")));
+});
+
+test("v2 job detail cannot read another user's job", async () => {
+  const env = { DB: {
+    prepare(sql) {
+      return {
+        bind(...values) {
+          if (sql.includes("FROM user_sessions")) return { first: async () => ({ id: "user-B", email: "b@example.com" }) };
+          if (sql.includes("FROM user_jobs")) {
+            assert.match(sql, /WHERE id=\? AND user_id=\?/);
+            assert.deepEqual(values, ["job-owned-by-A", "user-B"]);
+            return { first: async () => null };
+          }
+          throw new Error("Unexpected SQL: " + sql);
+        }
+      };
+    }
+  } };
+  const response = await worker.fetch(new Request("https://agent.example/v2/jobs/job-owned-by-A", {
+    headers: { authorization: "Bearer session-token-B" }
+  }), env);
+  assert.equal(response.status, 404);
+  assert.deepEqual(await response.json(), { error: "NOT_FOUND" });
+});
+
+test("v2 APIs reject requests without an account session", async () => {
+  const response = await worker.fetch(new Request("https://agent.example/v2/control"), {});
+  assert.equal(response.status, 401);
+  assert.deepEqual(await response.json(), { error: "UNAUTHORIZED" });
+});
