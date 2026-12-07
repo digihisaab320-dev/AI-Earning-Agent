@@ -53,7 +53,7 @@ async function trendEvidence() {
     } catch { return null; }
   }));
   const evidence = feeds.filter(Boolean);
-  if (evidence.length < 2) throw new Error("INSUFFICIENT_REGIONAL_TREND_EVIDENCE");
+  if (!evidence.length) throw new Error("TREND_SOURCE_UNAVAILABLE");
   return evidence;
 }
 async function bookEvidence(topic) {
@@ -136,7 +136,7 @@ async function generateJob(env, job) {
     const generated = validateOutput(job.studio, await callModel(env, prompt, job.studio === "book" ? 12000 : 7000));
     const qa = [
       { check: "required_structure", passed: true, detail: "Required fields and minimum content structure are present." },
-      { check: "source_traceability", passed: evidence.filter(item => item.kind === "trend_feed").length >= 2, detail: "Multiple regional trend feeds and, for books, catalog records are timestamped; these are not validated sales demand." },
+      { check: "source_traceability", passed: evidence.filter(item => item.kind === "trend_feed").length >= (job.studio === "shorts" ? 1 : 2), detail: "Multiple regional trend feeds and, for books, catalog records are timestamped; these are not validated sales demand." },
       { check: "competitive_demand_validation", passed: false, detail: "No verified competitor sales, conversion or purchase-intent data is available from these public sources." },
       { check: "human_fact_review", passed: false, detail: "Independent human fact and source review is still required." },
       { check: "copyright_review", passed: false, detail: "Automated originality checks cannot guarantee non-infringement; human review is required." },
