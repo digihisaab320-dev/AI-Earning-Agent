@@ -437,12 +437,12 @@ async function processNextUserScheduledTask(env) {
   if (activeUserTask || activeLegacyTask) return { status: "busy" };
   const claimed = await env.DB.prepare(
     "UPDATE user_scheduled_tasks SET status='running',started_at=? WHERE id=(" +
-    "SELECT task.id FROM user_scheduled_tasks task WHERE task.status='queued' AND task.local_date=? " +
+    "SELECT task.id FROM user_scheduled_tasks task WHERE task.status='queued' AND task.local_date<=? " +
     "AND EXISTS(SELECT 1 FROM user_daily_runs run WHERE run.user_id=task.user_id AND run.local_date=task.local_date AND run.status='planned') " +
     "ORDER BY COALESCE((SELECT MAX(previous.started_at) FROM user_scheduled_tasks previous WHERE previous.user_id=task.user_id AND previous.started_at IS NOT NULL),'') ASC, task.priority DESC, task.created_at ASC LIMIT 1) " +
     "AND NOT EXISTS(SELECT 1 FROM user_scheduled_tasks WHERE status='running') " +
     "AND NOT EXISTS(SELECT 1 FROM scheduled_tasks WHERE status='running') " +
-    "RETURNING id,user_id,studio,topic"
+    "RETURNING id,user_id,studio,topic,local_date"
   ).bind(now(), day).first();
   if (!claimed) return { status: "idle" };
   try {
@@ -450,6 +450,7 @@ async function processNextUserScheduledTask(env) {
     const result = scheduledTaskResult(job);
     await env.DB.prepare("UPDATE user_scheduled_tasks SET status=?,error_code=?,finished_at=?,job_id=? WHERE id=? AND user_id=?")
       .bind(result.status, result.errorCode, now(), job?.id || null, claimed.id, claimed.user_id).run();
+    await finalizeUserDays(env, claimed.local_date);
     return { status: result.status, taskId: claimed.id, jobId: job?.id || null };
   } catch (error) {
     const code = safeText(error?.message || "TASK_FAILED", 220);
@@ -457,6 +458,7 @@ async function processNextUserScheduledTask(env) {
       .bind(code, now(), claimed.id, claimed.user_id).run();
     await env.DB.prepare("INSERT INTO user_audit_log(user_id,event,detail_json,created_at) VALUES(?,?,?,?)")
       .bind(claimed.user_id, "scheduled_task_failed", JSON.stringify({ taskId: claimed.id, code }), now()).run();
+    await finalizeUserDays(env, claimed.local_date);
     return { status: "failed", taskId: claimed.id, errorCode: code };
   }
 }
