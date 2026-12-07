@@ -129,12 +129,12 @@ async function generateJob(env, job) {
       { check: "final_deliverable_export", passed: false, detail: job.studio === "shorts" ? "Playable MP4 has not yet been rendered on the Android device." : "Final EPUB/PDF or packaged product files have not yet been exported and tested on the Android device." }
     ];
     const artifact = { schemaVersion: 1, jobId: job.id, studio: job.studio, generatedAt: now(), research: evidence, output: generated, qualityChecks: qa, publishable: false };
-    const key = "jobs/" + job.id + "/artifact.json";
-    const bytes = new TextEncoder().encode(JSON.stringify(artifact, null, 2));
-    await env.ARTIFACTS.put(key, bytes, { httpMetadata: { contentType: "application/json; charset=utf-8" } });
+    const artifactJson = JSON.stringify(artifact);
+    const bytes = new TextEncoder().encode(artifactJson);
+    if (bytes.length > 1800000) throw new Error("ARTIFACT_EXCEEDS_SAFE_D1_ROW_LIMIT");
     const status = "ready_for_review";
-    await env.DB.prepare("UPDATE jobs SET status=?,title=?,summary=?,qa_json=?,artifact_key=?,artifact_mime=?,artifact_bytes=?,updated_at=? WHERE id=?")
-      .bind(status, generated.title, generated.summary, JSON.stringify(qa), key, "application/json", bytes.length, now(), job.id).run();
+    await env.DB.prepare("UPDATE jobs SET status=?,title=?,summary=?,qa_json=?,artifact_json=?,artifact_mime=?,artifact_bytes=?,updated_at=? WHERE id=?")
+      .bind(status, generated.title, generated.summary, JSON.stringify(qa), artifactJson, "application/json", bytes.length, now(), job.id).run();
     await audit(env, job.id, "artifact_generated", { studio: job.studio, bytes: bytes.length, publishable: false });
   } catch (error) {
     const code = safeText(error?.message || "GENERATION_FAILED", 220);
@@ -156,9 +156,8 @@ async function getJob(env, jobId) {
   const row = await env.DB.prepare("SELECT * FROM jobs WHERE id=?").bind(jobId).first();
   if (!row) return null;
   let artifact = null;
-  if (row.artifact_key) {
-    const object = await env.ARTIFACTS.get(row.artifact_key);
-    if (object) artifact = await object.json();
+  if (row.artifact_json) {
+    try { artifact = JSON.parse(row.artifact_json); } catch { artifact = null; }
   }
   return { id: row.id, studio: row.studio, trigger: row.trigger_type, status: row.status, title: row.title, summary: row.summary, evidence: JSON.parse(row.evidence_json || "[]"), qualityChecks: JSON.parse(row.qa_json || "{}"), artifact, errorCode: row.error_code, createdAt: row.created_at, updatedAt: row.updated_at, reviewDecision: row.review_decision };
 }
@@ -168,7 +167,7 @@ async function automationPaused(env) {
 }
 async function handle(request, env) {
   const url = new URL(request.url);
-  if (url.pathname === "/health" && request.method === "GET") return json({ ok: true, service: "MyEarning AI Agent", configured: Boolean(env.APP_ACCESS_TOKEN && env.GEMINI_API_KEY && env.DB && env.ARTIFACTS) });
+  if (url.pathname === "/health" && request.method === "GET") return json({ ok: true, service: "MyEarning AI Agent", configured: Boolean(env.APP_ACCESS_TOKEN && env.GEMINI_API_KEY && env.DB) });
   if (!await authorized(request, env)) return json({ error: "UNAUTHORIZED" }, 401);
   if (url.pathname === "/v1/control" && request.method === "GET") {
     const row = await env.DB.prepare("SELECT automation_paused,updated_at FROM agent_settings WHERE id=1").first();
@@ -222,7 +221,7 @@ async function handle(request, env) {
 export default {
   fetch: handle,
   async scheduled(event, env, ctx) {
-    if (!env.APP_ACCESS_TOKEN || !env.GEMINI_API_KEY || !env.DB || !env.ARTIFACTS) return;
+    if (!env.APP_ACCESS_TOKEN || !env.GEMINI_API_KEY || !env.DB) return;
     if (await automationPaused(env)) return;
     if (event.cron === "0 5 * * *") {
       ctx.waitUntil(createJob(env, "shorts", "daily_schedule").catch(() => undefined));
