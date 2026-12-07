@@ -59,6 +59,14 @@ async function decryptSecret(env, stored) {
   return new TextDecoder().decode(plaintext);
 }
 
+export async function encryptUserProviderCredential(env, provider, apiKey) {
+  if (!["gemini", "openai"].includes(provider)) throw new Error("UNSUPPORTED_PROVIDER");
+  if (typeof apiKey !== "string" || apiKey.trim().length < 20 || apiKey.trim().length > 512 || /[\\r\\n]/.test(apiKey)) {
+    throw new Error("INVALID_API_KEY");
+  }
+  return encryptSecret(env, apiKey.trim());
+}
+
 // Load only the authenticated user's provider credential. The plaintext key
 // remains server-side and is returned only to the calling Worker function.
 export async function loadUserProviderCredential(env, userId) {
