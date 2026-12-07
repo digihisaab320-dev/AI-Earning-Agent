@@ -677,7 +677,7 @@ async function handle(request, env) {
     if (!user) return json({ error: "UNAUTHORIZED" }, 401);
     return handleUserApi(request, env, url, user);
   }
-  if (url.pathname === "/health" && request.method === "GET") return json({ ok: true, service: "MyEarning AI Agent", configured: Boolean(env.APP_ACCESS_TOKEN && env.GEMINI_API_KEY && env.DB) });
+  if (url.pathname === "/health" && request.method === "GET") return json({ ok: true, service: "MyEarning AI Agent", configured: Boolean(env.DB && env.USER_CREDENTIALS_ENCRYPTION_KEY), legacyConfigured: Boolean(env.APP_ACCESS_TOKEN && env.GEMINI_API_KEY && env.DB) });
   if (!await authorized(request, env)) return json({ error: "UNAUTHORIZED" }, 401);
   if (url.pathname === "/v1/schedule" && request.method === "GET") {
     const local = localClock();
