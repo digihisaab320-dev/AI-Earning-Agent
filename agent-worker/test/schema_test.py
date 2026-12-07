@@ -6,11 +6,14 @@ db = sqlite3.connect(":memory:")
 db.execute("PRAGMA foreign_keys = ON")
 db.executescript((root / "schema.sql").read_text())
 db.executescript((root / "migrations/0002_user_scoped_data.sql").read_text())
+db.executescript((root / "migrations/0003_email_verification_password_recovery.sql").read_text())
+# Re-applying the email migration is safe for repeated deployments.
+db.executescript((root / "migrations/0003_email_verification_password_recovery.sql").read_text())
 
 tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
 required = {"users", "user_sessions", "provider_credentials", "user_agent_settings",
             "user_jobs", "user_scheduled_tasks", "user_daily_runs",
-            "user_daily_limits", "user_audit_log", "auth_rate_limits", "user_migration_state"}
+            "user_daily_limits", "user_audit_log", "auth_rate_limits", "user_migration_state", "verified_emails", "email_action_tokens"}
 assert required <= tables, f"Missing tables: {required - tables}"
 
 for user_id, email in (("u1", "one@example.test"), ("u2", "two@example.test")):
@@ -29,6 +32,23 @@ for job_id, user_id in (("j1", "u1"), ("j2", "u2")):
 assert db.execute("SELECT COUNT(*) FROM user_jobs WHERE user_id='u1'").fetchone()[0] == 1
 assert db.execute("SELECT COUNT(*) FROM user_jobs WHERE user_id='u2'").fetchone()[0] == 1
 assert db.execute("SELECT COUNT(*) FROM user_jobs WHERE user_id='u1' AND id='j2'").fetchone()[0] == 0
+
+# Verification records and recovery tokens are account-scoped and one-time capable.
+db.execute("INSERT INTO verified_emails(user_id,verified_at) VALUES('u1','2026-12-08T00:00:00Z')")
+assert db.execute("SELECT COUNT(*) FROM verified_emails WHERE user_id='u1'").fetchone()[0] == 1
+db.execute(
+    "INSERT INTO email_action_tokens(id,user_id,purpose,token_hash,expires_at,created_at) VALUES(?,?,?,?,?,?)",
+    ("verify-u2", "u2", "verify", "hash-u2", "2026-12-09T00:00:00Z", "2026-12-08T00:00:00Z"),
+)
+assert db.execute("SELECT user_id FROM email_action_tokens WHERE token_hash='hash-u2'").fetchone()[0] == "u2"
+try:
+    db.execute(
+        "INSERT INTO email_action_tokens(id,user_id,purpose,token_hash,expires_at,created_at) VALUES(?,?,?,?,?,?)",
+        ("bad-purpose", "u2", "login", "hash-bad", "2026-12-09T00:00:00Z", "2026-12-08T00:00:00Z"),
+    )
+    raise AssertionError("Unsupported email action purpose was accepted")
+except sqlite3.IntegrityError:
+    pass
 
 db.execute(
     """INSERT INTO user_scheduled_tasks(id,user_id,local_date,studio,topic,status,created_at)
