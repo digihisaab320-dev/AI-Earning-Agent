@@ -1,0 +1,123 @@
+package com.myearning.ai
+
+import android.content.Context
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+
+data class AgentJob(
+    val id: String,
+    val studio: String,
+    val status: String,
+    val title: String,
+    val summary: String,
+    val artifact: JSONObject?,
+    val reviewDecision: String
+)
+
+class AgentConnectionStore(context: Context) {
+    private val prefs = context.getSharedPreferences("agent_connection", Context.MODE_PRIVATE)
+    private val alias = "myearning_agent_access_v1"
+
+    fun endpoint(): String = prefs.getString("endpoint", "") ?: ""
+    fun isConfigured(): Boolean = endpoint().startsWith("https://") && prefs.contains("token_enc")
+
+    fun save(endpointInput: String, tokenInput: String) {
+        val endpoint = endpointInput.trim().trimEnd('/')
+        val token = tokenInput.trim()
+        require(endpoint.startsWith("https://")) { "Worker URL must use HTTPS." }
+        require(token.length >= 32) { "Access token appears too short." }
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, secretKey())
+        val encrypted = cipher.doFinal(token.toByteArray(Charsets.UTF_8))
+        val combined = cipher.iv + encrypted
+        prefs.edit()
+            .putString("endpoint", endpoint)
+            .putString("token_enc", Base64.encodeToString(combined, Base64.NO_WRAP))
+            .apply()
+    }
+
+    fun clear() { prefs.edit().clear().apply() }
+
+    fun token(): String {
+        val encoded = prefs.getString("token_enc", null) ?: error("Agent connection is not configured.")
+        val bytes = Base64.decode(encoded, Base64.NO_WRAP)
+        val iv = bytes.copyOfRange(0, 12)
+        val ciphertext = bytes.copyOfRange(12, bytes.size)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, secretKey(), GCMParameterSpec(128, iv))
+        return String(cipher.doFinal(ciphertext), Charsets.UTF_8)
+    }
+
+    private fun secretKey(): SecretKey {
+        val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        (store.getKey(alias, null) as? SecretKey)?.let { return it }
+        val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+        generator.init(
+            KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setRandomizedEncryptionRequired(true)
+                .build()
+        )
+        return generator.generateKey()
+    }
+}
+
+class AgentApiClient(private val store: AgentConnectionStore) {
+    fun health(): JSONObject = request("/health", "GET", null, false)
+    fun createJob(studio: String): AgentJob {
+        val response = request("/v1/jobs", "POST", JSONObject().put("studio", studio), true)
+        return parseJob(response.getJSONObject("job"))
+    }
+    fun listJobs(studio: String): List<AgentJob> {
+        val response = request("/v1/jobs?studio=$studio", "GET", null, true)
+        val array = response.optJSONArray("jobs") ?: JSONArray()
+        return (0 until array.length()).map { parseJob(array.getJSONObject(it)) }
+    }
+    fun review(jobId: String, approve: Boolean): JSONObject =
+        request("/v1/jobs/$jobId/review", "POST", JSONObject().put("decision", if (approve) "approve" else "reject"), true)
+
+    private fun request(path: String, method: String, body: JSONObject?, auth: Boolean): JSONObject {
+        check(store.isConfigured() || (!auth && store.endpoint().isNotBlank())) { "Agent connection is not configured." }
+        val connection = (URL(store.endpoint() + path).openConnection() as HttpURLConnection).apply {
+            requestMethod = method
+            connectTimeout = 15000
+            readTimeout = 180000
+            setRequestProperty("Accept", "application/json")
+            if (auth) setRequestProperty("Authorization", "Bearer ${store.token()}")
+            if (body != null) {
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json")
+            }
+        }
+        try {
+            if (body != null) connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+            val code = connection.responseCode
+            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+            val text = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            val parsed = try { JSONObject(text) } catch (_: Exception) { JSONObject().put("error", "INVALID_SERVER_RESPONSE") }
+            if (code !in 200..299) throw IllegalStateException(parsed.optString("error", "Agent request failed (HTTP $code)."))
+            return parsed
+        } finally { connection.disconnect() }
+    }
+
+    private fun parseJob(value: JSONObject): AgentJob = AgentJob(
+        id = value.optString("id"),
+        studio = value.optString("studio"),
+        status = value.optString("status"),
+        title = value.optString("title"),
+        summary = value.optString("summary"),
+        artifact = value.optJSONObject("artifact"),
+        reviewDecision = value.optString("reviewDecision")
+    )
+}
