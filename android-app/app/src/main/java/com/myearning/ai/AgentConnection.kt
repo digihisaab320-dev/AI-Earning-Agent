@@ -108,8 +108,11 @@ class AgentApiClient(private val store: AgentConnectionStore) {
     fun migrateOwnerData(token: String): JSONObject =
         request("/v2/owner-migration", "POST", JSONObject(), true, mapOf("X-Owner-Migration-Token" to token))
     fun logout() {
-        if (store.isConfigured()) request("/v1/auth/logout", "POST", JSONObject(), true)
-        store.clear()
+        try {
+            if (store.isConfigured()) request("/v1/auth/logout", "POST", JSONObject(), true)
+        } finally {
+            store.clear()
+        }
     }
     fun health(): JSONObject = request("/health", "GET", null, false)
     fun scheduleStatus(): String {
