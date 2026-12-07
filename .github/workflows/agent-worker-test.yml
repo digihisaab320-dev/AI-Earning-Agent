@@ -1,0 +1,29 @@
+name: Agent Worker Tests
+
+on:
+  push:
+    branches: ["feature/**"]
+    paths:
+      - "agent-worker/**"
+      - ".github/workflows/agent-worker-test.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "agent-worker/**"
+      - ".github/workflows/agent-worker-test.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  worker-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Syntax check
+        run: npm --prefix agent-worker run check
+      - name: Worker tests
+        run: npm --prefix agent-worker test
