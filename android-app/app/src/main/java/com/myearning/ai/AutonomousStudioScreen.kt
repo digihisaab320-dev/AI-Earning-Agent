@@ -95,14 +95,14 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
                                         exportMessage = result
                                         if (file != null) {
                                             try { ArtifactExporter.share(context, file, "video/mp4") }
-                                            catch (e: Exception) { exportMessage = "Video created, but sharing failed: \${e.message}" }
+                                            catch (e: Exception) { exportMessage = "Video created, but sharing failed: ${e.message}" }
                                         }
                                     }
                                 } else {
                                     runAsync {
                                         val file = ArtifactExporter.export(context, studioKey, artifact)
                                         android.os.Handler(android.os.Looper.getMainLooper()).post {
-                                            exportMessage = "Export package created: \${file.name}"
+                                            exportMessage = "Export package created: ${file.name}"
                                             ArtifactExporter.share(context, file, "application/zip")
                                             busy = false
                                         }
