@@ -12,6 +12,7 @@ import java.io.FileOutputStream
 import java.util.zip.CRC32
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
+import java.util.zip.ZipFile
 
 object ArtifactExporter {
     fun export(context: Context, studio: String, artifact: JSONObject): File {
@@ -26,8 +27,12 @@ object ArtifactExporter {
                 mdFile.writeText(markdown, Charsets.UTF_8)
                 val pdfFile = File(dir, "${base}.pdf")
                 writePdf(pdfFile, output)
+                require(pdfFile.length() > 500) { "PDF export did not pass basic validation." }
                 val epubFile = File(dir, "${base}.epub")
                 writeEpub(epubFile, output)
+                ZipFile(epubFile).use { epub ->
+                    require(epub.getEntry("mimetype") != null && epub.getEntry("OEBPS/content.opf") != null) { "EPUB package is incomplete." }
+                }
                 addFile(zip, mdFile, "book/${base}.md")
                 addFile(zip, pdfFile, "book/${base}.pdf")
                 addFile(zip, epubFile, "book/${base}.epub")
@@ -165,7 +170,7 @@ object ArtifactExporter {
                 addBytes(zip, "OEBPS/sources.xhtml", sourcesHtml.toByteArray(Charsets.UTF_8))
             }
             addBytes(zip, "OEBPS/nav.xhtml", """<?xml version="1.0" encoding="UTF-8"?><html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><head><title>Contents</title></head><body><nav epub:type="toc"><h1>Contents</h1><ol>$nav</ol></nav></body></html>""".toByteArray())
-            val packageXml = """<?xml version="1.0" encoding="UTF-8"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="bookid"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="bookid">urn:uuid:${java.util.UUID.randomUUID()}</dc:identifier><dc:title>${xml(output.optString("title"))}</dc:title><dc:language>en</dc:language><dc:creator>MyEarning AI</dc:creator></metadata><manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>$manifest</manifest><spine>$spine</spine></package>"""
+            val packageXml = """<?xml version="1.0" encoding="UTF-8"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="bookid"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="bookid">urn:uuid:${java.util.UUID.randomUUID()}</dc:identifier><dc:title>${xml(output.optString("title"))}</dc:title><dc:language>en</dc:language><dc:creator>MyEarning AI</dc:creator><meta property="dcterms:modified">${java.time.Instant.now()}</meta></metadata><manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>$manifest</manifest><spine>$spine</spine></package>"""
             addBytes(zip, "OEBPS/content.opf", packageXml.toByteArray(Charsets.UTF_8))
         }
     }
