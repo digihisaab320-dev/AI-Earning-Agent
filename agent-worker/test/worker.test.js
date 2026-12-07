@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import worker, { validateOutput, localClock } from "../src/index.js";
+import worker, { validateOutput, localClock, scheduledTaskResult, buildDailyReport } from "../src/index.js";
 
 test("health endpoint exposes status but no secret material", async () => {
   const response = await worker.fetch(new Request("https://agent.example/health"), {});
@@ -89,4 +89,33 @@ test("manual generation is disabled in favor of the autonomous queue", async () 
 test("scheduler uses Saudi Arabia local time, not UTC", () => {
   assert.deepEqual(localClock(new Date("2026-12-07T03:00:00.000Z")), { date: "2026-12-07", hour: 6, minute: 0 });
   assert.deepEqual(localClock(new Date("2026-12-06T21:00:00.000Z")), { date: "2026-12-07", hour: 0, minute: 0 });
+});
+
+
+test("scheduled task is completed only when its generated job is ready for review", () => {
+  assert.deepEqual(scheduledTaskResult({ status: "ready_for_review" }), { status: "completed", errorCode: null });
+  assert.deepEqual(scheduledTaskResult({ status: "failed", errorCode: "PROVIDER_QUOTA_EXCEEDED" }), { status: "failed", errorCode: "PROVIDER_QUOTA_EXCEEDED" });
+  assert.deepEqual(scheduledTaskResult(null), { status: "failed", errorCode: "GENERATION_DID_NOT_COMPLETE" });
+});
+
+test("midnight report remains pending when queued or running tasks remain", () => {
+  const report = buildDailyReport("2026-12-07", [
+    { status: "completed", total: 2 },
+    { status: "running", total: 1 },
+    { status: "queued", total: 3 },
+    { status: "failed", total: 1 }
+  ], "2026-12-08T00:00:00.000Z");
+  assert.equal(report.status, "pending");
+  assert.equal(report.pendingTaskCount, 4);
+  assert.equal(report.completedAt, null);
+});
+
+test("midnight report completes only after all tasks are terminal", () => {
+  const report = buildDailyReport("2026-12-07", [
+    { status: "completed", total: 2 },
+    { status: "failed", total: 1 }
+  ], "2026-12-08T00:00:00.000Z");
+  assert.equal(report.status, "completed");
+  assert.equal(report.pendingTaskCount, 0);
+  assert.equal(report.completedAt, "2026-12-08T00:00:00.000Z");
 });
