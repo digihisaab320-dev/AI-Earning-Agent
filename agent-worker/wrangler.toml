@@ -4,7 +4,7 @@ compatibility_date = "2026-12-01"
 
 [vars]
 APP_ENV = "production"
-MAX_DAILY_JOBS = "6"
+MAX_DAILY_JOBS = "20"
 
 [[d1_databases]]
 binding = "DB"
