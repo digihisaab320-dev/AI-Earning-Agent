@@ -269,7 +269,11 @@ async function authRoute(request, env, url) {
   }
   if (url.pathname === "/v1/auth/reset-password" && request.method === "POST") {
     let form;
-    try { form = await request.formData(); } catch { return htmlPage("Invalid request", "Please request a new password reset email."); }
+    try {
+      const raw = await request.text();
+      if (new TextEncoder().encode(raw).byteLength > 4096) return htmlPage("Invalid request", "Please request a new password reset email.");
+      form = new URLSearchParams(raw);
+    } catch { return htmlPage("Invalid request", "Please request a new password reset email."); }
     const token = String(form.get("token") || "");
     const password = String(form.get("password") || "");
     if (!passwordIsValid(password)) return htmlPage("Password not accepted", "Use a password between 12 and 128 characters, then request a new reset link if needed.");
