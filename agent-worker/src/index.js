@@ -25,14 +25,14 @@ async function audit(env, jobId, event, detail = {}) {
   await env.DB.prepare("INSERT INTO audit_log(job_id,event,detail_json,created_at) VALUES(?,?,?,?)")
     .bind(jobId || null, event, JSON.stringify(detail), now()).run();
 }
-async function dailyBudget(env, reserve = true) {
+async function dailyBudget(env) {
   const day = now().slice(0, 10);
   await env.DB.prepare("INSERT OR IGNORE INTO daily_limits(day_utc) VALUES(?)").bind(day).run();
-  const row = await env.DB.prepare("SELECT jobs_created FROM daily_limits WHERE day_utc=?").bind(day).first();
   const limit = Math.max(1, Number(env.MAX_DAILY_JOBS || 2));
-  if ((row?.jobs_created || 0) >= limit) return false;
-  if (reserve) await env.DB.prepare("UPDATE daily_limits SET jobs_created=jobs_created+1 WHERE day_utc=?").bind(day).run();
-  return true;
+  const reservation = await env.DB.prepare(
+    "UPDATE daily_limits SET jobs_created=jobs_created+1 WHERE day_utc=? AND jobs_created < ? RETURNING jobs_created"
+  ).bind(day, limit).first();
+  return Boolean(reservation);
 }
 async function trendEvidence() {
   const url = "https://trends.google.com/trending/rss?geo=US";
