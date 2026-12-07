@@ -94,7 +94,7 @@ class AgentApiClient(private val store: AgentConnectionStore) {
         val connection = (URL(store.endpoint() + path).openConnection() as HttpURLConnection).apply {
             requestMethod = method
             connectTimeout = 15000
-            readTimeout = 180000
+            readTimeout = 300000
             setRequestProperty("Accept", "application/json")
             if (auth) setRequestProperty("Authorization", "Bearer ${store.token()}")
             if (body != null) {
