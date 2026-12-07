@@ -91,6 +91,11 @@ fun AgentConnectionScreen(back: () -> Unit) {
                     modifier = Modifier.fillMaxWidth(), label = { Text("Password (12–128 characters)") },
                     singleLine = true, visualTransformation = PasswordVisualTransformation()
                 )
+                Text(
+                    "Use an email address you control. Email verification and password reset are not enabled yet, so keep your password safe.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     TextButton(onClick = { registerMode = false }) { Text(if (!registerMode) "✓ Sign in" else "Sign in") }
                     TextButton(onClick = { registerMode = true }) { Text(if (registerMode) "✓ Create account" else "Create account") }
