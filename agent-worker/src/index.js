@@ -660,14 +660,30 @@ async function handle(request, env) {
 export default {
   fetch: handle,
   async scheduled(event, env, ctx) {
-    if (!env.APP_ACCESS_TOKEN || !env.GEMINI_API_KEY || !env.DB) return;
+    if (!env.DB) return;
     const local = localClock();
     if (local.hour === 0 && local.minute === 0) {
       const previousDay = new Date(Date.UTC(Number(local.date.slice(0,4)), Number(local.date.slice(5,7))-1, Number(local.date.slice(8,10))-1)).toISOString().slice(0,10);
-      ctx.waitUntil(finalizeLocalDay(env, previousDay).catch(() => undefined));
+      ctx.waitUntil(Promise.all([
+        finalizeUserDays(env, previousDay).catch(() => undefined),
+        env.APP_ACCESS_TOKEN ? finalizeLocalDay(env, previousDay).catch(() => undefined) : Promise.resolve()
+      ]));
       return;
     }
-    if (local.hour < 6 || local.hour >= 24 || await automationPaused(env)) return;
+    if (local.hour < 6 || local.hour >= 24) return;
+
+    const activeUser = await env.DB.prepare(
+      "SELECT settings.user_id FROM user_agent_settings settings JOIN provider_credentials credentials " +
+      "ON credentials.user_id=settings.user_id WHERE settings.automation_paused=0 AND settings.emergency_stop=0 LIMIT 1"
+    ).first();
+    if (activeUser) {
+      ctx.waitUntil(runUserAutomation(env).catch(() => undefined));
+      return;
+    }
+
+    // Keep the legacy owner's queue available until the owner explicitly
+    // completes the tested data migration to their account.
+    if (!env.APP_ACCESS_TOKEN || !env.GEMINI_API_KEY || await automationPaused(env)) return;
     ctx.waitUntil((async () => {
       const plan = await env.DB.prepare("SELECT status FROM daily_runs WHERE local_date=?").bind(local.date).first();
       if (plan?.status !== "planned" && plan?.status !== "completed") {
