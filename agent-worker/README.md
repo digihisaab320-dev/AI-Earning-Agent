@@ -21,8 +21,12 @@ The deployment workflow is guarded and does not deploy from this feature branch.
 
 1. USER_CREDENTIALS_ENCRYPTION_KEY — Worker Secret, base64 encoding of exactly 32 random bytes. Back it up securely outside GitHub. Losing it makes saved user provider keys undecryptable.
 2. OWNER_MIGRATION_TOKEN — Worker Secret, random value of at least 32 characters. Enter it only in the app's owner migration screen when copying the original owner's data.
-3. Keep the existing GEMINI_API_KEY Worker Secret until the owner migration has been completed and verified. The migration copies it into the owner's encrypted Gemini credential if one is not already saved.
-4. APP_ACCESS_TOKEN is legacy-only. New account APIs use user sessions and do not require it. Do not create a new global token for public users.
+3. BREVO_API_KEY — Worker Secret for transactional verification and password-reset emails. Use a Brevo API key; never put it in the app or repository.
+4. AUTH_EMAIL_FROM — plain-text email address registered and verified as a sender in Brevo. Optional AUTH_EMAIL_NAME defaults to "MyEarning AI"; optional AUTH_PUBLIC_URL sets the public Worker origin used in email links.
+5. Keep the existing GEMINI_API_KEY Worker Secret until the owner migration has been completed and verified.
+6. APP_ACCESS_TOKEN is legacy-only. New account APIs use user sessions and do not require a new global token.
+
+Email delivery uses Brevo's transactional email API. A Brevo sender must be registered and verified; domain authentication is recommended for reliable delivery. The Worker refuses new registrations when the email service is not configured. Only token hashes are stored in D1. Verification links expire after 24 hours; reset links expire after 1 hour; both are single-use. Password reset revokes every active session for that account.
 
 Also required:
 - D1 database named myearning-agent.
@@ -44,8 +48,12 @@ The deployment workflow applies both schema.sql and migrations/0002_user_scoped_
 
 ### Account and provider APIs
 
-- POST /v1/auth/register with {"email":"...","password":"at-least-12-characters"} — create account and return a session.
-- POST /v1/auth/login — create a new session.
+- POST /v1/auth/register with {"email":"...","password":"at-least-12-characters"} — create an unverified account and send a verification email; no session is issued yet.
+- GET /v1/auth/verify?token=... (email link) — verify email ownership; the link expires after 24 hours and is single-use.
+- POST /v1/auth/resend-verification with {"email":"..."} — request another verification email.
+- POST /v1/auth/login — create a new session only after email verification.
+- POST /v1/auth/forgot-password with {"email":"..."} — request a one-hour password reset link (generic response avoids account enumeration).
+- GET /v1/auth/reset?token=... (email link) — show the password reset form; form submission updates password and revokes all sessions.
 - POST /v1/auth/logout — revoke the current session.
 - GET /v1/auth/me — return current user.
 - GET /v1/providers — return selected provider, optional fallback and available provider names; never returns keys.
