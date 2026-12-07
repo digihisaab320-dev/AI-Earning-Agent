@@ -8,11 +8,12 @@ This is a small orchestration service, not a 24/7 always-on research crawler. It
 - Generation creates drafts only. Reviewing/approving content does not publish it.
 - Publishing adapters are intentionally absent. Public upload, account changes, price changes and payments require separate explicit user approval and supported official APIs.
 - Trend RSS is a weak discovery signal, not evidence of sales or validated customer demand. Output is always marked non-publishable until human fact, rights and final media checks pass.
-- Books and digital products use daily demand-screening batches rather than a fixed one-item cadence: up to 2 book candidates and 3 product candidates may be generated when distinct opportunities pass the evidence screen. A shared cap of 6 total jobs/day protects the free-tier budget (including one Short). Quota errors fail closed; no paid fallback is configured.
+- Books and digital products have no fixed quantity cap per studio. Daily demand research queues only distinct candidates supported by available evidence and remaining shared capacity. The shared safety ceiling defaults to 20 total jobs/day across Shorts, books and products; it is a ceiling, not a promised output count. Quota errors fail closed; no paid fallback is configured.
+- Every daily task is placed in one priority queue and processed sequentially: at most one heavy generation job runs at a time. The AI selector assigns priority to book/product opportunities; the daily Short is also queued. Stale worker leases are recovered only after 60 minutes.
 - Shorts produce a five-scene script/plan; Android renders original slide visuals plus device TTS to MP4. This is not photorealistic AI video or stock footage.
 - Books are exported by Android as Markdown, PDF and EPUB in a ZIP. Digital product files are packaged in a ZIP.
 - The backend is a scaffold until a Cloudflare account, D1 and server-side secrets are configured. No jobs run before deployment.
-- A server-side pause flag defaults to paused. Cron triggers do nothing until the user unpauses from Android. The emergency stop blocks both scheduled and manual generation; clearing it leaves automation paused until separately resumed.
+- A server-side pause flag defaults to paused. Cron triggers do nothing until the user unpauses from Android. The emergency stop blocks scheduled generation; clearing it leaves automation paused until separately resumed. Manual generation endpoints are disabled so the user only reviews finished work.
 
 ## Cloudflare setup (later, with the user)
 1. Create a Cloudflare account and confirm the Workers Free plan is selected. Do not add a paid plan or billing commitment.
@@ -20,7 +21,7 @@ This is a small orchestration service, not a 24/7 always-on research crawler. It
 3. Create a Cloudflare API token with the minimum account permissions needed to edit Workers scripts and D1 databases. Do not use the Global API Key.
 4. Add these three GitHub repository Actions secrets: `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_D1_DATABASE_ID`. The guarded workflow deploys the Worker and applies `schema.sql`; it skips if these are absent.
 5. Add `GEMINI_API_KEY` and a newly generated random `APP_ACCESS_TOKEN` as Worker **Secret** values in Cloudflare Dashboard → Workers & Pages → myearning-agent → Settings → Variables and Secrets. Do not add them as plaintext vars or to GitHub.
-6. In Worker settings, confirm all three Cron Triggers from `wrangler.toml`: 05:00 UTC daily (08:00 Saudi Arabia) for one Short, 06:00 UTC daily (09:00 Saudi Arabia) to screen opportunities and generate up to 3 distinct digital products if evidence and the shared daily quota allow, and 07:00 UTC daily (10:00 Saudi Arabia) to screen book opportunities and generate up to 2 distinct books if evidence and the shared daily quota allow.
+6. In Worker settings, confirm the single Cron Trigger `*/15 * * * *`. The Worker converts UTC to `Asia/Riyadh` itself: planning and sequential work run from 06:00 through 23:45 Saudi local time, and the daily report is finalized at 00:00. Tasks are not run concurrently; priority is selected from research evidence.
 7. Verify `GET /health` reports configured. Then enter the Worker HTTPS URL and the same app access token in the Android Agent Connection screen. Test the connection before enabling automation.
 
 If Cloudflare asks for a paid plan or billing commitment at any stage, stop and ask before proceeding. No YouTube, store or marketplace credentials are needed for this initial generation-only phase.
@@ -31,7 +32,8 @@ The Worker + D1 design avoids a separate R2 bucket or paid storage service. Clou
 - `GET /health` — non-sensitive configuration status.
 - `GET /v1/control` and `POST /v1/control` with `{"paused":true|false}` — read/update server-side pause; bearer auth required.
 - `GET /v1/jobs` — latest jobs; bearer auth required.
-- `POST /v1/jobs` with `{"studio":"shorts|book|product"}` — create a draft job; agent selects the topic.
+- `GET /v1/schedule` — authenticated Saudi-local schedule, daily queue and completion report.
+- `POST /v1/jobs` — intentionally disabled (403); all generation must enter through the autonomous sequential queue.
 - `GET /v1/jobs/:id` — job and artifact.
 - `POST /v1/jobs/:id/review` with `{"decision":"approve|reject"}` — records content review only; does not publish.
 
