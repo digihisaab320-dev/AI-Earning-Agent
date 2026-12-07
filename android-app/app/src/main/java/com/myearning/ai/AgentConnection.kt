@@ -32,6 +32,12 @@ class AgentConnectionStore(context: Context) {
     fun endpoint(): String = prefs.getString("endpoint", "") ?: ""
     fun isConfigured(): Boolean = endpoint().startsWith("https://") && prefs.contains("token_enc")
 
+    fun setEndpoint(endpointInput: String) {
+        val endpoint = endpointInput.trim().trimEnd('/')
+        require(endpoint.startsWith("https://")) { "Worker URL must use HTTPS." }
+        prefs.edit().putString("endpoint", endpoint).apply()
+    }
+
     fun save(endpointInput: String, tokenInput: String) {
         val endpoint = endpointInput.trim().trimEnd('/')
         val token = tokenInput.trim()
@@ -75,25 +81,43 @@ class AgentConnectionStore(context: Context) {
 }
 
 class AgentApiClient(private val store: AgentConnectionStore) {
+    fun authenticate(endpoint: String, email: String, password: String, register: Boolean): JSONObject {
+        store.setEndpoint(endpoint)
+        val path = if (register) "/v1/auth/register" else "/v1/auth/login"
+        val result = request(path, "POST", JSONObject().put("email", email).put("password", password), false)
+        val sessionToken = result.getJSONObject("session").getString("token")
+        store.save(endpoint, sessionToken)
+        return result
+    }
+
+    fun providerStatus(): JSONObject = request("/v1/providers", "GET", null, true)
+    fun saveProvider(provider: String, apiKey: String): JSONObject =
+        request("/v1/providers", "PUT", JSONObject().put("provider", provider).put("apiKey", apiKey), true)
+    fun testProvider(): JSONObject = request("/v1/providers/test", "POST", JSONObject(), true)
+    fun deleteProvider(): JSONObject = request("/v1/providers", "DELETE", null, true)
+    fun logout() {
+        if (store.isConfigured()) request("/v1/auth/logout", "POST", JSONObject(), true)
+        store.clear()
+    }
     fun health(): JSONObject = request("/health", "GET", null, false)
     fun scheduleStatus(): String {
-        val status = request("/v1/schedule", "GET", null, true)
+        val status = request("/v2/schedule", "GET", null, true)
         val sequential = if (status.optBoolean("sequential", true)) "ON" else "OFF"
         return "Automatic schedule: " + status.optString("window", "06:00-00:00") + " Saudi local time • " +
             status.optString("localTime", "--:--") + " now • sequential queue: " + sequential
     }
-    fun automationPaused(): Boolean = request("/v1/control", "GET", null, true).optBoolean("automationPaused", true)
-    fun setAutomationPaused(paused: Boolean): JSONObject = request("/v1/control", "POST", JSONObject().put("paused", paused), true)
-    fun emergencyStop(): JSONObject = request("/v1/control", "POST", JSONObject().put("paused", true).put("emergencyStop", true), true)
-    fun clearEmergencyStop(): JSONObject = request("/v1/control", "POST", JSONObject().put("paused", true).put("emergencyStop", false).put("clearEmergencyStop", true), true)
-    fun listJobSummaries(studio: String): List<AgentJob> = parseJobs(request("/v1/jobs?studio=$studio&summary=1", "GET", null, true))
-    fun listJobs(studio: String): List<AgentJob> = parseJobs(request("/v1/jobs?studio=$studio", "GET", null, true))
+    fun automationPaused(): Boolean = request("/v2/control", "GET", null, true).optBoolean("automationPaused", true)
+    fun setAutomationPaused(paused: Boolean): JSONObject = request("/v2/control", "POST", JSONObject().put("paused", paused), true)
+    fun emergencyStop(): JSONObject = request("/v2/control", "POST", JSONObject().put("paused", true).put("emergencyStop", true), true)
+    fun clearEmergencyStop(): JSONObject = request("/v2/control", "POST", JSONObject().put("paused", true).put("emergencyStop", false).put("clearEmergencyStop", true), true)
+    fun listJobSummaries(studio: String): List<AgentJob> = parseJobs(request("/v2/jobs?studio=$studio&summary=1", "GET", null, true))
+    fun listJobs(studio: String): List<AgentJob> = parseJobs(request("/v2/jobs?studio=$studio", "GET", null, true))
     private fun parseJobs(response: JSONObject): List<AgentJob> {
         val array = response.optJSONArray("jobs") ?: JSONArray()
         return (0 until array.length()).map { parseJob(array.getJSONObject(it)) }
     }
     fun review(jobId: String, approve: Boolean): JSONObject =
-        request("/v1/jobs/$jobId/review", "POST", JSONObject().put("decision", if (approve) "approve" else "reject"), true)
+        request("/v2/jobs/$jobId/review", "POST", JSONObject().put("decision", if (approve) "approve" else "reject"), true)
 
     private fun request(path: String, method: String, body: JSONObject?, auth: Boolean): JSONObject {
         check(store.isConfigured() || (!auth && store.endpoint().isNotBlank())) { "Agent connection is not configured." }
