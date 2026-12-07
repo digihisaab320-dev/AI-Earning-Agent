@@ -9,7 +9,7 @@ CREATE TABLE IF NOT EXISTS jobs (
   summary TEXT NOT NULL DEFAULT '',
   evidence_json TEXT NOT NULL DEFAULT '[]',
   qa_json TEXT NOT NULL DEFAULT '{}',
-  artifact_key TEXT,
+  artifact_json TEXT,
   artifact_mime TEXT,
   artifact_bytes INTEGER NOT NULL DEFAULT 0,
   error_code TEXT,
