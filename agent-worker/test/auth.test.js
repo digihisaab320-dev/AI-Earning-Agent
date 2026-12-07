@@ -271,3 +271,72 @@ test("registration sends a Brevo verification email and never creates a pre-veri
     globalThis.fetch = originalFetch;
   }
 });
+
+
+test("password recovery emails a reset link and revokes sessions after a valid reset", async () => {
+  const originalFetch = globalThis.fetch;
+  let sentBody = null;
+  globalThis.fetch = async (_url, options) => {
+    sentBody = JSON.parse(options.body);
+    return new Response(JSON.stringify({ messageId: "reset-message" }), { status: 201 });
+  };
+  const resetStatements = [];
+  const resetDb = { prepare(sql) {
+    resetStatements.push(sql);
+    return {
+      bind() {
+        if (sql.includes("auth_rate_limits")) return { first: async () => ({ attempts: 1 }) };
+        if (sql.includes("SELECT id,email,EXISTS")) return { first: async () => ({
+          id: "verified-user", email: "verified@example.com", email_verified: 1
+        }) };
+        if (sql.includes("UPDATE email_action_tokens")) return { run: async () => ({ meta: { changes: 1 } }) };
+        if (sql.includes("INSERT INTO email_action_tokens")) return { run: async () => ({ meta: { changes: 1 } }) };
+        throw new Error("Unexpected reset-request SQL: " + sql);
+      }
+    };
+  } };
+  try {
+    const requested = await routeUserAuthForTest(new Request("https://agent.example/v1/auth/forgot-password", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ email: "verified@example.com" })
+    }), { DB: resetDb, BREVO_API_KEY: "test-api-key", AUTH_EMAIL_FROM: "noreply@example.test" },
+    new URL("https://agent.example/v1/auth/forgot-password"));
+    assert.equal(requested.status, 200);
+    assert.match(sentBody.htmlContent, /\/v1\/auth\/reset\?token=/);
+    const token = sentBody.htmlContent.match(/token=([A-Za-z0-9_-]+)/)[1];
+
+    const preview = await routeUserAuthForTest(
+      new Request("https://agent.example/v1/auth/reset?token=" + token),
+      { DB: {} },
+      new URL("https://agent.example/v1/auth/reset?token=" + token)
+    );
+    assert.equal(preview.status, 200);
+    assert.match(await preview.text(), /action="\/v1\/auth\/reset-password"/);
+
+    const password = "a-new-secure-password";
+    const resetStatementsAfterEmail = [];
+    const resetSubmitDb = { prepare(sql) {
+      resetStatementsAfterEmail.push(sql);
+      return {
+        bind() {
+          if (sql.includes("SELECT user_id FROM email_action_tokens")) return { first: async () => ({ user_id: "verified-user" }) };
+          if (sql.includes("UPDATE email_action_tokens")) return { first: async () => ({ user_id: "verified-user" }) };
+          if (sql.includes("UPDATE users SET password_hash")) return { run: async () => ({ meta: { changes: 1 } }) };
+          if (sql.includes("UPDATE user_sessions")) return { run: async () => ({ meta: { changes: 1 } }) };
+          throw new Error("Unexpected reset-submit SQL: " + sql);
+        }
+      };
+    } };
+    const submitted = await routeUserAuthForTest(new Request("https://agent.example/v1/auth/reset-password", {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ token, password }).toString()
+    }), { DB: resetSubmitDb }, new URL("https://agent.example/v1/auth/reset-password"));
+    assert.equal(submitted.status, 200);
+    assert.match(await submitted.text(), /Password updated/);
+    assert.ok(resetStatementsAfterEmail.some(sql => sql.includes("UPDATE users SET password_hash")));
+    assert.ok(resetStatementsAfterEmail.some(sql => sql.includes("UPDATE user_sessions")));
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
