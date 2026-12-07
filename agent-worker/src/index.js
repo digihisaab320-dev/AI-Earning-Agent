@@ -235,11 +235,11 @@ async function planLocalDay(env, localDate) {
 async function processNextScheduledTask(env) {
   const plan = await env.DB.prepare("SELECT status FROM daily_runs WHERE local_date=?").bind(localClock().date).first();
   if (plan?.status !== "planned") return { status: "planning" };
-  const active = await env.DB.prepare("SELECT id FROM scheduled_tasks WHERE status='running' LIMIT 1").first();
-  if (active) return { status: "busy", taskId: active.id };
   // Recover a task only after a generous timeout; never run two heavy jobs together.
   await env.DB.prepare("UPDATE scheduled_tasks SET status='failed',error_code='WORKER_LEASE_EXPIRED',finished_at=? WHERE status='running' AND started_at < ?")
     .bind(now(), new Date(Date.now() - 60 * 60 * 1000).toISOString()).run();
+  const active = await env.DB.prepare("SELECT id FROM scheduled_tasks WHERE status='running' LIMIT 1").first();
+  if (active) return { status: "busy", taskId: active.id };
   const claimed = await env.DB.prepare(
     "UPDATE scheduled_tasks SET status='running',started_at=? WHERE id=(SELECT id FROM scheduled_tasks WHERE status='queued' AND local_date=? ORDER BY priority DESC,created_at ASC LIMIT 1) AND NOT EXISTS(SELECT 1 FROM scheduled_tasks WHERE status='running') RETURNING id,studio,topic,local_date"
   ).bind(now(), localClock().date).first();
@@ -349,22 +349,21 @@ export default {
   fetch: handle,
   async scheduled(event, env, ctx) {
     if (!env.APP_ACCESS_TOKEN || !env.GEMINI_API_KEY || !env.DB) return;
-    if (await automationPaused(env)) return;
     const local = localClock();
     if (local.hour === 0 && local.minute === 0) {
       const previousDay = new Date(Date.UTC(Number(local.date.slice(0,4)), Number(local.date.slice(5,7))-1, Number(local.date.slice(8,10))-1)).toISOString().slice(0,10);
       ctx.waitUntil(finalizeLocalDay(env, previousDay).catch(() => undefined));
       return;
     }
-    if (local.hour < 6 || local.hour >= 24) return;
-    if (local.hour === 6 && local.minute === 0) {
-      ctx.waitUntil((async () => {
+    if (local.hour < 6 || local.hour >= 24 || await automationPaused(env)) return;
+    ctx.waitUntil((async () => {
+      const plan = await env.DB.prepare("SELECT status FROM daily_runs WHERE local_date=?").bind(local.date).first();
+      if (plan?.status !== "planned" && plan?.status !== "completed") {
         try { await planLocalDay(env, local.date); }
-        catch (error) { await audit(env, null, "daily_plan_failed", { localDate: local.date, code: safeText(error?.message || "PLAN_FAILED", 220) }); }
-      })());
-      return;
-    }
-    ctx.waitUntil(processNextScheduledTask(env));
+        catch (error) { await audit(env, null, "daily_plan_failed", { localDate: local.date, code: safeText(error?.message || "PLAN_FAILED", 220) }); return; }
+      }
+      await processNextScheduledTask(env);
+    })());
   }
 };
 
