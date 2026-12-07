@@ -156,10 +156,10 @@ private fun MyEarningApp() {
                     "Home" -> HomeScreen(ideas.size, paused, { page = "Research" }, { page = "Studios" }, { page = "Approvals" })
                     "Research" -> ResearchScreen(ideas, { addDialog = true })
                     "Studios" -> StudiosScreen({ page = "Book Studio" }, { page = "Product Studio" }, { page = "Shorts Studio" }, { page = "App Build Studio" }, { page = "Trading" })
-                    "Shorts Studio" -> ShortsStudioScreen { page = "Approvals" }
+                    "Shorts Studio" -> AutonomousStudioScreen("YouTube Shorts Studio", { page = "Studios" }, { page = "Approvals" })
                     "App Build Studio" -> WorkspaceEditorScreen("app_build", "Android App Opportunity & Build Studio", "Global app opportunity", "Describe the customer problem, evidence, competitors, MVP scope, privacy and AdMob plan.", { page = "Studios" })
-                    "Book Studio" -> WorkspaceEditorScreen("book", "Book Publishing Studio", "Book concept / working title", "Reader problem, target audience, research sources, chapter outline and manuscript notes.", { page = "Studios" })
-                    "Product Studio" -> WorkspaceEditorScreen("digital_product", "Digital Product Studio", "Digital product idea", "Customer problem, target user, deliverables, validation evidence, test checklist and listing notes.", { page = "Studios" })
+                    "Book Studio" -> AutonomousStudioScreen("Book Publishing Studio", { page = "Studios" }, { page = "Approvals" })
+                    "Product Studio" -> AutonomousStudioScreen("Digital Product Studio", { page = "Studios" }, { page = "Approvals" })
                     "More" -> MoreScreen { page = it }
                     "Approvals" -> ApprovalCenterScreen()
                     "Finance" -> FinanceScreen()
