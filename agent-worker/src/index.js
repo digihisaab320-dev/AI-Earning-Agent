@@ -84,13 +84,13 @@ function validateOutput(studio, value) {
   const summary = safeText(value.summary, 1200);
   if (!title || !summary) throw new Error("OUTPUT_MISSING_TITLE_OR_SUMMARY");
   if (studio === "shorts") {
-    const words = safeText(value.script, 12000).split(/\\s+/).filter(Boolean).length;
+    const words = safeText(value.script, 12000).split(/\s+/).filter(Boolean).length;
     const sceneSeconds = Array.isArray(value.scenes) ? value.scenes.reduce((sum, scene) => sum + Number(scene.seconds || 0), 0) : 0;
     if (!Array.isArray(value.scenes) || value.scenes.length !== 5 || words < 70 || words > 115 || sceneSeconds !== 40 ||
         value.scenes.some(scene => !safeText(scene.visualBrief, 500) || !safeText(scene.caption, 180))) throw new Error("SHORTS_OUTPUT_INCOMPLETE_OR_NOT_40_SECONDS");
   }
   if (studio === "book" && (!Array.isArray(value.chapters) || value.chapters.length < 4 || value.chapters.length > 8 ||
-      value.chapters.some(chapter => !safeText(chapter.title, 160) || safeText(chapter.body, 20000).split(/\\s+/).filter(Boolean).length < 500))) throw new Error("BOOK_OUTPUT_INCOMPLETE");
+      value.chapters.some(chapter => !safeText(chapter.title, 160) || safeText(chapter.body, 20000).split(/\s+/).filter(Boolean).length < 500))) throw new Error("BOOK_OUTPUT_INCOMPLETE");
   if (studio === "product" && (!Array.isArray(value.files) || value.files.length < 2 ||
       value.files.some(file => !safeText(file.name, 100) || safeText(file.content, 30000).length < 100))) throw new Error("PRODUCT_OUTPUT_INCOMPLETE");
   return { ...value, title, summary };
