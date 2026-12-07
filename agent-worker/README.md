@@ -17,7 +17,7 @@ A Cloudflare Worker + D1 orchestration service for autonomous draft generation. 
 
 ## Required Cloudflare configuration
 
-The deployment workflow is guarded and does not deploy from this feature branch. Before production rollout, the following must be configured in Cloudflare Dashboard → Workers & Pages → myearning-agent → Settings → Variables and Secrets:
+The deployment workflow is guarded and does not deploy from this feature branch. Before production rollout, the following must be configured in Cloudflare Dashboard → Workers & Pages → myearning-ai-backend → Settings → Variables and Secrets:
 
 1. USER_CREDENTIALS_ENCRYPTION_KEY — Worker Secret, base64 encoding of exactly 32 random bytes. Back it up securely outside GitHub. Losing it makes saved user provider keys undecryptable.
 2. OWNER_MIGRATION_TOKEN — Worker Secret, random value of at least 32 characters. Enter it only in the app's owner migration screen when copying the original owner's data.
