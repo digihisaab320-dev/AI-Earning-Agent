@@ -12,6 +12,19 @@ test("health endpoint exposes status but no secret material", async () => {
   assert.equal("token" in body, false);
 });
 
+test("health marks account backend ready only with a valid 32-byte encryption key", async () => {
+  const invalid = await worker.fetch(new Request("https://agent.example/health"), {
+    DB: {}, USER_CREDENTIALS_ENCRYPTION_KEY: "not-a-valid-key"
+  });
+  assert.equal((await invalid.json()).configured, false);
+  const valid = await worker.fetch(new Request("https://agent.example/health"), {
+    DB: {}, USER_CREDENTIALS_ENCRYPTION_KEY: Buffer.alloc(32, 4).toString("base64")
+  });
+  const body = await valid.json();
+  assert.equal(body.configured, true);
+  assert.equal(body.legacyConfigured, false);
+});
+
 test("private jobs endpoint rejects requests without bearer token", async () => {
   const response = await worker.fetch(new Request("https://agent.example/v1/jobs"), {});
   assert.equal(response.status, 401);
