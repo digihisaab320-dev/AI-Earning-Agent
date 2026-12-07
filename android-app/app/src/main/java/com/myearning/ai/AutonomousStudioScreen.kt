@@ -50,10 +50,15 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
                 preparingIds = preparingIds + job.id
                 preparationMessages = preparationMessages - job.id
                 if (studioKey == "shorts") {
-                    ShortVideoRenderer(context).render(artifact) { file, result ->
-                        preparingIds = preparingIds - job.id
-                        preparationMessages = preparationMessages + (job.id to result)
-                        if (file != null) preparedFiles = preparedFiles + (job.id to file)
+                    // Bitmap composition and video preparation must not run on the Compose main thread.
+                    executor.execute {
+                        ShortVideoRenderer(context).render(artifact) { file, result ->
+                            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                                preparingIds = preparingIds - job.id
+                                preparationMessages = preparationMessages + (job.id to result)
+                                if (file != null) preparedFiles = preparedFiles + (job.id to file)
+                            }
+                        }
                     }
                 } else {
                     executor.execute {
