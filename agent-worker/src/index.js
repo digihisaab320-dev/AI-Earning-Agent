@@ -345,6 +345,132 @@ async function finalizeLocalDay(env, localDate) {
   await audit(env, null, "daily_completion_report", report);
 }
 
+async function remainingUserDailySlots(env, userId) {
+  const day = localClock().date;
+  await env.DB.prepare("INSERT OR IGNORE INTO user_daily_limits(user_id,day_local) VALUES(?,?)").bind(userId, day).run();
+  const limit = Math.max(1, Number(env.MAX_DAILY_JOBS || 20));
+  const row = await env.DB.prepare("SELECT jobs_created FROM user_daily_limits WHERE user_id=? AND day_local=?").bind(userId, day).first();
+  const pending = await env.DB.prepare("SELECT COUNT(*) AS total FROM user_scheduled_tasks WHERE user_id=? AND local_date=? AND status IN ('queued','running')").bind(userId, day).first();
+  return Math.max(0, limit - Number(row?.jobs_created || 0) - Number(pending?.total || 0));
+}
+async function enqueueUserDemandBatch(env, userId, studio, localDate) {
+  const evidence = await trendEvidence();
+  if (evidence.filter(item => item.kind === "trend_feed").length < 2) return 0;
+  const availableSlots = await remainingUserDailySlots(env, userId);
+  if (availableSlots < 1) return 0;
+  const previous = await env.DB.prepare(
+    "SELECT title,summary FROM user_jobs WHERE user_id=? AND studio=? AND title<>'' ORDER BY created_at DESC LIMIT 40"
+  ).bind(userId, studio).all();
+  const prompt = "You are an evidence-first opportunity selector. Based only on supplied current trend RSS signals, return JSON {candidates:[{topic,reason,priority}]}. Return zero candidates if evidence is weak, repetitive, or not commercially useful. Select distinct worthwhile candidates, no more than " + availableSlots + " available daily slots. Do not claim sales, buyer intent, revenue or proven demand. Avoid prior work. For books, choose subjects supporting useful original practical ebooks; for products, choose concrete solvable customer problems. Evidence: " + JSON.stringify(evidence) + " Prior work: " + JSON.stringify(previous.results || []);
+  const plan = await callModel(env, prompt, 3500, userId);
+  await env.DB.prepare("UPDATE user_daily_limits SET model_calls=model_calls+1 WHERE user_id=? AND day_local=?").bind(userId, localDate).run();
+  if (!Array.isArray(plan.candidates)) return 0;
+  const seen = new Set();
+  const candidates = plan.candidates.slice(0, availableSlots).map(item => ({
+    topic: safeText(item.topic, 160), reason: safeText(item.reason, 400),
+    priority: Math.max(1, Math.min(99, Number(item.priority) || 50))
+  })).filter(item => {
+    const key = item.topic.toLowerCase();
+    if (!key || seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+  let inserted = 0;
+  for (const candidate of candidates) {
+    const result = await env.DB.prepare(
+      "INSERT OR IGNORE INTO user_scheduled_tasks(id,user_id,local_date,studio,topic,reason,priority,status,created_at) VALUES(?,?,?,?,?,?,?,'queued',?)"
+    ).bind(id(), userId, localDate, studio, candidate.topic, candidate.reason, candidate.priority, now()).run();
+    inserted += Number(result.meta?.changes || 0);
+  }
+  return inserted;
+}
+function isBookPublishingDay(localDate) {
+  const [year, month, day] = localDate.split("-").map(Number);
+  const ordinal = Math.floor(Date.UTC(year, month - 1, day) / 86400000);
+  return ordinal % 3 === 0;
+}
+async function planUserLocalDay(env, userId, localDate) {
+  const existing = await env.DB.prepare("SELECT status FROM user_daily_runs WHERE user_id=? AND local_date=?").bind(userId, localDate).first();
+  if (existing?.status === "planned" || existing?.status === "completed") return;
+  await env.DB.prepare("INSERT OR IGNORE INTO user_daily_runs(user_id,local_date,status,created_at) VALUES(?,?,'planning',?)")
+    .bind(userId, localDate, now()).run();
+  await env.DB.prepare(
+    "INSERT OR IGNORE INTO user_scheduled_tasks(id,user_id,local_date,studio,topic,reason,priority,status,created_at) VALUES(?,?,?,'shorts','','One daily 40-second English Short',60,'queued',?)"
+  ).bind(id(), userId, localDate, now()).run();
+  let products = 0, books = 0;
+  const planningWarnings = [];
+  try { products = await enqueueUserDemandBatch(env, userId, "product", localDate); }
+  catch (error) { planningWarnings.push({ studio: "product", code: safeText(error?.message || "RESEARCH_FAILED", 180) }); }
+  if (isBookPublishingDay(localDate)) {
+    try { books = await enqueueUserDemandBatch(env, userId, "book", localDate); }
+    catch (error) { planningWarnings.push({ studio: "book", code: safeText(error?.message || "RESEARCH_FAILED", 180) }); }
+  }
+  await env.DB.prepare("UPDATE user_daily_runs SET status='planned',planned_at=?,plan_json=? WHERE user_id=? AND local_date=?")
+    .bind(now(), JSON.stringify({ shorts: 1, products, books, bookCadenceDays: 3, planningWarnings, timezone: LOCAL_TIME_ZONE }), userId, localDate).run();
+  await env.DB.prepare("INSERT INTO user_audit_log(user_id,event,detail_json,created_at) VALUES(?,?,?,?)")
+    .bind(userId, "daily_plan_created", JSON.stringify({ localDate, shorts: 1, products, books, planningWarnings }), now()).run();
+}
+async function processNextUserScheduledTask(env) {
+  const day = localClock().date;
+  await env.DB.prepare("UPDATE user_scheduled_tasks SET status='failed',error_code='WORKER_LEASE_EXPIRED',finished_at=? WHERE status='running' AND started_at < ?")
+    .bind(now(), new Date(Date.now() - 60 * 60 * 1000).toISOString()).run();
+  const activeUserTask = await env.DB.prepare("SELECT id FROM user_scheduled_tasks WHERE status='running' LIMIT 1").first();
+  const activeLegacyTask = await env.DB.prepare("SELECT id FROM scheduled_tasks WHERE status='running' LIMIT 1").first();
+  if (activeUserTask || activeLegacyTask) return { status: "busy" };
+  const claimed = await env.DB.prepare(
+    "UPDATE user_scheduled_tasks SET status='running',started_at=? WHERE id=(" +
+    "SELECT task.id FROM user_scheduled_tasks task WHERE task.status='queued' AND task.local_date=? " +
+    "AND EXISTS(SELECT 1 FROM user_daily_runs run WHERE run.user_id=task.user_id AND run.local_date=task.local_date AND run.status='planned') " +
+    "ORDER BY COALESCE((SELECT MAX(previous.started_at) FROM user_scheduled_tasks previous WHERE previous.user_id=task.user_id AND previous.started_at IS NOT NULL),'') ASC, task.priority DESC, task.created_at ASC LIMIT 1) " +
+    "AND NOT EXISTS(SELECT 1 FROM user_scheduled_tasks WHERE status='running') " +
+    "AND NOT EXISTS(SELECT 1 FROM scheduled_tasks WHERE status='running') " +
+    "RETURNING id,user_id,studio,topic"
+  ).bind(now(), day).first();
+  if (!claimed) return { status: "idle" };
+  try {
+    const job = await createUserJob(env, claimed.user_id, claimed.studio, "daily_schedule", claimed.topic || "");
+    const result = scheduledTaskResult(job);
+    await env.DB.prepare("UPDATE user_scheduled_tasks SET status=?,error_code=?,finished_at=?,job_id=? WHERE id=? AND user_id=?")
+      .bind(result.status, result.errorCode, now(), job?.id || null, claimed.id, claimed.user_id).run();
+    return { status: result.status, taskId: claimed.id, jobId: job?.id || null };
+  } catch (error) {
+    const code = safeText(error?.message || "TASK_FAILED", 220);
+    await env.DB.prepare("UPDATE user_scheduled_tasks SET status='failed',error_code=?,finished_at=? WHERE id=? AND user_id=?")
+      .bind(code, now(), claimed.id, claimed.user_id).run();
+    await env.DB.prepare("INSERT INTO user_audit_log(user_id,event,detail_json,created_at) VALUES(?,?,?,?)")
+      .bind(claimed.user_id, "scheduled_task_failed", JSON.stringify({ taskId: claimed.id, code }), now()).run();
+    return { status: "failed", taskId: claimed.id, errorCode: code };
+  }
+}
+async function runUserAutomation(env) {
+  const day = localClock().date;
+  const activeUsers = await env.DB.prepare(
+    "SELECT settings.user_id FROM user_agent_settings settings " +
+    "JOIN provider_credentials credentials ON credentials.user_id=settings.user_id " +
+    "WHERE settings.automation_paused=0 AND settings.emergency_stop=0 ORDER BY settings.updated_at ASC LIMIT 25"
+  ).all();
+  for (const item of activeUsers.results || []) {
+    try {
+      await planUserLocalDay(env, item.user_id, day);
+    } catch (error) {
+      await env.DB.prepare("INSERT INTO user_daily_runs(user_id,local_date,status,created_at,report_json) VALUES(?,?,'failed',?,?) " +
+        "ON CONFLICT(user_id,local_date) DO UPDATE SET status='failed',report_json=excluded.report_json")
+        .bind(item.user_id, day, now(), JSON.stringify({ error: safeText(error?.message || "PLAN_FAILED", 180) })).run();
+    }
+  }
+  return await processNextUserScheduledTask(env);
+}
+async function finalizeUserDays(env, localDate) {
+  const runs = await env.DB.prepare("SELECT user_id FROM user_daily_runs WHERE local_date=? AND status IN ('planned','failed')").bind(localDate).all();
+  for (const item of runs.results || []) {
+    const counts = await env.DB.prepare("SELECT status,COUNT(*) AS total FROM user_scheduled_tasks WHERE user_id=? AND local_date=? GROUP BY status")
+      .bind(item.user_id, localDate).all();
+    const report = buildDailyReport(localDate, counts.results || []);
+    const runStatus = report.status === "completed" ? "completed" : "planned";
+    await env.DB.prepare("UPDATE user_daily_runs SET status=?,completed_at=?,report_json=? WHERE user_id=? AND local_date=?")
+      .bind(runStatus, report.completedAt, JSON.stringify(report), item.user_id, localDate).run();
+  }
+}
 async function getJob(env, jobId, userId = null) {
   const row = userId
     ? await env.DB.prepare("SELECT * FROM user_jobs WHERE id=? AND user_id=?").bind(jobId, userId).first()
