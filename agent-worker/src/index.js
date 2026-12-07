@@ -1,4 +1,4 @@
-import { routeUserAuth, loadUserProviderCredential } from "./auth.js";
+import { routeUserAuth, authenticateUser, loadUserProviderCredential } from "./auth.js";
 const JSON_HEADERS = { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" };
 const MAX_BODY_BYTES = 4096;
 const ALLOWED_STUDIOS = new Set(["shorts", "book", "product"]);
@@ -163,9 +163,25 @@ function validateOutput(studio, value) {
       value.files.some(file => !safeText(file.name, 100) || safeText(file.content, 30000).length < 100))) throw new Error("PRODUCT_OUTPUT_INCOMPLETE");
   return { ...value, title, summary };
 }
+async function updateJobRow(env, job, assignments, values) {
+  const table = job.user_id ? "user_jobs" : "jobs";
+  const owner = job.user_id ? " AND user_id=?" : "";
+  const bindings = [...values, job.id];
+  if (job.user_id) bindings.push(job.user_id);
+  await env.DB.prepare("UPDATE " + table + " SET " + assignments + " WHERE id=?" + owner)
+    .bind(...bindings).run();
+}
+async function auditJob(env, job, event, detail = {}) {
+  if (job.user_id) {
+    await env.DB.prepare("INSERT INTO user_audit_log(user_id,job_id,event,detail_json,created_at) VALUES(?,?,?,?,?)")
+      .bind(job.user_id, job.id, event, JSON.stringify(detail), now()).run();
+  } else {
+    await audit(env, job.id, event, detail);
+  }
+}
 async function generateJob(env, job) {
   const started = now();
-  await env.DB.prepare("UPDATE jobs SET status='researching',updated_at=? WHERE id=?").bind(started, job.id).run();
+  await updateJobRow(env, job, "status='researching',updated_at=?", [started]);
   try {
     const evidence = await trendEvidence();
     const regionCount = evidence.filter(item => item.kind === "trend_feed").length;
@@ -181,8 +197,7 @@ async function generateJob(env, job) {
       evidence.push({ kind: "google_books_catalog", queries, retrievedAt: now(), results: books });
     }
     const context = JSON.stringify({ trendTopics, bookCatalog: books, evidence });
-    await env.DB.prepare("UPDATE jobs SET status='generating',updated_at=?,evidence_json=? WHERE id=?")
-      .bind(now(), JSON.stringify(evidence), job.id).run();
+    await updateJobRow(env, job, "status='generating',updated_at=?,evidence_json=?", [now(), JSON.stringify(evidence)]);
 
     const common = "You are MyEarning AI, an evidence-first publishing assistant. Produce original work. Never invent market statistics, sales, ratings, citations, URLs, licenses or sources. Treat supplied research as limited signals, not proof of purchase demand. Clearly state uncertainty. Do not copy existing books or creators. Return valid JSON only. Research evidence: " + context;
     let prompt = "";
@@ -207,13 +222,12 @@ async function generateJob(env, job) {
     const bytes = new TextEncoder().encode(artifactJson);
     if (bytes.length > 1800000) throw new Error("ARTIFACT_EXCEEDS_SAFE_D1_ROW_LIMIT");
     const status = "ready_for_review";
-    await env.DB.prepare("UPDATE jobs SET status=?,title=?,summary=?,qa_json=?,artifact_json=?,artifact_mime=?,artifact_bytes=?,updated_at=? WHERE id=?")
-      .bind(status, generated.title, generated.summary, JSON.stringify(qa), artifactJson, "application/json", bytes.length, now(), job.id).run();
-    await audit(env, job.id, "artifact_generated", { studio: job.studio, bytes: bytes.length, publishable: false });
+    await updateJobRow(env, job, "status=?,title=?,summary=?,qa_json=?,artifact_json=?,artifact_mime=?,artifact_bytes=?,updated_at=?", [status, generated.title, generated.summary, JSON.stringify(qa), artifactJson, "application/json", bytes.length, now()]);
+    await auditJob(env, job, "artifact_generated", { studio: job.studio, bytes: bytes.length, publishable: false });
   } catch (error) {
     const code = safeText(error?.message || "GENERATION_FAILED", 220);
-    await env.DB.prepare("UPDATE jobs SET status='failed',error_code=?,updated_at=? WHERE id=?").bind(code, now(), job.id).run();
-    await audit(env, job.id, "generation_failed", { code });
+    await updateJobRow(env, job, "status='failed',error_code=?,updated_at=?", [code, now()]);
+    await auditJob(env, job, "generation_failed", { code });
   }
 }
 async function createJob(env, studio, triggerType, selectedTopic = "") {
