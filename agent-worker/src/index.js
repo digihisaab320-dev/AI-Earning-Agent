@@ -372,12 +372,13 @@ async function enqueueUserDemandBatch(env, userId, studio, localDate) {
   const previous = await env.DB.prepare(
     "SELECT title,summary FROM user_jobs WHERE user_id=? AND studio=? AND title<>'' ORDER BY created_at DESC LIMIT 40"
   ).bind(userId, studio).all();
-  const prompt = "You are an evidence-first opportunity selector. Based only on supplied current trend RSS signals, return JSON {candidates:[{topic,reason,priority}]}. Return zero candidates if evidence is weak, repetitive, or not commercially useful. Select distinct worthwhile candidates, no more than " + availableSlots + " available daily slots. Do not claim sales, buyer intent, revenue or proven demand. Avoid prior work. For books, choose subjects supporting useful original practical ebooks; for products, choose concrete solvable customer problems. Evidence: " + JSON.stringify(evidence) + " Prior work: " + JSON.stringify(previous.results || []);
+  const maxCandidates = studio === "book" ? Math.min(1, availableSlots) : availableSlots;
+  const prompt = "You are an evidence-first opportunity selector. Based only on supplied current trend RSS signals, return JSON {candidates:[{topic,reason,priority}]}. Return zero candidates if evidence is weak, repetitive, or not commercially useful. Select distinct worthwhile candidates, no more than " + maxCandidates + " available daily slots. Do not claim sales, buyer intent, revenue or proven demand. Avoid prior work. For books, choose subjects supporting useful original practical ebooks; for products, choose concrete solvable customer problems. Evidence: " + JSON.stringify(evidence) + " Prior work: " + JSON.stringify(previous.results || []);
   const plan = await callModel(env, prompt, 3500, userId);
   await env.DB.prepare("UPDATE user_daily_limits SET model_calls=model_calls+1 WHERE user_id=? AND day_local=?").bind(userId, localDate).run();
   if (!Array.isArray(plan.candidates)) return 0;
   const seen = new Set();
-  const candidates = plan.candidates.slice(0, availableSlots).map(item => ({
+  const candidates = plan.candidates.slice(0, maxCandidates).map(item => ({
     topic: safeText(item.topic, 160), reason: safeText(item.reason, 400),
     priority: Math.max(1, Math.min(99, Number(item.priority) || 50))
   })).filter(item => {
