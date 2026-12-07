@@ -136,8 +136,9 @@ fun AgentConnectionScreen(back: () -> Unit) {
                 ) { Text(if (busy) "Please wait…" else if (registerMode) "Create account" else "Sign in") }
                 if (!registerMode || pendingVerification) {
                     TextButton(
-                        enabled = !busy && email.contains("@"),
+                        enabled = !busy && endpoint.startsWith("https://") && email.contains("@"),
                         onClick = { runTask {
+                            store.setEndpoint(endpoint)
                             api.resendVerification(email)
                             pendingVerification = true
                             "If this account still needs verification, a fresh email has been sent."
@@ -146,8 +147,9 @@ fun AgentConnectionScreen(back: () -> Unit) {
                 }
                 if (!registerMode) {
                     TextButton(
-                        enabled = !busy && email.contains("@"),
+                        enabled = !busy && endpoint.startsWith("https://") && email.contains("@"),
                         onClick = { runTask {
+                            store.setEndpoint(endpoint)
                             api.requestPasswordReset(email)
                             "If a verified account exists, a password reset email has been sent."
                         } }
