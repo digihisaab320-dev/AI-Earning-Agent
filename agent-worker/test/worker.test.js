@@ -72,7 +72,7 @@ test("server control reports emergency stop state", async () => {
   assert.equal(body.emergencyStop, true);
 });
 
-test("emergency stop blocks manual generation", async () => {
+test("manual generation is disabled in favor of the autonomous queue", async () => {
   const env = {
     APP_ACCESS_TOKEN: "unit-test-access-token",
     DB: { prepare() { return { first: async () => ({ emergency_stop: 1 }) }; } }
@@ -82,8 +82,8 @@ test("emergency stop blocks manual generation", async () => {
     headers: { authorization: "Bearer unit-test-access-token", "content-type": "application/json" },
     body: JSON.stringify({ studio: "shorts" })
   }), env);
-  assert.equal(response.status, 400);
-  assert.equal((await response.json()).error, "EMERGENCY_STOP_ACTIVE");
+  assert.equal(response.status, 403);
+  assert.equal((await response.json()).error, "MANUAL_GENERATION_DISABLED_AUTONOMOUS_QUEUE_ONLY");
 });
 
 test("scheduler uses Saudi Arabia local time, not UTC", () => {
