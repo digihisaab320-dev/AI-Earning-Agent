@@ -5,79 +5,164 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.concurrent.Executors
 
 @Composable
-fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -> Unit) {
-    val book = studio == "Book Publishing Studio"
-    val product = studio == "Digital Product Studio"
-    val workflow = when {
-        book -> listOf("Demand research" to "Search demand, reader problems, competitor gaps and source quality", "Book creation" to "Original manuscript, chapters, examples, references and cover brief", "Quality review" to "Fact-checking, originality checks, proofreading and formatting", "Approval package" to "Complete preview, metadata and publishing checklist")
-        product -> listOf("Customer research" to "Find a real problem and verify demand and competing solutions", "Product creation" to "Build complete templates, guides, workbooks or useful downloadable files", "Quality review" to "Test every file, verify instructions, originality and usability", "Approval package" to "Finished files, preview images, listing copy and pricing research")
-        else -> listOf("Trend research" to "Select one relevant topic using current evidence and channel fit", "Short creation" to "Original 40-second English script, visuals, narration and captions", "Quality review" to "Fact-check, copyright review, pacing and audio/visual checks", "Approval package" to "Playable video preview, title, description and source notes")
+fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -> Unit, openConnection: () -> Unit) {
+    val context = LocalContext.current
+    val store = remember { AgentConnectionStore(context) }
+    val api = remember { AgentApiClient(store) }
+    val studioKey = when (studio) { "Book Publishing Studio" -> "book"; "Digital Product Studio" -> "product"; else -> "shorts" }
+    val executor = remember { Executors.newSingleThreadExecutor() }
+    var connected by remember { mutableStateOf(store.isConfigured()) }
+    var busy by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf(if (connected) "Loading agent jobs…" else "Connect the agent service to enable autonomous generation.") }
+    var jobs by remember { mutableStateOf<List<AgentJob>>(emptyList()) }
+
+    fun runAsync(action: () -> Unit) {
+        busy = true
+        executor.execute {
+            try { action() } catch (e: Exception) {
+                android.os.Handler(android.os.Looper.getMainLooper()).post { message = e.message ?: "Agent request failed."; busy = false }
+            }
+        }
     }
+    fun loadJobs() {
+        if (!store.isConfigured()) { connected = false; message = "Agent service is not configured yet."; return }
+        runAsync {
+            val result = api.listJobs(studioKey)
+            android.os.Handler(android.os.Looper.getMainLooper()).post { jobs = result; connected = true; message = if (result.isEmpty()) "No agent output yet. Start a run when ready." else "Loaded ${result.size} recent agent result(s)."; busy = false }
+        }
+    }
+    LaunchedEffect(studioKey) { if (connected) loadJobs() }
+
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
             TextButton(onClick = back) { Icon(Icons.Default.ArrowBack, null); Text("  All studios") }
             Text(studio, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-            Text("Autonomous workflow • You review the finished result", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("Agent-selected topics • complete draft preview • your approval before publishing", color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         item {
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)) {
-                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                    Text("Agent engine not connected yet", fontWeight = FontWeight.Bold)
-                    Text("This studio is being changed from manual forms to an agent-led workflow. No research or content has been generated yet. The run button will become available after secure AI and research services are connected.", style = MaterialTheme.typography.bodySmall)
+            Card(colors = CardDefaults.cardColors(containerColor = if (connected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.secondaryContainer)) {
+                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(if (connected) "Agent connection saved" else "Agent connection needed", fontWeight = FontWeight.Bold)
+                    Text(if (connected) "The app can request and review agent jobs. Scheduled jobs run only after the Worker is deployed and Cron Triggers are enabled." else "No AI generation is running until the secure backend setup is completed.", style = MaterialTheme.typography.bodySmall)
+                    Text(message, style = MaterialTheme.typography.bodySmall)
                 }
             }
         }
-        item { Text("What the agent will do automatically", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold) }
-        workflow.forEachIndexed { index, stage ->
-            item {
-                Card {
-                    Row(Modifier.fillMaxWidth().padding(14.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.primaryContainer) {
-                            Text(index.plus(1).toString(), Modifier.padding(horizontal = 12.dp, vertical = 8.dp), fontWeight = FontWeight.Bold)
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(enabled = connected && !busy, onClick = {
+                    runAsync {
+                        val job = api.createJob(studioKey)
+                        val updated = api.listJobs(studioKey)
+                        android.os.Handler(android.os.Looper.getMainLooper()).post {
+                            jobs = updated
+                            message = if (job.status == "ready_for_review") "Draft generated. Review the full output below; it is not published." else "Job status: ${job.status}"
+                            busy = false
                         }
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            Text(stage.first, fontWeight = FontWeight.SemiBold)
-                            Text(stage.second, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }, modifier = Modifier.weight(1f)) { Icon(Icons.Default.AutoAwesome, null); Spacer(Modifier.width(6.dp)); Text("Generate") }
+                OutlinedButton(enabled = connected && !busy, onClick = { loadJobs() }) { Icon(Icons.Default.Refresh, null); Text(" Refresh") }
+            }
+            if (!connected) Button(onClick = openConnection, modifier = Modifier.fillMaxWidth()) { Icon(Icons.Default.Cloud, null); Text(" Connect Agent Service") }
+        }
+        if (jobs.isEmpty()) {
+            item { EmptyScreen(Icons.Default.AutoAwesome, "No completed drafts yet", "Once connected, the agent selects a topic and creates the draft without asking you to write the idea, title or description.") }
+        } else {
+            items(jobs.size) { index ->
+                val job = jobs[index]
+                Card {
+                    Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                        Text(job.title.ifBlank { "Agent job" }, fontWeight = FontWeight.Bold)
+                        Text("Status: ${job.status.replace('_', ' ')}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                        Text(job.summary, style = MaterialTheme.typography.bodySmall)
+                        job.artifact?.let { ArtifactPreview(studioKey, it) }
+                        val qa = job.artifact?.optJSONArray("qualityChecks") ?: JSONArray()
+                        if (qa.length() > 0) {
+                            Text("Quality checks", fontWeight = FontWeight.SemiBold)
+                            for (q in 0 until qa.length()) {
+                                val check = qa.optJSONObject(q) ?: continue
+                                Text((if (check.optBoolean("passed")) "✓ " else "⚠ ") + check.optString("check") + ": " + check.optString("detail"), style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                        if (job.status == "ready_for_review" && job.reviewDecision.isBlank()) {
+                            Text("Content approval does not authorize public upload, pricing or account changes.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(enabled = !busy, onClick = {
+                                    runAsync {
+                                        api.review(job.id, true)
+                                        val updated = api.listJobs(studioKey)
+                                        android.os.Handler(android.os.Looper.getMainLooper()).post { jobs = updated; message = "Content review recorded. Publishing is still not authorized."; busy = false }
+                                    }
+                                }, modifier = Modifier.weight(1f)) { Text("Approve draft") }
+                                OutlinedButton(enabled = !busy, onClick = {
+                                    runAsync {
+                                        api.review(job.id, false)
+                                        val updated = api.listJobs(studioKey)
+                                        android.os.Handler(android.os.Looper.getMainLooper()).post { jobs = updated; message = "Draft rejected."; busy = false }
+                                    }
+                                }, modifier = Modifier.weight(1f)) { Text("Reject") }
+                            }
                         }
                     }
                 }
             }
         }
-        item {
-            Text("Connection checklist", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-            ReadinessRow("Secure AI generation service", "Not connected", false)
-            ReadinessRow("Permitted research/search sources", "Not connected", false)
-            if (!book && !product) ReadinessRow("Video, voice and caption production", "Not connected", false)
-            ReadinessRow("Approval Center", "Local review queue available", true)
-            ReadinessRow("Publishing account", "Not connected • approval required", false)
-        }
-        item {
-            Button(onClick = openApprovals, modifier = Modifier.fillMaxWidth()) {
-                Icon(Icons.Default.VerifiedUser, null)
-                Spacer(Modifier.width(8.dp))
-                Text("Open Approval Center")
-            }
-        }
-        item {
-            Text("Important: this is the workflow blueprint, not a running AI agent. It will not pretend to research, create files or upload content until those integrations pass real tests. The \$0 budget limit remains in force; any paid requirement stays disabled unless you approve it.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
+        item { Text("Publishing, uploads, price changes and payments are not implemented in this phase. A content approval never triggers them.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        item { TextButton(onClick = openApprovals) { Text("Open local Approval Center") } }
     }
 }
 
 @Composable
-private fun ReadinessRow(label: String, status: String, ready: Boolean) {
-    ListItem(
-        headlineContent = { Text(label, fontWeight = FontWeight.Medium) },
-        supportingContent = { Text(status, style = MaterialTheme.typography.bodySmall) },
-        leadingContent = {
-            Icon(if (ready) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked, null,
-                tint = if (ready) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+private fun ArtifactPreview(studio: String, artifact: JSONObject) {
+    val output = artifact.optJSONObject("output") ?: return
+    Text("Generated preview", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+    when (studio) {
+        "shorts" -> {
+            Text("Topic: " + output.optString("topic"), fontWeight = FontWeight.SemiBold)
+            Text("Hook: " + output.optString("hook"))
+            Text(output.optString("script"))
+            Text("Description: " + output.optString("description"), style = MaterialTheme.typography.bodySmall)
+            val scenes = output.optJSONArray("scenes") ?: JSONArray()
+            for (i in 0 until scenes.length()) {
+                val scene = scenes.optJSONObject(i) ?: continue
+                Text("Scene ${i + 1} • ${scene.optString("seconds")} sec", fontWeight = FontWeight.SemiBold)
+                Text(scene.optString("visualBrief") + " | Caption: " + scene.optString("caption"), style = MaterialTheme.typography.bodySmall)
+            }
         }
-    )
+        "book" -> {
+            Text(output.optString("subtitle"), color = MaterialTheme.colorScheme.primary)
+            Text("Audience: " + output.optString("audience"), style = MaterialTheme.typography.bodySmall)
+            val chapters = output.optJSONArray("chapters") ?: JSONArray()
+            for (i in 0 until chapters.length()) {
+                val chapter = chapters.optJSONObject(i) ?: continue
+                Text("Chapter ${i + 1}: " + chapter.optString("title"), fontWeight = FontWeight.SemiBold)
+                Text(chapter.optString("body"), style = MaterialTheme.typography.bodySmall)
+            }
+        }
+        else -> {
+            Text(output.optString("customerProblem"), style = MaterialTheme.typography.bodySmall)
+            val files = output.optJSONArray("files") ?: JSONArray()
+            for (i in 0 until files.length()) {
+                val file = files.optJSONObject(i) ?: continue
+                Text("File: " + file.optString("name"), fontWeight = FontWeight.SemiBold)
+                Text(file.optString("content").take(3500), style = MaterialTheme.typography.bodySmall)
+            }
+            Text(output.optString("instructions"), style = MaterialTheme.typography.bodySmall)
+        }
+    }
+    val limitations = output.optJSONArray("limitations") ?: JSONArray()
+    if (limitations.length() > 0) {
+        Text("Limitations", fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.error)
+        for (i in 0 until limitations.length()) Text("• " + limitations.optString(i), style = MaterialTheme.typography.bodySmall)
+    }
 }
