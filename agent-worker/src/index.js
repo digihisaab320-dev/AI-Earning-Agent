@@ -1,0 +1,208 @@
+const JSON_HEADERS = { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" };
+const MAX_BODY_BYTES = 4096;
+const ALLOWED_STUDIOS = new Set(["shorts", "book", "product"]);
+
+function json(data, status = 200) {
+  return new Response(JSON.stringify(data), { status, headers: JSON_HEADERS });
+}
+function now() { return new Date().toISOString(); }
+function id() { return crypto.randomUUID(); }
+function safeText(value, max = 500) {
+  return String(value ?? "").replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, max);
+}
+async function authorized(request, env) {
+  if (!env.APP_ACCESS_TOKEN) return false;
+  const supplied = request.headers.get("authorization") || "";
+  const expected = "Bearer " + env.APP_ACCESS_TOKEN;
+  const [a, b] = await Promise.all([
+    crypto.subtle.digest("SHA-256", new TextEncoder().encode(supplied)),
+    crypto.subtle.digest("SHA-256", new TextEncoder().encode(expected))
+  ]);
+  const aa = new Uint8Array(a), bb = new Uint8Array(b);
+  return aa.length === bb.length && aa.every((v, i) => v === bb[i]);
+}
+async function audit(env, jobId, event, detail = {}) {
+  await env.DB.prepare("INSERT INTO audit_log(job_id,event,detail_json,created_at) VALUES(?,?,?,?)")
+    .bind(jobId || null, event, JSON.stringify(detail), now()).run();
+}
+async function dailyBudget(env, reserve = true) {
+  const day = now().slice(0, 10);
+  await env.DB.prepare("INSERT OR IGNORE INTO daily_limits(day_utc) VALUES(?)").bind(day).run();
+  const row = await env.DB.prepare("SELECT jobs_created FROM daily_limits WHERE day_utc=?").bind(day).first();
+  const limit = Math.max(1, Number(env.MAX_DAILY_JOBS || 2));
+  if ((row?.jobs_created || 0) >= limit) return false;
+  if (reserve) await env.DB.prepare("UPDATE daily_limits SET jobs_created=jobs_created+1 WHERE day_utc=?").bind(day).run();
+  return true;
+}
+async function trendEvidence() {
+  const url = "https://trends.google.com/trending/rss?geo=US";
+  const response = await fetch(url, { headers: { "user-agent": "MyEarningAI/1.0 research-bot" }, cf: { cacheTtl: 900, cacheEverything: true } });
+  if (!response.ok) throw new Error("TREND_SOURCE_UNAVAILABLE");
+  const xml = await response.text();
+  const titles = [...xml.matchAll(/<title>(?:<!\[CDATA\[)?([\s\S]*?)(?:\]\]>)?<\/title>/g)]
+    .map(m => safeText(m[1].replace(/&amp;/g, "&").replace(/&quot;/g, '"'), 160))
+    .filter(t => t && !/^daily search trends$/i.test(t) && !/^google trends$/i.test(t))
+    .slice(0, 12);
+  if (!titles.length) throw new Error("NO_TREND_EVIDENCE");
+  return [{ source: url, retrievedAt: now(), kind: "trend_feed", topics: titles }];
+}
+async function bookEvidence(topic) {
+  const q = encodeURIComponent(topic);
+  const url = "https://www.googleapis.com/books/v1/volumes?q=" + q + "&maxResults=8&printType=books";
+  const response = await fetch(url);
+  if (!response.ok) return [];
+  const data = await response.json();
+  return (data.items || []).slice(0, 8).map(item => {
+    const v = item.volumeInfo || {};
+    return { title: safeText(v.title, 180), authors: (v.authors || []).slice(0, 3), averageRating: v.averageRating ?? null, ratingsCount: v.ratingsCount ?? 0, publishedDate: v.publishedDate || "", url: v.infoLink || "" };
+  });
+}
+async function callModel(env, prompt, maxTokens = 5000) {
+  if (!env.GEMINI_API_KEY) throw new Error("AI_PROVIDER_NOT_CONFIGURED");
+  const model = env.GEMINI_MODEL || "gemini-2.5-flash";
+  const endpoint = "https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent";
+  const response = await fetch(endpoint, {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-goog-api-key": env.GEMINI_API_KEY },
+    body: JSON.stringify({
+      contents: [{ role: "user", parts: [{ text: prompt }] }],
+      generationConfig: { temperature: 0.65, maxOutputTokens: maxTokens, responseMimeType: "application/json" }
+    })
+  });
+  if (!response.ok) {
+    const body = await response.text();
+    throw new Error(response.status === 429 ? "PROVIDER_QUOTA_EXCEEDED" : "PROVIDER_REQUEST_FAILED_" + response.status + "_" + body.slice(0, 160));
+  }
+  const data = await response.json();
+  const text = data.candidates?.[0]?.content?.parts?.map(p => p.text || "").join("") || "";
+  if (!text) throw new Error("EMPTY_MODEL_RESPONSE");
+  try { return JSON.parse(text); } catch { throw new Error("INVALID_MODEL_JSON"); }
+}
+function validateOutput(studio, value) {
+  if (!value || typeof value !== "object") throw new Error("INVALID_OUTPUT");
+  const title = safeText(value.title, 180);
+  const summary = safeText(value.summary, 1200);
+  if (!title || !summary) throw new Error("OUTPUT_MISSING_TITLE_OR_SUMMARY");
+  if (studio === "shorts" && (!Array.isArray(value.scenes) || value.scenes.length < 4 || !safeText(value.script, 12000))) throw new Error("SHORTS_OUTPUT_INCOMPLETE");
+  if (studio === "book" && (!Array.isArray(value.chapters) || value.chapters.length < 4 || value.chapters.some(c => !safeText(c.title, 160) || safeText(c.body, 100).length < 80))) throw new Error("BOOK_OUTPUT_INCOMPLETE");
+  if (studio === "product" && (!Array.isArray(value.files) || !value.files.length || value.files.some(f => !safeText(f.name, 100) || !safeText(f.content, 100).length))) throw new Error("PRODUCT_OUTPUT_INCOMPLETE");
+  return { ...value, title, summary };
+}
+async function generateJob(env, job) {
+  const started = now();
+  await env.DB.prepare("UPDATE jobs SET status='researching',updated_at=? WHERE id=?").bind(started, job.id).run();
+  try {
+    const evidence = await trendEvidence();
+    let books = [];
+    const trendTopics = evidence[0].topics;
+    const topic = trendTopics[0];
+    if (job.studio === "book") books = await bookEvidence(topic);
+    const context = JSON.stringify({ trendTopics, bookCatalog: books, evidence });
+    await env.DB.prepare("UPDATE jobs SET status='generating',updated_at=?,evidence_json=? WHERE id=?")
+      .bind(now(), JSON.stringify(evidence), job.id).run();
+
+    const common = "You are MyEarning AI, an evidence-first publishing assistant. Produce original work. Never invent market statistics, sales, ratings, citations, URLs, licenses or sources. Treat supplied research as limited signals, not proof of purchase demand. Clearly state uncertainty. Do not copy existing books or creators. Return valid JSON only. Research evidence: " + context;
+    let prompt = "";
+    if (job.studio === "shorts") {
+      prompt = common + "\nCreate ONE complete 40-second English YouTube Short in a coherent mixed-knowledge channel style. Pick the strongest suitable topic from the trend list, but only if it can be explained accurately; otherwise choose a well-established science/history/technology fact and mark trend fit as low. JSON fields: title,summary,topic,hook,script,description,hashtags(array),scenes(array of 5 objects with seconds,visualBrief,caption,voiceover),factChecks(array),sourceSuggestions(array of real source URLs or empty),limitations(array). Script must fit 40 seconds at natural speech. No copyrighted characters, clips, music or copied scripts.";
+    } else if (job.studio === "book") {
+      prompt = common + "\nSelect a book topic that can be responsibly justified from the trend signals and catalog evidence. Do not claim proven demand. Create a complete concise original practical ebook package with 4-6 substantial chapters, each body at least 700 words, clear actionable content, examples, conclusion, glossary if useful, and sourceNotes containing only verifiable source URLs or explicit 'needs manual verification'. JSON fields: title,summary,subtitle,audience,positioning,chapters(array title/body),description,keywords(array),sourceNotes(array),limitations(array). Catalog signals: " + JSON.stringify(books);
+    } else {
+      prompt = common + "\nChoose a practical digital product that addresses a specific problem related to the strongest suitable trend or an evergreen small-business workflow. Do not claim proven demand. Create complete usable source files, not merely an idea. Provide at least 2 files with file names and full contents; prefer CSV/Markdown/HTML templates that are genuinely usable. JSON fields: title,summary,customerProblem,audience,files(array name/mime/content),instructions,listingDescription,keywords(array),qaChecklist(array),limitations(array).";
+    }
+    const generated = validateOutput(job.studio, await callModel(env, prompt, job.studio === "book" ? 12000 : 7000));
+    const qa = [
+      { check: "required_structure", passed: true, detail: "Required fields and minimum content structure are present." },
+      { check: "source_traceability", passed: evidence.length > 0, detail: "Research feed captured with retrieval timestamp; it is a trend signal, not validated sales demand." },
+      { check: "human_fact_review", passed: false, detail: "Independent human fact and source review is still required." },
+      { check: "copyright_review", passed: false, detail: "Automated originality checks cannot guarantee non-infringement; human review is required." },
+      { check: "media_rendering", passed: job.studio !== "shorts", detail: job.studio === "shorts" ? "Script and scene plan only; playable video has not been rendered." : "Structured text files generated; final export formatting still requires app-side QA." }
+    ];
+    const artifact = { schemaVersion: 1, jobId: job.id, studio: job.studio, generatedAt: now(), research: evidence, output: generated, qualityChecks: qa, publishable: false };
+    const key = "jobs/" + job.id + "/artifact.json";
+    const bytes = new TextEncoder().encode(JSON.stringify(artifact, null, 2));
+    await env.ARTIFACTS.put(key, bytes, { httpMetadata: { contentType: "application/json; charset=utf-8" } });
+    const status = "ready_for_review";
+    await env.DB.prepare("UPDATE jobs SET status=?,title=?,summary=?,qa_json=?,artifact_key=?,artifact_mime=?,artifact_bytes=?,updated_at=? WHERE id=?")
+      .bind(status, generated.title, generated.summary, JSON.stringify(qa), key, "application/json", bytes.length, now(), job.id).run();
+    await audit(env, job.id, "artifact_generated", { studio: job.studio, bytes: bytes.length, publishable: false });
+  } catch (error) {
+    const code = safeText(error?.message || "GENERATION_FAILED", 220);
+    await env.DB.prepare("UPDATE jobs SET status='failed',error_code=?,updated_at=? WHERE id=?").bind(code, now(), job.id).run();
+    await audit(env, job.id, "generation_failed", { code });
+  }
+}
+async function createJob(env, studio, triggerType) {
+  if (!ALLOWED_STUDIOS.has(studio)) throw new Error("INVALID_STUDIO");
+  if (!await dailyBudget(env)) throw new Error("DAILY_JOB_LIMIT_REACHED");
+  const job = { id: id(), studio, triggerType, status: "queued", title: "", summary: "" };
+  await env.DB.prepare("INSERT INTO jobs(id,studio,trigger_type,status,created_at,updated_at) VALUES(?,?,?,?,?,?)")
+    .bind(job.id, studio, triggerType, "queued", now(), now()).run();
+  await audit(env, job.id, "job_created", { studio, triggerType });
+  await generateJob(env, job);
+  return await getJob(env, job.id);
+}
+async function getJob(env, jobId) {
+  const row = await env.DB.prepare("SELECT * FROM jobs WHERE id=?").bind(jobId).first();
+  if (!row) return null;
+  let artifact = null;
+  if (row.artifact_key) {
+    const object = await env.ARTIFACTS.get(row.artifact_key);
+    if (object) artifact = await object.json();
+  }
+  return { id: row.id, studio: row.studio, trigger: row.trigger_type, status: row.status, title: row.title, summary: row.summary, evidence: JSON.parse(row.evidence_json || "[]"), qualityChecks: JSON.parse(row.qa_json || "{}"), artifact, errorCode: row.error_code, createdAt: row.created_at, updatedAt: row.updated_at, reviewDecision: row.review_decision };
+}
+async function handle(request, env) {
+  const url = new URL(request.url);
+  if (url.pathname === "/health" && request.method === "GET") return json({ ok: true, service: "MyEarning AI Agent", configured: Boolean(env.APP_ACCESS_TOKEN && env.GEMINI_API_KEY && env.DB && env.ARTIFACTS) });
+  if (!await authorized(request, env)) return json({ error: "UNAUTHORIZED" }, 401);
+  if (url.pathname === "/v1/jobs" && request.method === "GET") {
+    const studio = url.searchParams.get("studio");
+    const rows = studio && ALLOWED_STUDIOS.has(studio)
+      ? await env.DB.prepare("SELECT id FROM jobs WHERE studio=? ORDER BY created_at DESC LIMIT 30").bind(studio).all()
+      : await env.DB.prepare("SELECT id FROM jobs ORDER BY created_at DESC LIMIT 30").all();
+    const jobs = [];
+    for (const row of rows.results || []) jobs.push(await getJob(env, row.id));
+    return json({ jobs });
+  }
+  if (url.pathname === "/v1/jobs" && request.method === "POST") {
+    const length = Number(request.headers.get("content-length") || 0);
+    if (length > MAX_BODY_BYTES) return json({ error: "BODY_TOO_LARGE" }, 413);
+    let body;
+    try { body = await request.json(); } catch { return json({ error: "INVALID_JSON" }, 400); }
+    try { return json({ job: await createJob(env, safeText(body.studio, 20), "manual") }, 201); }
+    catch (error) { return json({ error: safeText(error.message, 220) }, 400); }
+  }
+  const match = url.pathname.match(/^\/v1\/jobs\/([a-f0-9-]+)(?:\/(review))?$/i);
+  if (match && request.method === "GET" && !match[2]) {
+    const job = await getJob(env, match[1]);
+    return job ? json({ job }) : json({ error: "NOT_FOUND" }, 404);
+  }
+  if (match && request.method === "POST" && match[2]) {
+    let body;
+    try { body = await request.json(); } catch { return json({ error: "INVALID_JSON" }, 400); }
+    const decision = body.decision === "approve" ? "approved" : body.decision === "reject" ? "rejected" : "";
+    if (!decision) return json({ error: "INVALID_REVIEW_DECISION" }, 400);
+    const existing = await env.DB.prepare("SELECT status FROM jobs WHERE id=?").bind(match[1]).first();
+    if (!existing || existing.status !== "ready_for_review") return json({ error: "JOB_NOT_READY_FOR_REVIEW" }, 409);
+    await env.DB.prepare("UPDATE jobs SET status=?,review_decision=?,reviewed_at=?,updated_at=? WHERE id=?")
+      .bind(decision === "approved" ? "ready_for_review" : "rejected", decision, now(), now(), match[1]).run();
+    await audit(env, match[1], "content_reviewed", { decision, note: "Approval covers content review only; it does not authorize publishing." });
+    return json({ ok: true, decision, publishingAuthorized: false });
+  }
+  return json({ error: "NOT_FOUND" }, 404);
+}
+export default {
+  fetch: handle,
+  async scheduled(event, env, ctx) {
+    if (!env.APP_ACCESS_TOKEN || !env.GEMINI_API_KEY || !env.DB || !env.ARTIFACTS) return;
+    if (event.cron === "0 5 * * *") {
+      if (await dailyBudget(env)) await createJob(env, "shorts", "daily_schedule");
+    } else if (event.cron === "0 6 1 * *") {
+      if (await dailyBudget(env)) {
+        await createJob(env, "book", "monthly_schedule");
+        await createJob(env, "product", "monthly_schedule");
+      }
+    }
+  }
+};
