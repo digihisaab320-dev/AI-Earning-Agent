@@ -1,0 +1,76 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { callModel } from "../src/index.js";
+
+const encoder = new TextEncoder();
+function b64(bytes) {
+  let binary = "";
+  for (const value of bytes) binary += String.fromCharCode(value);
+  return btoa(binary);
+}
+async function encryptedKey(apiKey) {
+  const rawKey = crypto.getRandomValues(new Uint8Array(32));
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const key = await crypto.subtle.importKey("raw", rawKey, "AES-GCM", false, ["encrypt"]);
+  const cipher = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, encoder.encode(apiKey));
+  return {
+    secret: b64(rawKey),
+    stored: b64(iv) + "." + b64(new Uint8Array(cipher))
+  };
+}
+function userDb(provider, stored) {
+  return {
+    prepare(sql) {
+      assert.match(sql, /FROM provider_credentials WHERE user_id=\?/);
+      return {
+        bind(userId) {
+          assert.equal(userId, "user-private-123");
+          return { first: async () => ({ provider, encrypted_api_key: stored }) };
+        }
+      };
+    }
+  };
+}
+
+test("OpenAI generation uses only the authenticated user's decrypted key", async () => {
+  const apiKey = "sk-user-private-test-key-123456789012345";
+  const encrypted = await encryptedKey(apiKey);
+  const originalFetch = globalThis.fetch;
+  let captured;
+  globalThis.fetch = async (url, options) => {
+    captured = { url, options };
+    return new Response(JSON.stringify({
+      output: [{ type: "message", content: [{ type: "output_text", text: "{\\"title\\":\\"Hello\\",\\"summary\\":\\"World\\"}" }] }]
+    }), { status: 200, headers: { "content-type": "application/json" } });
+  };
+  try {
+    const result = await callModel({
+      DB: userDb("openai", encrypted.stored),
+      USER_CREDENTIALS_ENCRYPTION_KEY: encrypted.secret
+    }, "Return JSON", 128, "user-private-123");
+    assert.deepEqual(result, { title: "Hello", summary: "World" });
+    assert.equal(captured.url, "https://api.openai.com/v1/responses");
+    assert.equal(captured.options.headers.authorization, "Bearer " + apiKey);
+    assert.equal(JSON.parse(captured.options.body).model, "gpt-5-mini");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("a user without saved credentials cannot fall back to the owner's global Gemini key", async () => {
+  let requested = false;
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => { requested = true; throw new Error("unexpected provider call"); };
+  try {
+    await assert.rejects(
+      callModel({
+        GEMINI_API_KEY: "owner-global-key-must-not-be-shared",
+        DB: { prepare() { return { bind() { return { first: async () => null }; } }; } }
+      }, "Return JSON", 64, "user-private-123"),
+      /AI_PROVIDER_NOT_CONFIGURED/
+    );
+    assert.equal(requested, false);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
