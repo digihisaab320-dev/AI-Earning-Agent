@@ -7,8 +7,8 @@ The user should not have to invent topics, write titles/descriptions, outline ch
 - Android is the primary interface.
 - Zero-budget by default. No paid API, subscription, cloud host, advertising spend, or marketplace fee without explicit approval.
 - One English YouTube Short candidate per day, 40 seconds, mixed but coherent topics.
-- One complete book candidate every 3 days, subject to sufficient research evidence and quality gates.
-- One complete digital product candidate per day.
+- Books: no fixed one-book-per-period limit; the daily demand screen may generate up to 2 distinct book candidates when evidence, differentiation and free-tier quota allow.
+- Digital products: no fixed one-product-per-period limit; the daily demand screen may generate up to 3 distinct products when evidence, differentiation and free-tier quota allow.
 - One Android app opportunity researched and progressed per month; app building/testing is planned monthly, while public Play Store release always requires separate explicit user approval.
 - Books and digital products are chosen from evidence, not from a required user prompt.
 - Public publishing must remain behind an explicit approval gate.
@@ -25,7 +25,7 @@ The user should not have to invent topics, write titles/descriptions, outline ch
    - Shorts: daily trend scan -> channel-fit selection -> factual script -> original visuals/voice/captions -> render -> audio/visual/copyright QA.
 5. Artifact storage: private, user-controlled storage; short-lived download links; source/evidence metadata and version history.
 6. Approval service: item-level review decisions and audit records. Approve content for review only; publishing requires a separate confirmation showing platform, account, title, price and destination. Emergency stop blocks new scheduled and manual jobs; clearing it does not resume automation.
-7. Scheduler: one daily Shorts run, one daily digital-product run, and one book run per rolling 72-hour interval. Separately, the Android App Opportunity workflow targets one app per month (research, selection, build and test); this monthly app workflow is not yet implemented in the worker. Apply period-level deduplication, daily quota guard, pause switch and emergency stop. Android WorkManager is only a client reminder/sync mechanism, not a 24/7 cloud worker.
+7. Scheduler: one daily Shorts run, one daily demand-screened batch of up to 3 digital products and up to 2 books; generation stops when evidence is weak or the shared free-tier job budget is reached. Separately, the Android App Opportunity workflow targets one app per month (research, selection, build and test); this monthly app workflow is not yet implemented in the worker. Apply period-level deduplication, daily quota guard, pause switch and emergency stop. Android WorkManager is only a client reminder/sync mechanism, not a 24/7 cloud worker.
 8. Publishing adapters: implement only after the target platform's official API and terms support the intended action. Where no supported publishing API exists, prepare a ready-to-upload package and guide the user; do not automate browser workarounds that violate terms.
 
 ## Phased implementation
@@ -47,7 +47,7 @@ Connect YouTube and selected selling/publishing platforms only after the user co
 ## Current implementation status (2026-12-07)
 
 ### Code now added (not yet deployed or fully device-verified)
-- Cloudflare Worker API in `agent-worker/src/index.js`: bearer authentication, Google Trends RSS discovery, Google Books catalog lookup, Gemini server-side generation, D1 job/audit records and bounded JSON artifacts, rolling-72-hour book and daily product/Short schedules, daily quota guard and server-side pause control.
+- Cloudflare Worker API in `agent-worker/src/index.js`: bearer authentication, Google Trends RSS discovery, Google Books catalog lookup, Gemini server-side generation, D1 job/audit records and bounded JSON artifacts, daily demand-screened book/product batches and daily Short schedule, daily quota guard and server-side pause control.
 - D1 schema includes job history, audit log, daily limits and an automation pause flag defaulting to paused.
 - Android API client stores the Worker access token encrypted with Android Keystore. The credential preference file is excluded from Android cloud backup/device transfer.
 - Studios can request jobs, show generated previews and record content approve/reject decisions. Content approval never authorizes publishing.
