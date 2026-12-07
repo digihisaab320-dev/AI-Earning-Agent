@@ -156,12 +156,13 @@ private fun MyEarningApp() {
                     "Home" -> HomeScreen(ideas.size, paused, { page = "Research" }, { page = "Studios" }, { page = "Approvals" })
                     "Research" -> ResearchScreen(ideas, { addDialog = true })
                     "Studios" -> StudiosScreen({ page = "Book Studio" }, { page = "Product Studio" }, { page = "Shorts Studio" }, { page = "App Build Studio" }, { page = "Trading" })
-                    "Shorts Studio" -> AutonomousStudioScreen("YouTube Shorts Studio", { page = "Studios" }, { page = "Approvals" })
+                    "Shorts Studio" -> AutonomousStudioScreen("YouTube Shorts Studio", { page = "Studios" }, { page = "Approvals" }, { page = "Agent Connection" })
                     "App Build Studio" -> WorkspaceEditorScreen("app_build", "Android App Opportunity & Build Studio", "Global app opportunity", "Describe the customer problem, evidence, competitors, MVP scope, privacy and AdMob plan.", { page = "Studios" })
-                    "Book Studio" -> AutonomousStudioScreen("Book Publishing Studio", { page = "Studios" }, { page = "Approvals" })
-                    "Product Studio" -> AutonomousStudioScreen("Digital Product Studio", { page = "Studios" }, { page = "Approvals" })
+                    "Book Studio" -> AutonomousStudioScreen("Book Publishing Studio", { page = "Studios" }, { page = "Approvals" }, { page = "Agent Connection" })
+                    "Product Studio" -> AutonomousStudioScreen("Digital Product Studio", { page = "Studios" }, { page = "Approvals" }, { page = "Agent Connection" })
                     "More" -> MoreScreen { page = it }
                     "Approvals" -> ApprovalCenterScreen()
+                    "Agent Connection" -> AgentConnectionScreen { page = "More" }
                     "Finance" -> FinanceScreen()
                     "Trading" -> TradingAssistantScreen { page = "Studios" }
                     "Settings" -> SettingsScreen(paused, {
@@ -401,6 +402,7 @@ private fun MoreScreen(navigate: (String) -> Unit) {
         
         item { MenuItem("Android App Opportunity & Build Studio", "Global app research, Android build and Play release workflow", Icons.Default.Android) { navigate("App Build Studio") } }
         item { MenuItem("YouTube Shorts Studio", "One 40-second English Short candidate per day", Icons.Default.SmartDisplay) { navigate("Shorts Studio") } }
+        item { MenuItem("Agent Connection", "Connect the secure AI worker when setup is ready", Icons.Default.Cloud) { navigate("Agent Connection") } }
         item { MenuItem("Approval Center", "Review actions requiring your permission", Icons.Default.VerifiedUser) { navigate("Approvals") } }
         item { MenuItem("Sales & Finance", "Track actual sales, fees and refunds", Icons.Default.AccountBalanceWallet) { navigate("Finance") } }
         item { MenuItem("Settings", "Automation pause, budget and privacy", Icons.Default.Settings) { navigate("Settings") } }
