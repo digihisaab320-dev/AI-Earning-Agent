@@ -46,3 +46,33 @@ CREATE TABLE IF NOT EXISTS agent_settings (
 
 INSERT OR IGNORE INTO agent_settings(id, automation_paused, updated_at)
 VALUES(1, 1, CURRENT_TIMESTAMP);
+
+CREATE TABLE IF NOT EXISTS scheduled_tasks (
+  id TEXT PRIMARY KEY,
+  local_date TEXT NOT NULL,
+  studio TEXT NOT NULL CHECK (studio IN ('shorts','book','product')),
+  topic TEXT NOT NULL DEFAULT '',
+  reason TEXT NOT NULL DEFAULT '',
+  priority INTEGER NOT NULL DEFAULT 50,
+  status TEXT NOT NULL CHECK (status IN ('queued','running','completed','failed')),
+  job_id TEXT,
+  error_code TEXT,
+  created_at TEXT NOT NULL,
+  started_at TEXT,
+  finished_at TEXT
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_scheduled_task_dedupe
+  ON scheduled_tasks(local_date, studio, topic);
+CREATE INDEX IF NOT EXISTS idx_scheduled_task_queue
+  ON scheduled_tasks(local_date, status, priority DESC, created_at ASC);
+
+CREATE TABLE IF NOT EXISTS daily_runs (
+  local_date TEXT PRIMARY KEY,
+  status TEXT NOT NULL CHECK (status IN ('planning','planned','completed','failed')),
+  planned_at TEXT,
+  completed_at TEXT,
+  plan_json TEXT,
+  report_json TEXT,
+  created_at TEXT NOT NULL
+);
