@@ -65,7 +65,7 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
             }
         }
         item {
-            Text("Important: this is the workflow blueprint, not a running AI agent. It will not pretend to research, create files or upload content until those integrations pass real tests. The $0 budget limit remains in force; any paid requirement stays disabled unless you approve it.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("Important: this is the workflow blueprint, not a running AI agent. It will not pretend to research, create files or upload content until those integrations pass real tests. The \$0 budget limit remains in force; any paid requirement stays disabled unless you approve it.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
