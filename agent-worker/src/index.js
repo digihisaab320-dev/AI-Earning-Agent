@@ -553,13 +553,14 @@ async function migrateOwnerData(request, env, user) {
   for (let i = 0; i < a.length; i++) diff |= a[i] ^ b[i];
   if (diff !== 0) return json({ error: "INVALID_OWNER_MIGRATION_TOKEN" }, 403);
 
-  const existingProvider = await env.DB.prepare("SELECT user_id FROM provider_credentials WHERE user_id=? AND provider='gemini'").bind(user.id).first();
+  const existingGemini = await env.DB.prepare("SELECT user_id FROM provider_credentials WHERE user_id=? AND provider='gemini'").bind(user.id).first();
+  const anyProvider = await env.DB.prepare("SELECT provider FROM provider_credentials WHERE user_id=? LIMIT 1").bind(user.id).first();
   let encryptedOwnerKey = null;
-  if (!existingProvider && env.GEMINI_API_KEY) {
+  if (!existingGemini && env.GEMINI_API_KEY) {
     try { encryptedOwnerKey = await encryptUserProviderCredential(env, "gemini", env.GEMINI_API_KEY); }
     catch { return json({ error: "OWNER_PROVIDER_KEY_ENCRYPTION_FAILED" }, 503); }
   }
-  if (!existingProvider && !encryptedOwnerKey) return json({ error: "ADD_OR_CONFIGURE_OWNER_PROVIDER_KEY_FIRST" }, 409);
+  if (!anyProvider && !encryptedOwnerKey) return json({ error: "ADD_OR_CONFIGURE_OWNER_PROVIDER_KEY_FIRST" }, 409);
 
   const statements = [
     env.DB.prepare("INSERT OR IGNORE INTO user_jobs(id,user_id,studio,trigger_type,status,title,summary,evidence_json,qa_json,artifact_json,artifact_mime,artifact_bytes,error_code,created_at,updated_at,reviewed_at,review_decision) " +
