@@ -98,8 +98,8 @@ fun AgentConnectionScreen(back: () -> Unit) {
                             provider = saved.optString("provider", "gemini").ifBlank { "gemini" }
                             configured = saved.optBoolean("configured")
                             AgentSyncScheduler.ensureScheduled(context)
-                            "Account " + if (registerMode) "created" else "signed in" + ". " +
-                                if (configured) "Your AI provider is ready." else "Now add your Gemini or OpenAI API key."
+                            "Account " + (if (registerMode) "created" else "signed in") + ". " +
+                                (if (configured) "Your AI provider is ready." else "Now add your Gemini or OpenAI API key.")
                         }
                     },
                     modifier = Modifier.fillMaxWidth()
