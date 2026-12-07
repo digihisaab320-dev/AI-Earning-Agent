@@ -119,3 +119,41 @@ test("midnight report completes only after all tasks are terminal", () => {
   assert.equal(report.pendingTaskCount, 0);
   assert.equal(report.completedAt, "2026-12-08T00:00:00.000Z");
 });
+
+
+test("new account endpoints fail closed without a valid session", async () => {
+  const me = await worker.fetch(new Request("https://agent.example/v1/auth/me"), {});
+  assert.equal(me.status, 401);
+  assert.deepEqual(await me.json(), { error: "UNAUTHORIZED" });
+
+  const providers = await worker.fetch(new Request("https://agent.example/v1/providers"), {});
+  assert.equal(providers.status, 401);
+  assert.deepEqual(await providers.json(), { error: "UNAUTHORIZED" });
+});
+
+test("registration validates email and password before touching the database", async () => {
+  const invalidEmail = await worker.fetch(new Request("https://agent.example/v1/auth/register", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ email: "not-an-email", password: "a-very-long-password" })
+  }), {});
+  assert.equal(invalidEmail.status, 400);
+  assert.equal((await invalidEmail.json()).error, "INVALID_EMAIL");
+
+  const weakPassword = await worker.fetch(new Request("https://agent.example/v1/auth/register", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ email: "user@example.com", password: "short" })
+  }), {});
+  assert.equal(weakPassword.status, 400);
+  assert.equal((await weakPassword.json()).error, "PASSWORD_MUST_BE_12_TO_128_CHARACTERS");
+});
+
+test("provider key routes do not accept unauthenticated writes", async () => {
+  const response = await worker.fetch(new Request("https://agent.example/v1/providers", {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ provider: "gemini", apiKey: "a-long-placeholder-api-key-value" })
+  }), {});
+  assert.equal(response.status, 401);
+});
