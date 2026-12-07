@@ -99,16 +99,19 @@ CREATE TABLE IF NOT EXISTS user_sessions (
 );
 CREATE INDEX IF NOT EXISTS idx_user_sessions_user ON user_sessions(user_id, expires_at);
 CREATE TABLE IF NOT EXISTS provider_credentials (
-  user_id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
   provider TEXT NOT NULL CHECK(provider IN ('gemini','openai')),
   encrypted_api_key TEXT NOT NULL,
   updated_at TEXT NOT NULL,
+  PRIMARY KEY(user_id, provider),
   FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
 );
 CREATE TABLE IF NOT EXISTS user_agent_settings (
   user_id TEXT PRIMARY KEY,
   automation_paused INTEGER NOT NULL DEFAULT 1,
   emergency_stop INTEGER NOT NULL DEFAULT 0,
+  selected_provider TEXT NOT NULL DEFAULT 'gemini' CHECK(selected_provider IN ('gemini','openai')),
+  fallback_provider TEXT CHECK(fallback_provider IN ('gemini','openai') OR fallback_provider IS NULL),
   updated_at TEXT NOT NULL,
   FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
 );
