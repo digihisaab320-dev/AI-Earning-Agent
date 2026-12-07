@@ -11,7 +11,7 @@ Android-first control center for autonomous digital publishing workflows.
 - Autonomy-first workflow/readiness screens for Book, Digital Product and YouTube Shorts
 
 ## Autonomous workflow implementation status
-- Agent Worker scaffold is in `agent-worker/`: authenticated API, D1 job/audit schema, R2 artifact storage, Gemini server-side adapter, trend/catalog research, scheduled Short + monthly book/product jobs, and server-side pause control.
+- Agent Worker scaffold is in `agent-worker/`: authenticated API, D1 job/audit schema, D1 artifact storage, Gemini server-side adapter, multi-region trend/catalog research, daily Short + digital-product jobs and monthly book jobs, and server-side pause control.
 - Android stores the Worker access token encrypted with Android Keystore and excludes its preferences from Android backup.
 - Book exports: Markdown, PDF and EPUB packaged in a ZIP.
 - Digital product exports: generated files packaged in a ZIP.
