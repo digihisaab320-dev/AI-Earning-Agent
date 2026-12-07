@@ -161,10 +161,10 @@ async function generateJob(env, job) {
 async function createJob(env, studio, triggerType) {
   if (!ALLOWED_STUDIOS.has(studio)) throw new Error("INVALID_STUDIO");
   const current = new Date();
-  const start = studio === "shorts"
+  const start = studio === "book"
     ? new Date(Date.UTC(current.getUTCFullYear(), current.getUTCMonth(), current.getUTCDate()))
     : new Date(Date.UTC(current.getUTCFullYear(), current.getUTCMonth(), 1));
-  const end = studio === "shorts"
+  const end = studio === "book"
     ? new Date(start.getTime() + 86400000)
     : new Date(Date.UTC(current.getUTCFullYear(), current.getUTCMonth() + 1, 1));
   const existing = await env.DB.prepare(
@@ -261,11 +261,10 @@ export default {
     if (await automationPaused(env)) return;
     if (event.cron === "0 5 * * *") {
       ctx.waitUntil(createJob(env, "shorts", "daily_schedule").catch(() => undefined));
-    } else if (event.cron === "0 6 1 * *") {
-      ctx.waitUntil((async () => {
-        try { await createJob(env, "book", "monthly_schedule"); } catch {}
-        try { await createJob(env, "product", "monthly_schedule"); } catch {}
-      })());
+    } else if (event.cron === "0 6 * * *") {
+      ctx.waitUntil(createJob(env, "product", "daily_schedule").catch(() => undefined));
+    } else if (event.cron === "0 7 1 * *") {
+      ctx.waitUntil(createJob(env, "book", "monthly_schedule").catch(() => undefined));
     }
   }
 };
