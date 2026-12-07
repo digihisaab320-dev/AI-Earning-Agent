@@ -1,0 +1,147 @@
+import sqlite3
+from pathlib import Path
+
+root = Path(__file__).resolve().parents[1]
+db = sqlite3.connect(":memory:")
+db.execute("PRAGMA foreign_keys = ON")
+db.executescript((root / "schema.sql").read_text())
+db.executescript((root / "migrations/0002_user_scoped_data.sql").read_text())
+db.executescript((root / "migrations/0003_email_verification_password_recovery.sql").read_text())
+# Re-applying the email migration is safe for repeated deployments.
+db.executescript((root / "migrations/0003_email_verification_password_recovery.sql").read_text())
+
+tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+required = {"users", "user_sessions", "provider_credentials", "user_agent_settings",
+            "user_jobs", "user_scheduled_tasks", "user_daily_runs",
+            "user_daily_limits", "user_audit_log", "auth_rate_limits", "user_migration_state", "verified_emails", "email_action_tokens"}
+assert required <= tables, f"Missing tables: {required - tables}"
+
+for user_id, email in (("u1", "one@example.test"), ("u2", "two@example.test")):
+    db.execute(
+        "INSERT INTO users(id,email,password_hash,password_salt,created_at) VALUES(?,?,?,?,?)",
+        (user_id, email, "hash", "salt", "2026-12-07T00:00:00Z"),
+    )
+
+for job_id, user_id in (("j1", "u1"), ("j2", "u2")):
+    db.execute(
+        """INSERT INTO user_jobs(id,user_id,studio,trigger_type,status,created_at,updated_at)
+           VALUES(?,?, 'shorts','daily_schedule','queued','2026-12-07','2026-12-07')""",
+        (job_id, user_id),
+    )
+
+assert db.execute("SELECT COUNT(*) FROM user_jobs WHERE user_id='u1'").fetchone()[0] == 1
+assert db.execute("SELECT COUNT(*) FROM user_jobs WHERE user_id='u2'").fetchone()[0] == 1
+assert db.execute("SELECT COUNT(*) FROM user_jobs WHERE user_id='u1' AND id='j2'").fetchone()[0] == 0
+
+# Verification records and recovery tokens are account-scoped and one-time capable.
+db.execute("INSERT INTO verified_emails(user_id,verified_at) VALUES('u1','2026-12-08T00:00:00Z')")
+assert db.execute("SELECT COUNT(*) FROM verified_emails WHERE user_id='u1'").fetchone()[0] == 1
+db.execute(
+    "INSERT INTO email_action_tokens(id,user_id,purpose,token_hash,expires_at,created_at) VALUES(?,?,?,?,?,?)",
+    ("verify-u2", "u2", "verify", "hash-u2", "2026-12-09T00:00:00Z", "2026-12-08T00:00:00Z"),
+)
+assert db.execute("SELECT user_id FROM email_action_tokens WHERE token_hash='hash-u2'").fetchone()[0] == "u2"
+try:
+    db.execute(
+        "INSERT INTO email_action_tokens(id,user_id,purpose,token_hash,expires_at,created_at) VALUES(?,?,?,?,?,?)",
+        ("bad-purpose", "u2", "login", "hash-bad", "2026-12-09T00:00:00Z", "2026-12-08T00:00:00Z"),
+    )
+    raise AssertionError("Unsupported email action purpose was accepted")
+except sqlite3.IntegrityError:
+    pass
+
+db.execute(
+    """INSERT INTO user_scheduled_tasks(id,user_id,local_date,studio,topic,status,created_at)
+       VALUES('t1','u1','2026-12-07','shorts','','queued','2026-12-07')"""
+)
+try:
+    db.execute(
+        """INSERT INTO user_scheduled_tasks(id,user_id,local_date,studio,topic,status,created_at)
+           VALUES('t2','u1','2026-12-07','shorts','','queued','2026-12-07')"""
+    )
+    raise AssertionError("Per-user task deduplication was not enforced")
+except sqlite3.IntegrityError:
+    pass
+
+db.execute(
+    "INSERT INTO provider_credentials(user_id,provider,encrypted_api_key,updated_at) VALUES('u1','gemini','cipher','now')"
+)
+db.execute(
+    "INSERT INTO provider_credentials(user_id,provider,encrypted_api_key,updated_at) VALUES('u1','openai','cipher2','now')"
+)
+try:
+    db.execute(
+        "INSERT INTO provider_credentials(user_id,provider,encrypted_api_key,updated_at) VALUES('u1','gemini','duplicate','later')"
+    )
+    raise AssertionError("A user should have only one key per provider")
+except sqlite3.IntegrityError:
+    pass
+assert db.execute("SELECT COUNT(*) FROM provider_credentials WHERE user_id='u1'").fetchone()[0] == 2
+
+print("Schema, migration, foreign keys, per-user data partitioning and constraints passed.")
+
+
+# Owner migration is intentionally additive and repeatable: legacy rows remain
+# intact while a copy is made into the owner's user-scoped tables.
+owner_id = "owner-1"
+db.execute(
+    "INSERT INTO users(id,email,password_hash,password_salt,created_at) VALUES(?,?,?,?,?)",
+    (owner_id, "owner@example.test", "hash", "salt", "2026-12-07T00:00:00Z"),
+)
+db.execute(
+    """INSERT INTO jobs(id,studio,trigger_type,status,created_at,updated_at)
+       VALUES('legacy-job','shorts','daily_schedule','ready_for_review','2026-12-07','2026-12-07')"""
+)
+db.execute(
+    """INSERT INTO scheduled_tasks(id,local_date,studio,topic,reason,priority,status,job_id,created_at)
+       VALUES('legacy-task','2026-12-07','shorts','','daily',60,'completed','legacy-job','2026-12-07')"""
+)
+db.execute(
+    """INSERT INTO daily_runs(local_date,status,created_at)
+       VALUES('2026-12-07','planned','2026-12-07')"""
+)
+db.execute(
+    "INSERT INTO daily_limits(day_utc,jobs_created,model_calls) VALUES('2026-12-07',1,2)"
+)
+db.execute(
+    "INSERT INTO audit_log(job_id,event,detail_json,created_at) VALUES('legacy-job','created','{}','2026-12-07')"
+)
+db.execute("INSERT INTO user_agent_settings(user_id,automation_paused,emergency_stop,updated_at) VALUES(?,1,0,'now')", (owner_id,))
+
+migration_statements = [
+    ("INSERT OR IGNORE INTO user_jobs(id,user_id,studio,trigger_type,status,title,summary,evidence_json,qa_json,artifact_json,artifact_mime,artifact_bytes,error_code,created_at,updated_at,reviewed_at,review_decision) SELECT id,?,studio,trigger_type,status,title,summary,evidence_json,qa_json,artifact_json,artifact_mime,artifact_bytes,error_code,created_at,updated_at,reviewed_at,review_decision FROM jobs", (owner_id,)),
+    ("INSERT OR IGNORE INTO user_scheduled_tasks(id,user_id,local_date,studio,topic,reason,priority,status,job_id,error_code,created_at,started_at,finished_at) SELECT id,?,local_date,studio,topic,reason,priority,status,job_id,error_code,created_at,started_at,finished_at FROM scheduled_tasks", (owner_id,)),
+    ("INSERT OR IGNORE INTO user_daily_runs(user_id,local_date,status,planned_at,completed_at,plan_json,report_json,created_at) SELECT ?,local_date,status,planned_at,completed_at,plan_json,report_json,created_at FROM daily_runs", (owner_id,)),
+    ("INSERT OR IGNORE INTO user_daily_limits(user_id,day_local,jobs_created,model_calls) SELECT ?,day_utc,jobs_created,model_calls FROM daily_limits", (owner_id,)),
+    ("INSERT OR IGNORE INTO user_audit_log(legacy_id,user_id,job_id,event,detail_json,created_at) SELECT id,?,job_id,event,detail_json,created_at FROM audit_log", (owner_id,)),
+]
+for sql, values in migration_statements:
+    db.execute(sql, values)
+for sql, values in migration_statements:
+    db.execute(sql, values)
+
+assert db.execute("SELECT COUNT(*) FROM user_jobs WHERE user_id=? AND id='legacy-job'", (owner_id,)).fetchone()[0] == 1
+assert db.execute("SELECT COUNT(*) FROM user_scheduled_tasks WHERE user_id=? AND id='legacy-task'", (owner_id,)).fetchone()[0] == 1
+assert db.execute("SELECT COUNT(*) FROM user_daily_runs WHERE user_id=? AND local_date='2026-12-07'", (owner_id,)).fetchone()[0] == 1
+assert db.execute("SELECT COUNT(*) FROM user_daily_limits WHERE user_id=? AND day_local='2026-12-07'", (owner_id,)).fetchone()[0] == 1
+assert db.execute("SELECT COUNT(*) FROM user_audit_log WHERE user_id=? AND legacy_id=1", (owner_id,)).fetchone()[0] == 1
+assert db.execute("SELECT COUNT(*) FROM jobs WHERE id='legacy-job'").fetchone()[0] == 1
+assert db.execute("SELECT COUNT(*) FROM audit_log").fetchone()[0] == 1
+
+
+# Re-running the owner migration must not reset automation settings changed
+# by the owner after the first migration.
+db.execute(
+    "INSERT OR IGNORE INTO user_migration_state(user_id,migration_key,migrated_at) VALUES(?,'legacy_owner_v1','first')",
+    (owner_id,),
+)
+db.execute("UPDATE user_agent_settings SET automation_paused=0 WHERE user_id=?", (owner_id,))
+db.execute(
+    """UPDATE user_agent_settings SET automation_paused=COALESCE((SELECT automation_paused FROM agent_settings WHERE id=1),1),
+       emergency_stop=COALESCE((SELECT emergency_stop FROM agent_settings WHERE id=1),0),updated_at='second'
+       WHERE user_id=? AND NOT EXISTS(
+         SELECT 1 FROM user_migration_state WHERE user_id=? AND migration_key='legacy_owner_v1'
+       )""",
+    (owner_id, owner_id),
+)
+assert db.execute("SELECT automation_paused FROM user_agent_settings WHERE user_id=?", (owner_id,)).fetchone()[0] == 0

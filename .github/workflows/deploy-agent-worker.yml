@@ -1,12 +1,9 @@
 name: Deploy MyEarning Agent Worker
 
 on:
+  # Production deployment is manual-only. Merging a PR must never deploy
+  # or apply production D1 migrations without the owner's explicit approval.
   workflow_dispatch:
-  push:
-    branches: ["feature/xauusd-trading-assistant"]
-    paths:
-      - "agent-worker/**"
-      - ".github/workflows/deploy-agent-worker.yml"
 
 permissions:
   contents: read
@@ -42,6 +39,8 @@ jobs:
             python3 -c 'import os,pathlib; p=pathlib.Path("wrangler.toml"); p.write_text(p.read_text().replace("SET_AFTER_CREATE_D1_DATABASE", os.environ["CLOUDFLARE_D1_DATABASE_ID"]))'
           command: |
             d1 execute myearning-agent --remote --file=schema.sql
+            d1 execute myearning-agent --remote --file=migrations/0002_user_scoped_data.sql
+            d1 execute myearning-agent --remote --file=migrations/0003_email_verification_password_recovery.sql
             deploy
         env:
           CLOUDFLARE_D1_DATABASE_ID: ${{ secrets.CLOUDFLARE_D1_DATABASE_ID }}

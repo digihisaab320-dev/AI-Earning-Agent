@@ -14,7 +14,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 private fun tradingPrefs(context: Context) =
-    context.getSharedPreferences("myearning", Context.MODE_PRIVATE)
+    accountPrefs(context)
 
 private data class JournalTrade(
     val id: String,

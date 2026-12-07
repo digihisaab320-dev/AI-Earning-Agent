@@ -1,6 +1,7 @@
 package com.myearning.ai
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
@@ -25,27 +26,67 @@ data class AgentJob(
     val errorCode: String
 )
 
-class AgentConnectionStore(context: Context) {
+class AgentConnectionStore(private val context: Context) {
     private val prefs = context.getSharedPreferences("agent_connection", Context.MODE_PRIVATE)
     private val alias = "myearning_agent_access_v1"
 
     fun endpoint(): String = prefs.getString("endpoint", "") ?: ""
     fun isConfigured(): Boolean = endpoint().startsWith("https://") && prefs.contains("token_enc")
 
-    fun save(endpointInput: String, tokenInput: String) {
+    fun setEndpoint(endpointInput: String) {
+        val endpoint = endpointInput.trim().trimEnd('/')
+        require(endpoint.startsWith("https://")) { "Worker URL must use HTTPS." }
+        prefs.edit().putString("endpoint", endpoint).apply()
+    }
+
+    fun save(endpointInput: String, tokenInput: String, userId: String) {
         val endpoint = endpointInput.trim().trimEnd('/')
         val token = tokenInput.trim()
+        val accountId = userId.trim()
         require(endpoint.startsWith("https://")) { "Worker URL must use HTTPS." }
-        require(token.length >= 32) { "Access token appears too short." }
+        require(token.length >= 32) { "Session token appears too short." }
+        require(accountId.isNotBlank()) { "Account ID is missing." }
+
+        // Claim existing on-device workspace data once for the first account.
+        // Later accounts always receive a separate preference namespace.
+        if (prefs.getString("user_id", null).isNullOrBlank()) {
+            val legacy = contextPrefs()
+            val account = context.getSharedPreferences("myearning_account_" + accountId, Context.MODE_PRIVATE)
+            if (legacy.all.isNotEmpty()) {
+                val editor = account.edit()
+                val existingKeys = account.all.keys
+                legacy.all.forEach { (key, value) ->
+                    if (key !in existingKeys) {
+                        when (value) {
+                            is String -> editor.putString(key, value)
+                            is Boolean -> editor.putBoolean(key, value)
+                            is Int -> editor.putInt(key, value)
+                            is Long -> editor.putLong(key, value)
+                            is Float -> editor.putFloat(key, value)
+                            is Set<*> -> editor.putStringSet(key, value.filterIsInstance<String>().toSet())
+                        }
+                    }
+                }
+                editor.apply()
+                legacy.edit().clear().apply()
+            }
+        }
+
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, secretKey())
         val encrypted = cipher.doFinal(token.toByteArray(Charsets.UTF_8))
         val combined = cipher.iv + encrypted
         prefs.edit()
             .putString("endpoint", endpoint)
+            .putString("user_id", accountId)
             .putString("token_enc", Base64.encodeToString(combined, Base64.NO_WRAP))
             .apply()
     }
+
+    fun userId(): String = prefs.getString("user_id", "") ?: ""
+
+    private fun contextPrefs(): SharedPreferences =
+        context.getSharedPreferences("myearning", Context.MODE_PRIVATE)
 
     fun clear() { prefs.edit().clear().apply() }
 
@@ -74,28 +115,73 @@ class AgentConnectionStore(context: Context) {
     }
 }
 
+fun accountPrefs(context: Context): SharedPreferences {
+    val accountId = AgentConnectionStore(context).userId()
+    val name = if (accountId.isBlank()) "myearning" else "myearning_account_" + accountId
+    return context.getSharedPreferences(name, Context.MODE_PRIVATE)
+}
+
 class AgentApiClient(private val store: AgentConnectionStore) {
+    fun authenticate(endpoint: String, email: String, password: String, register: Boolean): JSONObject {
+        store.setEndpoint(endpoint)
+        val path = if (register) "/v1/auth/register" else "/v1/auth/login"
+        val result = request(path, "POST", JSONObject().put("email", email).put("password", password), false)
+        if (register && result.optBoolean("verificationRequired")) return result
+        val sessionToken = result.getJSONObject("session").getString("token")
+        val userId = result.getJSONObject("user").getString("id")
+        store.save(endpoint, sessionToken, userId)
+        return result
+    }
+
+    fun resendVerification(email: String): JSONObject =
+        request("/v1/auth/resend-verification", "POST", JSONObject().put("email", email), false)
+    fun requestPasswordReset(email: String): JSONObject =
+        request("/v1/auth/forgot-password", "POST", JSONObject().put("email", email), false)
+    fun providerStatus(): JSONObject = request("/v1/providers", "GET", null, true)
+    fun saveProvider(provider: String, apiKey: String): JSONObject =
+        request("/v1/providers", "PUT", JSONObject().put("provider", provider).put("apiKey", apiKey), true)
+    fun selectProvider(provider: String, fallbackProvider: String?): JSONObject {
+        val body = JSONObject().put("provider", provider)
+        if (fallbackProvider != null) body.put("fallbackProvider", fallbackProvider)
+        return request("/v1/providers/selection", "PUT", body, true)
+    }
+    fun testProvider(provider: String? = null): JSONObject {
+        val body = JSONObject()
+        if (provider != null) body.put("provider", provider)
+        return request("/v1/providers/test", "POST", body, true)
+    }
+    fun deleteProvider(provider: String): JSONObject =
+        request("/v1/providers?provider=$provider", "DELETE", null, true)
+    fun migrateOwnerData(token: String): JSONObject =
+        request("/v2/owner-migration", "POST", JSONObject(), true, mapOf("X-Owner-Migration-Token" to token))
+    fun logout() {
+        try {
+            if (store.isConfigured()) request("/v1/auth/logout", "POST", JSONObject(), true)
+        } finally {
+            store.clear()
+        }
+    }
     fun health(): JSONObject = request("/health", "GET", null, false)
     fun scheduleStatus(): String {
-        val status = request("/v1/schedule", "GET", null, true)
+        val status = request("/v2/schedule", "GET", null, true)
         val sequential = if (status.optBoolean("sequential", true)) "ON" else "OFF"
         return "Automatic schedule: " + status.optString("window", "06:00-00:00") + " Saudi local time • " +
             status.optString("localTime", "--:--") + " now • sequential queue: " + sequential
     }
-    fun automationPaused(): Boolean = request("/v1/control", "GET", null, true).optBoolean("automationPaused", true)
-    fun setAutomationPaused(paused: Boolean): JSONObject = request("/v1/control", "POST", JSONObject().put("paused", paused), true)
-    fun emergencyStop(): JSONObject = request("/v1/control", "POST", JSONObject().put("paused", true).put("emergencyStop", true), true)
-    fun clearEmergencyStop(): JSONObject = request("/v1/control", "POST", JSONObject().put("paused", true).put("emergencyStop", false).put("clearEmergencyStop", true), true)
-    fun listJobSummaries(studio: String): List<AgentJob> = parseJobs(request("/v1/jobs?studio=$studio&summary=1", "GET", null, true))
-    fun listJobs(studio: String): List<AgentJob> = parseJobs(request("/v1/jobs?studio=$studio", "GET", null, true))
+    fun automationPaused(): Boolean = request("/v2/control", "GET", null, true).optBoolean("automationPaused", true)
+    fun setAutomationPaused(paused: Boolean): JSONObject = request("/v2/control", "POST", JSONObject().put("paused", paused), true)
+    fun emergencyStop(): JSONObject = request("/v2/control", "POST", JSONObject().put("paused", true).put("emergencyStop", true), true)
+    fun clearEmergencyStop(): JSONObject = request("/v2/control", "POST", JSONObject().put("paused", true).put("emergencyStop", false).put("clearEmergencyStop", true), true)
+    fun listJobSummaries(studio: String): List<AgentJob> = parseJobs(request("/v2/jobs?studio=$studio&summary=1", "GET", null, true))
+    fun listJobs(studio: String): List<AgentJob> = parseJobs(request("/v2/jobs?studio=$studio", "GET", null, true))
     private fun parseJobs(response: JSONObject): List<AgentJob> {
         val array = response.optJSONArray("jobs") ?: JSONArray()
         return (0 until array.length()).map { parseJob(array.getJSONObject(it)) }
     }
     fun review(jobId: String, approve: Boolean): JSONObject =
-        request("/v1/jobs/$jobId/review", "POST", JSONObject().put("decision", if (approve) "approve" else "reject"), true)
+        request("/v2/jobs/$jobId/review", "POST", JSONObject().put("decision", if (approve) "approve" else "reject"), true)
 
-    private fun request(path: String, method: String, body: JSONObject?, auth: Boolean): JSONObject {
+    private fun request(path: String, method: String, body: JSONObject?, auth: Boolean, extraHeaders: Map<String, String> = emptyMap()): JSONObject {
         check(store.isConfigured() || (!auth && store.endpoint().isNotBlank())) { "Agent connection is not configured." }
         val connection = (URL(store.endpoint() + path).openConnection() as HttpURLConnection).apply {
             requestMethod = method
@@ -103,6 +189,7 @@ class AgentApiClient(private val store: AgentConnectionStore) {
             readTimeout = 300000
             setRequestProperty("Accept", "application/json")
             if (auth) setRequestProperty("Authorization", "Bearer ${store.token()}")
+            extraHeaders.forEach { (name, value) -> setRequestProperty(name, value) }
             if (body != null) {
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json")

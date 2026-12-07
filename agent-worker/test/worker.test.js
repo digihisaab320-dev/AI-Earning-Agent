@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import worker, { validateOutput, localClock, scheduledTaskResult, buildDailyReport } from "../src/index.js";
+import worker, { validateOutput, localClock, scheduledTaskResult, buildDailyReport, isBookPublishingDay, maxDemandCandidates, processNextUserScheduledTask } from "../src/index.js";
 
 test("health endpoint exposes status but no secret material", async () => {
   const response = await worker.fetch(new Request("https://agent.example/health"), {});
@@ -10,6 +10,19 @@ test("health endpoint exposes status but no secret material", async () => {
   assert.equal(body.configured, false);
   assert.equal("apiKey" in body, false);
   assert.equal("token" in body, false);
+});
+
+test("health marks account backend ready only with a valid 32-byte encryption key", async () => {
+  const invalid = await worker.fetch(new Request("https://agent.example/health"), {
+    DB: {}, USER_CREDENTIALS_ENCRYPTION_KEY: "not-a-valid-key"
+  });
+  assert.equal((await invalid.json()).configured, false);
+  const valid = await worker.fetch(new Request("https://agent.example/health"), {
+    DB: {}, USER_CREDENTIALS_ENCRYPTION_KEY: Buffer.alloc(32, 4).toString("base64")
+  });
+  const body = await valid.json();
+  assert.equal(body.configured, true);
+  assert.equal(body.legacyConfigured, false);
 });
 
 test("private jobs endpoint rejects requests without bearer token", async () => {
@@ -118,4 +131,238 @@ test("midnight report completes only after all tasks are terminal", () => {
   assert.equal(report.status, "completed");
   assert.equal(report.pendingTaskCount, 0);
   assert.equal(report.completedAt, "2026-12-08T00:00:00.000Z");
+});
+
+
+test("new account endpoints fail closed without a valid session", async () => {
+  const me = await worker.fetch(new Request("https://agent.example/v1/auth/me"), {});
+  assert.equal(me.status, 401);
+  assert.deepEqual(await me.json(), { error: "UNAUTHORIZED" });
+
+  const providers = await worker.fetch(new Request("https://agent.example/v1/providers"), {});
+  assert.equal(providers.status, 401);
+  assert.deepEqual(await providers.json(), { error: "UNAUTHORIZED" });
+});
+
+test("registration validates email and password before touching account tables", async () => {
+  const rateLimitDb = { prepare(sql) {
+    assert.ok(sql.includes("auth_rate_limits"));
+    return { bind() { return { first: async () => ({ attempts: 1 }) }; } };
+  } };
+  const invalidEmail = await worker.fetch(new Request("https://agent.example/v1/auth/register", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ email: "not-an-email", password: "a-very-long-password" })
+  }), { DB: rateLimitDb });
+  assert.equal(invalidEmail.status, 400);
+  assert.equal((await invalidEmail.json()).error, "INVALID_EMAIL");
+
+  const weakPassword = await worker.fetch(new Request("https://agent.example/v1/auth/register", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ email: "user@example.com", password: "short" })
+  }), { DB: rateLimitDb });
+  assert.equal(weakPassword.status, 400);
+  assert.equal((await weakPassword.json()).error, "PASSWORD_MUST_BE_12_TO_128_CHARACTERS");
+});
+
+test("provider key routes do not accept unauthenticated writes", async () => {
+  const response = await worker.fetch(new Request("https://agent.example/v1/providers", {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ provider: "gemini", apiKey: "a-long-placeholder-api-key-value" })
+  }), {});
+  assert.equal(response.status, 401);
+});
+
+
+test("v2 job listing is scoped to the authenticated user", async () => {
+  const calls = [];
+  const env = { DB: {
+    prepare(sql) {
+      calls.push(sql);
+      return {
+        bind(...values) {
+          if (sql.includes("FROM user_sessions")) {
+            assert.equal(values.length, 2);
+            return { first: async () => ({ id: "user-A", email: "a@example.com" }) };
+          }
+          if (sql.includes("FROM user_jobs")) {
+            assert.match(sql, /WHERE user_id=\?/);
+            assert.deepEqual(values, ["user-A"]);
+            return { all: async () => ({ results: [{ id: "job-A", studio: "shorts", status: "ready_for_review", title: "A", summary: "A summary", reviewDecision: null, errorCode: null, createdAt: "now", updatedAt: "now" }] }) };
+          }
+          throw new Error("Unexpected SQL: " + sql);
+        }
+      };
+    }
+  } };
+  const response = await worker.fetch(new Request("https://agent.example/v2/jobs?summary=1", {
+    headers: { authorization: "Bearer session-token-A" }
+  }), env);
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.equal(body.jobs.length, 1);
+  assert.equal(body.jobs[0].id, "job-A");
+  assert.equal(body.jobs[0].reviewDecision, null);
+  assert.ok(calls.some(sql => sql.includes("review_decision AS reviewDecision")));
+  assert.ok(calls.some(sql => sql.includes("user_sessions")));
+});
+
+test("v2 job detail cannot read another user's job", async () => {
+  const env = { DB: {
+    prepare(sql) {
+      return {
+        bind(...values) {
+          if (sql.includes("FROM user_sessions")) return { first: async () => ({ id: "user-B", email: "b@example.com" }) };
+          if (sql.includes("FROM user_jobs")) {
+            assert.match(sql, /WHERE id=\? AND user_id=\?/);
+            assert.deepEqual(values, ["job-owned-by-A", "user-B"]);
+            return { first: async () => null };
+          }
+          throw new Error("Unexpected SQL: " + sql);
+        }
+      };
+    }
+  } };
+  const response = await worker.fetch(new Request("https://agent.example/v2/jobs/job-owned-by-A", {
+    headers: { authorization: "Bearer session-token-B" }
+  }), env);
+  assert.equal(response.status, 404);
+  assert.deepEqual(await response.json(), { error: "NOT_FOUND" });
+});
+
+test("v2 APIs reject requests without an account session", async () => {
+  const response = await worker.fetch(new Request("https://agent.example/v2/control"), {});
+  assert.equal(response.status, 401);
+  assert.deepEqual(await response.json(), { error: "UNAUTHORIZED" });
+});
+
+
+test("book opportunities are scheduled on a three-day cadence", () => {
+  assert.equal(isBookPublishingDay("2026-12-09"), true);
+  assert.equal(isBookPublishingDay("2026-12-10"), false);
+  assert.equal(isBookPublishingDay("2026-12-12"), true);
+});
+
+test("user scheduler uses one global queue and rotates by least recently started account", async () => {
+  const sqlStatements = [];
+  const env = { DB: {
+    prepare(sql) {
+      sqlStatements.push(sql);
+      const statement = {
+        bind() { return statement; },
+        first: async () => null,
+        run: async () => ({ meta: { changes: 0 } }),
+        all: async () => ({ results: [] })
+      };
+      return statement;
+    }
+  } };
+  const result = await processNextUserScheduledTask(env);
+  assert.deepEqual(result, { status: "idle" });
+  const claim = sqlStatements.find(sql => sql.includes("RETURNING id,user_id,studio,topic"));
+  assert.ok(claim.includes("MAX(previous.started_at)"));
+  assert.ok(claim.includes("limits.jobs_created"));
+  assert.ok(claim.includes("NOT EXISTS(SELECT 1 FROM scheduled_tasks WHERE status='running')"));
+});
+
+
+test("owner migration requires its private token and copies legacy data additively", async () => {
+  const batched = [];
+  const env = {
+    OWNER_MIGRATION_TOKEN: "owner-migration-test-token-with-32-plus-chars",
+    DB: {
+      prepare(sql) {
+        return {
+          bind(...values) {
+            if (sql.includes("FROM user_sessions")) return { first: async () => ({ id: "owner-1", email: "owner@example.com" }) };
+            if (sql.includes("FROM provider_credentials")) return { first: async () => ({ user_id: "owner-1" }) };
+            return { sql, values };
+          }
+        };
+      },
+      async batch(statements) {
+        batched.push(...statements);
+        return statements.map(() => ({ meta: { changes: 1 } }));
+      }
+    }
+  };
+  const denied = await worker.fetch(new Request("https://agent.example/v2/owner-migration", {
+    method: "POST",
+    headers: { authorization: "Bearer owner-session", "x-owner-migration-token": "wrong-token" }
+  }), env);
+  assert.equal(denied.status, 403);
+
+  const response = await worker.fetch(new Request("https://agent.example/v2/owner-migration", {
+    method: "POST",
+    headers: { authorization: "Bearer owner-session", "x-owner-migration-token": env.OWNER_MIGRATION_TOKEN }
+  }), env);
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.equal(body.ok, true);
+  assert.equal(body.legacyDataPreserved, true);
+  assert.equal(batched.length, 8);
+  assert.ok(batched.some(statement => statement.sql.includes("legacy_id")));
+});
+
+
+test("registration, login and provider tests are rate limited", async () => {
+  const rateLimitDb = { prepare(sql) {
+    if (sql.includes("FROM user_sessions")) return { bind() {
+      return { first: async () => ({ id: "user-1", email: "user@example.com" }) };
+    } };
+    assert.ok(sql.includes("auth_rate_limits"));
+    return { bind() { return { first: async () => ({ attempts: 99 }) }; } };
+  } };
+  const register = await worker.fetch(new Request("https://agent.example/v1/auth/register", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ email: "new@example.com", password: "a-long-enough-password" })
+  }), { DB: rateLimitDb });
+  assert.equal(register.status, 429);
+
+  const login = await worker.fetch(new Request("https://agent.example/v1/auth/login", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ email: "user@example.com", password: "a-long-enough-password" })
+  }), { DB: rateLimitDb });
+  assert.equal(login.status, 429);
+
+  const providerTest = await worker.fetch(new Request("https://agent.example/v1/providers/test", {
+    method: "POST",
+    headers: { authorization: "Bearer session-token", "content-type": "application/json" },
+    body: "{}"
+  }), { DB: rateLimitDb });
+  assert.equal(providerTest.status, 429);
+});
+
+
+test("owner migration can preserve an already configured OpenAI key without a global Gemini key", async () => {
+  const env = {
+    OWNER_MIGRATION_TOKEN: "owner-migration-test-token-with-32-plus-chars",
+    DB: {
+      prepare(sql) {
+        return { bind() {
+          if (sql.includes("FROM user_sessions")) return { first: async () => ({ id: "owner-2", email: "owner2@example.com" }) };
+          if (sql.includes("provider='gemini'")) return { first: async () => null };
+          if (sql.includes("FROM provider_credentials")) return { first: async () => ({ provider: "openai" }) };
+          return {};
+        } };
+      },
+      async batch(statements) { return statements.map(() => ({ meta: { changes: 1 } })); }
+    }
+  };
+  const response = await worker.fetch(new Request("https://agent.example/v2/owner-migration", {
+    method: "POST",
+    headers: { authorization: "Bearer owner-session", "x-owner-migration-token": env.OWNER_MIGRATION_TOKEN }
+  }), env);
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).providerConfigured, true);
+});
+
+
+test("book planner selects at most one book while product count follows remaining demand slots", () => {
+  assert.equal(maxDemandCandidates("book", 20), 1);
+  assert.equal(maxDemandCandidates("book", 0), 0);
+  assert.equal(maxDemandCandidates("product", 20), 20);
+  assert.equal(maxDemandCandidates("product", 3), 3);
 });

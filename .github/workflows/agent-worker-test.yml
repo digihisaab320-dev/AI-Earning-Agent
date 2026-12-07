@@ -25,7 +25,7 @@ jobs:
           node-version: "22"
       - name: Syntax check
         run: npm --prefix agent-worker run check
-      - name: Validate D1 schema
-        run: python3 -c "import sqlite3; db=sqlite3.connect(':memory:'); db.executescript(open('agent-worker/schema.sql').read()); print('D1 schema valid')"
+      - name: Validate D1 schema, migration and isolation constraints
+        run: python3 agent-worker/test/schema_test.py
       - name: Worker tests
         run: npm --prefix agent-worker test
