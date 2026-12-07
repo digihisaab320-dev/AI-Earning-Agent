@@ -20,7 +20,7 @@ This is a small orchestration service, not a 24/7 always-on research crawler. It
 3. Create a Cloudflare API token with the minimum account permissions needed to edit Workers scripts and D1 databases. Do not use the Global API Key.
 4. Add these three GitHub repository Actions secrets: `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_D1_DATABASE_ID`. The guarded workflow deploys the Worker and applies `schema.sql`; it skips if these are absent.
 5. Add `GEMINI_API_KEY` and a newly generated random `APP_ACCESS_TOKEN` as Worker **Secret** values in Cloudflare Dashboard → Workers & Pages → myearning-agent → Settings → Variables and Secrets. Do not add them as plaintext vars or to GitHub.
-6. In the Worker settings, confirm both Cron Triggers from `wrangler.toml`: 05:00 UTC daily (08:00 Saudi Arabia) and 06:00 UTC on the first day of each month.
+6. In Worker settings, confirm all three Cron Triggers from `wrangler.toml`: 05:00 UTC daily (08:00 Saudi Arabia) for one Short, 06:00 UTC daily (09:00 Saudi Arabia) for one digital product, and 07:00 UTC on the first day of each month (10:00 Saudi Arabia) for one book.
 7. Verify `GET /health` reports configured. Then enter the Worker HTTPS URL and the same app access token in the Android Agent Connection screen. Test the connection before enabling automation.
 
 If Cloudflare asks for a paid plan or billing commitment at any stage, stop and ask before proceeding. No YouTube, store or marketplace credentials are needed for this initial generation-only phase.
