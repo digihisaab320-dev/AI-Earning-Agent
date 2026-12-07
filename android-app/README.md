@@ -1,31 +1,31 @@
-# MyEarning AI — Android Phase 1
+# MyEarning AI — Android Agent Control Center
 
-Android-first control center for a personal digital publishing business.
+Android-first control center for autonomous digital publishing workflows.
 
-## Included
-- Home dashboard with honest zero-state metrics
-- Research Center with locally saved opportunity ideas
-- Book Publishing Studio workflow preview
-- Digital Product Studio workflow preview
-- Approval Center and Sales & Finance empty states
+## Current Android foundation
+- Home dashboard, Research and Studios navigation
+- Approval Center with local review decisions
+- Sales & Finance local ledger for user-entered actual records
 - Settings with automation paused by default and a $0 budget cap
-- Local preferences for saved research ideas and pause state
+- XAUUSD manual trade journal (no order execution)
+- Autonomy-first workflow/readiness screens for Book, Digital Product and YouTube Shorts
 
-## Not connected yet
-- No Gemini API or other AI service
-- No background cloud automation
-- No Google Drive or Sheets connection
-- No Amazon KDP, Payhip or Gumroad integration
-- No automatic publishing, purchases, paid promotion, refunds or withdrawals
+## Important current limitation
+The Book, Digital Product and Shorts screens now describe the intended autonomous workflow, but the AI engine is not connected. The app does not yet perform live research, generate manuscripts/product files/videos, schedule cloud jobs, or publish to external platforms. Do not interpret a workflow stage or local approval item as a completed agent task.
 
-Public publishing and financial actions must always require the user's confirmation.
+## Autonomy architecture and roadmap
+See docs/AUTONOMOUS_AGENT_IMPLEMENTATION.md.
+
+## Safety and budget
+- Default budget is $0.
+- No paid API, subscription, hosting, promotion or marketplace expense without explicit user approval.
+- Publishing, pricing, financial actions and account changes require separate approval.
+- No secrets or credentials in source control or the APK.
+- No automated trading or broker login.
 
 ## Build
-Open the android-app folder in Android Studio. Use JDK 17 and Android SDK 35. Gradle plugin and Kotlin versions are declared in the project build files.
+Open the android-app folder in Android Studio. Use JDK 17 and Android SDK 35.
 
 Application ID: com.myearning.ai
 Version: 0.1.0
 Minimum Android: 8.0 (API 26)
-
-## Privacy
-Phase 1 requests no network permission and stores only research ideas and the automation pause preference locally. Do not add secrets or credentials to source control.
