@@ -131,12 +131,16 @@ test("new account endpoints fail closed without a valid session", async () => {
   assert.deepEqual(await providers.json(), { error: "UNAUTHORIZED" });
 });
 
-test("registration validates email and password before touching the database", async () => {
+test("registration validates email and password before touching account tables", async () => {
+  const rateLimitDb = { prepare(sql) {
+    assert.ok(sql.includes("auth_rate_limits"));
+    return { bind() { return { first: async () => ({ attempts: 1 }) }; } };
+  } };
   const invalidEmail = await worker.fetch(new Request("https://agent.example/v1/auth/register", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ email: "not-an-email", password: "a-very-long-password" })
-  }), {});
+  }), { DB: rateLimitDb });
   assert.equal(invalidEmail.status, 400);
   assert.equal((await invalidEmail.json()).error, "INVALID_EMAIL");
 
@@ -144,7 +148,7 @@ test("registration validates email and password before touching the database", a
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ email: "user@example.com", password: "short" })
-  }), {});
+  }), { DB: rateLimitDb });
   assert.equal(weakPassword.status, 400);
   assert.equal((await weakPassword.json()).error, "PASSWORD_MUST_BE_12_TO_128_CHARACTERS");
 });
@@ -284,4 +288,33 @@ test("owner migration requires its private token and copies legacy data additive
   assert.equal(body.legacyDataPreserved, true);
   assert.equal(batched.length, 6);
   assert.ok(batched.some(statement => statement.sql.includes("legacy_id")));
+});
+
+
+test("registration, login and provider tests are rate limited", async () => {
+  const rateLimitDb = { prepare(sql) {
+    if (sql.includes("FROM user_sessions")) return { bind() {
+      return { first: async () => ({ id: "user-1", email: "user@example.com" }) };
+    } };
+    assert.ok(sql.includes("auth_rate_limits"));
+    return { bind() { return { first: async () => ({ attempts: 99 }) }; } };
+  } };
+  const register = await worker.fetch(new Request("https://agent.example/v1/auth/register", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ email: "new@example.com", password: "a-long-enough-password" })
+  }), { DB: rateLimitDb });
+  assert.equal(register.status, 429);
+
+  const login = await worker.fetch(new Request("https://agent.example/v1/auth/login", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ email: "user@example.com", password: "a-long-enough-password" })
+  }), { DB: rateLimitDb });
+  assert.equal(login.status, 429);
+
+  const providerTest = await worker.fetch(new Request("https://agent.example/v1/providers/test", {
+    method: "POST",
+    headers: { authorization: "Bearer session-token", "content-type": "application/json" },
+    body: "{}"
+  }), { DB: rateLimitDb });
+  assert.equal(providerTest.status, 429);
 });
