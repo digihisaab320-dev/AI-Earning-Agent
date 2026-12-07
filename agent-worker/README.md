@@ -28,7 +28,24 @@ If Cloudflare asks for a paid plan or billing commitment at any stage, stop and 
 
 The Worker + D1 design avoids a separate R2 bucket or paid storage service. Cloudflare Free limits still apply: D1 has a 500 MB per-database size limit, 2 MB maximum row size, and daily read/write quotas. Artifacts are capped below 1.8 MB each. No paid plan or paid fallback should be enabled without explicit consent.
 
+## Multi-user rollout status
+
+- Added email/password registration and login with PBKDF2 password hashing, opaque 30-day sessions, hashed session-token storage and logout revocation.
+- Added per-user Gemini/OpenAI provider selection and encrypted API-key storage. The API never returns provider key material.
+- Provider-key encryption requires a Worker Secret named `USER_CREDENTIALS_ENCRYPTION_KEY` containing a base64-encoded 32-byte random key. Do not create it until the multi-user migration and deployment are reviewed; losing it makes saved provider keys undecryptable. Back it up securely outside GitHub.
+- New accounts currently have separate identity, session, provider credential and default safety-setting rows. Existing jobs/schedules/control endpoints are still on the legacy owner-only shared schema and must NOT be exposed to registered users yet. User-scoped job migration, fair multi-user scheduler, Android login/provider screens, email verification and password recovery are still pending. This branch is not production-ready and must not be deployed yet.
+- Registration currently does not verify mailbox ownership and there is no password-reset flow. Add both before public launch, plus abuse/rate-limit protections and security review.
+
 ## API
+- `POST /v1/auth/register` with `{"email":"...","password":"at-least-12-characters"}` — create account and return session.
+- `POST /v1/auth/login` — create a new session.
+- `POST /v1/auth/logout` — revoke current session.
+- `GET /v1/auth/me` — return current user.
+- `GET /v1/providers` — return selected provider and configuration status, never the key.
+- `PUT /v1/providers` with `{"provider":"gemini|openai","apiKey":"..."}` — encrypt and save that user's provider key.
+- `POST /v1/providers/test` — test the saved provider key without returning it.
+- `DELETE /v1/providers` — delete the current user's provider configuration.
+
 - `GET /health` — non-sensitive configuration status.
 - `GET /v1/control` and `POST /v1/control` with `{"paused":true|false}` — read/update server-side pause; bearer auth required.
 - `GET /v1/jobs` — latest jobs; bearer auth required.
