@@ -461,7 +461,19 @@ async function runUserAutomation(env) {
       await env.DB.prepare("UPDATE user_agent_settings SET updated_at=? WHERE user_id=?").bind(now(), item.user_id).run();
     }
   }
-  return await processNextUserScheduledTask(env);
+  const userResult = await processNextUserScheduledTask(env);
+  if (userResult.status !== "idle" || !env.APP_ACCESS_TOKEN || !env.GEMINI_API_KEY || await automationPaused(env)) return userResult;
+
+  // Preserve the legacy owner's queue during the staged owner-data migration.
+  const legacyPlan = await env.DB.prepare("SELECT status FROM daily_runs WHERE local_date=?").bind(day).first();
+  if (legacyPlan?.status !== "planned" && legacyPlan?.status !== "completed") {
+    try { await planLocalDay(env, day); }
+    catch (error) {
+      await audit(env, null, "daily_plan_failed", { localDate: day, code: safeText(error?.message || "PLAN_FAILED", 220) });
+      return userResult;
+    }
+  }
+  return await processNextScheduledTask(env);
 }
 async function finalizeUserDays(env, localDate) {
   const runs = await env.DB.prepare("SELECT user_id FROM user_daily_runs WHERE local_date=? AND status IN ('planned','failed')").bind(localDate).all();
