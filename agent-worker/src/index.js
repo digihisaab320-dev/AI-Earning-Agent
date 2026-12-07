@@ -35,16 +35,26 @@ async function dailyBudget(env) {
   return Boolean(reservation);
 }
 async function trendEvidence() {
-  const url = "https://trends.google.com/trending/rss?geo=US";
-  const response = await fetch(url, { headers: { "user-agent": "MyEarningAI/1.0 research-bot" }, cf: { cacheTtl: 900, cacheEverything: true } });
-  if (!response.ok) throw new Error("TREND_SOURCE_UNAVAILABLE");
-  const xml = await response.text();
-  const titles = [...xml.matchAll(/<title>(?:<!\[CDATA\[)?([\s\S]*?)(?:\]\]>)?<\/title>/g)]
-    .map(m => safeText(m[1].replace(/&amp;/g, "&").replace(/&quot;/g, '"'), 160))
-    .filter(t => t && !/^daily search trends$/i.test(t) && !/^google trends$/i.test(t))
-    .slice(0, 12);
-  if (!titles.length) throw new Error("NO_TREND_EVIDENCE");
-  return [{ source: url, retrievedAt: now(), kind: "trend_feed", topics: titles }];
+  const regions = [
+    ["US", "United States"], ["GB", "United Kingdom"], ["CA", "Canada"],
+    ["AU", "Australia"], ["IN", "India"]
+  ];
+  const feeds = await Promise.all(regions.map(async ([geo, region]) => {
+    const url = "https://trends.google.com/trending/rss?geo=" + geo;
+    try {
+      const response = await fetch(url, { headers: { "user-agent": "MyEarningAI/1.0 research-bot" }, cf: { cacheTtl: 900, cacheEverything: true } });
+      if (!response.ok) return null;
+      const xml = await response.text();
+      const topics = [...xml.matchAll(/<title>(?:<!\\[CDATA\\[)?([\\s\\S]*?)(?:\\]\\]>)?<\\/title>/g)]
+        .map(m => safeText(m[1].replace(/&amp;/g, "&").replace(/&quot;/g, '"'), 160))
+        .filter(t => t && !/^daily search trends$/i.test(t) && !/^google trends$/i.test(t))
+        .slice(0, 10);
+      return topics.length ? { source: url, region, geo, retrievedAt: now(), kind: "trend_feed", topics } : null;
+    } catch { return null; }
+  }));
+  const evidence = feeds.filter(Boolean);
+  if (!evidence.length) throw new Error("TREND_SOURCE_UNAVAILABLE");
+  return evidence;
 }
 async function bookEvidence(topic) {
   const q = encodeURIComponent(topic);
@@ -101,7 +111,7 @@ async function generateJob(env, job) {
   try {
     const evidence = await trendEvidence();
     let books = [];
-    const trendTopics = evidence[0].topics;
+    const trendTopics = evidence.flatMap(feed => feed.topics);
     const topic = trendTopics[0];
     if (job.studio === "book") {
       books = await bookEvidence(topic);
