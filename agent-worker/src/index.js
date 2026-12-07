@@ -85,27 +85,14 @@ async function bookEvidence(topic) {
     return { title: safeText(v.title, 180), authors: (v.authors || []).slice(0, 3), averageRating: v.averageRating ?? null, ratingsCount: v.ratingsCount ?? 0, publishedDate: v.publishedDate || "", url: v.infoLink || "" };
   });
 }
-async function callModel(env, prompt, maxTokens = 5000, userId = null) {
-  let provider, apiKey;
-  if (userId) {
-    const credential = await loadUserProviderCredential(env, userId);
-    provider = credential.provider;
-    apiKey = credential.apiKey;
-  } else {
-    // Legacy owner-only pipeline remains temporarily available until the
-    // verified owner-data migration moves it to user_jobs.
-    if (!env.GEMINI_API_KEY) throw new Error("AI_PROVIDER_NOT_CONFIGURED");
-    provider = "gemini";
-    apiKey = env.GEMINI_API_KEY;
-  }
-
+async function callProviderModel(credential, prompt, maxTokens, env) {
   let response, outputText = "";
-  if (provider === "gemini") {
+  if (credential.provider === "gemini") {
     const model = env.GEMINI_MODEL || "gemini-2.5-flash";
     const endpoint = "https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent";
     response = await fetch(endpoint, {
       method: "POST",
-      headers: { "content-type": "application/json", "x-goog-api-key": apiKey },
+      headers: { "content-type": "application/json", "x-goog-api-key": credential.apiKey },
       body: JSON.stringify({
         contents: [{ role: "user", parts: [{ text: prompt }] }],
         generationConfig: { temperature: 0.65, maxOutputTokens: maxTokens, responseMimeType: "application/json" }
@@ -115,10 +102,10 @@ async function callModel(env, prompt, maxTokens = 5000, userId = null) {
       const data = await response.json();
       outputText = data.candidates?.[0]?.content?.parts?.map(part => part.text || "").join("") || "";
     }
-  } else if (provider === "openai") {
+  } else if (credential.provider === "openai") {
     response = await fetch("https://api.openai.com/v1/responses", {
       method: "POST",
-      headers: { "content-type": "application/json", authorization: "Bearer " + apiKey },
+      headers: { "content-type": "application/json", authorization: "Bearer " + credential.apiKey },
       body: JSON.stringify({
         model: env.OPENAI_MODEL || "gpt-5-mini",
         input: prompt,
@@ -135,16 +122,35 @@ async function callModel(env, prompt, maxTokens = 5000, userId = null) {
   } else {
     throw new Error("UNSUPPORTED_AI_PROVIDER");
   }
-
   if (!response.ok) {
     const status = response.status;
-    // Do not persist or return provider response bodies: they can contain
-    // account metadata and are not needed for user-facing error handling.
     throw new Error(status === 401 || status === 403 ? "PROVIDER_AUTH_FAILED" :
       status === 429 ? "PROVIDER_QUOTA_EXCEEDED" : "PROVIDER_REQUEST_FAILED_" + status);
   }
   if (!outputText) throw new Error("EMPTY_MODEL_RESPONSE");
   try { return JSON.parse(outputText); } catch { throw new Error("INVALID_MODEL_JSON"); }
+}
+async function callModel(env, prompt, maxTokens = 5000, userId = null) {
+  let credentials;
+  if (userId) {
+    const configured = await loadUserProviderCredential(env, userId);
+    credentials = [configured.primary, configured.fallback].filter(Boolean);
+  } else {
+    // Legacy owner-only pipeline remains until the tested owner migration is applied.
+    if (!env.GEMINI_API_KEY) throw new Error("AI_PROVIDER_NOT_CONFIGURED");
+    credentials = [{ provider: "gemini", apiKey: env.GEMINI_API_KEY }];
+  }
+  for (let index = 0; index < credentials.length; index++) {
+    try {
+      return await callProviderModel(credentials[index], prompt, maxTokens, env);
+    } catch (error) {
+      const code = String(error?.message || "");
+      const canFallback = index === 0 && credentials.length > 1 &&
+        (code === "PROVIDER_AUTH_FAILED" || code === "PROVIDER_QUOTA_EXCEEDED" || code.startsWith("PROVIDER_REQUEST_FAILED_"));
+      if (!canFallback) throw error;
+    }
+  }
+  throw new Error("AI_PROVIDER_NOT_CONFIGURED");
 }
 function validateOutput(studio, value) {
   if (!value || typeof value !== "object") throw new Error("INVALID_OUTPUT");
