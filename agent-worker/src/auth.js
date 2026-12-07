@@ -173,9 +173,19 @@ async function authRoute(request, env, url) {
 }
 async function providerRoute(request, env, url, user) {
   if (url.pathname === "/v1/providers" && request.method === "GET") {
-    const row = await env.DB.prepare("SELECT provider,updated_at FROM provider_credentials WHERE user_id=?")
+    const settings = await env.DB.prepare("SELECT selected_provider,fallback_provider,updated_at FROM user_agent_settings WHERE user_id=?")
       .bind(user.id).first();
-    return reply({ provider: row?.provider || null, configured: Boolean(row), updatedAt: row?.updated_at || null });
+    const rows = await env.DB.prepare("SELECT provider,updated_at FROM provider_credentials WHERE user_id=?")
+      .bind(user.id).all();
+    const availableProviders = (rows.results || []).map(row => row.provider);
+    const selected = settings?.selected_provider || "gemini";
+    return reply({
+      provider: selected,
+      fallbackProvider: settings?.fallback_provider || null,
+      configured: availableProviders.includes(selected),
+      availableProviders,
+      updatedAt: settings?.updated_at || null
+    });
   }
   if (url.pathname === "/v1/providers" && request.method === "PUT") {
     const body = await readJson(request);
@@ -183,22 +193,66 @@ async function providerRoute(request, env, url, user) {
     const provider = String(body.provider || "").toLowerCase();
     const apiKey = typeof body.apiKey === "string" ? body.apiKey.trim() : "";
     if (!["gemini", "openai"].includes(provider)) return reply({ error: "UNSUPPORTED_PROVIDER" }, 400);
-    if (apiKey.length < 20 || apiKey.length > 512 || /[\r\n]/.test(apiKey)) return reply({ error: "INVALID_API_KEY" }, 400);
+    if (apiKey.length < 20 || apiKey.length > 512 || /[\\r\\n]/.test(apiKey)) return reply({ error: "INVALID_API_KEY" }, 400);
     let encrypted;
     try { encrypted = await encryptSecret(env, apiKey); }
     catch (error) { return reply({ error: error.message || "CREDENTIAL_ENCRYPTION_FAILED" }, 503); }
+    const updatedAt = new Date().toISOString();
     await env.DB.prepare(
-      "INSERT INTO provider_credentials(user_id,provider,encrypted_api_key,updated_at) VALUES(?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET provider=excluded.provider,encrypted_api_key=excluded.encrypted_api_key,updated_at=excluded.updated_at"
-    ).bind(user.id, provider, encrypted, new Date().toISOString()).run();
+      "INSERT INTO provider_credentials(user_id,provider,encrypted_api_key,updated_at) VALUES(?,?,?,?) " +
+      "ON CONFLICT(user_id,provider) DO UPDATE SET encrypted_api_key=excluded.encrypted_api_key,updated_at=excluded.updated_at"
+    ).bind(user.id, provider, encrypted, updatedAt).run();
+    await env.DB.prepare("UPDATE user_agent_settings SET selected_provider=?,fallback_provider=CASE WHEN fallback_provider=? THEN NULL ELSE fallback_provider END,updated_at=? WHERE user_id=?")
+      .bind(provider, provider, updatedAt, user.id).run();
     return reply({ ok: true, provider, configured: true });
   }
+  if (url.pathname === "/v1/providers/selection" && request.method === "PUT") {
+    const body = await readJson(request);
+    if (!body) return reply({ error: "INVALID_JSON" }, 400);
+    const provider = String(body.provider || "").toLowerCase();
+    const fallbackProvider = body.fallbackProvider == null || body.fallbackProvider === ""
+      ? null : String(body.fallbackProvider).toLowerCase();
+    if (!["gemini", "openai"].includes(provider)) return reply({ error: "UNSUPPORTED_PROVIDER" }, 400);
+    if (fallbackProvider && (!["gemini", "openai"].includes(fallbackProvider) || fallbackProvider === provider)) {
+      return reply({ error: "INVALID_FALLBACK_PROVIDER" }, 400);
+    }
+    const primaryKey = await env.DB.prepare("SELECT 1 AS configured FROM provider_credentials WHERE user_id=? AND provider=?")
+      .bind(user.id, provider).first();
+    if (!primaryKey) return reply({ error: "SELECTED_PROVIDER_KEY_NOT_CONFIGURED" }, 409);
+    if (fallbackProvider) {
+      const fallbackKey = await env.DB.prepare("SELECT 1 AS configured FROM provider_credentials WHERE user_id=? AND provider=?")
+        .bind(user.id, fallbackProvider).first();
+      if (!fallbackKey) return reply({ error: "FALLBACK_PROVIDER_KEY_NOT_CONFIGURED" }, 409);
+    }
+    await env.DB.prepare("UPDATE user_agent_settings SET selected_provider=?,fallback_provider=?,updated_at=? WHERE user_id=?")
+      .bind(provider, fallbackProvider, new Date().toISOString(), user.id).run();
+    return reply({ ok: true, provider, fallbackProvider });
+  }
   if (url.pathname === "/v1/providers" && request.method === "DELETE") {
-    await env.DB.prepare("DELETE FROM provider_credentials WHERE user_id=?").bind(user.id).run();
+    const provider = url.searchParams.get("provider");
+    if (provider && !["gemini", "openai"].includes(provider)) return reply({ error: "UNSUPPORTED_PROVIDER" }, 400);
+    if (provider) {
+      await env.DB.prepare("DELETE FROM provider_credentials WHERE user_id=? AND provider=?").bind(user.id, provider).run();
+      const other = provider === "gemini" ? "openai" : "gemini";
+      await env.DB.prepare("UPDATE user_agent_settings SET " +
+        "selected_provider=CASE WHEN selected_provider=? AND EXISTS(SELECT 1 FROM provider_credentials WHERE user_id=? AND provider=?) THEN ? ELSE selected_provider END," +
+        "fallback_provider=CASE WHEN fallback_provider=? THEN NULL ELSE fallback_provider END,updated_at=? WHERE user_id=?")
+        .bind(provider, user.id, other, other, provider, new Date().toISOString(), user.id).run();
+    } else {
+      await env.DB.prepare("DELETE FROM provider_credentials WHERE user_id=?").bind(user.id).run();
+      await env.DB.prepare("UPDATE user_agent_settings SET fallback_provider=NULL,updated_at=? WHERE user_id=?")
+        .bind(new Date().toISOString(), user.id).run();
+    }
     return reply({ ok: true, configured: false });
   }
   if (url.pathname === "/v1/providers/test" && request.method === "POST") {
-    const row = await env.DB.prepare("SELECT provider,encrypted_api_key FROM provider_credentials WHERE user_id=?")
-      .bind(user.id).first();
+    const body = await readJson(request);
+    if (request.headers.get("content-length") && Number(request.headers.get("content-length")) > 8192) return reply({ error: "INVALID_JSON" }, 400);
+    const settings = await env.DB.prepare("SELECT selected_provider FROM user_agent_settings WHERE user_id=?").bind(user.id).first();
+    const provider = String(body?.provider || settings?.selected_provider || "gemini").toLowerCase();
+    if (!["gemini", "openai"].includes(provider)) return reply({ error: "UNSUPPORTED_PROVIDER" }, 400);
+    const row = await env.DB.prepare("SELECT provider,encrypted_api_key FROM provider_credentials WHERE user_id=? AND provider=?")
+      .bind(user.id, provider).first();
     if (!row) return reply({ error: "PROVIDER_NOT_CONFIGURED" }, 409);
     let key;
     try { key = await decryptSecret(env, row.encrypted_api_key); }
