@@ -114,8 +114,10 @@ async function generateJob(env, job) {
     const trendTopics = evidence.flatMap(feed => feed.topics);
     const topic = trendTopics[0];
     if (job.studio === "book") {
-      books = await bookEvidence(topic);
-      evidence.push({ kind: "google_books_catalog", query: topic, retrievedAt: now(), results: books });
+      const queries = [...new Set(trendTopics)].slice(0, 3);
+      const catalogSets = await Promise.all(queries.map(async query => ({ query, results: await bookEvidence(query) })));
+      books = catalogSets.flatMap(set => set.results.map(item => ({ ...item, query: set.query })));
+      evidence.push({ kind: "google_books_catalog", queries, retrievedAt: now(), results: books });
     }
     const context = JSON.stringify({ trendTopics, bookCatalog: books, evidence });
     await env.DB.prepare("UPDATE jobs SET status='generating',updated_at=?,evidence_json=? WHERE id=?")
