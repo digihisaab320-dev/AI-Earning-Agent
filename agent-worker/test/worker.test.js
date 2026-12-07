@@ -286,7 +286,7 @@ test("owner migration requires its private token and copies legacy data additive
   const body = await response.json();
   assert.equal(body.ok, true);
   assert.equal(body.legacyDataPreserved, true);
-  assert.equal(batched.length, 7);
+  assert.equal(batched.length, 8);
   assert.ok(batched.some(statement => statement.sql.includes("legacy_id")));
 });
 
