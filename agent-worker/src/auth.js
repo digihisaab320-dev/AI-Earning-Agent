@@ -100,6 +100,21 @@ async function readJson(request) {
 function cleanEmail(value) {
   return String(value || "").trim().toLowerCase().slice(0, 254);
 }
+
+async function isRateLimited(env, bucket, limit) {
+  const bucketKey = toBase64(await digest(bucket));
+  const row = await env.DB.prepare(
+    "INSERT INTO auth_rate_limits(bucket_key,window_started_at,attempts) VALUES(?,unixepoch(),1) " +
+    "ON CONFLICT(bucket_key) DO UPDATE SET " +
+    "attempts=CASE WHEN window_started_at<=unixepoch()-600 THEN 1 ELSE attempts+1 END," +
+    "window_started_at=CASE WHEN window_started_at<=unixepoch()-600 THEN unixepoch() ELSE window_started_at END " +
+    "RETURNING attempts"
+  ).bind(bucketKey).first();
+  return Number(row?.attempts || 0) > limit;
+}
+function requestIp(request) {
+  return request.headers.get("CF-Connecting-IP") || "unknown";
+}
 async function createSession(env, userId) {
   const token = toBase64(randomBytes(32)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
   const tokenHash = toBase64(await digest(token));
@@ -120,6 +135,7 @@ export async function authenticateUser(request, env) {
 }
 async function authRoute(request, env, url) {
   if (url.pathname === "/v1/auth/register" && request.method === "POST") {
+    if (await isRateLimited(env, "register:" + requestIp(request), 5)) return reply({ error: "RATE_LIMITED_TRY_LATER" }, 429);
     const body = await readJson(request);
     if (!body) return reply({ error: "INVALID_JSON" }, 400);
     const email = cleanEmail(body.email);
@@ -127,7 +143,7 @@ async function authRoute(request, env, url) {
     if (!EMAIL_RE.test(email)) return reply({ error: "INVALID_EMAIL" }, 400);
     if (password.length < 12 || password.length > 128) return reply({ error: "PASSWORD_MUST_BE_12_TO_128_CHARACTERS" }, 400);
     const exists = await env.DB.prepare("SELECT id FROM users WHERE email=?").bind(email).first();
-    if (exists) return reply({ error: "ACCOUNT_ALREADY_EXISTS" }, 409);
+    if (exists) return reply({ error: "ACCOUNT_UNAVAILABLE" }, 409);
     const userId = crypto.randomUUID();
     const salt = randomBytes(16);
     const hash = await passwordHash(password, salt);
@@ -147,13 +163,17 @@ async function authRoute(request, env, url) {
     if (!body) return reply({ error: "INVALID_JSON" }, 400);
     const email = cleanEmail(body.email);
     const password = typeof body.password === "string" ? body.password : "";
+    if (await isRateLimited(env, "login:" + requestIp(request) + ":" + email, 10)) return reply({ error: "RATE_LIMITED_TRY_LATER" }, 429);
     const user = await env.DB.prepare("SELECT id,email,password_hash,password_salt FROM users WHERE email=?")
       .bind(email).first();
-    if (!user || password.length > 128) return reply({ error: "INVALID_EMAIL_OR_PASSWORD" }, 401);
-    let candidate;
-    try { candidate = await passwordHash(password, fromBase64(user.password_salt)); }
-    catch { return reply({ error: "INVALID_EMAIL_OR_PASSWORD" }, 401); }
-    if (!constantTimeEqual(candidate, fromBase64(user.password_hash))) return reply({ error: "INVALID_EMAIL_OR_PASSWORD" }, 401);
+    if (password.length > 128) return reply({ error: "INVALID_EMAIL_OR_PASSWORD" }, 401);
+    let candidate, expectedHash;
+    try {
+      const salt = user ? fromBase64(user.password_salt) : new Uint8Array(16);
+      expectedHash = user ? fromBase64(user.password_hash) : new Uint8Array(32);
+      candidate = await passwordHash(password, salt);
+    } catch { return reply({ error: "INVALID_EMAIL_OR_PASSWORD" }, 401); }
+    if (!user || !constantTimeEqual(candidate, expectedHash)) return reply({ error: "INVALID_EMAIL_OR_PASSWORD" }, 401);
     const session = await createSession(env, user.id);
     return reply({ user: { id: user.id, email: user.email }, session });
   }
@@ -246,6 +266,7 @@ async function providerRoute(request, env, url, user) {
     return reply({ ok: true, configured: false });
   }
   if (url.pathname === "/v1/providers/test" && request.method === "POST") {
+    if (await isRateLimited(env, "provider-test:" + user.id, 8)) return reply({ error: "RATE_LIMITED_TRY_LATER" }, 429);
     const body = await readJson(request);
     if (request.headers.get("content-length") && Number(request.headers.get("content-length")) > 8192) return reply({ error: "INVALID_JSON" }, 400);
     const settings = await env.DB.prepare("SELECT selected_provider FROM user_agent_settings WHERE user_id=?").bind(user.id).first();
