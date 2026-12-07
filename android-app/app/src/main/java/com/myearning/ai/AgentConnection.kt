@@ -93,8 +93,20 @@ class AgentApiClient(private val store: AgentConnectionStore) {
     fun providerStatus(): JSONObject = request("/v1/providers", "GET", null, true)
     fun saveProvider(provider: String, apiKey: String): JSONObject =
         request("/v1/providers", "PUT", JSONObject().put("provider", provider).put("apiKey", apiKey), true)
-    fun testProvider(): JSONObject = request("/v1/providers/test", "POST", JSONObject(), true)
-    fun deleteProvider(): JSONObject = request("/v1/providers", "DELETE", null, true)
+    fun selectProvider(provider: String, fallbackProvider: String?): JSONObject {
+        val body = JSONObject().put("provider", provider)
+        if (fallbackProvider != null) body.put("fallbackProvider", fallbackProvider)
+        return request("/v1/providers/selection", "PUT", body, true)
+    }
+    fun testProvider(provider: String? = null): JSONObject {
+        val body = JSONObject()
+        if (provider != null) body.put("provider", provider)
+        return request("/v1/providers/test", "POST", body, true)
+    }
+    fun deleteProvider(provider: String): JSONObject =
+        request("/v1/providers?provider=$provider", "DELETE", null, true)
+    fun migrateOwnerData(token: String): JSONObject =
+        request("/v2/owner-migration", "POST", JSONObject(), true, mapOf("X-Owner-Migration-Token" to token))
     fun logout() {
         if (store.isConfigured()) request("/v1/auth/logout", "POST", JSONObject(), true)
         store.clear()
@@ -119,7 +131,7 @@ class AgentApiClient(private val store: AgentConnectionStore) {
     fun review(jobId: String, approve: Boolean): JSONObject =
         request("/v2/jobs/$jobId/review", "POST", JSONObject().put("decision", if (approve) "approve" else "reject"), true)
 
-    private fun request(path: String, method: String, body: JSONObject?, auth: Boolean): JSONObject {
+    private fun request(path: String, method: String, body: JSONObject?, auth: Boolean, extraHeaders: Map<String, String> = emptyMap()): JSONObject {
         check(store.isConfigured() || (!auth && store.endpoint().isNotBlank())) { "Agent connection is not configured." }
         val connection = (URL(store.endpoint() + path).openConnection() as HttpURLConnection).apply {
             requestMethod = method
@@ -127,6 +139,7 @@ class AgentApiClient(private val store: AgentConnectionStore) {
             readTimeout = 300000
             setRequestProperty("Accept", "application/json")
             if (auth) setRequestProperty("Authorization", "Bearer ${store.token()}")
+            extraHeaders.forEach { (name, value) -> setRequestProperty(name, value) }
             if (body != null) {
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json")
