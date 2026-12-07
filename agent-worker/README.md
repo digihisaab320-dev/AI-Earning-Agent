@@ -11,7 +11,7 @@ This is a small orchestration service, not a 24/7 always-on research crawler. It
 - The daily job cap is deliberately small. Quota errors fail closed; no paid fallback is configured.
 - Shorts produce a five-scene script/plan; Android renders original slide visuals plus device TTS to MP4. This is not photorealistic AI video or stock footage.
 - Books are exported by Android as Markdown, PDF and EPUB in a ZIP. Digital product files are packaged in a ZIP.
-- The backend is a scaffold until a Cloudflare account, D1, R2 and server-side secrets are configured. No jobs run before deployment.
+- The backend is a scaffold until a Cloudflare account, D1 and server-side secrets are configured. No jobs run before deployment.
 - A server-side pause flag defaults to paused. Cron triggers do nothing until the user unpauses from Android.
 
 ## Cloudflare setup (later, with the user)
