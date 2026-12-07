@@ -36,3 +36,12 @@ CREATE TABLE IF NOT EXISTS daily_limits (
   jobs_created INTEGER NOT NULL DEFAULT 0,
   model_calls INTEGER NOT NULL DEFAULT 0
 );
+
+CREATE TABLE IF NOT EXISTS agent_settings (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  automation_paused INTEGER NOT NULL DEFAULT 1,
+  updated_at TEXT NOT NULL
+);
+
+INSERT OR IGNORE INTO agent_settings(id, automation_paused, updated_at)
+VALUES(1, 1, CURRENT_TIMESTAMP);
