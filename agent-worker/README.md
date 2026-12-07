@@ -17,7 +17,7 @@ A Cloudflare Worker + D1 orchestration service for autonomous draft generation. 
 
 ## Required Cloudflare configuration
 
-The deployment workflow is guarded and does not deploy from this feature branch. Before production rollout, the following must be configured in Cloudflare Dashboard → Workers & Pages → myearning-ai-backend → Settings → Variables and Secrets:
+The production deployment workflow is manual-only (`workflow_dispatch`); merging a pull request does not deploy or run production D1 migrations. Before production rollout, the following must be configured in Cloudflare Dashboard → Workers & Pages → myearning-ai-backend → Settings → Variables and Secrets:
 
 1. USER_CREDENTIALS_ENCRYPTION_KEY — Worker Secret, base64 encoding of exactly 32 random bytes. Back it up securely outside GitHub. Losing it makes saved user provider keys undecryptable.
 2. OWNER_MIGRATION_TOKEN — Worker Secret, random value of at least 32 characters. Enter it only in the app's owner migration screen when copying the original owner's data.
@@ -34,7 +34,7 @@ Also required:
 - Cloudflare API token with minimum Workers Scripts Edit and D1 Edit permissions; never use the Global API Key.
 - Cron Trigger */15 * * * *.
 
-The deployment workflow applies schema.sql and migrations/0002_user_scoped_data.sql plus the repeat-safe migrations/0003_email_verification_password_recovery.sql before deploying. Do not deploy or run production migrations until the feature branch is reviewed and the owner has approved the rollout.
+The deployment workflow applies schema.sql and migrations/0002_user_scoped_data.sql plus the repeat-safe migrations/0003_email_verification_password_recovery.sql before deploying. Do not manually run the deployment workflow or apply production migrations until the feature branch is reviewed and the owner has explicitly approved the rollout.
 
 ## Current rollout status
 
