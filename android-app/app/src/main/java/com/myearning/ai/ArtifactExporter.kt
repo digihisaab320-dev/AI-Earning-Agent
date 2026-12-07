@@ -34,9 +34,11 @@ object ArtifactExporter {
             } else if (studio == "product") {
                 val files = output.optJSONArray("files") ?: error("Product files are missing.")
                 require(files.length() >= 2) { "Product package is incomplete." }
+                val usedNames = mutableSetOf<String>()
                 for (i in 0 until files.length()) {
                     val item = files.getJSONObject(i)
-                    val name = safeName(item.optString("name"))
+                    val originalName = safeName(item.optString("name"))
+                    val name = if (usedNames.add(originalName)) originalName else "${i + 1}_$originalName"
                     val body = item.optString("content")
                     require(name.isNotBlank() && body.isNotBlank()) { "A product file is empty." }
                     addBytes(zip, "product/$name", body.toByteArray(Charsets.UTF_8))
