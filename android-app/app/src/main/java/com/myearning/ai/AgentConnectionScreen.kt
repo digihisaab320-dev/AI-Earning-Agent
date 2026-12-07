@@ -24,6 +24,7 @@ fun AgentConnectionScreen(back: () -> Unit) {
     var password by remember { mutableStateOf("") }
     var apiKey by remember { mutableStateOf("") }
     var registerMode by remember { mutableStateOf(false) }
+    var pendingVerification by remember { mutableStateOf(false) }
     var provider by remember { mutableStateOf("gemini") }
     var fallbackProvider by remember { mutableStateOf("none") }
     var availableProviders by remember { mutableStateOf(emptyList<String>()) }
@@ -92,7 +93,7 @@ fun AgentConnectionScreen(back: () -> Unit) {
                     singleLine = true, visualTransformation = PasswordVisualTransformation()
                 )
                 Text(
-                    "Use an email address you control. Email verification and password reset are not enabled yet, so keep your password safe.",
+                    "Create an account with an email address you control. Verify the email before signing in. Password reset links expire after one hour.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -106,22 +107,46 @@ fun AgentConnectionScreen(back: () -> Unit) {
                         runTask {
                             val result = api.authenticate(endpoint, email, password, registerMode)
                             password = ""
-                            val health = api.health()
-                            if (!health.optBoolean("ok")) throw IllegalStateException("Account created, but the agent service did not respond.")
-                            backendReady = health.optBoolean("configured")
-                            val saved = api.providerStatus()
-                            provider = saved.optString("provider", "gemini").ifBlank { "gemini" }
-                            configured = saved.optBoolean("configured")
-                fallbackProvider = saved.optString("fallbackProvider", "none").ifBlank { "none" }
-                val available = saved.optJSONArray("availableProviders")
-                availableProviders = if (available == null) emptyList() else (0 until available.length()).map { available.getString(it) }
-                            AgentSyncScheduler.ensureScheduled(context)
-                            "Account " + (if (registerMode) "created" else "signed in") + ". " +
-                                (if (configured) "Your AI provider is ready." else "Now add your Gemini or OpenAI API key.")
+                            if (registerMode && result.optBoolean("verificationRequired")) {
+                                pendingVerification = true
+                                "Account created. Check your inbox and open the verification link before signing in."
+                            } else {
+                                pendingVerification = false
+                                val health = api.health()
+                                if (!health.optBoolean("ok")) throw IllegalStateException("The agent service did not respond.")
+                                backendReady = health.optBoolean("configured")
+                                val saved = api.providerStatus()
+                                provider = saved.optString("provider", "gemini").ifBlank { "gemini" }
+                                configured = saved.optBoolean("configured")
+                                fallbackProvider = saved.optString("fallbackProvider", "none").ifBlank { "none" }
+                                val available = saved.optJSONArray("availableProviders")
+                                availableProviders = if (available == null) emptyList() else (0 until available.length()).map { available.getString(it) }
+                                AgentSyncScheduler.ensureScheduled(context)
+                                "Signed in. " + if (configured) "Your AI provider is ready." else "Now add your Gemini or OpenAI API key."
+                            }
                         }
                     },
                     modifier = Modifier.fillMaxWidth()
                 ) { Text(if (busy) "Please wait…" else if (registerMode) "Create account" else "Sign in") }
+                if (!registerMode || pendingVerification) {
+                    TextButton(
+                        enabled = !busy && email.contains("@"),
+                        onClick = { runTask {
+                            api.resendVerification(email)
+                            pendingVerification = true
+                            "If this account still needs verification, a fresh email has been sent."
+                        } }
+                    ) { Text("Resend verification email") }
+                }
+                if (!registerMode) {
+                    TextButton(
+                        enabled = !busy && email.contains("@"),
+                        onClick = { runTask {
+                            api.requestPasswordReset(email)
+                            "If a verified account exists, a password reset email has been sent."
+                        } }
+                    ) { Text("Forgot password?") }
+                }
             }
         } else {
             item {
