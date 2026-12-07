@@ -110,6 +110,8 @@ async function generateJob(env, job) {
   await env.DB.prepare("UPDATE jobs SET status='researching',updated_at=? WHERE id=?").bind(started, job.id).run();
   try {
     const evidence = await trendEvidence();
+    const regionCount = evidence.filter(item => item.kind === "trend_feed").length;
+    if (job.studio !== "shorts" && regionCount < 2) throw new Error("INSUFFICIENT_REGIONAL_TREND_EVIDENCE");
     let books = [];
     const trendTopics = evidence.flatMap(feed => feed.topics);
     const topic = trendTopics[0];
