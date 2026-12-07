@@ -12,4 +12,4 @@ database_name = "myearning-agent"
 database_id = "SET_AFTER_CREATE_D1_DATABASE"
 
 [triggers]
-crons = ["0 5 * * *", "0 6 * * *", "0 7 * * *"]
+crons = ["*/15 * * * *"]
