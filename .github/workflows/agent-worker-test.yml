@@ -25,7 +25,7 @@ jobs:
           node-version: "22"
       - name: Syntax check
         run: npm --prefix agent-worker run check
-      - name: Validate D1 schema and user-isolation migration
-        run: python3 -c "import sqlite3; db=sqlite3.connect(':memory:'); db.executescript(open('agent-worker/schema.sql').read()); db.executescript(open('agent-worker/migrations/0002_user_scoped_data.sql').read()); tables={r[0] for r in db.execute('SELECT name FROM sqlite_master WHERE type=\\'table\\'')}; required={'user_jobs','user_scheduled_tasks','user_daily_runs','user_daily_limits','user_audit_log'}; assert required <= tables, required-tables; print('D1 schema and user-isolation migration valid')"
+      - name: Validate D1 schema, migration and isolation constraints
+        run: python3 agent-worker/test/schema_test.py
       - name: Worker tests
         run: npm --prefix agent-worker test
