@@ -43,6 +43,7 @@ jobs:
           command: |
             d1 execute myearning-agent --remote --file=schema.sql
             d1 execute myearning-agent --remote --file=migrations/0002_user_scoped_data.sql
+            d1 execute myearning-agent --remote --file=migrations/0003_email_verification_password_recovery.sql
             deploy
         env:
           CLOUDFLARE_D1_DATABASE_ID: ${{ secrets.CLOUDFLARE_D1_DATABASE_ID }}
