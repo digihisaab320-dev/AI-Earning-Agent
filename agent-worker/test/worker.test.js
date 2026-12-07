@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import worker, { validateOutput } from "../src/index.js";
+import worker, { validateOutput, localClock } from "../src/index.js";
 
 test("health endpoint exposes status but no secret material", async () => {
   const response = await worker.fetch(new Request("https://agent.example/health"), {});
@@ -84,4 +84,9 @@ test("emergency stop blocks manual generation", async () => {
   }), env);
   assert.equal(response.status, 400);
   assert.equal((await response.json()).error, "EMERGENCY_STOP_ACTIVE");
+});
+
+test("scheduler uses Saudi Arabia local time, not UTC", () => {
+  assert.deepEqual(localClock(new Date("2026-12-07T03:00:00.000Z")), { date: "2026-12-07", hour: 6, minute: 0 });
+  assert.deepEqual(localClock(new Date("2026-12-06T21:00:00.000Z")), { date: "2026-12-07", hour: 0, minute: 0 });
 });
