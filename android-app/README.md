@@ -10,8 +10,17 @@ Android-first control center for autonomous digital publishing workflows.
 - XAUUSD manual trade journal (no order execution)
 - Autonomy-first workflow/readiness screens for Book, Digital Product and YouTube Shorts
 
-## Important current limitation
-The Book, Digital Product and Shorts screens now describe the intended autonomous workflow, but the AI engine is not connected. The app does not yet perform live research, generate manuscripts/product files/videos, schedule cloud jobs, or publish to external platforms. Do not interpret a workflow stage or local approval item as a completed agent task.
+## Autonomous workflow implementation status
+- Agent Worker scaffold is in `agent-worker/`: authenticated API, D1 job/audit schema, R2 artifact storage, Gemini server-side adapter, trend/catalog research, scheduled Short + monthly book/product jobs, and server-side pause control.
+- Android stores the Worker access token encrypted with Android Keystore and excludes its preferences from Android backup.
+- Book exports: Markdown, PDF and EPUB packaged in a ZIP.
+- Digital product exports: generated files packaged in a ZIP.
+- Shorts export: on-device Media3 slideshow MP4 with English device TTS, captions and 40-second duration validation.
+- WorkManager checks for ready drafts periodically when the phone has network access and automation is unpaused; notifications require Android notification permission.
+- The backend is not deployed and no provider/account credentials have been configured. Therefore no real AI jobs or scheduled jobs are running yet.
+- Trend RSS and book-catalog signals are discovery hints, not proof of sales demand. Fact, rights and quality review remain mandatory.
+- The Short renderer currently creates original designed slides, not AI-generated/stock footage. It must pass device-level export tests before being treated as production-ready.
+- Content approval is separate from public publishing. No publishing adapter is implemented.
 
 ## Autonomy architecture and roadmap
 See docs/AUTONOMOUS_AGENT_IMPLEMENTATION.md.
