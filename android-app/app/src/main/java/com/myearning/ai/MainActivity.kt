@@ -481,6 +481,33 @@ private fun SettingsScreen(paused: Boolean, changePaused: (Boolean) -> Unit) {
                 }
             }
         }
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(enabled = agentStore.isConfigured(), onClick = {
+                    changePaused(true)
+                    remoteStatus = "Activating emergency stop…"
+                    executor.execute {
+                        try {
+                            AgentApiClient(agentStore).emergencyStop()
+                            android.os.Handler(android.os.Looper.getMainLooper()).post { remoteStatus = "Emergency stop active. Manual and scheduled generation are blocked." }
+                        } catch (e: Exception) {
+                            android.os.Handler(android.os.Looper.getMainLooper()).post { remoteStatus = "Emergency stop failed: ${e.message}" }
+                        }
+                    }
+                }, modifier = Modifier.weight(1f)) { Text("Emergency stop") }
+                OutlinedButton(enabled = agentStore.isConfigured(), onClick = {
+                    remoteStatus = "Clearing emergency stop; automation will remain paused…"
+                    executor.execute {
+                        try {
+                            AgentApiClient(agentStore).clearEmergencyStop()
+                            android.os.Handler(android.os.Looper.getMainLooper()).post { remoteStatus = "Emergency stop cleared. Automation remains paused until you unpause it." }
+                        } catch (e: Exception) {
+                            android.os.Handler(android.os.Looper.getMainLooper()).post { remoteStatus = "Could not clear emergency stop: ${e.message}" }
+                        }
+                    }
+                }, modifier = Modifier.weight(1f)) { Text("Clear stop") }
+            }
+        }
         item { Text(remoteStatus, color = Muted, style = MaterialTheme.typography.bodySmall) }
         item { InfoCard("Budget cap", "\$0", "No paid API, hosting, advertising or marketplace expenses without permission.") }
         item { InfoCard("Publishing protection", "Approval required", "Public publishing, paid promotion, refunds, withdrawals and legal declarations stay under your control.") }
