@@ -44,7 +44,7 @@ class AgentSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
                 .filter { it.status == "ready_for_review" }
             val prefs = app.getSharedPreferences("agent_sync", Context.MODE_PRIVATE)
             val seen = prefs.getStringSet("seen_job_ids", emptySet())?.toMutableSet() ?: mutableSetOf()
-            val fresh = if (seen.isEmpty()) emptyList() else jobs.filter { it.id !in seen && it.reviewDecision.isBlank() }
+            val fresh = if (seen.isEmpty()) jobs.filter { it.reviewDecision.isBlank() }.take(1) else jobs.filter { it.id !in seen && it.reviewDecision.isBlank() }
             jobs.forEach { seen.add(it.id) }
             prefs.edit().putStringSet("seen_job_ids", seen.toList().takeLast(150).toSet()).apply()
             if (fresh.isNotEmpty()) notifyReady(fresh.size, fresh.first().title)
