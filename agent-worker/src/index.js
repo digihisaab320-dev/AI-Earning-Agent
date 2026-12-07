@@ -211,6 +211,15 @@ async function handle(request, env) {
   }
   if (url.pathname === "/v1/jobs" && request.method === "GET") {
     const studio = url.searchParams.get("studio");
+    if (url.searchParams.get("summary") === "1") {
+      const rows = studio && ALLOWED_STUDIOS.has(studio)
+        ? await env.DB.prepare("SELECT id,studio,status,title,summary,review_decision,error_code,created_at,updated_at FROM jobs WHERE studio=? ORDER BY created_at DESC LIMIT 30").bind(studio).all()
+        : await env.DB.prepare("SELECT id,studio,status,title,summary,review_decision,error_code,created_at,updated_at FROM jobs ORDER BY created_at DESC LIMIT 30").all();
+      return json({ jobs: (rows.results || []).map(row => ({
+        id: row.id, studio: row.studio, status: row.status, title: row.title, summary: row.summary,
+        reviewDecision: row.review_decision, errorCode: row.error_code, createdAt: row.created_at, updatedAt: row.updated_at
+      })) });
+    }
     const rows = studio && ALLOWED_STUDIOS.has(studio)
       ? await env.DB.prepare("SELECT id FROM jobs WHERE studio=? ORDER BY created_at DESC LIMIT 30").bind(studio).all()
       : await env.DB.prepare("SELECT id FROM jobs ORDER BY created_at DESC LIMIT 30").all();
