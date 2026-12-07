@@ -146,7 +146,7 @@ async function callModel(env, prompt, maxTokens = 5000, userId = null) {
     } catch (error) {
       const code = String(error?.message || "");
       const canFallback = index === 0 && credentials.length > 1 &&
-        (code === "PROVIDER_AUTH_FAILED" || code === "PROVIDER_QUOTA_EXCEEDED" || code.startsWith("PROVIDER_REQUEST_FAILED_"));
+        (error instanceof TypeError || code === "PROVIDER_AUTH_FAILED" || code === "PROVIDER_QUOTA_EXCEEDED" || code.startsWith("PROVIDER_REQUEST_FAILED_"));
       if (!canFallback) throw error;
     }
   }
