@@ -121,7 +121,6 @@ private fun MyEarningApp() {
     var page by rememberSaveable { mutableStateOf("Home") }
     var ideas by remember { mutableStateOf(readIdeas(context)) }
     var paused by rememberSaveable { mutableStateOf(context.getSharedPreferences("myearning", Context.MODE_PRIVATE).getBoolean("paused", true)) }
-    var addDialog by remember { mutableStateOf(false) }
 
     val nav = listOf("Home", "Research", "Studios", "More")
     val navIcons = listOf(Icons.Default.Home, Icons.Default.Search, Icons.Default.MenuBook, Icons.Default.MoreHoriz)
@@ -155,10 +154,10 @@ private fun MyEarningApp() {
             Box(Modifier.fillMaxSize().padding(padding)) {
                 when (page) {
                     "Home" -> HomeScreen(ideas.size, paused, { page = "Research" }, { page = "Studios" }, { page = "Approvals" })
-                    "Research" -> ResearchScreen(ideas, { addDialog = true })
+                    "Research" -> ResearchScreen(ideas)
                     "Studios" -> StudiosScreen({ page = "Book Studio" }, { page = "Product Studio" }, { page = "Shorts Studio" }, { page = "App Build Studio" }, { page = "Trading" })
                     "Shorts Studio" -> AutonomousStudioScreen("YouTube Shorts Studio", { page = "Studios" }, { page = "Approvals" }, { page = "Agent Connection" })
-                    "App Build Studio" -> WorkspaceEditorScreen("app_build", "Android App Opportunity & Build Studio", "Global app opportunity", "Describe the customer problem, evidence, competitors, MVP scope, privacy and AdMob plan.", { page = "Studios" })
+                    "App Build Studio" -> AppOpportunityScreen({ page = "Studios" }, { page = "Agent Connection" })
                     "Book Studio" -> AutonomousStudioScreen("Book Publishing Studio", { page = "Studios" }, { page = "Approvals" }, { page = "Agent Connection" })
                     "Product Studio" -> AutonomousStudioScreen("Digital Product Studio", { page = "Studios" }, { page = "Approvals" }, { page = "Agent Connection" })
                     "More" -> MoreScreen { page = it }
@@ -175,12 +174,6 @@ private fun MyEarningApp() {
         }
     }
 
-    if (addDialog) {
-        AddIdeaDialog(
-            onClose = { addDialog = false },
-            onSave = { idea -> ideas = ideas + idea; writeIdeas(context, ideas); addDialog = false }
-        )
-    }
 }
 
 @Composable
@@ -206,7 +199,7 @@ private fun HomeScreen(count: Int, paused: Boolean, research: () -> Unit, studio
                         Spacer(Modifier.width(8.dp))
                         Text(if (paused) "Automation is paused" else "Automation is enabled", fontWeight = FontWeight.SemiBold)
                     }
-                    Text("Phase 1 is a local control center. AI research and background jobs are not connected yet.", color = Muted)
+                    Text("The backend is not deployed yet. Connect it after setup to enable scheduled research and automatic generation.", color = Muted)
                     Text("Publishing and financial actions always require your confirmation.", color = Muted, style = MaterialTheme.typography.bodySmall)
                 }
             }
@@ -242,18 +235,17 @@ private fun Metric(title: String, value: String, icon: ImageVector, modifier: Mo
 }
 
 @Composable
-private fun ResearchScreen(ideas: List<Idea>, add: () -> Unit) {
+private fun ResearchScreen(ideas: List<Idea>) {
     Column(Modifier.fillMaxSize().padding(16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("Opportunity Research", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                 Text("Save ideas and compare evidence before creating.", color = Muted)
             }
-            FilledTonalIconButton(onClick = add) { Icon(Icons.Default.Add, "Add idea") }
         }
         Spacer(Modifier.height(14.dp))
         if (ideas.isEmpty()) {
-            EmptyScreen(Icons.Default.Search, "No research ideas yet", "Add an idea manually for now. Automated market research will arrive in a later phase.")
+            EmptyScreen(Icons.Default.Search, "Agent research will appear here", "No manual idea entry is needed. Demand research will appear after the secure agent backend is deployed and enabled.")
         } else {
             LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 items(ideas) { idea ->
@@ -277,10 +269,10 @@ private fun ResearchScreen(ideas: List<Idea>, add: () -> Unit) {
 private fun StudiosScreen(books: () -> Unit, products: () -> Unit, shorts: () -> Unit, apps: () -> Unit, trading: () -> Unit) {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item { Text("Creation Studios", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold); Text("Choose what you want to create. Nothing is published automatically.", color = Muted) }
-        item { StudioCard("Book Publishing Studio", "One evidence-checked English book candidate each month, with complete manuscript and export files.", Icons.Default.MenuBook, books) }
-        item { StudioCard("Digital Product Studio", "One complete demand-led digital product candidate each day, with downloadable files and listing copy.", Icons.Default.Inventory2, products) }
+        item { StudioCard("Book Publishing Studio", "Demand-led English books with no fixed quantity cap. The agent creates only distinct, quality-checked opportunities within free capacity.", Icons.Default.MenuBook, books) }
+        item { StudioCard("Digital Product Studio", "Demand-led templates, printables, educational kits and other useful downloads. No fixed per-studio quantity cap.", Icons.Default.Inventory2, products) }
         item { StudioCard("YouTube Shorts Studio", "One 40-second English Short candidate per day, with preview and manual approval safeguards.", Icons.Default.SmartDisplay, shorts) }
-        item { StudioCard("Android App Opportunity & Build Studio", "Find one evidence-backed global app opportunity, then plan, build, test and prepare its Play release.", Icons.Default.Android, apps) }
+        item { StudioCard("Android App Opportunity & Build Studio", "One global opportunity research cycle per month. This studio is not automated yet; no manual project brief is required.", Icons.Default.Android, apps) }
         item { StudioCard("XAUUSD Trading Assistant", "Daily XAUUSD market analysis, one validated setup at most, or NO TRADE. Manual Exness MT5 execution only.", Icons.Default.ShowChart, trading) }
     }
 }
@@ -368,6 +360,27 @@ private fun ShortsStudioScreen(openApprovals: () -> Unit) {
         item {
             Text("Saved inside this app on this phone. Saving also adds today's candidate to the local Approval Center. Trend research, AI video rendering and YouTube upload are not connected yet.", color = Muted, style = MaterialTheme.typography.bodySmall)
             OutlinedButton(onClick = openApprovals, modifier = Modifier.fillMaxWidth()) { Text("Open Approval Center") }
+        }
+    }
+}
+
+@Composable
+private fun AppOpportunityScreen(back: () -> Unit, openConnection: () -> Unit) {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item {
+            TextButton(onClick = back) { Icon(Icons.Default.ArrowBack, null); Text("  All studios") }
+            Text("Android App Opportunity Studio", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+            Text("Monthly global opportunity research", color = Muted)
+        }
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Not active yet", fontWeight = FontWeight.Bold, color = Color(0xFF9A6700))
+                    Text("The monthly opportunity research and app-build workflow has not been connected to the backend. No idea is being researched or built automatically yet.", color = Muted)
+                    Text("The agent will only recommend an opportunity when evidence is strong enough. App creation, Play Console changes and public release will always require your separate approval.", color = Muted, style = MaterialTheme.typography.bodySmall)
+                    OutlinedButton(onClick = openConnection, modifier = Modifier.fillMaxWidth()) { Icon(Icons.Default.Cloud, null); Spacer(Modifier.width(8.dp)); Text("Agent connection setup") }
+                }
+            }
         }
     }
 }
