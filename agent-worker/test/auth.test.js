@@ -185,3 +185,45 @@ test("correct password is still rejected until email ownership is verified", asy
   assert.equal(response.status, 403);
   assert.deepEqual(await response.json(), { error: "EMAIL_NOT_VERIFIED" });
 });
+
+
+test("verification link GET renders a confirmation form without consuming the token", async () => {
+  let databaseTouched = false;
+  const db = { prepare() {
+    databaseTouched = true;
+    throw new Error("GET must not consume verification tokens");
+  } };
+  const token = "A".repeat(43);
+  const response = await routeUserAuthForTest(
+    new Request("https://agent.example/v1/auth/verify?token=" + token),
+    { DB: db },
+    new URL("https://agent.example/v1/auth/verify?token=" + token)
+  );
+  assert.equal(response.status, 200);
+  assert.match(await response.text(), /method="post" action="\/v1\/auth\/verify"/);
+  assert.equal(databaseTouched, false);
+});
+
+test("verification POST consumes a one-time token and records verified ownership", async () => {
+  const statements = [];
+  const db = { prepare(sql) {
+    statements.push(sql);
+    return {
+      bind() {
+        if (sql.includes("UPDATE email_action_tokens")) return { first: async () => ({ user_id: "verified-user" }) };
+        if (sql.includes("INSERT OR IGNORE INTO verified_emails")) return { run: async () => ({ meta: { changes: 1 } }) };
+        throw new Error("Unexpected SQL: " + sql);
+      }
+    };
+  } };
+  const token = "B".repeat(43);
+  const response = await routeUserAuthForTest(new Request("https://agent.example/v1/auth/verify", {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: "token=" + token
+  }), { DB: db }, new URL("https://agent.example/v1/auth/verify"));
+  assert.equal(response.status, 200);
+  assert.match(await response.text(), /Email verified/);
+  assert.ok(statements.some(sql => sql.includes("UPDATE email_action_tokens")));
+  assert.ok(statements.some(sql => sql.includes("verified_emails")));
+});
