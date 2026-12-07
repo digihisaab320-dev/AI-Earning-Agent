@@ -49,7 +49,9 @@ class ShortVideoRenderer(context: Context) {
             val imageFiles = (0 until scenes.length()).map { index ->
                 val scene = scenes.getJSONObject(index)
                 val file = File(dir, "scene_${System.currentTimeMillis()}_${index}.png")
-                FileOutputStream(file).use { stream -> renderScene(title, scene.optString("caption"), scene.optString("visualBrief"), index).compress(Bitmap.CompressFormat.PNG, 100, stream) }
+                val bitmap = renderScene(title, scene.optString("caption"), scene.optString("visualBrief"), index)
+                FileOutputStream(file).use { stream -> bitmap.compress(Bitmap.CompressFormat.PNG, 100, stream) }
+                bitmap.recycle()
                 file
             }
             val audioFile = File(dir, "narration_${System.currentTimeMillis()}.wav")
@@ -64,13 +66,13 @@ class ShortVideoRenderer(context: Context) {
         lateinit var tts: TextToSpeech
         tts = TextToSpeech(app) { status ->
             if (status != TextToSpeech.SUCCESS) {
-                main.post { callback(null, "English text-to-speech is unavailable on this device.") }
+                main.post { cleanup(audioFile, images); callback(null, "English text-to-speech is unavailable on this device.") }
                 tts.shutdown()
                 return@TextToSpeech
             }
             val language = tts.setLanguage(Locale.US)
             if (language == TextToSpeech.LANG_MISSING_DATA || language == TextToSpeech.LANG_NOT_SUPPORTED) {
-                main.post { callback(null, "An English TTS voice is not installed. Install an English voice and retry.") }
+                main.post { cleanup(audioFile, images); callback(null, "An English TTS voice is not installed. Install an English voice and retry.") }
                 tts.shutdown()
                 return@TextToSpeech
             }
@@ -89,18 +91,18 @@ class ShortVideoRenderer(context: Context) {
                                 value
                             }
                             if (duration > 40500L) error("Narration is longer than 40 seconds. Regenerate a shorter script before export.")
-                            exportVideo(audioFile, videoFile, images, seconds, callback)
-                        } catch (e: Exception) { callback(null, e.message ?: "Narration validation failed.") }
+                            exportVideo(audioFile, videoFile, images, seconds) { file, result -> cleanup(audioFile, images); callback(file, result) }
+                        } catch (e: Exception) { cleanup(audioFile, images); callback(null, e.message ?: "Narration validation failed.") }
                         finally { tts.shutdown() }
                     }
                 }
                 override fun onError(utteranceId: String) {
-                    main.post { callback(null, "Device text-to-speech failed while creating narration."); tts.shutdown() }
+                    main.post { cleanup(audioFile, images); callback(null, "Device text-to-speech failed while creating narration."); tts.shutdown() }
                 }
             })
             val result = tts.synthesizeToFile(script, Bundle(), audioFile, "myearning_short_narration")
             if (result == TextToSpeech.ERROR) {
-                main.post { callback(null, "Could not start English narration synthesis."); tts.shutdown() }
+                main.post { cleanup(audioFile, images); callback(null, "Could not start English narration synthesis."); tts.shutdown() }
             }
         }
     }
@@ -130,15 +132,17 @@ class ShortVideoRenderer(context: Context) {
                                 output.delete()
                                 callback(null, "Rendered video duration was ${duration}ms, not the required 40 seconds.")
                             } else callback(output, "40-second MP4 rendered with original captions and English narration.")
-                        } catch (e: Exception) { callback(null, e.message ?: "Could not verify exported video.") }
+                        } catch (e: Exception) { output.delete(); callback(null, e.message ?: "Could not verify exported video.") }
                     }
                     override fun onError(composition: Composition, exportResult: ExportResult, exportException: ExportException) {
-                        callback(null, "Video rendering failed: " + (exportException.message ?: "device encoder error"))
+                        output.delete(); callback(null, "Video rendering failed: " + (exportException.message ?: "device encoder error"))
                     }
                 }).build()
             transformer.start(composition, output.absolutePath)
-        } catch (e: Exception) { callback(null, e.message ?: "Video rendering could not start.") }
+        } catch (e: Exception) { output.delete(); callback(null, e.message ?: "Video rendering could not start.") }
     }
+
+    private fun cleanup(audio: File, images: List<File>) { audio.delete(); images.forEach { it.delete() } }
 
     private fun renderScene(title: String, caption: String, visual: String, index: Int): Bitmap {
         val width = 1080
