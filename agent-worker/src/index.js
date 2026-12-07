@@ -456,6 +456,9 @@ async function runUserAutomation(env) {
       await env.DB.prepare("INSERT INTO user_daily_runs(user_id,local_date,status,created_at,report_json) VALUES(?,?,'failed',?,?) " +
         "ON CONFLICT(user_id,local_date) DO UPDATE SET status='failed',report_json=excluded.report_json")
         .bind(item.user_id, day, now(), JSON.stringify({ error: safeText(error?.message || "PLAN_FAILED", 180) })).run();
+    } finally {
+      // Rotate planning priority so accounts beyond the first page are not starved.
+      await env.DB.prepare("UPDATE user_agent_settings SET updated_at=? WHERE user_id=?").bind(now(), item.user_id).run();
     }
   }
   return await processNextUserScheduledTask(env);
@@ -695,4 +698,4 @@ export default {
   }
 };
 
-export { validateOutput, localClock, scheduledTaskResult, buildDailyReport, callModel };
+export { validateOutput, localClock, scheduledTaskResult, buildDailyReport, callModel, isBookPublishingDay, createUserJob, processNextUserScheduledTask };
