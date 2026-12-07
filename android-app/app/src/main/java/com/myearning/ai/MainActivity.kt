@@ -32,6 +32,7 @@ private val Page = Color(0xFFF6F7FC)
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        AgentSyncScheduler.ensureScheduled(this)
         setContent { MyEarningApp() }
     }
 }
