@@ -481,6 +481,7 @@ private fun SettingsScreen(paused: Boolean, changePaused: (Boolean) -> Unit) {
                 }
             }
         }
+        item { Text(remoteStatus, color = Muted, style = MaterialTheme.typography.bodySmall) }
         item { InfoCard("Budget cap", "\$0", "No paid API, hosting, advertising or marketplace expenses without permission.") }
         item { InfoCard("Publishing protection", "Approval required", "Public publishing, paid promotion, refunds, withdrawals and legal declarations stay under your control.") }
         item { InfoCard("Privacy", "No accounts connected", "Phase 1 does not request API keys, store passwords or banking details.") }
