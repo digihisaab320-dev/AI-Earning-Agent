@@ -70,6 +70,7 @@ CREATE TABLE IF NOT EXISTS user_daily_limits (
 
 CREATE TABLE IF NOT EXISTS user_audit_log (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
+  legacy_id INTEGER UNIQUE,
   user_id TEXT NOT NULL,
   job_id TEXT,
   event TEXT NOT NULL,
