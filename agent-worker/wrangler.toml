@@ -1,0 +1,19 @@
+name = "myearning-agent"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+
+[vars]
+APP_ENV = "production"
+MAX_DAILY_JOBS = "2"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "myearning-agent"
+database_id = "SET_AFTER_CREATE_D1_DATABASE"
+
+[[r2_buckets]]
+binding = "ARTIFACTS"
+bucket_name = "myearning-agent-artifacts"
+
+[triggers]
+crons = ["0 5 * * *", "0 6 1 * *"]
