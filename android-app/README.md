@@ -16,7 +16,8 @@ Android-first control center for autonomous digital publishing workflows.
 - Book exports: Markdown, PDF and EPUB packaged in a ZIP.
 - Digital product exports: generated files packaged in a ZIP.
 - Shorts export: on-device Media3 slideshow MP4 with English device TTS, captions and 40-second duration validation.
-- WorkManager checks for ready drafts periodically when the phone has network access and automation is unpaused; notifications require Android notification permission.
+- WorkManager checks for ready drafts periodically (15-minute minimum, not guaranteed exact timing) when the phone has network access and automation is unpaused; notifications require Android notification permission.
+- The server-side pause flag defaults to paused and is controlled from Settings. The Android pause switch updates both local state and the Worker when connected.
 - The backend is not deployed and no provider/account credentials have been configured. Therefore no real AI jobs or scheduled jobs are running yet.
 - Trend RSS and book-catalog signals are discovery hints, not proof of sales demand. Fact, rights and quality review remain mandatory.
 - The Short renderer currently creates original designed slides, not AI-generated/stock footage. It must pass device-level export tests before being treated as production-ready.
