@@ -21,7 +21,8 @@ data class AgentJob(
     val title: String,
     val summary: String,
     val artifact: JSONObject?,
-    val reviewDecision: String
+    val reviewDecision: String,
+    val errorCode: String
 )
 
 class AgentConnectionStore(context: Context) {
@@ -120,6 +121,7 @@ class AgentApiClient(private val store: AgentConnectionStore) {
         title = value.optString("title"),
         summary = value.optString("summary"),
         artifact = value.optJSONObject("artifact"),
-        reviewDecision = value.optString("reviewDecision")
+        reviewDecision = value.optString("reviewDecision"),
+        errorCode = value.optString("errorCode")
     )
 }
