@@ -59,10 +59,12 @@ async function decryptSecret(env, stored) {
   return new TextDecoder().decode(plaintext);
 }
 async function readJson(request) {
-  const length = Number(request.headers.get("content-length") || 0);
-  if (length > 8192) return null;
+  // Content-Length is optional and may be inaccurate; enforce the limit on the
+  // actual UTF-8 payload before parsing so oversized bodies cannot bypass it.
   try {
-    const body = await request.json();
+    const raw = await request.text();
+    if (new TextEncoder().encode(raw).byteLength > 8192) return null;
+    const body = JSON.parse(raw);
     return body && typeof body === "object" && !Array.isArray(body) ? body : null;
   } catch { return null; }
 }
