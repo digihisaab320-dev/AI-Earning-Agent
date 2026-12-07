@@ -49,7 +49,7 @@ The deployment workflow applies schema.sql and migrations/0002_user_scoped_data.
 ### Account and provider APIs
 
 - POST /v1/auth/register with {"email":"...","password":"at-least-12-characters"} — create an unverified account and send a verification email; no session is issued yet.
-- GET /v1/auth/verify?token=... (email link) — verify email ownership; the link expires after 24 hours and is single-use.
+- GET /v1/auth/verify?token=... (email link) — show an explicit confirmation form; POST /v1/auth/verify consumes the token so email link scanners cannot verify accounts just by prefetching the URL. The link expires after 24 hours and is single-use.
 - POST /v1/auth/resend-verification with {"email":"..."} — request another verification email.
 - POST /v1/auth/login — create a new session only after email verification.
 - POST /v1/auth/forgot-password with {"email":"..."} — request a one-hour password reset link (generic response avoids account enumeration).
