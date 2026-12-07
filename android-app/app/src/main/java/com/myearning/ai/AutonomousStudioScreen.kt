@@ -213,6 +213,11 @@ private fun ArtifactPreview(studio: String, artifact: JSONObject) {
                 Text("Chapter ${i + 1}: " + chapter.optString("title"), fontWeight = FontWeight.SemiBold)
                 Text(chapter.optString("body"), style = MaterialTheme.typography.bodySmall)
             }
+            val notes = output.optJSONArray("sourceNotes") ?: JSONArray()
+            if (notes.length() > 0) {
+                Text("AI source suggestions — verify every reference", fontWeight = FontWeight.SemiBold)
+                for (i in 0 until notes.length()) Text("• " + notes.optString(i), style = MaterialTheme.typography.bodySmall)
+            }
         }
         else -> {
             Text(output.optString("customerProblem"), style = MaterialTheme.typography.bodySmall)
@@ -223,6 +228,10 @@ private fun ArtifactPreview(studio: String, artifact: JSONObject) {
                 Text(file.optString("content").take(3500), style = MaterialTheme.typography.bodySmall)
             }
             Text(output.optString("instructions"), style = MaterialTheme.typography.bodySmall)
+            Text("Listing description", fontWeight = FontWeight.SemiBold)
+            Text(output.optString("listingDescription"), style = MaterialTheme.typography.bodySmall)
+            val keywords = output.optJSONArray("keywords") ?: JSONArray()
+            Text("Keywords: " + (0 until keywords.length()).joinToString(", ") { keywords.optString(it) }, style = MaterialTheme.typography.bodySmall)
         }
     }
     val limitations = output.optJSONArray("limitations") ?: JSONArray()
