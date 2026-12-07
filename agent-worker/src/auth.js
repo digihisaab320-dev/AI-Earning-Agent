@@ -71,11 +71,21 @@ export async function encryptUserProviderCredential(env, provider, apiKey) {
 // remains server-side and is returned only to the calling Worker function.
 export async function loadUserProviderCredential(env, userId) {
   if (!userId) throw new Error("USER_ID_REQUIRED");
-  const row = await env.DB.prepare(
-    "SELECT provider,encrypted_api_key FROM provider_credentials WHERE user_id=?"
+  const settings = await env.DB.prepare(
+    "SELECT selected_provider,fallback_provider FROM user_agent_settings WHERE user_id=?"
   ).bind(userId).first();
-  if (!row) throw new Error("AI_PROVIDER_NOT_CONFIGURED");
-  return { provider: row.provider, apiKey: await decryptSecret(env, row.encrypted_api_key) };
+  const primaryProvider = settings?.selected_provider || "gemini";
+  const fallbackProvider = settings?.fallback_provider || null;
+  const providers = [primaryProvider, fallbackProvider].filter((provider, index, list) => provider && list.indexOf(provider) === index);
+  const credentials = [];
+  for (const provider of providers) {
+    const row = await env.DB.prepare(
+      "SELECT provider,encrypted_api_key FROM provider_credentials WHERE user_id=? AND provider=?"
+    ).bind(userId, provider).first();
+    if (row) credentials.push({ provider: row.provider, apiKey: await decryptSecret(env, row.encrypted_api_key) });
+  }
+  if (!credentials.length) throw new Error("AI_PROVIDER_NOT_CONFIGURED");
+  return { primary: credentials[0], fallback: credentials[1] || null };
 }
 async function readJson(request) {
   // Content-Length is optional and may be inaccurate; enforce the limit on the
