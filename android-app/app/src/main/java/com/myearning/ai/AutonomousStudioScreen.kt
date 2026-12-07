@@ -25,6 +25,7 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf(if (connected) "Loading agent jobs…" else "Connect the agent service to enable autonomous generation.") }
     var jobs by remember { mutableStateOf<List<AgentJob>>(emptyList()) }
+    var exportMessage by remember { mutableStateOf("") }
 
     fun runAsync(action: () -> Unit) {
         busy = true
@@ -85,7 +86,35 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
                         Text(job.title.ifBlank { "Agent job" }, fontWeight = FontWeight.Bold)
                         Text("Status: ${job.status.replace('_', ' ')}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
                         Text(job.summary, style = MaterialTheme.typography.bodySmall)
-                        job.artifact?.let { ArtifactPreview(studioKey, it) }
+                        job.artifact?.let { artifact ->
+                            ArtifactPreview(studioKey, artifact)
+                            Button(enabled = !busy, onClick = {
+                                exportMessage = "Preparing deliverable…"
+                                if (studioKey == "shorts") {
+                                    ShortVideoRenderer(context).render(artifact) { file, result ->
+                                        exportMessage = result
+                                        if (file != null) {
+                                            try { ArtifactExporter.share(context, file, "video/mp4") }
+                                            catch (e: Exception) { exportMessage = "Video created, but sharing failed: \${e.message}" }
+                                        }
+                                    }
+                                } else {
+                                    runAsync {
+                                        val file = ArtifactExporter.export(context, studioKey, artifact)
+                                        android.os.Handler(android.os.Looper.getMainLooper()).post {
+                                            exportMessage = "Export package created: \${file.name}"
+                                            ArtifactExporter.share(context, file, "application/zip")
+                                            busy = false
+                                        }
+                                    }
+                                }
+                            }, modifier = Modifier.fillMaxWidth()) {
+                                Icon(Icons.Default.FileDownload, null)
+                                Spacer(Modifier.width(8.dp))
+                                Text(if (studioKey == "shorts") "Render & share 40-second MP4" else "Export & share complete files")
+                            }
+                            if (exportMessage.isNotBlank()) Text(exportMessage, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                        }
                         val qa = job.artifact?.optJSONArray("qualityChecks") ?: JSONArray()
                         if (qa.length() > 0) {
                             Text("Quality checks", fontWeight = FontWeight.SemiBold)
