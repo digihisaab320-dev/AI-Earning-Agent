@@ -8,8 +8,8 @@ function b64(bytes) {
   for (const value of bytes) binary += String.fromCharCode(value);
   return btoa(binary);
 }
-async function encryptedKey(apiKey) {
-  const rawKey = crypto.getRandomValues(new Uint8Array(32));
+async function encryptedKey(apiKey, existingSecret = null) {
+  const rawKey = existingSecret ? Uint8Array.from(atob(existingSecret), char => char.charCodeAt(0)) : crypto.getRandomValues(new Uint8Array(32));
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const key = await crypto.subtle.importKey("raw", rawKey, "AES-GCM", false, ["encrypt"]);
   const cipher = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, encoder.encode(apiKey));
@@ -110,7 +110,7 @@ test("configured fallback provider is used after primary quota failure", async (
   const primaryKey = "AIza-primary-user-key-123456789012345";
   const fallbackKey = "sk-fallback-user-key-123456789012345";
   const primary = await encryptedKey(primaryKey);
-  const fallback = await encryptedKey(fallbackKey);
+  const fallback = await encryptedKey(fallbackKey, primary.secret);
   const originalFetch = globalThis.fetch;
   const calls = [];
   globalThis.fetch = async (url, options) => {
