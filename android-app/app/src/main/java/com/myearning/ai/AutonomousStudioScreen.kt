@@ -167,6 +167,8 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
 private fun friendlyAgentError(code: String): String = when {
     code.contains("INSUFFICIENT_REGIONAL_TREND_EVIDENCE") -> "Not enough reliable regional trend data today. The agent stopped instead of guessing."
     code.contains("INSUFFICIENT_BOOK_CATALOG_EVIDENCE") -> "Not enough book-catalog evidence this month. No book was created."
+    code.contains("INSUFFICIENT_REGIONAL_TREND_EVIDENCE") -> "Not enough regional research this month. No book or product was created."
+    code.contains("TREND_SOURCE_UNAVAILABLE") -> "Trend feeds are unavailable. The agent stopped instead of inventing a trending topic."
     code.contains("PROVIDER_QUOTA_EXCEEDED") -> "The free AI quota is temporarily unavailable. No paid fallback was used."
     code.contains("AI_PROVIDER_NOT_CONFIGURED") -> "The secure AI provider is not configured yet."
     code.contains("ARTIFACT_EXCEEDS_SAFE_D1_ROW_LIMIT") -> "The generated files exceeded the safe free database size limit."
