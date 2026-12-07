@@ -345,8 +345,10 @@ async function finalizeLocalDay(env, localDate) {
   await audit(env, null, "daily_completion_report", report);
 }
 
-async function getJob(env, jobId) {
-  const row = await env.DB.prepare("SELECT * FROM jobs WHERE id=?").bind(jobId).first();
+async function getJob(env, jobId, userId = null) {
+  const row = userId
+    ? await env.DB.prepare("SELECT * FROM user_jobs WHERE id=? AND user_id=?").bind(jobId, userId).first()
+    : await env.DB.prepare("SELECT * FROM jobs WHERE id=?").bind(jobId).first();
   if (!row) return null;
   let artifact = null;
   if (row.artifact_json) {
@@ -354,14 +356,117 @@ async function getJob(env, jobId) {
   }
   return { id: row.id, studio: row.studio, trigger: row.trigger_type, status: row.status, title: row.title, summary: row.summary, evidence: JSON.parse(row.evidence_json || "[]"), qualityChecks: JSON.parse(row.qa_json || "{}"), artifact, errorCode: row.error_code, createdAt: row.created_at, updatedAt: row.updated_at, reviewDecision: row.review_decision };
 }
+async function userDailyBudget(env, userId) {
+  const day = localClock().date;
+  await env.DB.prepare("INSERT OR IGNORE INTO user_daily_limits(user_id,day_local) VALUES(?,?)").bind(userId, day).run();
+  const limit = Math.max(1, Number(env.MAX_DAILY_JOBS || 20));
+  const reservation = await env.DB.prepare(
+    "UPDATE user_daily_limits SET jobs_created=jobs_created+1 WHERE user_id=? AND day_local=? AND jobs_created < ? RETURNING jobs_created"
+  ).bind(userId, day, limit).first();
+  return Boolean(reservation);
+}
+async function createUserJob(env, userId, studio, triggerType = "daily_schedule", selectedTopic = "") {
+  if (!ALLOWED_STUDIOS.has(studio)) throw new Error("INVALID_STUDIO");
+  const control = await env.DB.prepare("SELECT emergency_stop,automation_paused FROM user_agent_settings WHERE user_id=?").bind(userId).first();
+  if (!control) throw new Error("USER_SETTINGS_NOT_FOUND");
+  if (Number(control.emergency_stop || 0) !== 0) throw new Error("EMERGENCY_STOP_ACTIVE");
+  if (Number(control.automation_paused || 0) !== 0) throw new Error("AUTOMATION_PAUSED");
+  const provider = await env.DB.prepare("SELECT provider FROM provider_credentials WHERE user_id=?").bind(userId).first();
+  if (!provider) throw new Error("AI_PROVIDER_NOT_CONFIGURED");
+  if (!await userDailyBudget(env, userId)) throw new Error("USER_DAILY_JOB_LIMIT_REACHED");
+  const job = { id: id(), user_id: userId, studio, triggerType, topicHint: safeText(selectedTopic, 160), status: "queued", title: "", summary: "" };
+  await env.DB.prepare("INSERT INTO user_jobs(id,user_id,studio,trigger_type,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?)")
+    .bind(job.id, userId, studio, triggerType, "queued", now(), now()).run();
+  await auditJob(env, job, "job_created", { studio, triggerType });
+  await generateJob(env, job);
+  return await getJob(env, job.id, userId);
+}
 async function automationPaused(env) {
   const row = await env.DB.prepare("SELECT automation_paused,emergency_stop FROM agent_settings WHERE id=1").first();
   return !row || Number(row.automation_paused) !== 0 || Number(row.emergency_stop) !== 0;
+}
+async function handleUserApi(request, env, url, user) {
+  if (url.pathname === "/v2/control" && request.method === "GET") {
+    const row = await env.DB.prepare("SELECT automation_paused,emergency_stop,updated_at FROM user_agent_settings WHERE user_id=?")
+      .bind(user.id).first();
+    return json({ automationPaused: !row || Number(row.automation_paused) !== 0 || Number(row.emergency_stop) !== 0,
+      emergencyStop: !row || Number(row.emergency_stop) !== 0, updatedAt: row?.updated_at || null });
+  }
+  if (url.pathname === "/v2/control" && request.method === "POST") {
+    let body;
+    try {
+      const raw = await request.text();
+      if (new TextEncoder().encode(raw).byteLength > MAX_BODY_BYTES) return json({ error: "BODY_TOO_LARGE" }, 413);
+      body = JSON.parse(raw);
+    } catch { return json({ error: "INVALID_JSON" }, 400); }
+    if (!body || typeof body.paused !== "boolean") return json({ error: "PAUSED_MUST_BE_BOOLEAN" }, 400);
+    const current = await env.DB.prepare("SELECT emergency_stop FROM user_agent_settings WHERE user_id=?").bind(user.id).first();
+    const emergencyStop = typeof body.emergencyStop === "boolean" ? body.emergencyStop : Number(current?.emergency_stop || 0) !== 0;
+    if (Number(current?.emergency_stop || 0) !== 0 && !emergencyStop && body.clearEmergencyStop !== true) return json({ error: "CLEAR_EMERGENCY_STOP_EXPLICITLY" }, 409);
+    if (emergencyStop && !body.paused) return json({ error: "EMERGENCY_STOP_REQUIRES_PAUSED" }, 409);
+    const paused = body.paused || emergencyStop;
+    await env.DB.prepare("UPDATE user_agent_settings SET automation_paused=?,emergency_stop=?,updated_at=? WHERE user_id=?")
+      .bind(paused ? 1 : 0, emergencyStop ? 1 : 0, now(), user.id).run();
+    await env.DB.prepare("INSERT INTO user_audit_log(user_id,event,detail_json,created_at) VALUES(?,?,?,?)")
+      .bind(user.id, emergencyStop ? "emergency_stop_changed" : "automation_pause_changed", JSON.stringify({ paused, emergencyStop }), now()).run();
+    return json({ ok: true, automationPaused: paused, emergencyStop });
+  }
+  if (url.pathname === "/v2/schedule" && request.method === "GET") {
+    const local = localClock();
+    const tasks = await env.DB.prepare("SELECT id,studio,topic,priority,status,error_code,job_id FROM user_scheduled_tasks WHERE user_id=? AND local_date=? ORDER BY priority DESC,created_at ASC")
+      .bind(user.id, local.date).all();
+    const run = await env.DB.prepare("SELECT status,planned_at,completed_at,report_json FROM user_daily_runs WHERE user_id=? AND local_date=?")
+      .bind(user.id, local.date).first();
+    return json({ timezone: LOCAL_TIME_ZONE, localDate: local.date,
+      localTime: String(local.hour).padStart(2,"0")+":"+String(local.minute).padStart(2,"0"),
+      window: "06:00-00:00", sequential: true, planStatus: run?.status || "not_started",
+      plannedAt: run?.planned_at || null, completedAt: run?.completed_at || null,
+      tasks: tasks.results || [], report: run?.report_json ? JSON.parse(run.report_json) : null });
+  }
+  if (url.pathname === "/v2/jobs" && request.method === "GET") {
+    const studio = url.searchParams.get("studio");
+    const rows = studio && ALLOWED_STUDIOS.has(studio)
+      ? await env.DB.prepare("SELECT id,studio,status,title,summary,review_decision,error_code,created_at,updated_at FROM user_jobs WHERE user_id=? AND studio=? ORDER BY created_at DESC LIMIT 30").bind(user.id, studio).all()
+      : await env.DB.prepare("SELECT id,studio,status,title,summary,review_decision,error_code,created_at,updated_at FROM user_jobs WHERE user_id=? ORDER BY created_at DESC LIMIT 30").bind(user.id).all();
+    if (url.searchParams.get("summary") === "1") return json({ jobs: rows.results || [] });
+    const jobs = [];
+    for (const row of rows.results || []) jobs.push(await getJob(env, row.id, user.id));
+    return json({ jobs });
+  }
+  if (url.pathname === "/v2/jobs" && request.method === "POST") return json({ error: "MANUAL_GENERATION_DISABLED_AUTONOMOUS_QUEUE_ONLY" }, 403);
+  const match = url.pathname.match(/^\\/v2\\/jobs\\/([a-f0-9-]+)(?:\\/(review))?$/i);
+  if (match && request.method === "GET" && !match[2]) {
+    const job = await getJob(env, match[1], user.id);
+    return job ? json({ job }) : json({ error: "NOT_FOUND" }, 404);
+  }
+  if (match && request.method === "POST" && match[2]) {
+    let body;
+    try {
+      const raw = await request.text();
+      if (new TextEncoder().encode(raw).byteLength > MAX_BODY_BYTES) return json({ error: "BODY_TOO_LARGE" }, 413);
+      body = JSON.parse(raw);
+    } catch { return json({ error: "INVALID_JSON" }, 400); }
+    const decision = body?.decision === "approve" ? "approved" : body?.decision === "reject" ? "rejected" : "";
+    if (!decision) return json({ error: "INVALID_REVIEW_DECISION" }, 400);
+    const existing = await env.DB.prepare("SELECT status FROM user_jobs WHERE id=? AND user_id=?").bind(match[1], user.id).first();
+    if (!existing || existing.status !== "ready_for_review") return json({ error: "JOB_NOT_READY_FOR_REVIEW" }, 409);
+    await env.DB.prepare("UPDATE user_jobs SET status=?,review_decision=?,reviewed_at=?,updated_at=? WHERE id=? AND user_id=?")
+      .bind(decision === "approved" ? "ready_for_review" : "rejected", decision, now(), now(), match[1], user.id).run();
+    await env.DB.prepare("INSERT INTO user_audit_log(user_id,job_id,event,detail_json,created_at) VALUES(?,?,?,?,?)")
+      .bind(user.id, match[1], "content_reviewed", JSON.stringify({ decision, note: "Approval covers content review only; it does not authorize publishing." }), now()).run();
+    return json({ ok: true, decision, publishingAuthorized: false });
+  }
+  return json({ error: "NOT_FOUND" }, 404);
 }
 async function handle(request, env) {
   const url = new URL(request.url);
   const accountResponse = await routeUserAuth(request, env, url);
   if (accountResponse) return accountResponse;
+  if (url.pathname.startsWith("/v2/")) {
+    const user = await authenticateUser(request, env);
+    if (!user) return json({ error: "UNAUTHORIZED" }, 401);
+    return handleUserApi(request, env, url, user);
+  }
   if (url.pathname === "/health" && request.method === "GET") return json({ ok: true, service: "MyEarning AI Agent", configured: Boolean(env.APP_ACCESS_TOKEN && env.GEMINI_API_KEY && env.DB) });
   if (!await authorized(request, env)) return json({ error: "UNAUTHORIZED" }, 401);
   if (url.pathname === "/v1/schedule" && request.method === "GET") {
