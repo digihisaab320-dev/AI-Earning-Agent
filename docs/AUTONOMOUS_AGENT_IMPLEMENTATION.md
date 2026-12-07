@@ -21,7 +21,7 @@ The user should not have to invent topics, write titles/descriptions, outline ch
    - Digital product: customer problem -> demand/competition validation -> complete files -> functional QA -> preview images and listing copy.
    - Shorts: daily trend scan -> channel-fit selection -> factual script -> original visuals/voice/captions -> render -> audio/visual/copyright QA.
 5. Artifact storage: private, user-controlled storage; short-lived download links; source/evidence metadata and version history.
-6. Approval service: item-level approval tokens. Approve content for the next named action only; publishing requires a separate confirmation showing platform, account, title, price and destination.
+6. Approval service: item-level review decisions and audit records. Approve content for review only; publishing requires a separate confirmation showing platform, account, title, price and destination. Emergency stop blocks new scheduled and manual jobs; clearing it does not resume automation.
 7. Scheduler: one daily Shorts run, one daily digital-product run, and one monthly book run; period-level deduplication, daily quota guard, pause switch and emergency stop. Android WorkManager is only a client reminder/sync mechanism, not a 24/7 cloud worker.
 8. Publishing adapters: implement only after the target platform's official API and terms support the intended action. Where no supported publishing API exists, prepare a ready-to-upload package and guide the user; do not automate browser workarounds that violate terms.
 
