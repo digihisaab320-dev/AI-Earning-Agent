@@ -77,7 +77,15 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
             if (!connected) Button(onClick = openConnection, modifier = Modifier.fillMaxWidth()) { Icon(Icons.Default.Cloud, null); Text(" Connect Agent Service") }
         }
         if (jobs.isEmpty()) {
-            item { EmptyScreen(Icons.Default.AutoAwesome, "No completed drafts yet", "Once connected, the agent selects a topic and creates the draft without asking you to write the idea, title or description.") }
+            item {
+                Card {
+                    Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(Icons.Default.AutoAwesome, null, tint = MaterialTheme.colorScheme.primary)
+                        Text("No completed drafts yet", fontWeight = FontWeight.Bold)
+                        Text("Once connected, the agent selects a topic and creates the draft without asking you to write the idea, title or description.", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
         } else {
             items(jobs.size) { index ->
                 val job = jobs[index]
