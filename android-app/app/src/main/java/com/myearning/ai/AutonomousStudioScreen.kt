@@ -30,6 +30,7 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
     var connected by remember { mutableStateOf(store.isConfigured()) }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf(if (connected) "Loading agent jobs…" else "Connect the agent service to enable autonomous generation.") }
+    var scheduleInfo by remember { mutableStateOf("Daily automatic schedule: 6:00 AM–12:00 AM Saudi local time. Tasks run sequentially.") }
     var jobs by remember { mutableStateOf<List<AgentJob>>(emptyList()) }
     var preparedFiles by remember { mutableStateOf<Map<String, File>>(emptyMap()) }
     var preparingIds by remember { mutableStateOf<Set<String>>(emptySet()) }
@@ -83,8 +84,10 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
         if (!store.isConfigured()) { connected = false; message = "Agent service is not configured yet."; return }
         runAsync {
             val result = api.listJobs(studioKey)
+            val schedule = api.scheduleStatus()
             android.os.Handler(android.os.Looper.getMainLooper()).post {
                 jobs = result
+                scheduleInfo = schedule
                 connected = true
                 message = if (result.isEmpty()) "No agent output yet. Scheduled generation will appear here." else "Loaded ${result.size} recent agent result(s)."
                 busy = false
@@ -110,20 +113,10 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
             }
         }
         item {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(enabled = connected && !busy, onClick = {
-                    runAsync {
-                        val job = api.createJob(studioKey)
-                        val updated = api.listJobs(studioKey)
-                        android.os.Handler(android.os.Looper.getMainLooper()).post {
-                            jobs = updated
-                            message = if (job.status == "ready_for_review") "Draft generated. Preparing the complete deliverable automatically." else "Job status: ${job.status}"
-                            busy = false
-                            prepareDeliverables(updated)
-                        }
-                    }
-                }, modifier = Modifier.weight(1f)) { Icon(Icons.Default.AutoAwesome, null); Spacer(Modifier.width(6.dp)); Text("Generate") }
-                OutlinedButton(enabled = connected && !busy, onClick = { loadJobs() }) { Icon(Icons.Default.Refresh, null); Text(" Refresh") }
+            Text(scheduleInfo, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+            Text("You only review finished work. The app does not offer manual generation.", style = MaterialTheme.typography.bodySmall)
+            OutlinedButton(enabled = connected && !busy, onClick = { loadJobs() }, modifier = Modifier.fillMaxWidth()) {
+                Icon(Icons.Default.Refresh, null); Text(" Refresh")
             }
             if (!connected) Button(onClick = openConnection, modifier = Modifier.fillMaxWidth()) { Icon(Icons.Default.Cloud, null); Text(" Connect Agent Service") }
         }
