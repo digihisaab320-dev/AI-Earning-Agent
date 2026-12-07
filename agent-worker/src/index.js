@@ -361,7 +361,7 @@ async function remainingUserDailySlots(env, userId) {
   await env.DB.prepare("INSERT OR IGNORE INTO user_daily_limits(user_id,day_local) VALUES(?,?)").bind(userId, day).run();
   const limit = Math.max(1, Number(env.MAX_DAILY_JOBS || 20));
   const row = await env.DB.prepare("SELECT jobs_created FROM user_daily_limits WHERE user_id=? AND day_local=?").bind(userId, day).first();
-  const pending = await env.DB.prepare("SELECT COUNT(*) AS total FROM user_scheduled_tasks WHERE user_id=? AND local_date=? AND status IN ('queued','running')").bind(userId, day).first();
+  const pending = await env.DB.prepare("SELECT COUNT(*) AS total FROM user_scheduled_tasks WHERE user_id=? AND status IN ('queued','running')").bind(userId).first();
   return Math.max(0, limit - Number(row?.jobs_created || 0) - Number(pending?.total || 0));
 }
 function maxDemandCandidates(studio, availableSlots) {
@@ -409,9 +409,12 @@ async function planUserLocalDay(env, userId, localDate) {
   if (existing?.status === "planned" || existing?.status === "completed") return;
   await env.DB.prepare("INSERT OR IGNORE INTO user_daily_runs(user_id,local_date,status,created_at) VALUES(?,?,'planning',?)")
     .bind(userId, localDate, now()).run();
-  await env.DB.prepare(
-    "INSERT OR IGNORE INTO user_scheduled_tasks(id,user_id,local_date,studio,topic,reason,priority,status,created_at) VALUES(?,?,?,'shorts','','One daily 40-second English Short',60,'queued',?)"
-  ).bind(id(), userId, localDate, now()).run();
+  const shortsScheduled = (await remainingUserDailySlots(env, userId)) > 0;
+  if (shortsScheduled) {
+    await env.DB.prepare(
+      "INSERT OR IGNORE INTO user_scheduled_tasks(id,user_id,local_date,studio,topic,reason,priority,status,created_at) VALUES(?,?,?,'shorts','','One daily 40-second English Short',60,'queued',?)"
+    ).bind(id(), userId, localDate, now()).run();
+  }
   let products = 0, books = 0;
   const planningWarnings = [];
   try { products = await enqueueUserDemandBatch(env, userId, "product", localDate); }
@@ -421,9 +424,9 @@ async function planUserLocalDay(env, userId, localDate) {
     catch (error) { planningWarnings.push({ studio: "book", code: safeText(error?.message || "RESEARCH_FAILED", 180) }); }
   }
   await env.DB.prepare("UPDATE user_daily_runs SET status='planned',planned_at=?,plan_json=? WHERE user_id=? AND local_date=?")
-    .bind(now(), JSON.stringify({ shorts: 1, products, books, bookCadenceDays: 3, planningWarnings, timezone: LOCAL_TIME_ZONE }), userId, localDate).run();
+    .bind(now(), JSON.stringify({ shorts: shortsScheduled ? 1 : 0, products, books, bookCadenceDays: 3, planningWarnings, timezone: LOCAL_TIME_ZONE }), userId, localDate).run();
   await env.DB.prepare("INSERT INTO user_audit_log(user_id,event,detail_json,created_at) VALUES(?,?,?,?)")
-    .bind(userId, "daily_plan_created", JSON.stringify({ localDate, shorts: 1, products, books, planningWarnings }), now()).run();
+    .bind(userId, "daily_plan_created", JSON.stringify({ localDate, shorts: shortsScheduled ? 1 : 0, products, books, planningWarnings }), now()).run();
 }
 async function processNextUserScheduledTask(env) {
   const day = localClock().date;
