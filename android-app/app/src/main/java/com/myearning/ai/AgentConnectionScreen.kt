@@ -1,5 +1,11 @@
 package com.myearning.ai
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
@@ -22,6 +28,7 @@ fun AgentConnectionScreen(back: () -> Unit) {
     var message by remember { mutableStateOf("No agent connection test has been run.") }
     var busy by remember { mutableStateOf(false) }
     val executor = remember { Executors.newSingleThreadExecutor() }
+    val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
@@ -46,7 +53,12 @@ fun AgentConnectionScreen(back: () -> Unit) {
                         context.getSharedPreferences("myearning", android.content.Context.MODE_PRIVATE).edit().putBoolean("paused", paused).apply()
                         AgentSyncScheduler.ensureScheduled(context)
                         val text = if (result.optBoolean("configured")) "Connection verified. Server automation is ${if (paused) "paused" else "enabled"}." else "Worker responds, but backend secrets or storage are not fully configured."
-                        android.os.Handler(android.os.Looper.getMainLooper()).post { message = text; token = ""; busy = false }
+                        android.os.Handler(android.os.Looper.getMainLooper()).post {
+                            message = text; token = ""; busy = false
+                            if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                                notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            }
+                        }
                     } catch (e: Exception) {
                         android.os.Handler(android.os.Looper.getMainLooper()).post { message = e.message ?: "Connection failed."; busy = false }
                     }
