@@ -11,6 +11,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import android.net.Uri
+import android.widget.VideoView
+import android.widget.MediaController
+import java.io.File
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.Executors
@@ -26,7 +31,9 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf(if (connected) "Loading agent jobs…" else "Connect the agent service to enable autonomous generation.") }
     var jobs by remember { mutableStateOf<List<AgentJob>>(emptyList()) }
-    var exportMessage by remember { mutableStateOf("") }
+    var preparedFiles by remember { mutableStateOf<Map<String, File>>(emptyMap()) }
+    var preparingIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var preparationMessages by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
 
     fun runAsync(action: () -> Unit) {
         busy = true
@@ -36,11 +43,48 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
             }
         }
     }
+    fun prepareDeliverables(candidates: List<AgentJob>) {
+        candidates.filter { it.status == "ready_for_review" && it.artifact != null && !preparedFiles.containsKey(it.id) && it.id !in preparingIds }
+            .forEach { job ->
+                val artifact = job.artifact ?: return@forEach
+                preparingIds = preparingIds + job.id
+                preparationMessages = preparationMessages - job.id
+                if (studioKey == "shorts") {
+                    ShortVideoRenderer(context).render(artifact) { file, result ->
+                        preparingIds = preparingIds - job.id
+                        preparationMessages = preparationMessages + (job.id to result)
+                        if (file != null) preparedFiles = preparedFiles + (job.id to file)
+                    }
+                } else {
+                    executor.execute {
+                        try {
+                            val file = ArtifactExporter.export(context, studioKey, artifact)
+                            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                                preparedFiles = preparedFiles + (job.id to file)
+                                preparationMessages = preparationMessages + (job.id to "Complete export package is ready: ${file.name}")
+                                preparingIds = preparingIds - job.id
+                            }
+                        } catch (e: Exception) {
+                            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                                preparationMessages = preparationMessages + (job.id to (e.message ?: "Export preparation failed."))
+                                preparingIds = preparingIds - job.id
+                            }
+                        }
+                    }
+                }
+            }
+    }
     fun loadJobs() {
         if (!store.isConfigured()) { connected = false; message = "Agent service is not configured yet."; return }
         runAsync {
             val result = api.listJobs(studioKey)
-            android.os.Handler(android.os.Looper.getMainLooper()).post { jobs = result; connected = true; message = if (result.isEmpty()) "No agent output yet. Start a run when ready." else "Loaded ${result.size} recent agent result(s)."; busy = false }
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                jobs = result
+                connected = true
+                message = if (result.isEmpty()) "No agent output yet. Scheduled generation will appear here." else "Loaded ${result.size} recent agent result(s)."
+                busy = false
+                prepareDeliverables(result)
+            }
         }
     }
     LaunchedEffect(studioKey) { if (connected) loadJobs() }
@@ -68,8 +112,9 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
                         val updated = api.listJobs(studioKey)
                         android.os.Handler(android.os.Looper.getMainLooper()).post {
                             jobs = updated
-                            message = if (job.status == "ready_for_review") "Draft generated. Review the full output below; it is not published." else "Job status: ${job.status}"
+                            message = if (job.status == "ready_for_review") "Draft generated. Preparing the complete deliverable automatically." else "Job status: ${job.status}"
                             busy = false
+                            prepareDeliverables(updated)
                         }
                     }
                 }, modifier = Modifier.weight(1f)) { Icon(Icons.Default.AutoAwesome, null); Spacer(Modifier.width(6.dp)); Text("Generate") }
@@ -99,32 +144,21 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
                         job.artifact?.let { artifact ->
                             ArtifactPreview(studioKey, artifact)
                             ResearchEvidence(artifact)
-                            Button(enabled = !busy, onClick = {
-                                exportMessage = "Preparing deliverable…"
-                                if (studioKey == "shorts") {
-                                    ShortVideoRenderer(context).render(artifact) { file, result ->
-                                        exportMessage = result
-                                        if (file != null) {
-                                            try { ArtifactExporter.share(context, file, "video/mp4") }
-                                            catch (e: Exception) { exportMessage = "Video created, but sharing failed: ${e.message}" }
-                                        }
-                                    }
-                                } else {
-                                    runAsync {
-                                        val file = ArtifactExporter.export(context, studioKey, artifact)
-                                        android.os.Handler(android.os.Looper.getMainLooper()).post {
-                                            exportMessage = "Export package created: ${file.name}"
-                                            ArtifactExporter.share(context, file, "application/zip")
-                                            busy = false
-                                        }
-                                    }
-                                }
-                            }, modifier = Modifier.fillMaxWidth()) {
-                                Icon(Icons.Default.FileDownload, null)
-                                Spacer(Modifier.width(8.dp))
-                                Text(if (studioKey == "shorts") "Render & share 40-second MP4" else "Export & share complete files")
+                            val prepared = preparedFiles[job.id]
+                            if (prepared != null) {
+                                Text("Complete deliverable ready: ${prepared.name}", fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
+                                if (studioKey == "shorts") ShortVideoPreview(prepared)
+                                OutlinedButton(onClick = {
+                                    try { ArtifactExporter.share(context, prepared, if (studioKey == "shorts") "video/mp4" else "application/zip") }
+                                    catch (e: Exception) { preparationMessages = preparationMessages + (job.id to (e.message ?: "Could not share file.")) }
+                                }, modifier = Modifier.fillMaxWidth()) { Icon(Icons.Default.Share, null); Spacer(Modifier.width(8.dp)); Text("Share finished file") }
+                            } else if (job.id in preparingIds) {
+                                LinearProgressIndicator(Modifier.fillMaxWidth())
+                                Text(if (studioKey == "shorts") "Creating the 40-second narrated video automatically…" else "Packaging the complete files automatically…", style = MaterialTheme.typography.bodySmall)
+                            } else {
+                                Text(preparationMessages[job.id] ?: "Preparing the final deliverable…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                                OutlinedButton(onClick = { prepareDeliverables(listOf(job)) }, modifier = Modifier.fillMaxWidth()) { Text("Retry file preparation") }
                             }
-                            if (exportMessage.isNotBlank()) Text(exportMessage, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
                         }
                         val qa = job.artifact?.optJSONArray("qualityChecks") ?: JSONArray()
                         if (qa.length() > 0) {
@@ -137,7 +171,7 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
                         if (job.status == "ready_for_review" && job.reviewDecision.isBlank()) {
                             Text("Content approval does not authorize public upload, pricing or account changes.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Button(enabled = !busy, onClick = {
+                                Button(enabled = !busy && preparedFiles.containsKey(job.id), onClick = {
                                     runAsync {
                                         api.review(job.id, true)
                                         val updated = api.listJobs(studioKey)
@@ -198,6 +232,23 @@ private fun ResearchEvidence(artifact: JSONObject) {
         Text(source.optString("source"), style = MaterialTheme.typography.labelSmall)
     }
     Text("Research signals are not verified sales data or proof of purchase demand.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+}
+
+
+@Composable
+private fun ShortVideoPreview(file: File) {
+    AndroidView(
+        factory = { ctx ->
+            val view = VideoView(ctx)
+            val controller = MediaController(ctx)
+            controller.setAnchorView(view)
+            view.setMediaController(controller)
+            view.setVideoURI(Uri.fromFile(file))
+            view.setOnPreparedListener { player -> player.isLooping = false; view.start() }
+            view
+        },
+        modifier = Modifier.fillMaxWidth().height(420.dp)
+    )
 }
 
 @Composable
