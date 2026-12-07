@@ -117,6 +117,7 @@ async function generateJob(env, job) {
       const queries = [...new Set(trendTopics)].slice(0, 3);
       const catalogSets = await Promise.all(queries.map(async query => ({ query, results: await bookEvidence(query) })));
       books = catalogSets.flatMap(set => set.results.map(item => ({ ...item, query: set.query })));
+      if (books.length < 3) throw new Error("INSUFFICIENT_BOOK_CATALOG_EVIDENCE");
       evidence.push({ kind: "google_books_catalog", queries, retrievedAt: now(), results: books });
     }
     const context = JSON.stringify({ trendTopics, bookCatalog: books, evidence });
@@ -135,7 +136,8 @@ async function generateJob(env, job) {
     const generated = validateOutput(job.studio, await callModel(env, prompt, job.studio === "book" ? 12000 : 7000));
     const qa = [
       { check: "required_structure", passed: true, detail: "Required fields and minimum content structure are present." },
-      { check: "source_traceability", passed: evidence.filter(item => item.kind === "trend_feed").length >= 2, detail: "Multiple regional trend feeds and, for books, catalog records are timestamped; these are not validated sales demand." },\n      { check: "competitive_demand_validation", passed: false, detail: "No verified competitor sales, conversion or purchase-intent data is available from these public sources." },
+      { check: "source_traceability", passed: evidence.filter(item => item.kind === "trend_feed").length >= 2, detail: "Multiple regional trend feeds and, for books, catalog records are timestamped; these are not validated sales demand." },
+      { check: "competitive_demand_validation", passed: false, detail: "No verified competitor sales, conversion or purchase-intent data is available from these public sources." },
       { check: "human_fact_review", passed: false, detail: "Independent human fact and source review is still required." },
       { check: "copyright_review", passed: false, detail: "Automated originality checks cannot guarantee non-infringement; human review is required." },
       { check: "final_deliverable_export", passed: false, detail: job.studio === "shorts" ? "Playable MP4 has not yet been rendered on the Android device." : "Final EPUB/PDF or packaged product files have not yet been exported and tested on the Android device." }
