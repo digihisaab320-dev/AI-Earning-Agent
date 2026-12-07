@@ -61,7 +61,7 @@ async function decryptSecret(env, stored) {
 
 export async function encryptUserProviderCredential(env, provider, apiKey) {
   if (!["gemini", "openai"].includes(provider)) throw new Error("UNSUPPORTED_PROVIDER");
-  if (typeof apiKey !== "string" || apiKey.trim().length < 20 || apiKey.trim().length > 512 || /[\\r\\n]/.test(apiKey)) {
+  if (typeof apiKey !== "string" || apiKey.trim().length < 20 || apiKey.trim().length > 512 || /[\r\n]/.test(apiKey)) {
     throw new Error("INVALID_API_KEY");
   }
   return encryptSecret(env, apiKey.trim());
@@ -193,7 +193,7 @@ async function providerRoute(request, env, url, user) {
     const provider = String(body.provider || "").toLowerCase();
     const apiKey = typeof body.apiKey === "string" ? body.apiKey.trim() : "";
     if (!["gemini", "openai"].includes(provider)) return reply({ error: "UNSUPPORTED_PROVIDER" }, 400);
-    if (apiKey.length < 20 || apiKey.length > 512 || /[\\r\\n]/.test(apiKey)) return reply({ error: "INVALID_API_KEY" }, 400);
+    if (apiKey.length < 20 || apiKey.length > 512 || /[\r\n]/.test(apiKey)) return reply({ error: "INVALID_API_KEY" }, 400);
     let encrypted;
     try { encrypted = await encryptSecret(env, apiKey); }
     catch (error) { return reply({ error: error.message || "CREDENTIAL_ENCRYPTION_FAILED" }, 503); }
