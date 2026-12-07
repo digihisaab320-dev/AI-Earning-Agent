@@ -129,7 +129,7 @@ export async function authenticateUser(request, env) {
   if (!match) return null;
   const tokenHash = toBase64(await digest(match[1]));
   const row = await env.DB.prepare(
-    "SELECT u.id,u.email FROM user_sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.revoked_at IS NULL AND s.expires_at>? AND u.disabled_at IS NULL AND u.email_verified_at IS NOT NULL"
+    "SELECT u.id,u.email FROM user_sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.revoked_at IS NULL AND s.expires_at>? AND u.disabled_at IS NULL AND EXISTS(SELECT 1 FROM verified_emails v WHERE v.user_id=u.id)"
   ).bind(tokenHash, new Date().toISOString()).first();
   return row || null;
 }
@@ -217,7 +217,7 @@ async function authRoute(request, env, url) {
     const email = cleanEmail(body.email);
     const password = typeof body.password === "string" ? body.password : "";
     if (await isRateLimited(env, "login:" + requestIp(request) + ":" + email, 10)) return reply({ error: "RATE_LIMITED_TRY_LATER" }, 429);
-    const user = await env.DB.prepare("SELECT id,email,password_hash,password_salt,email_verified_at FROM users WHERE email=?")
+    const user = await env.DB.prepare("SELECT id,email,password_hash,password_salt,EXISTS(SELECT 1 FROM verified_emails v WHERE v.user_id=users.id) AS email_verified FROM users WHERE email=?")
       .bind(email).first();
     if (password.length > 128) return reply({ error: "INVALID_EMAIL_OR_PASSWORD" }, 401);
     let candidate, expectedHash;
@@ -227,7 +227,7 @@ async function authRoute(request, env, url) {
       candidate = await passwordHash(password, salt);
     } catch { return reply({ error: "INVALID_EMAIL_OR_PASSWORD" }, 401); }
     if (!user || !constantTimeEqual(candidate, expectedHash)) return reply({ error: "INVALID_EMAIL_OR_PASSWORD" }, 401);
-    if (!user.email_verified_at) return reply({ error: "EMAIL_NOT_VERIFIED" }, 403);
+    if (!user.email_verified) return reply({ error: "EMAIL_NOT_VERIFIED" }, 403);
     const session = await createSession(env, user.id);
     return reply({ user: { id: user.id, email: user.email }, session });
   }
@@ -236,8 +236,8 @@ async function authRoute(request, env, url) {
     if (!body) return reply({ error: "INVALID_JSON" }, 400);
     if (await isRateLimited(env, "resend-verification:" + requestIp(request), 5)) return reply({ error: "RATE_LIMITED_TRY_LATER" }, 429);
     const email = cleanEmail(body.email);
-    const user = await env.DB.prepare("SELECT id,email,email_verified_at FROM users WHERE email=?").bind(email).first();
-    if (user && !user.email_verified_at) {
+    const user = await env.DB.prepare("SELECT id,email,EXISTS(SELECT 1 FROM verified_emails v WHERE v.user_id=users.id) AS email_verified FROM users WHERE email=?").bind(email).first();
+    if (user && !user.email_verified) {
       try { await createEmailAction(env, user.id, "verify", user.email, request.url); }
       catch { return reply({ error: "EMAIL_DELIVERY_FAILED" }, 503); }
     }
@@ -249,7 +249,7 @@ async function authRoute(request, env, url) {
     if (await isRateLimited(env, "forgot-password:" + requestIp(request), 5)) return reply({ error: "RATE_LIMITED_TRY_LATER" }, 429);
     const email = cleanEmail(body.email);
     const user = await env.DB.prepare("SELECT id,email,email_verified_at FROM users WHERE email=?").bind(email).first();
-    if (user && user.email_verified_at) {
+    if (user && user.email_verified) {
       try { await createEmailAction(env, user.id, "reset", user.email, request.url); }
       catch { return reply({ error: "EMAIL_DELIVERY_FAILED" }, 503); }
     }
@@ -258,7 +258,7 @@ async function authRoute(request, env, url) {
   if (url.pathname === "/v1/auth/verify" && request.method === "GET") {
     const userId = await consumeEmailAction(env, url.searchParams.get("token"), "verify");
     if (!userId) return htmlPage("Verification link expired", "This link is invalid, expired or already used. Request a new verification email in the app.");
-    await env.DB.prepare("UPDATE users SET email_verified_at=? WHERE id=?").bind(new Date().toISOString(), userId).run();
+    await env.DB.prepare("INSERT OR IGNORE INTO verified_emails(user_id,verified_at) VALUES(?,?)").bind(userId, new Date().toISOString()).run();
     return htmlPage("Email verified", "Your MyEarning AI email is verified. Return to the app and sign in.");
   }
   if (url.pathname === "/v1/auth/reset" && request.method === "GET") {
