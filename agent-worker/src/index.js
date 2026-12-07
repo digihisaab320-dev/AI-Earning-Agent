@@ -1,4 +1,4 @@
-import { routeUserAuth, authenticateUser, loadUserProviderCredential } from "./auth.js";
+import { routeUserAuth, authenticateUser, loadUserProviderCredential, encryptUserProviderCredential } from "./auth.js";
 const JSON_HEADERS = { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" };
 const MAX_BODY_BYTES = 4096;
 const ALLOWED_STUDIOS = new Set(["shorts", "book", "product"]);
@@ -526,7 +526,65 @@ async function automationPaused(env) {
   const row = await env.DB.prepare("SELECT automation_paused,emergency_stop FROM agent_settings WHERE id=1").first();
   return !row || Number(row.automation_paused) !== 0 || Number(row.emergency_stop) !== 0;
 }
+async function migrateOwnerData(request, env, user) {
+  const expected = String(env.OWNER_MIGRATION_TOKEN || "");
+  const supplied = String(request.headers.get("x-owner-migration-token") || "");
+  if (expected.length < 32) return json({ error: "OWNER_MIGRATION_NOT_CONFIGURED" }, 503);
+  const [expectedHash, suppliedHash] = await Promise.all([
+    crypto.subtle.digest("SHA-256", new TextEncoder().encode(expected)),
+    crypto.subtle.digest("SHA-256", new TextEncoder().encode(supplied))
+  ]);
+  const a = new Uint8Array(expectedHash), b = new Uint8Array(suppliedHash);
+  let diff = a.length ^ b.length;
+  for (let i = 0; i < a.length; i++) diff |= a[i] ^ b[i];
+  if (diff !== 0) return json({ error: "INVALID_OWNER_MIGRATION_TOKEN" }, 403);
+
+  const existingProvider = await env.DB.prepare("SELECT user_id FROM provider_credentials WHERE user_id=?").bind(user.id).first();
+  let encryptedOwnerKey = null;
+  if (!existingProvider && env.GEMINI_API_KEY) {
+    try { encryptedOwnerKey = await encryptUserProviderCredential(env, "gemini", env.GEMINI_API_KEY); }
+    catch { return json({ error: "OWNER_PROVIDER_KEY_ENCRYPTION_FAILED" }, 503); }
+  }
+  if (!existingProvider && !encryptedOwnerKey) return json({ error: "ADD_OR_CONFIGURE_OWNER_PROVIDER_KEY_FIRST" }, 409);
+
+  const statements = [
+    env.DB.prepare("INSERT OR IGNORE INTO user_jobs(id,user_id,studio,trigger_type,status,title,summary,evidence_json,qa_json,artifact_json,artifact_mime,artifact_bytes,error_code,created_at,updated_at,reviewed_at,review_decision) " +
+      "SELECT id,?,studio,trigger_type,status,title,summary,evidence_json,qa_json,artifact_json,artifact_mime,artifact_bytes,error_code,created_at,updated_at,reviewed_at,review_decision FROM jobs").bind(user.id),
+    env.DB.prepare("INSERT OR IGNORE INTO user_scheduled_tasks(id,user_id,local_date,studio,topic,reason,priority,status,job_id,error_code,created_at,started_at,finished_at) " +
+      "SELECT id,?,local_date,studio,topic,reason,priority,status,job_id,error_code,created_at,started_at,finished_at FROM scheduled_tasks").bind(user.id),
+    env.DB.prepare("INSERT OR IGNORE INTO user_daily_runs(user_id,local_date,status,planned_at,completed_at,plan_json,report_json,created_at) " +
+      "SELECT ?,local_date,status,planned_at,completed_at,plan_json,report_json,created_at FROM daily_runs").bind(user.id),
+    env.DB.prepare("INSERT OR IGNORE INTO user_daily_limits(user_id,day_local,jobs_created,model_calls) " +
+      "SELECT ?,day_utc,jobs_created,model_calls FROM daily_limits").bind(user.id),
+    env.DB.prepare("INSERT INTO user_audit_log(user_id,job_id,event,detail_json,created_at) " +
+      "SELECT ?,job_id,event,detail_json,created_at FROM audit_log").bind(user.id),
+    env.DB.prepare("UPDATE user_agent_settings SET automation_paused=COALESCE((SELECT automation_paused FROM agent_settings WHERE id=1),1), " +
+      "emergency_stop=COALESCE((SELECT emergency_stop FROM agent_settings WHERE id=1),0),updated_at=? WHERE user_id=?").bind(now(), user.id)
+  ];
+  if (encryptedOwnerKey) {
+    statements.push(env.DB.prepare("INSERT OR IGNORE INTO provider_credentials(user_id,provider,encrypted_api_key,updated_at) VALUES(?,'gemini',?,?)")
+      .bind(user.id, encryptedOwnerKey, now()));
+  }
+  let results;
+  try { results = await env.DB.batch(statements); }
+  catch { return json({ error: "OWNER_DATA_MIGRATION_FAILED_NO_LEGACY_DATA_DELETED" }, 500); }
+  const changed = results.map(result => Number(result.meta?.changes || 0));
+  return json({
+    ok: true,
+    ownerDataMigrated: true,
+    legacyDataPreserved: true,
+    providerConfigured: true,
+    migrated: {
+      jobs: changed[0], scheduledTasks: changed[1], dailyRuns: changed[2],
+      dailyLimits: changed[3], auditEntries: changed[4]
+    }
+  });
+}
+
 async function handleUserApi(request, env, url, user) {
+  if (url.pathname === "/v2/owner-migration" && request.method === "POST") {
+    return migrateOwnerData(request, env, user);
+  }
   if (url.pathname === "/v2/control" && request.method === "GET") {
     const row = await env.DB.prepare("SELECT automation_paused,emergency_stop,updated_at FROM user_agent_settings WHERE user_id=?")
       .bind(user.id).first();
