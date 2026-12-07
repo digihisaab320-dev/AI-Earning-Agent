@@ -25,7 +25,7 @@ The user should not have to invent topics, write titles/descriptions, outline ch
    - Shorts: daily trend scan -> channel-fit selection -> factual script -> original visuals/voice/captions -> render -> audio/visual/copyright QA.
 5. Artifact storage: private, user-controlled storage; short-lived download links; source/evidence metadata and version history.
 6. Approval service: item-level review decisions and audit records. Approve content for review only; publishing requires a separate confirmation showing platform, account, title, price and destination. Emergency stop blocks new scheduled and manual jobs; clearing it does not resume automation.
-7. Scheduler: one daily Shorts run, daily demand-screened batches of books and digital products with no arbitrary per-studio quantity cap; the selector chooses only genuinely distinct opportunities and generation stops when evidence is weak, quality is insufficient, or the shared configurable free-tier safety budget is reached (default 20 total jobs/day across all studios). Separately, the Android App Opportunity workflow targets one app per month (research, selection, build and test); this monthly app workflow is not yet implemented in the worker. Apply duplicate-topic screening, daily quota guard, pause switch and emergency stop. Android WorkManager is only a client reminder/sync mechanism, not a 24/7 cloud worker.
+7. Scheduler: one daily Shorts task and daily demand-screened batches of books and digital products, all queued in one AI-prioritized sequential queue. Saudi Arabia local time (Asia/Riyadh) controls the 06:00–00:00 operating window. One heavy generation task runs at a time; the 00:00 report records completed, failed and pending work. The shared configurable safety ceiling defaults to 20 total jobs/day, not a promised output count. The monthly Android App Opportunity workflow is not yet implemented in the worker.
 8. Publishing adapters: implement only after the target platform's official API and terms support the intended action. Where no supported publishing API exists, prepare a ready-to-upload package and guide the user; do not automate browser workarounds that violate terms.
 
 ## Phased implementation
@@ -50,11 +50,11 @@ Connect YouTube and selected selling/publishing platforms only after the user co
 - Cloudflare Worker API in `agent-worker/src/index.js`: bearer authentication, Google Trends RSS discovery, Google Books catalog lookup, Gemini server-side generation, D1 job/audit records and bounded JSON artifacts, demand-sized book/product batches and daily Short schedule, shared configurable daily quota guard and server-side pause control.
 - D1 schema includes job history, audit log, daily limits and an automation pause flag defaulting to paused.
 - Android API client stores the Worker access token encrypted with Android Keystore. The credential preference file is excluded from Android cloud backup/device transfer.
-- Studios can request jobs, show generated previews and record content approve/reject decisions. Content approval never authorizes publishing.
+- Studios show queued/finished work, complete previews and content approve/reject decisions. Manual generation is disabled; the backend creates work only through the autonomous queue. Content approval never authorizes publishing.
 - Android exports books as Markdown/PDF/EPUB in a ZIP and digital products as a ZIP.
 - Android Media3 renderer creates a 9:16 MP4 from five original designed scene slides, captions and English device TTS; it validates the rendered duration around 40 seconds.
 - WorkManager polls the backend periodically (15-minute minimum interval) when connected and local automation is unpaused; Android notifications are permission-gated.
-- Worker unit/syntax CI has passed.
+- Worker unit/syntax CI must be rerun after the latest scheduler changes; no passing result is claimed yet.
 
 ### Not complete / blocked on setup and verification
 - Cloudflare Worker and D1 are not deployed; the D1 ID is a placeholder. R2 was removed so the storage path stays D1-only. No AI job can run until the user completes the later setup walkthrough and supplies the required secrets directly to Cloudflare.
@@ -112,3 +112,15 @@ Keep the Android app responsible for final media rendering, preview, local file 
 - Low evidence, duplicate topics, weak differentiation, provider quota exhaustion, or incomplete generation can result in fewer items or zero items. The system must never pad output to hit a number.
 - Zero-budget mode remains strict: no paid fallback, no automatic upgrade, and no extra spending when free quotas are exhausted.
 - Quantity does not bypass review: every finished item still needs quality review and separate explicit user approval before public publishing.
+
+
+## Saudi-local sequential workflow (implemented in code; deployment pending)
+
+- A 15-minute Cloudflare Cron Trigger checks the current time in `Asia/Riyadh`; UTC cron time is never treated as the user's local time.
+- At the first eligible tick from 06:00 onward, the Worker creates one daily Short task and runs daily book/product opportunity selection. Books and products have no fixed per-studio count; candidate count is constrained by evidence, duplicate prevention and the shared 20-job/day ceiling.
+- Tasks are queued with an AI-selected priority and processed one at a time. A D1 running-task guard prevents overlapping heavy generation. A task lease is marked failed only after 60 minutes without completion.
+- Scheduled processing is limited to 06:00–23:45 local time. At 00:00 the Worker writes a daily completion report. Tasks not completed by midnight remain visible as pending/failed; the agent does not claim false completion.
+- The Android studio screen no longer has a manual Generate action. It displays the server schedule and offers refresh/review only.
+- `POST /v1/jobs` is disabled (403). `GET /v1/schedule` reports the local time, daily queue and completion report.
+- Public upload, publishing, pricing, account changes and payments are not implemented in this workflow. No content approval can publish anything; a future publishing adapter must require a separate action-specific explicit approval.
+- The schedule code and schema are committed but not live until Cloudflare Worker/D1 deployment, secrets setup, scheduler unpause and end-to-end device testing are completed.
