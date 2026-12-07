@@ -57,3 +57,31 @@ test("Digital product validator requires at least two usable files", () => {
   assert.equal(validateOutput("product", valid).files.length, 2);
   assert.throws(() => validateOutput("product", { ...valid, files: valid.files.slice(0, 1) }), /PRODUCT_OUTPUT_INCOMPLETE/);
 });
+
+test("server control reports emergency stop state", async () => {
+  const env = {
+    APP_ACCESS_TOKEN: "unit-test-access-token",
+    DB: { prepare() { return { first: async () => ({ automation_paused: 1, emergency_stop: 1, updated_at: "2026-12-07T00:00:00Z" }) }; } }
+  };
+  const response = await worker.fetch(new Request("https://agent.example/v1/control", {
+    headers: { authorization: "Bearer unit-test-access-token" }
+  }), env);
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.equal(body.automationPaused, true);
+  assert.equal(body.emergencyStop, true);
+});
+
+test("emergency stop blocks manual generation", async () => {
+  const env = {
+    APP_ACCESS_TOKEN: "unit-test-access-token",
+    DB: { prepare() { return { first: async () => ({ emergency_stop: 1 }) }; } }
+  };
+  const response = await worker.fetch(new Request("https://agent.example/v1/jobs", {
+    method: "POST",
+    headers: { authorization: "Bearer unit-test-access-token", "content-type": "application/json" },
+    body: JSON.stringify({ studio: "shorts" })
+  }), env);
+  assert.equal(response.status, 400);
+  assert.equal((await response.json()).error, "EMERGENCY_STOP_ACTIVE");
+});
