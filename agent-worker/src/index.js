@@ -304,9 +304,10 @@ async function processNextScheduledTask(env) {
   await env.DB.prepare("UPDATE scheduled_tasks SET status='failed',error_code='WORKER_LEASE_EXPIRED',finished_at=? WHERE status='running' AND started_at < ?")
     .bind(now(), new Date(Date.now() - 60 * 60 * 1000).toISOString()).run();
   const active = await env.DB.prepare("SELECT id FROM scheduled_tasks WHERE status='running' LIMIT 1").first();
-  if (active) return { status: "busy", taskId: active.id };
+  const activeUser = await env.DB.prepare("SELECT id FROM user_scheduled_tasks WHERE status='running' LIMIT 1").first();
+  if (active || activeUser) return { status: "busy", taskId: active?.id || activeUser?.id };
   const claimed = await env.DB.prepare(
-    "UPDATE scheduled_tasks SET status='running',started_at=? WHERE id=(SELECT id FROM scheduled_tasks WHERE status='queued' AND local_date=? ORDER BY priority DESC,created_at ASC LIMIT 1) AND NOT EXISTS(SELECT 1 FROM scheduled_tasks WHERE status='running') RETURNING id,studio,topic,local_date"
+    "UPDATE scheduled_tasks SET status='running',started_at=? WHERE id=(SELECT id FROM scheduled_tasks WHERE status='queued' AND local_date=? ORDER BY priority DESC,created_at ASC LIMIT 1) AND NOT EXISTS(SELECT 1 FROM scheduled_tasks WHERE status='running') AND NOT EXISTS(SELECT 1 FROM user_scheduled_tasks WHERE status='running') RETURNING id,studio,topic,local_date"
   ).bind(now(), localClock().date).first();
   if (!claimed) return { status: "idle" };
   try {
