@@ -82,6 +82,8 @@ class AgentApiClient(private val store: AgentConnectionStore) {
     }
     fun automationPaused(): Boolean = request("/v1/control", "GET", null, true).optBoolean("automationPaused", true)
     fun setAutomationPaused(paused: Boolean): JSONObject = request("/v1/control", "POST", JSONObject().put("paused", paused), true)
+    fun emergencyStop(): JSONObject = request("/v1/control", "POST", JSONObject().put("paused", true).put("emergencyStop", true), true)
+    fun clearEmergencyStop(): JSONObject = request("/v1/control", "POST", JSONObject().put("paused", true).put("emergencyStop", false).put("clearEmergencyStop", true), true)
     fun listJobSummaries(studio: String): List<AgentJob> = parseJobs(request("/v1/jobs?studio=$studio&summary=1", "GET", null, true))
     fun listJobs(studio: String): List<AgentJob> = parseJobs(request("/v1/jobs?studio=$studio", "GET", null, true))
     private fun parseJobs(response: JSONObject): List<AgentJob> {
