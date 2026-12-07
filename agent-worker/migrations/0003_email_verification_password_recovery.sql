@@ -1,7 +1,11 @@
 PRAGMA foreign_keys = ON;
 
--- Email ownership verification and one-time password recovery actions.
-ALTER TABLE users ADD COLUMN email_verified_at TEXT;
+-- Repeat-safe email ownership verification and one-time password recovery.
+CREATE TABLE IF NOT EXISTS verified_emails (
+  user_id TEXT PRIMARY KEY,
+  verified_at TEXT NOT NULL,
+  FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
+);
 
 CREATE TABLE IF NOT EXISTS email_action_tokens (
   id TEXT PRIMARY KEY,
