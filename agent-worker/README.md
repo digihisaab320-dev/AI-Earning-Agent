@@ -4,7 +4,7 @@ A Cloudflare Worker + D1 orchestration service for autonomous draft generation. 
 
 ## Safety and operating model
 
-- New accounts use email/password registration and opaque 30-day sessions. Passwords are PBKDF2-hashed; session tokens are stored hashed in D1 and revoked on logout.
+- New accounts use verified email/password registration and opaque 30-day sessions. Passwords are PBKDF2-hashed; session tokens are stored hashed in D1 and revoked on logout or password reset. Unverified accounts cannot sign in or call authenticated APIs.
 - Every user's jobs, schedules, limits, audit records, controls and provider credentials are scoped by their account ID. Android local workspaces, finance records, ideas, trade journal, pause settings and sync notification history use a per-account preference namespace.
 - Each user can save Gemini and OpenAI keys independently, choose a primary provider and optional fallback, test or delete a provider key. Keys are AES-GCM encrypted with a Worker Secret and are never returned to Android. A user's request never falls back to another user's key or the owner's legacy global key.
 - Provider API usage is charged or quota-limited by the user's own Google/OpenAI account. The app's Worker/D1 infrastructure is intended for Cloudflare Free, but free-tier limits apply and provider API usage may incur cost.
@@ -34,14 +34,14 @@ Also required:
 - Cloudflare API token with minimum Workers Scripts Edit and D1 Edit permissions; never use the Global API Key.
 - Cron Trigger */15 * * * *.
 
-The deployment workflow applies both schema.sql and migrations/0002_user_scoped_data.sql before deploying. Do not deploy or run production migrations until the feature branch is reviewed and the owner has approved the rollout.
+The deployment workflow applies schema.sql and migrations/0002_user_scoped_data.sql plus the repeat-safe migrations/0003_email_verification_password_recovery.sql before deploying. Do not deploy or run production migrations until the feature branch is reviewed and the owner has approved the rollout.
 
 ## Current rollout status
 
 - Implemented on feature/multi-user-ai-providers: account registration/login/logout, rate limits, PBKDF2 password hashing, per-user session auth, encrypted multiple provider keys, primary/fallback selection, provider tests, per-user v2 jobs/schedule/control APIs, per-user daily limits, fair sequential scheduling, owner-data migration and Android account/provider screens.
 - Android local workspaces and history are namespaced by account; first sign-in claims existing local-only preferences once, then clears the unscoped preference file so another account cannot inherit them.
 - Automated checks cover schema and migration isolation, repeat-safe owner migration, authentication/rate limits, provider-key privacy, Gemini/OpenAI generation and fallback, user job isolation and scheduler fairness.
-- Email ownership verification and password recovery are not implemented. The Android screen discloses this; do not advertise unrestricted public registration until those flows and a final security review are added.
+- Email ownership verification and password recovery are implemented on the feature branch. New registrations require a verified Brevo transactional sender; password reset uses one-time, expiring links and revokes existing sessions. Do not advertise unrestricted public registration until the email provider is configured and end-to-end delivery and security checks pass.
 - The feature branch has not been merged or deployed. Production D1 data and the live Worker have not been changed. Do not publish the APK until Android tests/build and deployed end-to-end checks pass.
 
 ## API
