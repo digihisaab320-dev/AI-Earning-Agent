@@ -434,7 +434,7 @@ async function handleUserApi(request, env, url, user) {
     return json({ jobs });
   }
   if (url.pathname === "/v2/jobs" && request.method === "POST") return json({ error: "MANUAL_GENERATION_DISABLED_AUTONOMOUS_QUEUE_ONLY" }, 403);
-  const match = url.pathname.match(/^\\/v2\\/jobs\\/([a-f0-9-]+)(?:\\/(review))?$/i);
+  const match = url.pathname.match(new RegExp("^/v2/jobs/([a-f0-9-]+)(?:/(review))?$", "i"));
   if (match && request.method === "GET" && !match[2]) {
     const job = await getJob(env, match[1], user.id);
     return job ? json({ job }) : json({ error: "NOT_FOUND" }, 404);
