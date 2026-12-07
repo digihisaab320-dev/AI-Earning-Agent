@@ -1,0 +1,38 @@
+PRAGMA foreign_keys = ON;
+
+CREATE TABLE IF NOT EXISTS jobs (
+  id TEXT PRIMARY KEY,
+  studio TEXT NOT NULL CHECK (studio IN ('shorts','book','product')),
+  trigger_type TEXT NOT NULL CHECK (trigger_type IN ('manual','daily_schedule','monthly_schedule')),
+  status TEXT NOT NULL CHECK (status IN ('queued','researching','generating','quality_check','ready_for_review','rejected','failed')),
+  title TEXT NOT NULL DEFAULT '',
+  summary TEXT NOT NULL DEFAULT '',
+  evidence_json TEXT NOT NULL DEFAULT '[]',
+  qa_json TEXT NOT NULL DEFAULT '{}',
+  artifact_key TEXT,
+  artifact_mime TEXT,
+  artifact_bytes INTEGER NOT NULL DEFAULT 0,
+  error_code TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  reviewed_at TEXT,
+  review_decision TEXT CHECK (review_decision IN ('approved','rejected') OR review_decision IS NULL)
+);
+
+CREATE INDEX IF NOT EXISTS idx_jobs_studio_created ON jobs(studio, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_jobs_status_created ON jobs(status, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS audit_log (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  job_id TEXT,
+  event TEXT NOT NULL,
+  detail_json TEXT NOT NULL DEFAULT '{}',
+  created_at TEXT NOT NULL,
+  FOREIGN KEY(job_id) REFERENCES jobs(id)
+);
+
+CREATE TABLE IF NOT EXISTS daily_limits (
+  day_utc TEXT PRIMARY KEY,
+  jobs_created INTEGER NOT NULL DEFAULT 0,
+  model_calls INTEGER NOT NULL DEFAULT 0
+);
