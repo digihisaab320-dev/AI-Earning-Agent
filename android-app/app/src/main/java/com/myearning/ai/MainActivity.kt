@@ -156,7 +156,7 @@ private fun MyEarningApp() {
                     "Home" -> HomeScreen(ideas.size, paused, { page = "Research" }, { page = "Studios" }, { page = "Approvals" })
                     "Research" -> ResearchScreen(ideas, { addDialog = true })
                     "Studios" -> StudiosScreen({ page = "Book Studio" }, { page = "Product Studio" }, { page = "Shorts Studio" }, { page = "App Build Studio" }, { page = "Trading" })
-                    "Shorts Studio" -> ShortsStudioScreen()
+                    "Shorts Studio" -> ShortsStudioScreen { page = "Approvals" }
                     "App Build Studio" -> WorkspaceEditorScreen("app_build", "Android App Opportunity & Build Studio", "Global app opportunity", "Describe the customer problem, evidence, competitors, MVP scope, privacy and AdMob plan.", { page = "Studios" })
                     "Book Studio" -> WorkspaceEditorScreen("book", "Book Publishing Studio", "Book concept / working title", "Reader problem, target audience, research sources, chapter outline and manuscript notes.", { page = "Studios" })
                     "Product Studio" -> WorkspaceEditorScreen("digital_product", "Digital Product Studio", "Digital product idea", "Customer problem, target user, deliverables, validation evidence, test checklist and listing notes.", { page = "Studios" })
@@ -285,7 +285,7 @@ private fun StudiosScreen(books: () -> Unit, products: () -> Unit, shorts: () ->
 
 
 @Composable
-private fun ShortsStudioScreen() {
+private fun ShortsStudioScreen(openApprovals: () -> Unit) {
     val context = LocalContext.current
     val today = java.time.LocalDate.now().toString()
     val saved = remember { readShortDraft(context) }
@@ -364,7 +364,8 @@ private fun ShortsStudioScreen() {
             }
         }
         item {
-            Text("Current stage: local draft only. Trend research, AI script generation, video rendering, approval queue integration, YouTube OAuth and upload are future phases. No automatic publishing or paid service is enabled.", color = Muted, style = MaterialTheme.typography.bodySmall)
+            Text("Saved inside this app on this phone. Saving also adds today's candidate to the local Approval Center. Trend research, AI video rendering and YouTube upload are not connected yet.", color = Muted, style = MaterialTheme.typography.bodySmall)
+            OutlinedButton(onClick = openApprovals, modifier = Modifier.fillMaxWidth()) { Text("Open Approval Center") }
         }
     }
 }
