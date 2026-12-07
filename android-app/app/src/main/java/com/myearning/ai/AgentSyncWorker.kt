@@ -35,14 +35,14 @@ object AgentSyncScheduler {
 class AgentSyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
         val app = applicationContext
-        val paused = app.getSharedPreferences("myearning", Context.MODE_PRIVATE).getBoolean("paused", true)
+        val paused = accountPrefs(app).getBoolean("paused", true)
         val store = AgentConnectionStore(app)
         if (paused || !store.isConfigured()) return Result.success()
         return try {
             val api = AgentApiClient(store)
             val jobs = listOf("shorts", "book", "product").flatMap { api.listJobSummaries(it) }
                 .filter { it.status == "ready_for_review" }
-            val prefs = app.getSharedPreferences("agent_sync", Context.MODE_PRIVATE)
+            val prefs = app.getSharedPreferences("agent_sync_" + store.userId(), Context.MODE_PRIVATE)
             val seen = prefs.getStringSet("seen_job_ids", emptySet())?.toMutableSet() ?: mutableSetOf()
             val fresh = if (seen.isEmpty()) jobs.filter { it.reviewDecision.isBlank() }.take(1) else jobs.filter { it.id !in seen && it.reviewDecision.isBlank() }
             jobs.forEach { seen.add(it.id) }
