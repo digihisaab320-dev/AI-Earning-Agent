@@ -42,11 +42,28 @@ Display the actual manuscript/product files/video preview, evidence and QA resul
 Connect YouTube and selected selling/publishing platforms only after the user completes OAuth/account authorization. Use official supported APIs. Request a separate final approval for every public release and any price change.
 
 ## Current implementation status (2026-12-07)
-- Android navigation and local Approval Center exist.
-- The three studio screens have been changed to an autonomy-first workflow/readiness view.
-- Secure AI backend, live research, media rendering, artifact storage, background agent scheduling and platform publishing are NOT connected.
-- No content is being generated in the background yet.
-- Existing local drafts and queue items are not proof of an autonomous agent run.
+
+### Code now added (not yet deployed or fully device-verified)
+- Cloudflare Worker API in `agent-worker/src/index.js`: bearer authentication, Google Trends RSS discovery, Google Books catalog lookup, Gemini server-side generation, D1 job/audit records, R2 JSON artifacts, monthly book/product schedules, daily Short schedule, daily quota guard and server-side pause control.
+- D1 schema includes job history, audit log, daily limits and an automation pause flag defaulting to paused.
+- Android API client stores the Worker access token encrypted with Android Keystore. The credential preference file is excluded from Android cloud backup/device transfer.
+- Studios can request jobs, show generated previews and record content approve/reject decisions. Content approval never authorizes publishing.
+- Android exports books as Markdown/PDF/EPUB in a ZIP and digital products as a ZIP.
+- Android Media3 renderer creates a 9:16 MP4 from five original designed scene slides, captions and English device TTS; it validates the rendered duration around 40 seconds.
+- WorkManager polls the backend periodically (15-minute minimum interval) when connected and local automation is unpaused; Android notifications are permission-gated.
+- Worker unit/syntax CI has passed.
+
+### Not complete / blocked on setup and verification
+- Cloudflare Worker, D1 and R2 are not deployed; the D1 ID is a placeholder. No AI job can run until the user completes the later setup walkthrough and supplies the required secrets directly to Cloudflare.
+- Gemini API quotas, availability and free-tier data-use terms can change. Only public, non-sensitive topic data may be sent after the user accepts the provider terms. No paid fallback is configured.
+- Research sources are limited to trend/catalog signals; they do not establish actual sales or purchase intent.
+- The Short renderer uses original typographic/graphic slides, not AI-generated or licensed stock footage. Device export, narration timing, playback and file-share QA are still required.
+- Fact-checking, rights/originality review and final human approval remain outstanding for each deliverable.
+- Publishing OAuth/API adapters, pricing changes, store listing creation and public uploads are not implemented.
+- App Opportunity Studio and actual finance/sales integrations remain separate future work.
+- The Android build must pass after the latest commits and the APK must be installed and tested on the user's device before calling this release complete.
+
+No real scheduled or manual agent generation is running until the Worker is deployed and configured. A local screen, job blueprint or placeholder is not evidence of completed generation.
 
 ## First required user action later
 When the secure backend design and free-tier provider have been verified, give the user a simple Android/Google account setup walkthrough. Never ask them to paste API keys, passwords, OAuth codes or recovery secrets into chat. Store credentials only in the intended secure secret manager and test with a non-publishing dry run first.
