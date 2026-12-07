@@ -277,8 +277,8 @@ private fun ResearchScreen(ideas: List<Idea>, add: () -> Unit) {
 private fun StudiosScreen(books: () -> Unit, products: () -> Unit, shorts: () -> Unit, apps: () -> Unit, trading: () -> Unit) {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item { Text("Creation Studios", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold); Text("Choose what you want to create. Nothing is published automatically.", color = Muted) }
-        item { StudioCard("Book Publishing Studio", "Research-led English ebooks, paperbacks, workbooks and original fiction/nonfiction.", Icons.Default.MenuBook, books) }
-        item { StudioCard("Digital Product Studio", "Templates, spreadsheets, planners, business kits and downloadable guides.", Icons.Default.Inventory2, products) }
+        item { StudioCard("Book Publishing Studio", "One evidence-checked English book candidate each month, with complete manuscript and export files.", Icons.Default.MenuBook, books) }
+        item { StudioCard("Digital Product Studio", "One complete demand-led digital product candidate each day, with downloadable files and listing copy.", Icons.Default.Inventory2, products) }
         item { StudioCard("YouTube Shorts Studio", "One 40-second English Short candidate per day, with preview and manual approval safeguards.", Icons.Default.SmartDisplay, shorts) }
         item { StudioCard("Android App Opportunity & Build Studio", "Find one evidence-backed global app opportunity, then plan, build, test and prepare its Play release.", Icons.Default.Android, apps) }
         item { StudioCard("XAUUSD Trading Assistant", "Daily XAUUSD market analysis, one validated setup at most, or NO TRADE. Manual Exness MT5 execution only.", Icons.Default.ShowChart, trading) }
