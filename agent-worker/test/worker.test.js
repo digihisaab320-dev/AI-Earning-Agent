@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import worker, { validateOutput, localClock, scheduledTaskResult, buildDailyReport, isBookPublishingDay, processNextUserScheduledTask } from "../src/index.js";
+import worker, { validateOutput, localClock, scheduledTaskResult, buildDailyReport, isBookPublishingDay, maxDemandCandidates, processNextUserScheduledTask } from "../src/index.js";
 
 test("health endpoint exposes status but no secret material", async () => {
   const response = await worker.fetch(new Request("https://agent.example/health"), {});
@@ -356,4 +356,12 @@ test("owner migration can preserve an already configured OpenAI key without a gl
   }), env);
   assert.equal(response.status, 200);
   assert.equal((await response.json()).providerConfigured, true);
+});
+
+
+test("book planner selects at most one book while product count follows remaining demand slots", () => {
+  assert.equal(maxDemandCandidates("book", 20), 1);
+  assert.equal(maxDemandCandidates("book", 0), 0);
+  assert.equal(maxDemandCandidates("product", 20), 20);
+  assert.equal(maxDemandCandidates("product", 3), 3);
 });
