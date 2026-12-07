@@ -40,8 +40,12 @@ fun AgentConnectionScreen(back: () -> Unit) {
                 executor.execute {
                     try {
                         store.save(endpoint, token)
-                        val result = AgentApiClient(store).health()
-                        val text = if (result.optBoolean("configured")) "Connection verified. AI provider, database and artifact storage are configured." else "Worker responds, but backend secrets or storage are not fully configured."
+                        val api = AgentApiClient(store)
+                        val result = api.health()
+                        val paused = api.automationPaused()
+                        context.getSharedPreferences("myearning", android.content.Context.MODE_PRIVATE).edit().putBoolean("paused", paused).apply()
+                        AgentSyncScheduler.ensureScheduled(context)
+                        val text = if (result.optBoolean("configured")) "Connection verified. Server automation is ${if (paused) "paused" else "enabled"}." else "Worker responds, but backend secrets or storage are not fully configured."
                         android.os.Handler(android.os.Looper.getMainLooper()).post { message = text; token = ""; busy = false }
                     } catch (e: Exception) {
                         android.os.Handler(android.os.Looper.getMainLooper()).post { message = e.message ?: "Connection failed."; busy = false }
