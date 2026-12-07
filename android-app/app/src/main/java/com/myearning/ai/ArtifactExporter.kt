@@ -77,7 +77,7 @@ object ArtifactExporter {
         result.append("## Sources and verification notes\n\n")
         val sources = output.optJSONArray("sourceNotes") ?: org.json.JSONArray()
         for (i in 0 until sources.length()) result.append("- ").append(sources.optString(i)).append("\n")
-        result.append("\\n## Publishing note\\n\\nReview facts, references, originality, rights and formatting before publication.\\n")
+        result.append("\n## Publishing note\n\nReview facts, references, originality, rights and formatting before publication.\n")
         return result.toString()
     }
 
