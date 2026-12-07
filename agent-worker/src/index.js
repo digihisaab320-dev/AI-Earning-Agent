@@ -28,7 +28,7 @@ async function audit(env, jobId, event, detail = {}) {
 async function dailyBudget(env) {
   const day = now().slice(0, 10);
   await env.DB.prepare("INSERT OR IGNORE INTO daily_limits(day_utc) VALUES(?)").bind(day).run();
-  const limit = Math.max(1, Number(env.MAX_DAILY_JOBS || 2));
+  const limit = Math.max(1, Number(env.MAX_DAILY_JOBS || 6));
   const reservation = await env.DB.prepare(
     "UPDATE daily_limits SET jobs_created=jobs_created+1 WHERE day_utc=? AND jobs_created < ? RETURNING jobs_created"
   ).bind(day, limit).first();
@@ -114,9 +114,9 @@ async function generateJob(env, job) {
     if (job.studio !== "shorts" && regionCount < 2) throw new Error("INSUFFICIENT_REGIONAL_TREND_EVIDENCE");
     let books = [];
     const trendTopics = evidence.flatMap(feed => feed.topics);
-    const topic = trendTopics[0];
+    const topic = safeText(job.topicHint || trendTopics[0], 160);
     if (job.studio === "book") {
-      const queries = [...new Set(trendTopics)].slice(0, 3);
+      const queries = [...new Set([topic, ...trendTopics])].slice(0, 3);
       const catalogSets = await Promise.all(queries.map(async query => ({ query, results: await bookEvidence(query) })));
       books = catalogSets.flatMap(set => set.results.map(item => ({ ...item, query: set.query })));
       if (books.length < 3) throw new Error("INSUFFICIENT_BOOK_CATALOG_EVIDENCE");
@@ -131,9 +131,9 @@ async function generateJob(env, job) {
     if (job.studio === "shorts") {
       prompt = common + "\nCreate ONE complete 40-second English YouTube Short in a coherent mixed-knowledge channel style. Pick the strongest suitable topic from the trend list, but only if it can be explained accurately; otherwise choose a well-established science/history/technology fact and mark trend fit as low. JSON fields: title,summary,topic,hook,script,description,hashtags(array),scenes(array of 5 objects with seconds,visualBrief,caption,voiceover),factChecks(array),sourceSuggestions(array of real source URLs or empty),limitations(array). Script must fit 40 seconds at natural speech. No copyrighted characters, clips, music or copied scripts.";
     } else if (job.studio === "book") {
-      prompt = common + "\nSelect a book topic that can be responsibly justified from the trend signals and catalog evidence. Do not claim proven demand. Create a complete concise original practical ebook package with 4-6 substantial chapters, each body at least 700 words, clear actionable content, examples, conclusion, glossary if useful, and sourceNotes containing only verifiable source URLs or explicit 'needs manual verification'. JSON fields: title,summary,subtitle,audience,positioning,chapters(array title/body),description,keywords(array),sourceNotes(array),limitations(array). Catalog signals: " + JSON.stringify(books);
+      prompt = common + "\nCreate a book around this selected opportunity: "${topic}". It must be responsibly justified from the trend signals and catalog evidence. Do not claim proven demand. Create a complete concise original practical ebook package with 4-6 substantial chapters, each body at least 700 words, clear actionable content, examples, conclusion, glossary if useful, and sourceNotes containing only verifiable source URLs or explicit 'needs manual verification'. JSON fields: title,summary,subtitle,audience,positioning,chapters(array title/body),description,keywords(array),sourceNotes(array),limitations(array). Catalog signals: " + JSON.stringify(books);
     } else {
-      prompt = common + "\nChoose a practical digital product that addresses a specific problem related to the strongest suitable trend or an evergreen small-business workflow. Do not claim proven demand. Create complete usable source files, not merely an idea. Provide at least 2 files with file names and full contents; prefer CSV/Markdown/HTML templates that are genuinely usable. JSON fields: title,summary,customerProblem,audience,files(array name/mime/content),instructions,listingDescription,keywords(array),qaChecklist(array),limitations(array).";
+      prompt = common + "\nCreate a practical digital product for this selected opportunity: "${topic}". It must address a specific problem and be supported by the supplied signals or a clearly labelled evergreen workflow. Do not claim proven demand. Create complete usable source files, not merely an idea. Provide at least 2 files with file names and full contents; prefer CSV/Markdown/HTML templates that are genuinely usable. JSON fields: title,summary,customerProblem,audience,files(array name/mime/content),instructions,listingDescription,keywords(array),qaChecklist(array),limitations(array).";
     }
     const generated = validateOutput(job.studio, await callModel(env, prompt, job.studio === "book" ? 12000 : 7000));
     const qa = [
@@ -158,25 +158,46 @@ async function generateJob(env, job) {
     await audit(env, job.id, "generation_failed", { code });
   }
 }
-async function createJob(env, studio, triggerType) {
+async function createJob(env, studio, triggerType, selectedTopic = "") {
   if (!ALLOWED_STUDIOS.has(studio)) throw new Error("INVALID_STUDIO");
   const control = await env.DB.prepare("SELECT emergency_stop FROM agent_settings WHERE id=1").first();
   if (Number(control?.emergency_stop || 0) !== 0) throw new Error("EMERGENCY_STOP_ACTIVE");
-  const current = new Date();
-  const start = new Date(Date.UTC(current.getUTCFullYear(), current.getUTCMonth(), current.getUTCDate()));
-  const windowMs = studio === "book" ? 3 * 86400000 : 86400000;
-  const recentCutoff = new Date(current.getTime() - windowMs).toISOString();
-  const existing = await env.DB.prepare(
-    "SELECT id FROM jobs WHERE studio=? AND created_at>=? ORDER BY created_at DESC LIMIT 1"
-  ).bind(studio, recentCutoff).first();
-  if (existing) return await getJob(env, existing.id);
+  const topicHint = safeText(selectedTopic, 160);
   if (!await dailyBudget(env)) throw new Error("DAILY_JOB_LIMIT_REACHED");
-  const job = { id: id(), studio, triggerType, status: "queued", title: "", summary: "" };
+  const job = { id: id(), studio, triggerType, topicHint, status: "queued", title: "", summary: "" };
   await env.DB.prepare("INSERT INTO jobs(id,studio,trigger_type,status,created_at,updated_at) VALUES(?,?,?,?,?,?)")
     .bind(job.id, studio, triggerType, "queued", now(), now()).run();
   await audit(env, job.id, "job_created", { studio, triggerType });
   await generateJob(env, job);
   return await getJob(env, job.id);
+}
+async function runDemandBatch(env, studio, maxCandidates) {
+  const evidence = await trendEvidence();
+  if (evidence.filter(item => item.kind === "trend_feed").length < 2) return [];
+  const previous = await env.DB.prepare(
+    "SELECT title,summary FROM jobs WHERE studio=? AND title<>'' ORDER BY created_at DESC LIMIT 30"
+  ).bind(studio).all();
+  const prompt = "You are an evidence-first opportunity selector. Based only on the supplied current trend RSS signals, return JSON {candidates:[{topic,reason}]}. Return zero candidates if evidence is weak, repetitive, or not commercially useful. Return at most " + maxCandidates + " DISTINCT candidates. Do not claim sales, buyer intent, revenue, or proven demand. Avoid topics similar to prior generated titles. For books, choose subjects that can support a genuinely useful original practical ebook; for products, choose a concrete solvable customer problem. Evidence: " + JSON.stringify(evidence) + " Prior work: " + JSON.stringify(previous.results || []);
+  const plan = await callModel(env, prompt, 1800);
+  if (!Array.isArray(plan.candidates)) return [];
+  const seen = new Set();
+  const topics = plan.candidates.slice(0, maxCandidates).map(x => safeText(x.topic, 160))
+    .filter(topic => {
+      const key = topic.toLowerCase();
+      if (!key || seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  const created = [];
+  for (const topic of topics) {
+    try {
+      const job = await createJob(env, studio, "daily_schedule", topic);
+      if (job) created.push(job);
+    } catch (error) {
+      if (error.message === "DAILY_JOB_LIMIT_REACHED") break;
+    }
+  }
+  return created;
 }
 async function getJob(env, jobId) {
   const row = await env.DB.prepare("SELECT * FROM jobs WHERE id=?").bind(jobId).first();
@@ -266,10 +287,9 @@ export default {
     if (event.cron === "0 5 * * *") {
       ctx.waitUntil(createJob(env, "shorts", "daily_schedule").catch(() => undefined));
     } else if (event.cron === "0 6 * * *") {
-      ctx.waitUntil(createJob(env, "product", "daily_schedule").catch(() => undefined));
+      ctx.waitUntil(runDemandBatch(env, "product", 3).catch(() => undefined));
     } else if (event.cron === "0 7 * * *") {
-      // The daily trigger checks the rolling 72-hour window; this avoids month-boundary drift.
-      ctx.waitUntil(createJob(env, "book", "daily_schedule").catch(() => undefined));
+      ctx.waitUntil(runDemandBatch(env, "book", 2).catch(() => undefined));
     }
   }
 };
