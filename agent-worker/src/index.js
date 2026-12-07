@@ -250,9 +250,10 @@ async function processNextScheduledTask(env) {
   if (!claimed) return { status: "idle" };
   try {
     const job = await createJob(env, claimed.studio, "daily_schedule", claimed.topic || "");
-    await env.DB.prepare("UPDATE scheduled_tasks SET status='completed',finished_at=?,job_id=? WHERE id=?")
-      .bind(now(), job?.id || null, claimed.id).run();
-    return { status: "completed", taskId: claimed.id, jobId: job?.id || null };
+    const taskResult = scheduledTaskResult(job);
+    await env.DB.prepare("UPDATE scheduled_tasks SET status=?,error_code=?,finished_at=?,job_id=? WHERE id=?")
+      .bind(taskResult.status, taskResult.errorCode, now(), job?.id || null, claimed.id).run();
+    return { status: taskResult.status, taskId: claimed.id, jobId: job?.id || null, errorCode: taskResult.errorCode };
   } catch (error) {
     await env.DB.prepare("UPDATE scheduled_tasks SET status='failed',error_code=?,finished_at=? WHERE id=?")
       .bind(safeText(error?.message || "TASK_FAILED", 220), now(), claimed.id).run();
@@ -260,13 +261,32 @@ async function processNextScheduledTask(env) {
     return { status: "failed", taskId: claimed.id };
   }
 }
+function scheduledTaskResult(job) {
+  const completed = job?.status === "ready_for_review";
+  return {
+    status: completed ? "completed" : "failed",
+    errorCode: completed ? null : safeText(job?.errorCode || "GENERATION_DID_NOT_COMPLETE", 220)
+  };
+}
+function buildDailyReport(localDate, taskCounts, completedAt = now()) {
+  const tasks = Array.isArray(taskCounts) ? taskCounts : [];
+  const pendingTaskCount = tasks
+    .filter(item => item.status === "queued" || item.status === "running")
+    .reduce((sum, item) => sum + Number(item.total || 0), 0);
+  const status = pendingTaskCount > 0 ? "pending" : "completed";
+  return {
+    localDate, timezone: LOCAL_TIME_ZONE, status, tasks,
+    pendingTaskCount, completedAt: status === "completed" ? completedAt : null
+  };
+}
 async function finalizeLocalDay(env, localDate) {
   const counts = await env.DB.prepare(
     "SELECT status,COUNT(*) AS total FROM scheduled_tasks WHERE local_date=? GROUP BY status"
   ).bind(localDate).all();
-  const report = { localDate, timezone: LOCAL_TIME_ZONE, tasks: counts.results || [], completedAt: now() };
-  await env.DB.prepare("INSERT INTO daily_runs(local_date,status,completed_at,report_json,created_at) VALUES(?,'completed',?,?,?) ON CONFLICT(local_date) DO UPDATE SET status='completed',completed_at=excluded.completed_at,report_json=excluded.report_json")
-    .bind(localDate, now(), JSON.stringify(report), now()).run();
+  const report = buildDailyReport(localDate, counts.results || []);
+  const runStatus = report.status === "completed" ? "completed" : "planned";
+  await env.DB.prepare("INSERT INTO daily_runs(local_date,status,completed_at,report_json,created_at) VALUES(?,?,?,?,?) ON CONFLICT(local_date) DO UPDATE SET status=excluded.status,completed_at=excluded.completed_at,report_json=excluded.report_json")
+    .bind(localDate, runStatus, report.completedAt, JSON.stringify(report), now()).run();
   await audit(env, null, "daily_completion_report", report);
 }
 
@@ -371,4 +391,4 @@ export default {
   }
 };
 
-export { validateOutput, localClock };
+export { validateOutput, localClock, scheduledTaskResult, buildDailyReport };
