@@ -152,7 +152,7 @@ async function sendAuthEmail(env, to, subject, html) {
   if (!response.ok) throw new Error("EMAIL_DELIVERY_FAILED");
 }
 async function createEmailAction(env, userId, purpose, email, requestUrl) {
-  const token = toBase64(randomBytes(32)).replace(/\\+/g, "-").replace(/\\//g, "_").replace(/=+$/g, "");
+  const token = toBase64(randomBytes(32)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
   const tokenHash = toBase64(await digest(token));
   const expiresAt = new Date(Date.now() + (purpose === "verify" ? 24 : 1) * 3600000).toISOString();
   await env.DB.prepare("UPDATE email_action_tokens SET used_at=? WHERE user_id=? AND purpose=? AND used_at IS NULL")
