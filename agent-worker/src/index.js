@@ -220,6 +220,7 @@ export default {
   fetch: handle,
   async scheduled(event, env, ctx) {
     if (!env.APP_ACCESS_TOKEN || !env.GEMINI_API_KEY || !env.DB || !env.ARTIFACTS) return;
+    if (await automationPaused(env)) return;
     if (event.cron === "0 5 * * *") {
       ctx.waitUntil(createJob(env, "shorts", "daily_schedule").catch(() => undefined));
     } else if (event.cron === "0 6 1 * *") {
