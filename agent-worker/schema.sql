@@ -40,6 +40,7 @@ CREATE TABLE IF NOT EXISTS daily_limits (
 CREATE TABLE IF NOT EXISTS agent_settings (
   id INTEGER PRIMARY KEY CHECK (id = 1),
   automation_paused INTEGER NOT NULL DEFAULT 1,
+  emergency_stop INTEGER NOT NULL DEFAULT 0,
   updated_at TEXT NOT NULL
 );
 
