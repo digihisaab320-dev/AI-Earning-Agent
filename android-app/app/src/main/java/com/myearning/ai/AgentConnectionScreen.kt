@@ -170,6 +170,7 @@ fun AgentConnectionScreen(back: () -> Unit) {
                             val available = saved.optJSONArray("availableProviders")
                             availableProviders = if (available == null) emptyList() else (0 until available.length()).map { available.getString(it) }
                             configured = saved.optBoolean("configured")
+                            fallbackProvider = saved.optString("fallbackProvider", "none").ifBlank { "none" }
                             apiKey = ""
                             "API key encrypted and saved. Available providers: " + availableProviders.joinToString(", ").ifBlank { "none" } + "."
                         }
