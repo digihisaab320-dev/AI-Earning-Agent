@@ -1,99 +1,187 @@
 package com.myearning.ai
 
-import android.Manifest
-import android.content.pm.PackageManager
-import android.os.Build
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.core.content.ContextCompat
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowBack
-import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import android.os.Handler
+import android.os.Looper
 import java.util.concurrent.Executors
 
 @Composable
 fun AgentConnectionScreen(back: () -> Unit) {
     val context = LocalContext.current
     val store = remember { AgentConnectionStore(context) }
-    var endpoint by remember { mutableStateOf(store.endpoint()) }
-    var token by remember { mutableStateOf("") }
-    var message by remember { mutableStateOf("No agent connection test has been run.") }
-    var busy by remember { mutableStateOf(false) }
+    val api = remember { AgentApiClient(store) }
     val executor = remember { Executors.newSingleThreadExecutor() }
-    val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    var endpoint by remember { mutableStateOf(store.endpoint().ifBlank { "https://myearning-ai-backend.digitalhisaab-app.workers.dev" }) }
+    var email by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var apiKey by remember { mutableStateOf("") }
+    var registerMode by remember { mutableStateOf(false) }
+    var provider by remember { mutableStateOf("gemini") }
+    var configured by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf("Sign in or create your MyEarning AI account.") }
+    var statusColor by remember { mutableStateOf(false) }
 
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item {
-            TextButton(onClick = back) { Icon(Icons.Default.ArrowBack, null); Text("  Back") }
-            Text("Connect Agent Service", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-            Text("This connection will be configured only after the free-tier backend is deployed and verified.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+    fun runTask(action: () -> String) {
+        busy = true
+        executor.execute {
+            val result = try { action() } catch (error: Exception) {
+                "Error: " + (error.message ?: "Request failed.")
+            }
+            Handler(Looper.getMainLooper()).post {
+                message = result
+                statusColor = !result.startsWith("Error:")
+                busy = false
+            }
         }
-        item {
-            OutlinedTextField(endpoint, { endpoint = it }, modifier = Modifier.fillMaxWidth(), label = { Text("HTTPS Worker URL") }, placeholder = { Text("https://your-worker.workers.dev") }, singleLine = true)
-            OutlinedTextField(token, { token = it }, modifier = Modifier.fillMaxWidth(), label = { Text("App access token") }, placeholder = { Text("Paste the generated token here") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
+    }
+
+    LaunchedEffect(Unit) {
+        if (store.isConfigured()) {
+            runTask {
+                val health = api.health()
+                if (!health.optBoolean("ok")) throw IllegalStateException("Agent service is unavailable.")
+                val saved = api.providerStatus()
+                provider = saved.optString("provider", "gemini").ifBlank { "gemini" }
+                configured = saved.optBoolean("configured")
+                "Signed in. " + if (configured) "Your AI provider is configured." else "Choose Gemini or OpenAI and add your own API key."
+            }
         }
+    }
+
+    LazyColumn(
+        Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
         item {
-            Button(enabled = !busy && endpoint.startsWith("https://") && token.length >= 32, onClick = {
-                busy = true
-                message = "Saving securely and checking the service…"
-                executor.execute {
-                    try {
-                        store.save(endpoint, token)
-                        val api = AgentApiClient(store)
-                        val result = api.health()
-                        val paused = api.automationPaused()
-                        context.getSharedPreferences("myearning", android.content.Context.MODE_PRIVATE).edit().putBoolean("paused", paused).apply()
-                        AgentSyncScheduler.ensureScheduled(context)
-                        val text = if (result.optBoolean("configured")) "Connection verified. Server automation is ${if (paused) "paused" else "enabled"}." else "Worker responds, but backend secrets or storage are not fully configured."
-                        android.os.Handler(android.os.Looper.getMainLooper()).post {
-                            message = text; token = ""; busy = false
-                            if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-                                notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
-                            }
+            TextButton(onClick = back) { Text("←  Back") }
+            Text("MyEarning AI Account", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+            Text("Each account has its own private workspace, automation settings and AI provider key.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if (!store.isConfigured()) {
+            item {
+                OutlinedTextField(
+                    value = endpoint, onValueChange = { endpoint = it },
+                    modifier = Modifier.fillMaxWidth(), label = { Text("HTTPS Worker URL") }, singleLine = true
+                )
+                OutlinedTextField(
+                    value = email, onValueChange = { email = it },
+                    modifier = Modifier.fillMaxWidth(), label = { Text("Email address") }, singleLine = true
+                )
+                OutlinedTextField(
+                    value = password, onValueChange = { password = it },
+                    modifier = Modifier.fillMaxWidth(), label = { Text("Password (12–128 characters)") },
+                    singleLine = true, visualTransformation = PasswordVisualTransformation()
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick = { registerMode = false }) { Text(if (!registerMode) "✓ Sign in" else "Sign in") }
+                    TextButton(onClick = { registerMode = true }) { Text(if (registerMode) "✓ Create account" else "Create account") }
+                }
+                Button(
+                    enabled = !busy && endpoint.startsWith("https://") && email.contains("@") && password.length >= 12,
+                    onClick = {
+                        runTask {
+                            val result = api.authenticate(endpoint, email, password, registerMode)
+                            password = ""
+                            val health = api.health()
+                            if (!health.optBoolean("ok")) throw IllegalStateException("Account created, but the agent service did not respond.")
+                            val saved = api.providerStatus()
+                            provider = saved.optString("provider", "gemini").ifBlank { "gemini" }
+                            configured = saved.optBoolean("configured")
+                            AgentSyncScheduler.ensureScheduled(context)
+                            "Account " + if (registerMode) "created" else "signed in" + ". " +
+                                if (configured) "Your AI provider is ready." else "Now add your Gemini or OpenAI API key."
                         }
-                    } catch (e: Exception) {
-                        android.os.Handler(android.os.Looper.getMainLooper()).post { message = e.message ?: "Connection failed."; busy = false }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text(if (busy) "Please wait…" else if (registerMode) "Create account" else "Sign in") }
+            }
+        } else {
+            item {
+                Card {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Account connected", fontWeight = FontWeight.Bold)
+                        Text("Your session token is protected by Android Keystore. Your password is not saved.", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                     }
-                }
-            }, modifier = Modifier.fillMaxWidth()) { Text(if (busy) "Checking…" else "Save & test connection") }
-        }
-        item {
-            OutlinedButton(enabled = !busy && store.isConfigured(), onClick = {
-                busy = true
-                executor.execute {
-                    try {
-                        val result = AgentApiClient(store).health()
-                        val text = if (result.optBoolean("configured")) "Agent service is ready." else "Worker is online but setup is incomplete."
-                        android.os.Handler(android.os.Looper.getMainLooper()).post { message = text; busy = false }
-                    } catch (e: Exception) {
-                        android.os.Handler(android.os.Looper.getMainLooper()).post { message = e.message ?: "Connection failed."; busy = false }
-                    }
-                }
-            }, modifier = Modifier.fillMaxWidth()) { Text("Test saved connection") }
-            Text(message, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        item {
-            Card {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                    Text("Security", fontWeight = FontWeight.Bold)
-                    Text("The app access token is encrypted with Android Keystore. The Gemini API key stays only in the Worker secret store and is never entered here. Never paste passwords, OTPs or provider keys into chat.", style = MaterialTheme.typography.bodySmall)
-                    Text("Use HTTPS only. Removing the connection clears the saved token.", style = MaterialTheme.typography.bodySmall)
                 }
             }
-            OutlinedButton(enabled = !busy && store.isConfigured(), onClick = {
-                store.clear(); endpoint = ""; token = ""; message = "Saved agent connection removed."
-            }, modifier = Modifier.fillMaxWidth()) { Text("Remove saved connection") }
+            item {
+                Text("Choose your AI provider", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                    RadioButton(selected = provider == "gemini", onClick = { provider = "gemini" })
+                    Text("Google Gemini")
+                }
+                Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                    RadioButton(selected = provider == "openai", onClick = { provider = "openai" })
+                    Text("OpenAI")
+                }
+                OutlinedTextField(
+                    value = apiKey, onValueChange = { apiKey = it },
+                    modifier = Modifier.fillMaxWidth(), label = { Text("Your ${if (provider == "openai") "OpenAI" else "Gemini"} API key") },
+                    singleLine = true, visualTransformation = PasswordVisualTransformation()
+                )
+                Button(
+                    enabled = !busy && apiKey.length >= 20,
+                    onClick = {
+                        val submittedKey = apiKey
+                        runTask {
+                            api.saveProvider(provider, submittedKey)
+                            apiKey = ""
+                            configured = true
+                            "API key encrypted and saved to your account. Tap Test connection to verify it."
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Save API key securely") }
+                OutlinedButton(
+                    enabled = !busy && configured,
+                    onClick = { runTask {
+                        val result = api.testProvider()
+                        "Connection successful: " + result.optString("provider", provider).uppercase() + " is ready."
+                    } },
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Test provider connection") }
+                OutlinedButton(
+                    enabled = !busy && configured,
+                    onClick = { runTask {
+                        api.deleteProvider()
+                        configured = false
+                        apiKey = ""
+                        "Saved provider key deleted from your account."
+                    } },
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Delete saved API key") }
+                OutlinedButton(
+                    enabled = !busy,
+                    onClick = { runTask {
+                        api.logout()
+                        configured = false
+                        apiKey = ""
+                        "Signed out. Your server-side account data remains saved."
+                    } },
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Sign out") }
+            }
+        }
+        item {
+            Text(
+                message,
+                color = if (statusColor) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+            )
+            Text(
+                "Security: API keys are encrypted on the server and never returned to the app. Each user's jobs and settings are accessed with that user's session only. Provider API usage may incur charges under your own Gemini/OpenAI account.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
     }
 }
