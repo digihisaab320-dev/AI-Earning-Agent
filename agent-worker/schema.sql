@@ -76,3 +76,39 @@ CREATE TABLE IF NOT EXISTS daily_runs (
   report_json TEXT,
   created_at TEXT NOT NULL
 );
+
+
+-- Multi-user identity and encrypted AI-provider credentials.
+-- Existing single-owner tables are intentionally untouched until the owner-data migration is tested.
+CREATE TABLE IF NOT EXISTS users (
+  id TEXT PRIMARY KEY,
+  email TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  password_hash TEXT NOT NULL,
+  password_salt TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  disabled_at TEXT
+);
+CREATE TABLE IF NOT EXISTS user_sessions (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  token_hash TEXT NOT NULL UNIQUE,
+  expires_at TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  revoked_at TEXT,
+  FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_user_sessions_user ON user_sessions(user_id, expires_at);
+CREATE TABLE IF NOT EXISTS provider_credentials (
+  user_id TEXT PRIMARY KEY,
+  provider TEXT NOT NULL CHECK(provider IN ('gemini','openai')),
+  encrypted_api_key TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS user_agent_settings (
+  user_id TEXT PRIMARY KEY,
+  automation_paused INTEGER NOT NULL DEFAULT 1,
+  emergency_stop INTEGER NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL,
+  FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
+);
