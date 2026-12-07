@@ -40,7 +40,7 @@ test("OpenAI generation uses only the authenticated user's decrypted key", async
   globalThis.fetch = async (url, options) => {
     captured = { url, options };
     return new Response(JSON.stringify({
-      output: [{ type: "message", content: [{ type: "output_text", text: "{\\"title\\":\\"Hello\\",\\"summary\\":\\"World\\"}" }] }]
+      output: [{ type: "message", content: [{ type: "output_text", text: JSON.stringify({ title: "Hello", summary: "World" }) }] }]
     }), { status: 200, headers: { "content-type": "application/json" } });
   };
   try {
