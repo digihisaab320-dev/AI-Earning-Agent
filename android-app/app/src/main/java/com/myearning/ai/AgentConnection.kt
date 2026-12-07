@@ -1,6 +1,7 @@
 package com.myearning.ai
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
@@ -25,7 +26,7 @@ data class AgentJob(
     val errorCode: String
 )
 
-class AgentConnectionStore(context: Context) {
+class AgentConnectionStore(private val context: Context) {
     private val prefs = context.getSharedPreferences("agent_connection", Context.MODE_PRIVATE)
     private val alias = "myearning_agent_access_v1"
 
@@ -38,20 +39,51 @@ class AgentConnectionStore(context: Context) {
         prefs.edit().putString("endpoint", endpoint).apply()
     }
 
-    fun save(endpointInput: String, tokenInput: String) {
+    fun save(endpointInput: String, tokenInput: String, userId: String) {
         val endpoint = endpointInput.trim().trimEnd('/')
         val token = tokenInput.trim()
+        val accountId = userId.trim()
         require(endpoint.startsWith("https://")) { "Worker URL must use HTTPS." }
-        require(token.length >= 32) { "Access token appears too short." }
+        require(token.length >= 32) { "Session token appears too short." }
+        require(accountId.isNotBlank()) { "Account ID is missing." }
+
+        // Claim existing on-device workspace data once for the first account.
+        // Later accounts always receive a separate preference namespace.
+        if (prefs.getString("user_id", null).isNullOrBlank()) {
+            val legacy = contextPrefs()
+            val account = context.getSharedPreferences("myearning_account_" + accountId, Context.MODE_PRIVATE)
+            if (legacy.all.isNotEmpty() && account.all.isEmpty()) {
+                val editor = account.edit()
+                legacy.all.forEach { (key, value) ->
+                    when (value) {
+                        is String -> editor.putString(key, value)
+                        is Boolean -> editor.putBoolean(key, value)
+                        is Int -> editor.putInt(key, value)
+                        is Long -> editor.putLong(key, value)
+                        is Float -> editor.putFloat(key, value)
+                        is Set<*> -> editor.putStringSet(key, value.filterIsInstance<String>().toSet())
+                    }
+                }
+                editor.apply()
+                legacy.edit().clear().apply()
+            }
+        }
+
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, secretKey())
         val encrypted = cipher.doFinal(token.toByteArray(Charsets.UTF_8))
         val combined = cipher.iv + encrypted
         prefs.edit()
             .putString("endpoint", endpoint)
+            .putString("user_id", accountId)
             .putString("token_enc", Base64.encodeToString(combined, Base64.NO_WRAP))
             .apply()
     }
+
+    fun userId(): String = prefs.getString("user_id", "") ?: ""
+
+    private fun contextPrefs(): SharedPreferences =
+        context.getSharedPreferences("myearning", Context.MODE_PRIVATE)
 
     fun clear() { prefs.edit().clear().apply() }
 
@@ -80,13 +112,20 @@ class AgentConnectionStore(context: Context) {
     }
 }
 
+fun accountPrefs(context: Context): SharedPreferences {
+    val accountId = AgentConnectionStore(context).userId()
+    val name = if (accountId.isBlank()) "myearning" else "myearning_account_" + accountId
+    return context.getSharedPreferences(name, Context.MODE_PRIVATE)
+}
+
 class AgentApiClient(private val store: AgentConnectionStore) {
     fun authenticate(endpoint: String, email: String, password: String, register: Boolean): JSONObject {
         store.setEndpoint(endpoint)
         val path = if (register) "/v1/auth/register" else "/v1/auth/login"
         val result = request(path, "POST", JSONObject().put("email", email).put("password", password), false)
         val sessionToken = result.getJSONObject("session").getString("token")
-        store.save(endpoint, sessionToken)
+        val userId = result.getJSONObject("user").getString("id")
+        store.save(endpoint, sessionToken, userId)
         return result
     }
 
