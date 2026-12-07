@@ -25,9 +25,9 @@ test("session authentication requires an active, unexpired session and enabled a
   const user = await authenticateUser(request, { DB: db });
   assert.deepEqual(user, { id: "user-1", email: "owner@example.com" });
   const { sql, values } = db.inspect();
-  assert.match(sql, /s\\.revoked_at IS NULL/);
-  assert.match(sql, /s\\.expires_at>\\?/);
-  assert.match(sql, /u\\.disabled_at IS NULL/);
+  assert.ok(sql.includes("s.revoked_at IS NULL"));
+  assert.ok(sql.includes("s.expires_at>?"));
+  assert.ok(sql.includes("u.disabled_at IS NULL"));
   assert.equal(values.length, 2);
 });
 
