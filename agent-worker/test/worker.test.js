@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import worker, { validateOutput, localClock, scheduledTaskResult, buildDailyReport } from "../src/index.js";
+import worker, { validateOutput, localClock, scheduledTaskResult, buildDailyReport, isBookPublishingDay, processNextUserScheduledTask } from "../src/index.js";
 
 test("health endpoint exposes status but no secret material", async () => {
   const response = await worker.fetch(new Request("https://agent.example/health"), {});
@@ -217,4 +217,32 @@ test("v2 APIs reject requests without an account session", async () => {
   const response = await worker.fetch(new Request("https://agent.example/v2/control"), {});
   assert.equal(response.status, 401);
   assert.deepEqual(await response.json(), { error: "UNAUTHORIZED" });
+});
+
+
+test("book opportunities are scheduled on a three-day cadence", () => {
+  assert.equal(isBookPublishingDay("2026-12-09"), true);
+  assert.equal(isBookPublishingDay("2026-12-10"), false);
+  assert.equal(isBookPublishingDay("2026-12-12"), true);
+});
+
+test("user scheduler uses one global queue and rotates by least recently started account", async () => {
+  const sqlStatements = [];
+  const env = { DB: {
+    prepare(sql) {
+      sqlStatements.push(sql);
+      return {
+        bind() {
+          if (sql.includes("RETURNING id,user_id,studio,topic")) return { first: async () => null };
+          if (sql.startsWith("SELECT id FROM")) return { first: async () => null };
+          return { run: async () => ({ meta: { changes: 0 } }), first: async () => null };
+        }
+      };
+    }
+  } };
+  const result = await processNextUserScheduledTask(env);
+  assert.deepEqual(result, { status: "idle" });
+  const claim = sqlStatements.find(sql => sql.includes("RETURNING id,user_id,studio,topic"));
+  assert.ok(claim.includes("MAX(previous.started_at)"));
+  assert.ok(claim.includes("NOT EXISTS(SELECT 1 FROM scheduled_tasks WHERE status='running')"));
 });
