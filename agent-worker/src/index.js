@@ -154,6 +154,17 @@ async function generateJob(env, job) {
 }
 async function createJob(env, studio, triggerType) {
   if (!ALLOWED_STUDIOS.has(studio)) throw new Error("INVALID_STUDIO");
+  const current = new Date();
+  const start = studio === "shorts"
+    ? new Date(Date.UTC(current.getUTCFullYear(), current.getUTCMonth(), current.getUTCDate()))
+    : new Date(Date.UTC(current.getUTCFullYear(), current.getUTCMonth(), 1));
+  const end = studio === "shorts"
+    ? new Date(start.getTime() + 86400000)
+    : new Date(Date.UTC(current.getUTCFullYear(), current.getUTCMonth() + 1, 1));
+  const existing = await env.DB.prepare(
+    "SELECT id FROM jobs WHERE studio=? AND created_at>=? AND created_at<? ORDER BY created_at DESC LIMIT 1"
+  ).bind(studio, start.toISOString(), end.toISOString()).first();
+  if (existing) return await getJob(env, existing.id);
   if (!await dailyBudget(env)) throw new Error("DAILY_JOB_LIMIT_REACHED");
   const job = { id: id(), studio, triggerType, status: "queued", title: "", summary: "" };
   await env.DB.prepare("INSERT INTO jobs(id,studio,trigger_type,status,created_at,updated_at) VALUES(?,?,?,?,?,?)")
