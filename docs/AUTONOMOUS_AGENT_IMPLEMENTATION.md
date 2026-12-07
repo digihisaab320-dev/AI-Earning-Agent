@@ -22,7 +22,7 @@ The user should not have to invent topics, write titles/descriptions, outline ch
    - Shorts: daily trend scan -> channel-fit selection -> factual script -> original visuals/voice/captions -> render -> audio/visual/copyright QA.
 5. Artifact storage: private, user-controlled storage; short-lived download links; source/evidence metadata and version history.
 6. Approval service: item-level approval tokens. Approve content for the next named action only; publishing requires a separate confirmation showing platform, account, title, price and destination.
-7. Scheduler: one daily Shorts run; periodic book/product opportunity research; retries with limits; pause switch and emergency stop. Android WorkManager is only a client reminder/sync mechanism, not a 24/7 cloud worker.
+7. Scheduler: one daily Shorts run, one daily digital-product run, and one monthly book run; period-level deduplication, daily quota guard, pause switch and emergency stop. Android WorkManager is only a client reminder/sync mechanism, not a 24/7 cloud worker.
 8. Publishing adapters: implement only after the target platform's official API and terms support the intended action. Where no supported publishing API exists, prepare a ready-to-upload package and guide the user; do not automate browser workarounds that violate terms.
 
 ## Phased implementation
@@ -44,7 +44,7 @@ Connect YouTube and selected selling/publishing platforms only after the user co
 ## Current implementation status (2026-12-07)
 
 ### Code now added (not yet deployed or fully device-verified)
-- Cloudflare Worker API in `agent-worker/src/index.js`: bearer authentication, Google Trends RSS discovery, Google Books catalog lookup, Gemini server-side generation, D1 job/audit records and bounded JSON artifacts, monthly book/product schedules, daily Short schedule, daily quota guard and server-side pause control.
+- Cloudflare Worker API in `agent-worker/src/index.js`: bearer authentication, Google Trends RSS discovery, Google Books catalog lookup, Gemini server-side generation, D1 job/audit records and bounded JSON artifacts, monthly book and daily product/Short schedules, daily quota guard and server-side pause control.
 - D1 schema includes job history, audit log, daily limits and an automation pause flag defaulting to paused.
 - Android API client stores the Worker access token encrypted with Android Keystore. The credential preference file is excluded from Android cloud backup/device transfer.
 - Studios can request jobs, show generated previews and record content approve/reject decisions. Content approval never authorizes publishing.
