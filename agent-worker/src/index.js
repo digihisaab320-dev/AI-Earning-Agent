@@ -45,7 +45,7 @@ async function trendEvidence() {
       const response = await fetch(url, { headers: { "user-agent": "MyEarningAI/1.0 research-bot" }, cf: { cacheTtl: 900, cacheEverything: true } });
       if (!response.ok) return null;
       const xml = await response.text();
-      const topics = [...xml.matchAll(/<title>(?:<!\\[CDATA\\[)?([\\s\\S]*?)(?:\\]\\]>)?<\\/title>/g)]
+      const topics = [...xml.matchAll(/<title>(?:<!\[CDATA\[)?([\s\S]*?)(?:\]\]>)?<\/title>/g)]
         .map(m => safeText(m[1].replace(/&amp;/g, "&").replace(/&quot;/g, '"'), 160))
         .filter(t => t && !/^daily search trends$/i.test(t) && !/^google trends$/i.test(t))
         .slice(0, 10);
