@@ -15,6 +15,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import java.util.concurrent.Executors
@@ -38,7 +41,7 @@ fun AgentConnectionScreen(back: () -> Unit) {
         }
         item {
             OutlinedTextField(endpoint, { endpoint = it }, modifier = Modifier.fillMaxWidth(), label = { Text("HTTPS Worker URL") }, placeholder = { Text("https://your-worker.workers.dev") }, singleLine = true)
-            OutlinedTextField(token, { token = it }, modifier = Modifier.fillMaxWidth(), label = { Text("App access token") }, placeholder = { Text("Paste the generated token here") }, singleLine = true)
+            OutlinedTextField(token, { token = it }, modifier = Modifier.fillMaxWidth(), label = { Text("App access token") }, placeholder = { Text("Paste the generated token here") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
         }
         item {
             Button(enabled = !busy && endpoint.startsWith("https://") && token.length >= 32, onClick = {
