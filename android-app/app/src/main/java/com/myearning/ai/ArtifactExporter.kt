@@ -18,7 +18,9 @@ object ArtifactExporter {
     fun export(context: Context, studio: String, artifact: JSONObject): File {
         val output = artifact.optJSONObject("output") ?: error("Generated output is missing.")
         val dir = File(context.getExternalFilesDir(android.os.Environment.DIRECTORY_DOCUMENTS) ?: context.filesDir, "MyEarningExports").apply { mkdirs() }
-        val base = safeName(output.optString("title").ifBlank { "MyEarningDeliverable" })
+        val titleBase = safeName(output.optString("title").ifBlank { "MyEarningDeliverable" })
+        val jobSuffix = safeName(artifact.optString("jobId").take(8))
+        val base = titleBase + "_" + jobSuffix
         val target = File(dir, "${base}_package.zip")
         ZipOutputStream(FileOutputStream(target)).use { zip ->
             if (studio == "book") {
