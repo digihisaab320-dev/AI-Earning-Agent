@@ -39,7 +39,8 @@ async function remainingDailySlots(env) {
   await env.DB.prepare("INSERT OR IGNORE INTO daily_limits(day_utc) VALUES(?)").bind(day).run();
   const limit = Math.max(1, Number(env.MAX_DAILY_JOBS || 20));
   const row = await env.DB.prepare("SELECT jobs_created FROM daily_limits WHERE day_utc=?").bind(day).first();
-  return Math.max(0, limit - Number(row?.jobs_created || 0));
+  const pending = await env.DB.prepare("SELECT COUNT(*) AS total FROM scheduled_tasks WHERE local_date=? AND status IN ('queued','running')").bind(day).first();
+  return Math.max(0, limit - Number(row?.jobs_created || 0) - Number(pending?.total || 0));
 }
 async function dailyBudget(env) {
   const day = localClock().date;
@@ -232,6 +233,8 @@ async function planLocalDay(env, localDate) {
   await audit(env, null, "daily_plan_created", { localDate, timezone: LOCAL_TIME_ZONE, shorts: 1, products, books });
 }
 async function processNextScheduledTask(env) {
+  const plan = await env.DB.prepare("SELECT status FROM daily_runs WHERE local_date=?").bind(localClock().date).first();
+  if (plan?.status !== "planned") return { status: "planning" };
   const active = await env.DB.prepare("SELECT id FROM scheduled_tasks WHERE status='running' LIMIT 1").first();
   if (active) return { status: "busy", taskId: active.id };
   // Recover a task only after a generous timeout; never run two heavy jobs together.
@@ -323,14 +326,6 @@ async function handle(request, env) {
     return json({ jobs });
   }
   if (url.pathname === "/v1/jobs" && request.method === "POST") return json({ error: "MANUAL_GENERATION_DISABLED_AUTONOMOUS_QUEUE_ONLY" }, 403);
-  if (false && url.pathname === "/v1/jobs" && request.method === "POST") {
-    const length = Number(request.headers.get("content-length") || 0);
-    if (length > MAX_BODY_BYTES) return json({ error: "BODY_TOO_LARGE" }, 413);
-    let body;
-    try { body = await request.json(); } catch { return json({ error: "INVALID_JSON" }, 400); }
-    try { return json({ job: await createJob(env, safeText(body.studio, 20), "manual") }, 201); }
-    catch (error) { return json({ error: safeText(error.message, 220) }, 400); }
-  }
   const match = url.pathname.match(/^\/v1\/jobs\/([a-f0-9-]+)(?:\/(review))?$/i);
   if (match && request.method === "GET" && !match[2]) {
     const job = await getJob(env, match[1]);
@@ -357,7 +352,8 @@ export default {
     if (await automationPaused(env)) return;
     const local = localClock();
     if (local.hour === 0 && local.minute === 0) {
-      ctx.waitUntil(finalizeLocalDay(env, new Date(Date.now() - 24 * 60 * 60 * 1000).toLocaleDateString("en-CA", { timeZone: LOCAL_TIME_ZONE })).catch(() => undefined));
+      const previousDay = new Date(Date.UTC(Number(local.date.slice(0,4)), Number(local.date.slice(5,7))-1, Number(local.date.slice(8,10))-1)).toISOString().slice(0,10);
+      ctx.waitUntil(finalizeLocalDay(env, previousDay).catch(() => undefined));
       return;
     }
     if (local.hour < 6 || local.hour >= 24) return;
