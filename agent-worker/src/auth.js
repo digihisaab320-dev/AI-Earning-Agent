@@ -135,7 +135,7 @@ export async function authenticateUser(request, env) {
 }
 
 function authEmailConfigured(env) {
-  return Boolean(env.RESEND_API_KEY && env.AUTH_EMAIL_FROM);
+  return Boolean(env.BREVO_API_KEY && env.AUTH_EMAIL_FROM);
 }
 function htmlPage(title, message) {
   return new Response(`<!doctype html><html lang="en"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title><body style="font:16px system-ui;max-width:560px;margin:12vh auto;padding:24px;color:#172033"><h1>${title}</h1><p>${message}</p></body></html>`, {
@@ -144,10 +144,15 @@ function htmlPage(title, message) {
 }
 async function sendAuthEmail(env, to, subject, html) {
   if (!authEmailConfigured(env)) throw new Error("EMAIL_DELIVERY_NOT_CONFIGURED");
-  const response = await fetch("https://api.resend.com/emails", {
+  const response = await fetch("https://api.brevo.com/v3/smtp/email", {
     method: "POST",
-    headers: { authorization: "Bearer " + env.RESEND_API_KEY, "content-type": "application/json" },
-    body: JSON.stringify({ from: env.AUTH_EMAIL_FROM, to: [to], subject, html })
+    headers: { "api-key": env.BREVO_API_KEY, "content-type": "application/json", accept: "application/json" },
+    body: JSON.stringify({
+      sender: { name: env.AUTH_EMAIL_NAME || "MyEarning AI", email: env.AUTH_EMAIL_FROM },
+      to: [{ email: to }],
+      subject,
+      htmlContent: html
+    })
   });
   if (!response.ok) throw new Error("EMAIL_DELIVERY_FAILED");
 }
