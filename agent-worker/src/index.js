@@ -1,4 +1,4 @@
-import { routeUserAuth } from "./auth.js";
+import { routeUserAuth, loadUserProviderCredential } from "./auth.js";
 const JSON_HEADERS = { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" };
 const MAX_BODY_BYTES = 4096;
 const ALLOWED_STUDIOS = new Set(["shorts", "book", "product"]);
@@ -85,26 +85,66 @@ async function bookEvidence(topic) {
     return { title: safeText(v.title, 180), authors: (v.authors || []).slice(0, 3), averageRating: v.averageRating ?? null, ratingsCount: v.ratingsCount ?? 0, publishedDate: v.publishedDate || "", url: v.infoLink || "" };
   });
 }
-async function callModel(env, prompt, maxTokens = 5000) {
-  if (!env.GEMINI_API_KEY) throw new Error("AI_PROVIDER_NOT_CONFIGURED");
-  const model = env.GEMINI_MODEL || "gemini-3.8-flash";
-  const endpoint = "https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent";
-  const response = await fetch(endpoint, {
-    method: "POST",
-    headers: { "content-type": "application/json", "x-goog-api-key": env.GEMINI_API_KEY },
-    body: JSON.stringify({
-      contents: [{ role: "user", parts: [{ text: prompt }] }],
-      generationConfig: { temperature: 0.65, maxOutputTokens: maxTokens, responseMimeType: "application/json" }
-    })
-  });
-  if (!response.ok) {
-    const body = await response.text();
-    throw new Error(response.status === 429 ? "PROVIDER_QUOTA_EXCEEDED" : "PROVIDER_REQUEST_FAILED_" + response.status + "_" + body.slice(0, 160));
+async function callModel(env, prompt, maxTokens = 5000, userId = null) {
+  let provider, apiKey;
+  if (userId) {
+    const credential = await loadUserProviderCredential(env, userId);
+    provider = credential.provider;
+    apiKey = credential.apiKey;
+  } else {
+    // Legacy owner-only pipeline remains temporarily available until the
+    // verified owner-data migration moves it to user_jobs.
+    if (!env.GEMINI_API_KEY) throw new Error("AI_PROVIDER_NOT_CONFIGURED");
+    provider = "gemini";
+    apiKey = env.GEMINI_API_KEY;
   }
-  const data = await response.json();
-  const text = data.candidates?.[0]?.content?.parts?.map(p => p.text || "").join("") || "";
-  if (!text) throw new Error("EMPTY_MODEL_RESPONSE");
-  try { return JSON.parse(text); } catch { throw new Error("INVALID_MODEL_JSON"); }
+
+  let response, outputText = "";
+  if (provider === "gemini") {
+    const model = env.GEMINI_MODEL || "gemini-2.5-flash";
+    const endpoint = "https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent";
+    response = await fetch(endpoint, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-goog-api-key": apiKey },
+      body: JSON.stringify({
+        contents: [{ role: "user", parts: [{ text: prompt }] }],
+        generationConfig: { temperature: 0.65, maxOutputTokens: maxTokens, responseMimeType: "application/json" }
+      })
+    });
+    if (response.ok) {
+      const data = await response.json();
+      outputText = data.candidates?.[0]?.content?.parts?.map(part => part.text || "").join("") || "";
+    }
+  } else if (provider === "openai") {
+    response = await fetch("https://api.openai.com/v1/responses", {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: "Bearer " + apiKey },
+      body: JSON.stringify({
+        model: env.OPENAI_MODEL || "gpt-5-mini",
+        input: prompt,
+        max_output_tokens: maxTokens,
+        text: { format: { type: "json_object" } }
+      })
+    });
+    if (response.ok) {
+      const data = await response.json();
+      outputText = (data.output || []).flatMap(item =>
+        item.type === "message" ? (item.content || []).filter(part => part.type === "output_text").map(part => part.text || "") : []
+      ).join("");
+    }
+  } else {
+    throw new Error("UNSUPPORTED_AI_PROVIDER");
+  }
+
+  if (!response.ok) {
+    const status = response.status;
+    // Do not persist or return provider response bodies: they can contain
+    // account metadata and are not needed for user-facing error handling.
+    throw new Error(status === 401 || status === 403 ? "PROVIDER_AUTH_FAILED" :
+      status === 429 ? "PROVIDER_QUOTA_EXCEEDED" : "PROVIDER_REQUEST_FAILED_" + status);
+  }
+  if (!outputText) throw new Error("EMPTY_MODEL_RESPONSE");
+  try { return JSON.parse(outputText); } catch { throw new Error("INVALID_MODEL_JSON"); }
 }
 function validateOutput(studio, value) {
   if (!value || typeof value !== "object") throw new Error("INVALID_OUTPUT");
@@ -153,7 +193,7 @@ async function generateJob(env, job) {
     } else {
       prompt = common + `\nCreate a practical digital product for this selected opportunity: "${topic}". It must address a specific problem and be supported by the supplied signals or a clearly labelled evergreen workflow. Do not claim proven demand. Create complete usable source files, not merely an idea. Provide at least 2 files with file names and full contents; prefer CSV/Markdown/HTML templates that are genuinely usable. JSON fields: title,summary,customerProblem,audience,files(array name/mime/content),instructions,listingDescription,keywords(array),qaChecklist(array),limitations(array).`;
     }
-    const generated = validateOutput(job.studio, await callModel(env, prompt, job.studio === "book" ? 12000 : 7000));
+    const generated = validateOutput(job.studio, await callModel(env, prompt, job.studio === "book" ? 12000 : 7000, job.user_id || null));
     const qa = [
       { check: "required_structure", passed: true, detail: "Required fields and minimum content structure are present." },
       { check: "source_traceability", passed: evidence.filter(item => item.kind === "trend_feed").length >= (job.studio === "shorts" ? 1 : 2), detail: "Multiple regional trend feeds and, for books, catalog records are timestamped; these are not validated sales demand." },
