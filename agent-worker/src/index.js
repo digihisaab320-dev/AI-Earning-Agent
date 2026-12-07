@@ -1,3 +1,4 @@
+import { routeUserAuth } from "./auth.js";
 const JSON_HEADERS = { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" };
 const MAX_BODY_BYTES = 4096;
 const ALLOWED_STUDIOS = new Set(["shorts", "book", "product"]);
@@ -305,6 +306,8 @@ async function automationPaused(env) {
 }
 async function handle(request, env) {
   const url = new URL(request.url);
+  const accountResponse = await routeUserAuth(request, env, url);
+  if (accountResponse) return accountResponse;
   if (url.pathname === "/health" && request.method === "GET") return json({ ok: true, service: "MyEarning AI Agent", configured: Boolean(env.APP_ACCESS_TOKEN && env.GEMINI_API_KEY && env.DB) });
   if (!await authorized(request, env)) return json({ error: "UNAUTHORIZED" }, 401);
   if (url.pathname === "/v1/schedule" && request.method === "GET") {
