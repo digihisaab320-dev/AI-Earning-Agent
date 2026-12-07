@@ -95,6 +95,7 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
                         Text(job.title.ifBlank { "Agent job" }, fontWeight = FontWeight.Bold)
                         Text("Status: ${job.status.replace('_', ' ')}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
                         Text(job.summary, style = MaterialTheme.typography.bodySmall)
+                        if (job.errorCode.isNotBlank()) Text(friendlyAgentError(job.errorCode), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                         job.artifact?.let { artifact ->
                             ArtifactPreview(studioKey, artifact)
                             ResearchEvidence(artifact)
@@ -161,6 +162,16 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
     }
 }
 
+
+
+private fun friendlyAgentError(code: String): String = when {
+    code.contains("INSUFFICIENT_REGIONAL_TREND_EVIDENCE") -> "Not enough reliable regional trend data today. The agent stopped instead of guessing."
+    code.contains("INSUFFICIENT_BOOK_CATALOG_EVIDENCE") -> "Not enough book-catalog evidence this month. No book was created."
+    code.contains("PROVIDER_QUOTA_EXCEEDED") -> "The free AI quota is temporarily unavailable. No paid fallback was used."
+    code.contains("AI_PROVIDER_NOT_CONFIGURED") -> "The secure AI provider is not configured yet."
+    code.contains("ARTIFACT_EXCEEDS_SAFE_D1_ROW_LIMIT") -> "The generated files exceeded the safe free database size limit."
+    else -> "Agent run stopped safely: $code"
+}
 
 @Composable
 private fun ResearchEvidence(artifact: JSONObject) {
