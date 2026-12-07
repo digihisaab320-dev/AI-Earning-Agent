@@ -25,6 +25,9 @@ fun AgentConnectionScreen(back: () -> Unit) {
     var apiKey by remember { mutableStateOf("") }
     var registerMode by remember { mutableStateOf(false) }
     var provider by remember { mutableStateOf("gemini") }
+    var fallbackProvider by remember { mutableStateOf("none") }
+    var availableProviders by remember { mutableStateOf(emptyList<String>()) }
+    var migrationToken by remember { mutableStateOf("") }
     var configured by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("Sign in or create your MyEarning AI account.") }
@@ -52,6 +55,9 @@ fun AgentConnectionScreen(back: () -> Unit) {
                 val saved = api.providerStatus()
                 provider = saved.optString("provider", "gemini").ifBlank { "gemini" }
                 configured = saved.optBoolean("configured")
+                fallbackProvider = saved.optString("fallbackProvider", "none").ifBlank { "none" }
+                val available = saved.optJSONArray("availableProviders")
+                availableProviders = if (available == null) emptyList() else (0 until available.length()).map { available.getString(it) }
                 "Signed in. " + if (configured) "Your AI provider is configured." else "Choose Gemini or OpenAI and add your own API key."
             }
         }
@@ -97,6 +103,9 @@ fun AgentConnectionScreen(back: () -> Unit) {
                             val saved = api.providerStatus()
                             provider = saved.optString("provider", "gemini").ifBlank { "gemini" }
                             configured = saved.optBoolean("configured")
+                fallbackProvider = saved.optString("fallbackProvider", "none").ifBlank { "none" }
+                val available = saved.optJSONArray("availableProviders")
+                availableProviders = if (available == null) emptyList() else (0 until available.length()).map { available.getString(it) }
                             AgentSyncScheduler.ensureScheduled(context)
                             "Account " + (if (registerMode) "created" else "signed in") + ". " +
                                 (if (configured) "Your AI provider is ready." else "Now add your Gemini or OpenAI API key.")
@@ -124,6 +133,28 @@ fun AgentConnectionScreen(back: () -> Unit) {
                     RadioButton(selected = provider == "openai", onClick = { provider = "openai" })
                     Text("OpenAI")
                 }
+                Text("Optional fallback provider", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                    RadioButton(selected = fallbackProvider == "none", onClick = { fallbackProvider = "none" })
+                    Text("None")
+                }
+                Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                    RadioButton(selected = fallbackProvider == "gemini", enabled = provider != "gemini" && availableProviders.contains("gemini"), onClick = { fallbackProvider = "gemini" })
+                    Text("Gemini" + if (availableProviders.contains("gemini")) " (saved)" else " (add key first)")
+                }
+                Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                    RadioButton(selected = fallbackProvider == "openai", enabled = provider != "openai" && availableProviders.contains("openai"), onClick = { fallbackProvider = "openai" })
+                    Text("OpenAI" + if (availableProviders.contains("openai")) " (saved)" else " (add key first)")
+                }
+                Button(
+                    enabled = !busy && availableProviders.contains(provider) &&
+                        (fallbackProvider == "none" || (fallbackProvider != provider && availableProviders.contains(fallbackProvider))),
+                    onClick = { runTask {
+                        api.selectProvider(provider, fallbackProvider.takeIf { it != "none" })
+                        "Primary provider: " + provider.uppercase() + "; fallback: " + fallbackProvider.uppercase() + "."
+                    } },
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Save provider selection") }
                 OutlinedTextField(
                     value = apiKey, onValueChange = { apiKey = it },
                     modifier = Modifier.fillMaxWidth(), label = { Text("Your ${if (provider == "openai") "OpenAI" else "Gemini"} API key") },
@@ -135,9 +166,12 @@ fun AgentConnectionScreen(back: () -> Unit) {
                         val submittedKey = apiKey
                         runTask {
                             api.saveProvider(provider, submittedKey)
+                            val saved = api.providerStatus()
+                            val available = saved.optJSONArray("availableProviders")
+                            availableProviders = if (available == null) emptyList() else (0 until available.length()).map { available.getString(it) }
+                            configured = saved.optBoolean("configured")
                             apiKey = ""
-                            configured = true
-                            "API key encrypted and saved to your account. Tap Test connection to verify it."
+                            "API key encrypted and saved. Available providers: " + availableProviders.joinToString(", ").ifBlank { "none" } + "."
                         }
                     },
                     modifier = Modifier.fillMaxWidth()
@@ -145,7 +179,7 @@ fun AgentConnectionScreen(back: () -> Unit) {
                 OutlinedButton(
                     enabled = !busy && configured,
                     onClick = { runTask {
-                        val result = api.testProvider()
+                        val result = api.testProvider(provider)
                         "Connection successful: " + result.optString("provider", provider).uppercase() + " is ready."
                     } },
                     modifier = Modifier.fillMaxWidth()
@@ -153,13 +187,40 @@ fun AgentConnectionScreen(back: () -> Unit) {
                 OutlinedButton(
                     enabled = !busy && configured,
                     onClick = { runTask {
-                        api.deleteProvider()
-                        configured = false
+                        api.deleteProvider(provider)
+                        val saved = api.providerStatus()
+                        provider = saved.optString("provider", "gemini").ifBlank { "gemini" }
+                        fallbackProvider = saved.optString("fallbackProvider", "none").ifBlank { "none" }
+                        val available = saved.optJSONArray("availableProviders")
+                        availableProviders = if (available == null) emptyList() else (0 until available.length()).map { available.getString(it) }
+                        configured = saved.optBoolean("configured")
                         apiKey = ""
-                        "Saved provider key deleted from your account."
+                        "Selected provider key deleted. Other provider keys remain saved."
                     } },
                     modifier = Modifier.fillMaxWidth()
                 ) { Text("Delete saved API key") }
+                Text("Owner-only data migration", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                Text("Use this only on your original owner account to copy existing automation data and preserve your old records.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                OutlinedTextField(
+                    value = migrationToken, onValueChange = { migrationToken = it },
+                    modifier = Modifier.fillMaxWidth(), label = { Text("Owner migration token") },
+                    singleLine = true, visualTransformation = PasswordVisualTransformation()
+                )
+                Button(
+                    enabled = !busy && configured && migrationToken.length >= 32,
+                    onClick = {
+                        val submittedToken = migrationToken
+                        runTask {
+                            val result = api.migrateOwnerData(submittedToken)
+                            migrationToken = ""
+                            val counts = result.optJSONObject("migrated")
+                            "Owner data copied safely. Jobs: " + (counts?.optInt("jobs") ?: 0) +
+                                ", tasks: " + (counts?.optInt("scheduledTasks") ?: 0) +
+                                ". Legacy data remains preserved."
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Migrate existing owner data") }
                 OutlinedButton(
                     enabled = !busy,
                     onClick = { runTask {
