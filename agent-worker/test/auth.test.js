@@ -65,27 +65,31 @@ test("account endpoints reject oversized JSON bodies even without Content-Length
   assert.equal(touched, false);
 });
 
-test("provider status never returns stored encrypted credentials", async () => {
+test("provider status returns available provider names but never encrypted credentials", async () => {
   const { routeUserAuth } = await import("../src/auth.js");
-  const DB = {
-    prepare(query) {
-      assert.ok(query.includes("SELECT provider,updated_at"));
-      return { bind(userId) {
-        assert.equal(userId, "user-1");
-        return { first: async () => ({ provider: "gemini", updated_at: "2026-12-07T00:00:00.000Z", encrypted_api_key: "ciphertext-secret" }) };
-      } };
-    }
-  };
   const response = await routeUserAuth(new Request("https://agent.example/v1/providers", {
     headers: { authorization: "Bearer valid-session-token" }
   }), { DB: {
     prepare(query) {
-      if (query.includes("FROM user_sessions")) return { bind() { return { first: async () => ({ id: "user-1", email: "user@example.com" }) }; } };
-      return DB.prepare(query);
+      if (query.includes("FROM user_sessions")) return { bind() {
+        return { first: async () => ({ id: "user-1", email: "user@example.com" }) };
+      } };
+      if (query.includes("FROM user_agent_settings")) return { bind(userId) {
+        assert.equal(userId, "user-1");
+        return { first: async () => ({ selected_provider: "gemini", fallback_provider: "openai", updated_at: "2026-12-07T00:00:00.000Z" }) };
+      } };
+      if (query.includes("FROM provider_credentials")) return { bind(userId) {
+        assert.equal(userId, "user-1");
+        return { all: async () => ({ results: [{ provider: "gemini" }, { provider: "openai" }] }) };
+      } };
+      throw new Error("Unexpected SQL: " + query);
     }
   } }, new URL("https://agent.example/v1/providers"));
   assert.equal(response.status, 200);
   const body = await response.json();
-  assert.deepEqual(body, { provider: "gemini", configured: true, updatedAt: "2026-12-07T00:00:00.000Z" });
+  assert.deepEqual(body, {
+    provider: "gemini", fallbackProvider: "openai", configured: true,
+    availableProviders: ["gemini", "openai"], updatedAt: "2026-12-07T00:00:00.000Z"
+  });
   assert.equal(JSON.stringify(body).includes("ciphertext-secret"), false);
 });
