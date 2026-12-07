@@ -8,7 +8,7 @@ This is a small orchestration service, not a 24/7 always-on research crawler. It
 - Generation creates drafts only. Reviewing/approving content does not publish it.
 - Publishing adapters are intentionally absent. Public upload, account changes, price changes and payments require separate explicit user approval and supported official APIs.
 - Trend RSS is a weak discovery signal, not evidence of sales or validated customer demand. Output is always marked non-publishable until human fact, rights and final media checks pass.
-- The daily job cap is deliberately small. Quota errors fail closed; no paid fallback is configured.
+- Books and digital products use daily demand-screening batches rather than a fixed one-item cadence: up to 2 book candidates and 3 product candidates may be generated when distinct opportunities pass the evidence screen. A shared cap of 6 total jobs/day protects the free-tier budget (including one Short). Quota errors fail closed; no paid fallback is configured.
 - Shorts produce a five-scene script/plan; Android renders original slide visuals plus device TTS to MP4. This is not photorealistic AI video or stock footage.
 - Books are exported by Android as Markdown, PDF and EPUB in a ZIP. Digital product files are packaged in a ZIP.
 - The backend is a scaffold until a Cloudflare account, D1 and server-side secrets are configured. No jobs run before deployment.
@@ -20,7 +20,7 @@ This is a small orchestration service, not a 24/7 always-on research crawler. It
 3. Create a Cloudflare API token with the minimum account permissions needed to edit Workers scripts and D1 databases. Do not use the Global API Key.
 4. Add these three GitHub repository Actions secrets: `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_D1_DATABASE_ID`. The guarded workflow deploys the Worker and applies `schema.sql`; it skips if these are absent.
 5. Add `GEMINI_API_KEY` and a newly generated random `APP_ACCESS_TOKEN` as Worker **Secret** values in Cloudflare Dashboard → Workers & Pages → myearning-agent → Settings → Variables and Secrets. Do not add them as plaintext vars or to GitHub.
-6. In Worker settings, confirm all three Cron Triggers from `wrangler.toml`: 05:00 UTC daily (08:00 Saudi Arabia) for one Short, 06:00 UTC daily (09:00 Saudi Arabia) for one digital product, and 07:00 UTC daily (10:00 Saudi Arabia) to check whether the rolling 72-hour book interval has elapsed every 72 hours (the daily 07:00 UTC trigger checks a rolling three-day cooldown, preventing month-boundary drift).
+6. In Worker settings, confirm all three Cron Triggers from `wrangler.toml`: 05:00 UTC daily (08:00 Saudi Arabia) for one Short, 06:00 UTC daily (09:00 Saudi Arabia) to screen opportunities and generate up to 3 distinct digital products if evidence and the shared daily quota allow, and 07:00 UTC daily (10:00 Saudi Arabia) to screen book opportunities and generate up to 2 distinct books if evidence and the shared daily quota allow.
 7. Verify `GET /health` reports configured. Then enter the Worker HTTPS URL and the same app access token in the Android Agent Connection screen. Test the connection before enabling automation.
 
 If Cloudflare asks for a paid plan or billing commitment at any stage, stop and ask before proceeding. No YouTube, store or marketplace credentials are needed for this initial generation-only phase.
