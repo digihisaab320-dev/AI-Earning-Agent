@@ -227,3 +227,47 @@ test("verification POST consumes a one-time token and records verified ownership
   assert.ok(statements.some(sql => sql.includes("UPDATE email_action_tokens")));
   assert.ok(statements.some(sql => sql.includes("verified_emails")));
 });
+
+
+test("registration sends a Brevo verification email and never creates a pre-verified session", async () => {
+  const originalFetch = globalThis.fetch;
+  let sentUrl = "";
+  let sentBody = null;
+  const statements = [];
+  globalThis.fetch = async (url, options) => {
+    sentUrl = String(url);
+    sentBody = JSON.parse(options.body);
+    return new Response(JSON.stringify({ messageId: "test-message" }), { status: 201 });
+  };
+  const db = { prepare(sql) {
+    statements.push(sql);
+    return {
+      bind() {
+        if (sql.includes("auth_rate_limits")) return { first: async () => ({ attempts: 1 }) };
+        if (sql.includes("SELECT id FROM users")) return { first: async () => null };
+        if (sql.includes("INSERT INTO users")) return { run: async () => ({ meta: { changes: 1 } }) };
+        if (sql.includes("INSERT INTO user_agent_settings")) return { run: async () => ({ meta: { changes: 1 } }) };
+        if (sql.includes("UPDATE email_action_tokens")) return { run: async () => ({ meta: { changes: 1 } }) };
+        if (sql.includes("INSERT INTO email_action_tokens")) return { run: async () => ({ meta: { changes: 1 } }) };
+        throw new Error("Unexpected SQL: " + sql);
+      }
+    };
+  } };
+  try {
+    const response = await routeUserAuthForTest(new Request("https://agent.example/v1/auth/register", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ email: "new@example.com", password: "a-long-enough-password" })
+    }), { DB: db, BREVO_API_KEY: "test-api-key", AUTH_EMAIL_FROM: "noreply@example.test" },
+    new URL("https://agent.example/v1/auth/register"));
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.equal(body.verificationRequired, true);
+    assert.equal("session" in body, false);
+    assert.equal(sentUrl, "https://api.brevo.com/v3/smtp/email");
+    assert.equal(sentBody.to[0].email, "new@example.com");
+    assert.match(sentBody.htmlContent, /\/v1\/auth\/verify\?token=/);
+    assert.ok(statements.some(sql => sql.includes("email_action_tokens")));
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
