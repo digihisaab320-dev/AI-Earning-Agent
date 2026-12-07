@@ -318,3 +318,27 @@ test("registration, login and provider tests are rate limited", async () => {
   }), { DB: rateLimitDb });
   assert.equal(providerTest.status, 429);
 });
+
+
+test("owner migration can preserve an already configured OpenAI key without a global Gemini key", async () => {
+  const env = {
+    OWNER_MIGRATION_TOKEN: "owner-migration-test-token-with-32-plus-chars",
+    DB: {
+      prepare(sql) {
+        return { bind() {
+          if (sql.includes("FROM user_sessions")) return { first: async () => ({ id: "owner-2", email: "owner2@example.com" }) };
+          if (sql.includes("provider='gemini'")) return { first: async () => null };
+          if (sql.includes("FROM provider_credentials")) return { first: async () => ({ provider: "openai" }) };
+          return {};
+        } };
+      },
+      async batch(statements) { return statements.map(() => ({ meta: { changes: 1 } })); }
+    }
+  };
+  const response = await worker.fetch(new Request("https://agent.example/v2/owner-migration", {
+    method: "POST",
+    headers: { authorization: "Bearer owner-session", "x-owner-migration-token": env.OWNER_MIGRATION_TOKEN }
+  }), env);
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).providerConfigured, true);
+});
