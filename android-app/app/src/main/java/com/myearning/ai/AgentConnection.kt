@@ -126,12 +126,17 @@ class AgentApiClient(private val store: AgentConnectionStore) {
         store.setEndpoint(endpoint)
         val path = if (register) "/v1/auth/register" else "/v1/auth/login"
         val result = request(path, "POST", JSONObject().put("email", email).put("password", password), false)
+        if (register && result.optBoolean("verificationRequired")) return result
         val sessionToken = result.getJSONObject("session").getString("token")
         val userId = result.getJSONObject("user").getString("id")
         store.save(endpoint, sessionToken, userId)
         return result
     }
 
+    fun resendVerification(email: String): JSONObject =
+        request("/v1/auth/resend-verification", "POST", JSONObject().put("email", email), false)
+    fun requestPasswordReset(email: String): JSONObject =
+        request("/v1/auth/forgot-password", "POST", JSONObject().put("email", email), false)
     fun providerStatus(): JSONObject = request("/v1/providers", "GET", null, true)
     fun saveProvider(provider: String, apiKey: String): JSONObject =
         request("/v1/providers", "PUT", JSONObject().put("provider", provider).put("apiKey", apiKey), true)
