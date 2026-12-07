@@ -25,10 +25,17 @@ async function audit(env, jobId, event, detail = {}) {
   await env.DB.prepare("INSERT INTO audit_log(job_id,event,detail_json,created_at) VALUES(?,?,?,?)")
     .bind(jobId || null, event, JSON.stringify(detail), now()).run();
 }
+async function remainingDailySlots(env) {
+  const day = now().slice(0, 10);
+  await env.DB.prepare("INSERT OR IGNORE INTO daily_limits(day_utc) VALUES(?)").bind(day).run();
+  const limit = Math.max(1, Number(env.MAX_DAILY_JOBS || 20));
+  const row = await env.DB.prepare("SELECT jobs_created FROM daily_limits WHERE day_utc=?").bind(day).first();
+  return Math.max(0, limit - Number(row?.jobs_created || 0));
+}
 async function dailyBudget(env) {
   const day = now().slice(0, 10);
   await env.DB.prepare("INSERT OR IGNORE INTO daily_limits(day_utc) VALUES(?)").bind(day).run();
-  const limit = Math.max(1, Number(env.MAX_DAILY_JOBS || 6));
+  const limit = Math.max(1, Number(env.MAX_DAILY_JOBS || 20));
   const reservation = await env.DB.prepare(
     "UPDATE daily_limits SET jobs_created=jobs_created+1 WHERE day_utc=? AND jobs_created < ? RETURNING jobs_created"
   ).bind(day, limit).first();
@@ -171,17 +178,19 @@ async function createJob(env, studio, triggerType, selectedTopic = "") {
   await generateJob(env, job);
   return await getJob(env, job.id);
 }
-async function runDemandBatch(env, studio, maxCandidates) {
+async function runDemandBatch(env, studio) {
   const evidence = await trendEvidence();
   if (evidence.filter(item => item.kind === "trend_feed").length < 2) return [];
+  const availableSlots = await remainingDailySlots(env);
+  if (availableSlots < 1) return [];
   const previous = await env.DB.prepare(
-    "SELECT title,summary FROM jobs WHERE studio=? AND title<>'' ORDER BY created_at DESC LIMIT 30"
+    "SELECT title,summary FROM jobs WHERE studio=? AND title<>'' ORDER BY created_at DESC LIMIT 60"
   ).bind(studio).all();
-  const prompt = "You are an evidence-first opportunity selector. Based only on the supplied current trend RSS signals, return JSON {candidates:[{topic,reason}]}. Return zero candidates if evidence is weak, repetitive, or not commercially useful. Return at most " + maxCandidates + " DISTINCT candidates. Do not claim sales, buyer intent, revenue, or proven demand. Avoid topics similar to prior generated titles. For books, choose subjects that can support a genuinely useful original practical ebook; for products, choose a concrete solvable customer problem. Evidence: " + JSON.stringify(evidence) + " Prior work: " + JSON.stringify(previous.results || []);
-  const plan = await callModel(env, prompt, 1800);
+  const prompt = "You are an evidence-first opportunity selector. Based only on the supplied current trend RSS signals, return JSON {candidates:[{topic,reason}]}. Return zero candidates if evidence is weak, repetitive, or not commercially useful. Select as many DISTINCT worthwhile candidates as the evidence genuinely supports, but never more than " + availableSlots + " available daily free-tier job slots. Do not force a quota or fill slots without evidence. Do not claim sales, buyer intent, revenue, or proven demand. Avoid topics similar to prior generated titles. For books, choose subjects that can support a genuinely useful original practical ebook; for products, choose a concrete solvable customer problem. Evidence: " + JSON.stringify(evidence) + " Prior work: " + JSON.stringify(previous.results || []);
+  const plan = await callModel(env, prompt, 3500);
   if (!Array.isArray(plan.candidates)) return [];
   const seen = new Set();
-  const topics = plan.candidates.slice(0, maxCandidates).map(x => safeText(x.topic, 160))
+  const topics = plan.candidates.slice(0, availableSlots).map(x => safeText(x.topic, 160))
     .filter(topic => {
       const key = topic.toLowerCase();
       if (!key || seen.has(key)) return false;
@@ -287,9 +296,9 @@ export default {
     if (event.cron === "0 5 * * *") {
       ctx.waitUntil(createJob(env, "shorts", "daily_schedule").catch(() => undefined));
     } else if (event.cron === "0 6 * * *") {
-      ctx.waitUntil(runDemandBatch(env, "product", 3).catch(() => undefined));
+      ctx.waitUntil(runDemandBatch(env, "product").catch(() => undefined));
     } else if (event.cron === "0 7 * * *") {
-      ctx.waitUntil(runDemandBatch(env, "book", 2).catch(() => undefined));
+      ctx.waitUntil(runDemandBatch(env, "book").catch(() => undefined));
     }
   }
 };
