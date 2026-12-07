@@ -7,8 +7,8 @@ The user should not have to invent topics, write titles/descriptions, outline ch
 - Android is the primary interface.
 - Zero-budget by default. No paid API, subscription, cloud host, advertising spend, or marketplace fee without explicit approval.
 - One English YouTube Short candidate per day, 40 seconds, mixed but coherent topics.
-- Books: no fixed one-book-per-period limit; the daily demand screen may generate up to 2 distinct book candidates when evidence, differentiation and free-tier quota allow.
-- Digital products: no fixed one-product-per-period limit; the daily demand screen may generate up to 3 distinct products when evidence, differentiation and free-tier quota allow.
+- Books: no fixed per-day, per-week or per-month production target. The daily demand screen may generate as many distinct book candidates as evidence, quality checks and remaining free-tier job capacity genuinely support.
+- Digital products: no fixed per-day, per-week or per-month production target. The daily demand screen may generate as many distinct products as evidence, customer-problem clarity, quality checks and remaining free-tier job capacity genuinely support.
 - One Android app opportunity researched and progressed per month; app building/testing is planned monthly, while public Play Store release always requires separate explicit user approval.
 - Books and digital products are chosen from evidence, not from a required user prompt.
 - Public publishing must remain behind an explicit approval gate.
@@ -25,7 +25,7 @@ The user should not have to invent topics, write titles/descriptions, outline ch
    - Shorts: daily trend scan -> channel-fit selection -> factual script -> original visuals/voice/captions -> render -> audio/visual/copyright QA.
 5. Artifact storage: private, user-controlled storage; short-lived download links; source/evidence metadata and version history.
 6. Approval service: item-level review decisions and audit records. Approve content for review only; publishing requires a separate confirmation showing platform, account, title, price and destination. Emergency stop blocks new scheduled and manual jobs; clearing it does not resume automation.
-7. Scheduler: one daily Shorts run, one daily demand-screened batch of up to 3 digital products and up to 2 books; generation stops when evidence is weak or the shared free-tier job budget is reached. Separately, the Android App Opportunity workflow targets one app per month (research, selection, build and test); this monthly app workflow is not yet implemented in the worker. Apply duplicate-topic screening, daily quota guard, pause switch and emergency stop. Android WorkManager is only a client reminder/sync mechanism, not a 24/7 cloud worker.
+7. Scheduler: one daily Shorts run, daily demand-screened batches of books and digital products with no arbitrary per-studio quantity cap; the selector chooses only genuinely distinct opportunities and generation stops when evidence is weak, quality is insufficient, or the shared configurable free-tier safety budget is reached (default 20 total jobs/day across all studios). Separately, the Android App Opportunity workflow targets one app per month (research, selection, build and test); this monthly app workflow is not yet implemented in the worker. Apply duplicate-topic screening, daily quota guard, pause switch and emergency stop. Android WorkManager is only a client reminder/sync mechanism, not a 24/7 cloud worker.
 8. Publishing adapters: implement only after the target platform's official API and terms support the intended action. Where no supported publishing API exists, prepare a ready-to-upload package and guide the user; do not automate browser workarounds that violate terms.
 
 ## Phased implementation
@@ -47,7 +47,7 @@ Connect YouTube and selected selling/publishing platforms only after the user co
 ## Current implementation status (2026-12-07)
 
 ### Code now added (not yet deployed or fully device-verified)
-- Cloudflare Worker API in `agent-worker/src/index.js`: bearer authentication, Google Trends RSS discovery, Google Books catalog lookup, Gemini server-side generation, D1 job/audit records and bounded JSON artifacts, daily demand-screened book/product batches and daily Short schedule, daily quota guard and server-side pause control.
+- Cloudflare Worker API in `agent-worker/src/index.js`: bearer authentication, Google Trends RSS discovery, Google Books catalog lookup, Gemini server-side generation, D1 job/audit records and bounded JSON artifacts, demand-sized book/product batches and daily Short schedule, shared configurable daily quota guard and server-side pause control.
 - D1 schema includes job history, audit log, daily limits and an automation pause flag defaulting to paused.
 - Android API client stores the Worker access token encrypted with Android Keystore. The credential preference file is excluded from Android cloud backup/device transfer.
 - Studios can request jobs, show generated previews and record content approve/reject decisions. Content approval never authorizes publishing.
@@ -102,3 +102,13 @@ Sources: https://developers.google.com/youtube/data/getting-started ; https://de
 
 ### Implementation consequence
 Keep the Android app responsible for final media rendering, preview, local file export and user-facing approvals. Keep any hosted service limited to orchestration, small structured job state, provider calls and signed artifact metadata. Add a strict spend guard, provider quota tracking, retry/backoff and a fail-closed state. Do not begin a paid operation or publish action automatically. The app must clearly mark a deliverable as incomplete if media assets, narration, sources, rendering or QA are missing.
+
+
+## Demand-based quantity policy (updated 2026-12-07)
+
+- Removed the former fixed candidate caps of 2 books and 3 digital products per daily run.
+- Each daily book/product research run asks the selector to return only as many distinct, evidence-supported opportunities as the remaining shared daily job capacity permits.
+- The shared safety ceiling defaults to 20 total jobs/day across Shorts, books and products (configurable with `MAX_DAILY_JOBS`). This is a free-tier/cost-protection ceiling, not a promised production quantity or a per-studio quota.
+- Low evidence, duplicate topics, weak differentiation, provider quota exhaustion, or incomplete generation can result in fewer items or zero items. The system must never pad output to hit a number.
+- Zero-budget mode remains strict: no paid fallback, no automatic upgrade, and no extra spending when free quotas are exhausted.
+- Quantity does not bypass review: every finished item still needs quality review and separate explicit user approval before public publishing.
