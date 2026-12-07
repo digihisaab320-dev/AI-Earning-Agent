@@ -39,10 +39,10 @@ fun WorkspaceEditorScreen(key: String, title: String, label: String, hint: Strin
             Card {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Current status: $status", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
-                    OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), label = { Text(label) }, singleLine = true)
-                    OutlinedTextField(audience, { audience = it }, Modifier.fillMaxWidth(), label = { Text("Target reader / customer") }, minLines = 2)
-                    OutlinedTextField(plan, { plan = it }, Modifier.fillMaxWidth(), label = { Text("Research, outline and deliverables") }, placeholder = { Text(hint) }, minLines = 5)
-                    OutlinedTextField(notes, { notes = it }, Modifier.fillMaxWidth(), label = { Text("Sources, validation and quality notes") }, minLines = 3)
+                    OutlinedTextField(value = name, onValueChange = { name = it }, modifier = Modifier.fillMaxWidth(), label = { Text(label) }, singleLine = true)
+                    OutlinedTextField(value = audience, onValueChange = { audience = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Target reader / customer") }, minLines = 2)
+                    OutlinedTextField(value = plan, onValueChange = { plan = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Research, outline and deliverables") }, placeholder = { Text(hint) }, minLines = 5)
+                    OutlinedTextField(value = notes, onValueChange = { notes = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Sources, validation and quality notes") }, minLines = 3)
                     Button(onClick = {
                         val obj = JSONObject().put("name", name).put("audience", audience).put("plan", plan).put("notes", notes).put("status", "Draft saved")
                         prefs(context).edit().putString("workspace_$key", obj.toString()).apply()
