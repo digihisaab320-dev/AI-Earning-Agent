@@ -155,6 +155,15 @@ object ArtifactExporter {
                 val html = """<?xml version="1.0" encoding="UTF-8"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>${xml(chapter.optString("title"))}</title><meta charset="utf-8"/></head><body><h1>${xml(chapter.optString("title"))}</h1><p>${xml(chapter.optString("body")).replace(10.toChar().toString(), "</p><p>")}</p></body></html>"""
                 addBytes(zip, "OEBPS/$name", html.toByteArray(Charsets.UTF_8))
             }
+            val sourceNotes = output.optJSONArray("sourceNotes") ?: org.json.JSONArray()
+            if (sourceNotes.length() > 0) {
+                manifest.append("""<item id="sources" href="sources.xhtml" media-type="application/xhtml+xml"/>""")
+                spine.append("""<itemref idref="sources"/>""")
+                nav.append("""<li><a href="sources.xhtml">Sources and verification notes</a></li>""")
+                val sourceBody = (0 until sourceNotes.length()).joinToString("") { "<li>" + xml(sourceNotes.optString(it)) + "</li>" }
+                val sourcesHtml = """<?xml version="1.0" encoding="UTF-8"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>Sources and verification notes</title><meta charset="utf-8"/></head><body><h1>Sources and verification notes</h1><ul>$sourceBody</ul></body></html>"""
+                addBytes(zip, "OEBPS/sources.xhtml", sourcesHtml.toByteArray(Charsets.UTF_8))
+            }
             addBytes(zip, "OEBPS/nav.xhtml", """<?xml version="1.0" encoding="UTF-8"?><html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><head><title>Contents</title></head><body><nav epub:type="toc"><h1>Contents</h1><ol>$nav</ol></nav></body></html>""".toByteArray())
             val packageXml = """<?xml version="1.0" encoding="UTF-8"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="bookid"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="bookid">urn:uuid:${java.util.UUID.randomUUID()}</dc:identifier><dc:title>${xml(output.optString("title"))}</dc:title><dc:language>en</dc:language><dc:creator>MyEarning AI</dc:creator></metadata><manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>$manifest</manifest><spine>$spine</spine></package>"""
             addBytes(zip, "OEBPS/content.opf", packageXml.toByteArray(Charsets.UTF_8))
