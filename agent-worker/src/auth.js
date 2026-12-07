@@ -58,6 +58,17 @@ async function decryptSecret(env, stored) {
   const plaintext = await crypto.subtle.decrypt({ name: "AES-GCM", iv: fromBase64(ivText) }, key, fromBase64(cipherText));
   return new TextDecoder().decode(plaintext);
 }
+
+// Load only the authenticated user's provider credential. The plaintext key
+// remains server-side and is returned only to the calling Worker function.
+export async function loadUserProviderCredential(env, userId) {
+  if (!userId) throw new Error("USER_ID_REQUIRED");
+  const row = await env.DB.prepare(
+    "SELECT provider,encrypted_api_key FROM provider_credentials WHERE user_id=?"
+  ).bind(userId).first();
+  if (!row) throw new Error("AI_PROVIDER_NOT_CONFIGURED");
+  return { provider: row.provider, apiKey: await decryptSecret(env, row.encrypted_api_key) };
+}
 async function readJson(request) {
   // Content-Length is optional and may be inaccurate; enforce the limit on the
   // actual UTF-8 payload before parsing so oversized bodies cannot bypass it.
