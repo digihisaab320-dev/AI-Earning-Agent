@@ -50,7 +50,7 @@ private data class ShortDraft(
 )
 
 private fun readShortDraft(context: Context): ShortDraft? {
-    val raw = context.getSharedPreferences("myearning", Context.MODE_PRIVATE).getString("short_draft", null) ?: return null
+    val raw = accountPrefs(context).getString("short_draft", null) ?: return null
     return try {
         val o = JSONObject(raw)
         ShortDraft(
@@ -67,7 +67,7 @@ private fun writeShortDraft(context: Context, draft: ShortDraft) {
         put("script", draft.script); put("title", draft.title)
         put("description", draft.description); put("status", draft.status)
     }
-    val prefs = context.getSharedPreferences("myearning", Context.MODE_PRIVATE)
+    val prefs = accountPrefs(context)
     prefs.edit().putString("short_draft", value.toString()).apply()
 
     // Keep one review-queue item per calendar day; updating today's candidate updates the same item.
@@ -93,7 +93,7 @@ private fun writeShortDraft(context: Context, draft: ShortDraft) {
 }
 
 private fun readIdeas(context: Context): List<Idea> {
-    val raw = context.getSharedPreferences("myearning", Context.MODE_PRIVATE).getString("ideas", "[]") ?: "[]"
+    val raw = accountPrefs(context).getString("ideas", "[]") ?: "[]"
     return try {
         val array = JSONArray(raw)
         (0 until array.length()).map { i ->
@@ -111,7 +111,7 @@ private fun writeIdeas(context: Context, ideas: List<Idea>) {
             put("competition", idea.competition); put("source", idea.source)
         })
     }
-    context.getSharedPreferences("myearning", Context.MODE_PRIVATE).edit().putString("ideas", array.toString()).apply()
+    accountPrefs(context).edit().putString("ideas", array.toString()).apply()
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -120,7 +120,7 @@ private fun MyEarningApp() {
     val context = LocalContext.current
     var page by rememberSaveable { mutableStateOf("Home") }
     var ideas by remember { mutableStateOf(readIdeas(context)) }
-    var paused by rememberSaveable { mutableStateOf(context.getSharedPreferences("myearning", Context.MODE_PRIVATE).getBoolean("paused", true)) }
+    var paused by rememberSaveable { mutableStateOf(accountPrefs(context).getBoolean("paused", true)) }
 
     val nav = listOf("Home", "Research", "Studios", "More")
     val navIcons = listOf(Icons.Default.Home, Icons.Default.Search, Icons.Default.MenuBook, Icons.Default.MoreHoriz)
@@ -167,7 +167,7 @@ private fun MyEarningApp() {
                     "Trading" -> TradingAssistantScreen { page = "Studios" }
                     "Settings" -> SettingsScreen(paused, {
                         paused = it
-                        context.getSharedPreferences("myearning", Context.MODE_PRIVATE).edit().putBoolean("paused", it).apply()
+                        accountPrefs(context).edit().putBoolean("paused", it).apply()
                     })
                 }
             }
