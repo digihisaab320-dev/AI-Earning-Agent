@@ -12,7 +12,7 @@ This is a small orchestration service, not a 24/7 always-on research crawler. It
 - Shorts produce a five-scene script/plan; Android renders original slide visuals plus device TTS to MP4. This is not photorealistic AI video or stock footage.
 - Books are exported by Android as Markdown, PDF and EPUB in a ZIP. Digital product files are packaged in a ZIP.
 - The backend is a scaffold until a Cloudflare account, D1 and server-side secrets are configured. No jobs run before deployment.
-- A server-side pause flag defaults to paused. Cron triggers do nothing until the user unpauses from Android.
+- A server-side pause flag defaults to paused. Cron triggers do nothing until the user unpauses from Android. The emergency stop blocks both scheduled and manual generation; clearing it leaves automation paused until separately resumed.
 
 ## Cloudflare setup (later, with the user)
 1. Create a Cloudflare account and confirm the Workers Free plan is selected. Do not add a paid plan or billing commitment.
