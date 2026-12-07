@@ -430,6 +430,7 @@ async function planUserLocalDay(env, userId, localDate) {
 }
 async function processNextUserScheduledTask(env) {
   const day = localClock().date;
+  const dailyLimit = Math.max(1, Number(env.MAX_DAILY_JOBS || 20));
   const leaseExpiredAt = new Date(Date.now() - 60 * 60 * 1000).toISOString();
   await env.DB.prepare("UPDATE user_scheduled_tasks SET status='failed',error_code='WORKER_LEASE_EXPIRED',finished_at=? WHERE status='running' AND started_at < ?")
     .bind(now(), leaseExpiredAt).run();
@@ -442,11 +443,12 @@ async function processNextUserScheduledTask(env) {
     "UPDATE user_scheduled_tasks SET status='running',started_at=? WHERE id=(" +
     "SELECT task.id FROM user_scheduled_tasks task WHERE task.status='queued' AND task.local_date<=? " +
     "AND EXISTS(SELECT 1 FROM user_daily_runs run WHERE run.user_id=task.user_id AND run.local_date=task.local_date AND run.status='planned') " +
+    "AND COALESCE((SELECT limits.jobs_created FROM user_daily_limits limits WHERE limits.user_id=task.user_id AND limits.day_local=?),0) < ? " +
     "ORDER BY COALESCE((SELECT MAX(previous.started_at) FROM user_scheduled_tasks previous WHERE previous.user_id=task.user_id AND previous.started_at IS NOT NULL),'') ASC, task.priority DESC, task.created_at ASC LIMIT 1) " +
     "AND NOT EXISTS(SELECT 1 FROM user_scheduled_tasks WHERE status='running') " +
     "AND NOT EXISTS(SELECT 1 FROM scheduled_tasks WHERE status='running') " +
     "RETURNING id,user_id,studio,topic,local_date"
-  ).bind(now(), day).first();
+  ).bind(now(), day, day, dailyLimit).first();
   if (!claimed) return { status: "idle" };
   try {
     const job = await createUserJob(env, claimed.user_id, claimed.studio, "daily_schedule", claimed.topic || "");
@@ -457,6 +459,11 @@ async function processNextUserScheduledTask(env) {
     return { status: result.status, taskId: claimed.id, jobId: job?.id || null };
   } catch (error) {
     const code = safeText(error?.message || "TASK_FAILED", 220);
+    if (code === "USER_DAILY_JOB_LIMIT_REACHED") {
+      await env.DB.prepare("UPDATE user_scheduled_tasks SET status='queued',error_code=NULL,started_at=NULL,finished_at=NULL WHERE id=? AND user_id=?")
+        .bind(claimed.id, claimed.user_id).run();
+      return { status: "deferred", taskId: claimed.id, reason: code };
+    }
     await env.DB.prepare("UPDATE user_scheduled_tasks SET status='failed',error_code=?,finished_at=? WHERE id=? AND user_id=?")
       .bind(code, now(), claimed.id, claimed.user_id).run();
     await env.DB.prepare("INSERT INTO user_audit_log(user_id,event,detail_json,created_at) VALUES(?,?,?,?)")
