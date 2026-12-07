@@ -545,7 +545,7 @@ async function migrateOwnerData(request, env, user) {
   for (let i = 0; i < a.length; i++) diff |= a[i] ^ b[i];
   if (diff !== 0) return json({ error: "INVALID_OWNER_MIGRATION_TOKEN" }, 403);
 
-  const existingProvider = await env.DB.prepare("SELECT user_id FROM provider_credentials WHERE user_id=?").bind(user.id).first();
+  const existingProvider = await env.DB.prepare("SELECT user_id FROM provider_credentials WHERE user_id=? AND provider='gemini'").bind(user.id).first();
   let encryptedOwnerKey = null;
   if (!existingProvider && env.GEMINI_API_KEY) {
     try { encryptedOwnerKey = await encryptUserProviderCredential(env, "gemini", env.GEMINI_API_KEY); }
