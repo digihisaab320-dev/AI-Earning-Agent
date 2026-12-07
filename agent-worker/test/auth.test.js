@@ -48,3 +48,44 @@ test("malformed bearer token is rejected", async () => {
   assert.equal(user, null);
   assert.equal(touched, false);
 });
+
+
+test("account endpoints reject oversized JSON bodies even without Content-Length", async () => {
+  const { routeUserAuth } = await import("../src/auth.js");
+  let touched = false;
+  const DB = { prepare() { touched = true; throw new Error("DB should not be queried"); } };
+  const body = JSON.stringify({ email: "user@example.com", password: "x".repeat(9000) });
+  const response = await routeUserAuth(new Request("https://agent.example/v1/auth/register", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body
+  }), { DB }, new URL("https://agent.example/v1/auth/register"));
+  assert.equal(response.status, 400);
+  assert.deepEqual(await response.json(), { error: "INVALID_JSON" });
+  assert.equal(touched, false);
+});
+
+test("provider status never returns stored encrypted credentials", async () => {
+  const { routeUserAuth } = await import("../src/auth.js");
+  const DB = {
+    prepare(query) {
+      assert.ok(query.includes("SELECT provider,updated_at"));
+      return { bind(userId) {
+        assert.equal(userId, "user-1");
+        return { first: async () => ({ provider: "gemini", updated_at: "2026-12-07T00:00:00.000Z", encrypted_api_key: "ciphertext-secret" }) };
+      } };
+    }
+  };
+  const response = await routeUserAuth(new Request("https://agent.example/v1/providers", {
+    headers: { authorization: "Bearer valid-session-token" }
+  }), { DB: {
+    prepare(query) {
+      if (query.includes("FROM user_sessions")) return { bind() { return { first: async () => ({ id: "user-1", email: "user@example.com" }) }; } };
+      return DB.prepare(query);
+    }
+  } }, new URL("https://agent.example/v1/providers"));
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.deepEqual(body, { provider: "gemini", configured: true, updatedAt: "2026-12-07T00:00:00.000Z" });
+  assert.equal(JSON.stringify(body).includes("ciphertext-secret"), false);
+});
