@@ -79,6 +79,8 @@ class AgentApiClient(private val store: AgentConnectionStore) {
         val response = request("/v1/jobs", "POST", JSONObject().put("studio", studio), true)
         return parseJob(response.getJSONObject("job"))
     }
+    fun automationPaused(): Boolean = request("/v1/control", "GET", null, true).optBoolean("automationPaused", true)
+    fun setAutomationPaused(paused: Boolean): JSONObject = request("/v1/control", "POST", JSONObject().put("paused", paused), true)
     fun listJobs(studio: String): List<AgentJob> {
         val response = request("/v1/jobs?studio=$studio", "GET", null, true)
         val array = response.optJSONArray("jobs") ?: JSONArray()
