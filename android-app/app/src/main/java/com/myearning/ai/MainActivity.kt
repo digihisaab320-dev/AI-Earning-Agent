@@ -484,7 +484,7 @@ private fun SettingsScreen(paused: Boolean, changePaused: (Boolean) -> Unit) {
         item { InfoCard("Budget cap", "\$0", "No paid API, hosting, advertising or marketplace expenses without permission.") }
         item { InfoCard("Publishing protection", "Approval required", "Public publishing, paid promotion, refunds, withdrawals and legal declarations stay under your control.") }
         item { InfoCard("Privacy", "No accounts connected", "Phase 1 does not request API keys, store passwords or banking details.") }
-        item { InfoCard("Current capability", "Local foundation only", "AI research, cloud scheduling and store integrations are not active yet.") }
+        item { InfoCard("Current capability", "Backend setup pending", "Agent code is in place, but scheduled generation starts only after the secure Worker setup is completed.") }
     }
 }
 
