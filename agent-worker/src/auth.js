@@ -261,7 +261,19 @@ async function authRoute(request, env, url) {
     return reply({ ok: true, message: "If a verified account exists, a password reset email has been sent." });
   }
   if (url.pathname === "/v1/auth/verify" && request.method === "GET") {
-    const userId = await consumeEmailAction(env, url.searchParams.get("token"), "verify");
+    const token = url.searchParams.get("token") || "";
+    if (!/^[A-Za-z0-9_-]{40,60}$/.test(token)) return htmlPage("Invalid verification link", "Request a new verification email in the app.");
+    const safeToken = token.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
+    return new Response(`<!doctype html><html lang="en"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Verify email</title><body style="font:16px system-ui;max-width:560px;margin:8vh auto;padding:24px;color:#172033"><h1>Verify MyEarning AI email</h1><p>Confirm that you own this email address.</p><form method="post" action="/v1/auth/verify"><input type="hidden" name="token" value="${safeToken}"><button style="padding:12px 20px">Verify email address</button></form></body></html>`, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
+  }
+  if (url.pathname === "/v1/auth/verify" && request.method === "POST") {
+    let form;
+    try {
+      const raw = await request.text();
+      if (new TextEncoder().encode(raw).byteLength > 4096) return htmlPage("Invalid request", "Request a new verification email.");
+      form = new URLSearchParams(raw);
+    } catch { return htmlPage("Invalid request", "Request a new verification email."); }
+    const userId = await consumeEmailAction(env, String(form.get("token") || ""), "verify");
     if (!userId) return htmlPage("Verification link expired", "This link is invalid, expired or already used. Request a new verification email in the app.");
     await env.DB.prepare("INSERT OR IGNORE INTO verified_emails(user_id,verified_at) VALUES(?,?)").bind(userId, new Date().toISOString()).run();
     return htmlPage("Email verified", "Your MyEarning AI email is verified. Return to the app and sign in.");
