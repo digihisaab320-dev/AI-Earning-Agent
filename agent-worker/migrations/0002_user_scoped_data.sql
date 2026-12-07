@@ -80,3 +80,12 @@ CREATE TABLE IF NOT EXISTS user_audit_log (
   FOREIGN KEY(job_id) REFERENCES user_jobs(id) ON DELETE SET NULL
 );
 CREATE INDEX IF NOT EXISTS idx_user_audit_owner_created ON user_audit_log(user_id, created_at DESC);
+
+
+CREATE TABLE IF NOT EXISTS user_migration_state (
+  user_id TEXT NOT NULL,
+  migration_key TEXT NOT NULL,
+  migrated_at TEXT NOT NULL,
+  PRIMARY KEY(user_id, migration_key),
+  FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
+);
