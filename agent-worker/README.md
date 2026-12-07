@@ -32,4 +32,4 @@ The Worker + D1 design avoids a separate R2 bucket or paid storage service. Clou
 - `GET /v1/jobs/:id` — job and artifact.
 - `POST /v1/jobs/:id/review` with `{"decision":"approve|reject"}` — records content review only; does not publish.
 
-The worker reads Google Trends RSS and Google Books catalog metadata. Neither is sufficient alone to claim demand. The Gemini free tier may use submitted prompts/content to improve provider products; send only public-topic research and non-sensitive draft material, after the user has been informed.
+The worker reads Google Trends RSS from the US, UK, Canada, Australia and India, plus Google Books catalog metadata for book research. These are discovery signals only, not verified sales demand. The default model is `gemini-3.8-flash`; Google lists a Free tier, but Free-tier prompts and outputs may be used to improve Google products. Do not connect a paid billing account or enable paid fallback; send only public-topic research and non-sensitive draft material after the user has been informed. Model availability and quotas may change. See https://ai.google.dev/gemini-api/docs/pricing.
