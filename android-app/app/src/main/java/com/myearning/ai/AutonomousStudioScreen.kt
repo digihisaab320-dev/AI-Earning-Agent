@@ -97,6 +97,7 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
                         Text(job.summary, style = MaterialTheme.typography.bodySmall)
                         job.artifact?.let { artifact ->
                             ArtifactPreview(studioKey, artifact)
+                            ResearchEvidence(artifact)
                             Button(enabled = !busy, onClick = {
                                 exportMessage = "Preparing deliverable…"
                                 if (studioKey == "shorts") {
@@ -158,6 +159,32 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
         item { Text("Publishing, uploads, price changes and payments are not implemented in this phase. A content approval never triggers them.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         item { TextButton(onClick = openApprovals) { Text("Open local Approval Center") } }
     }
+}
+
+
+@Composable
+private fun ResearchEvidence(artifact: JSONObject) {
+    val research = artifact.optJSONArray("research") ?: return
+    Text("Research evidence", fontWeight = FontWeight.SemiBold)
+    for (i in 0 until research.length()) {
+        val source = research.optJSONObject(i) ?: continue
+        Text(source.optString("kind").replace('_', ' '), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+        Text("Retrieved: " + source.optString("retrievedAt"), style = MaterialTheme.typography.bodySmall)
+        val topics = source.optJSONArray("topics")
+        if (topics != null) {
+            Text((0 until topics.length()).joinToString(" • ") { topics.optString(it) }, style = MaterialTheme.typography.bodySmall)
+        }
+        val results = source.optJSONArray("results")
+        if (results != null) {
+            for (j in 0 until results.length()) {
+                val item = results.optJSONObject(j) ?: continue
+                Text(item.optString("title") + " • ratings: " + item.optInt("ratingsCount") + " • " + item.optString("publishedDate"), style = MaterialTheme.typography.bodySmall)
+                if (item.optString("url").isNotBlank()) Text(item.optString("url"), style = MaterialTheme.typography.labelSmall)
+            }
+        }
+        Text(source.optString("source"), style = MaterialTheme.typography.labelSmall)
+    }
+    Text("Research signals are not verified sales data or proof of purchase demand.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
 }
 
 @Composable
