@@ -364,6 +364,9 @@ async function remainingUserDailySlots(env, userId) {
   const pending = await env.DB.prepare("SELECT COUNT(*) AS total FROM user_scheduled_tasks WHERE user_id=? AND local_date=? AND status IN ('queued','running')").bind(userId, day).first();
   return Math.max(0, limit - Number(row?.jobs_created || 0) - Number(pending?.total || 0));
 }
+function maxDemandCandidates(studio, availableSlots) {
+  return studio === "book" ? Math.min(1, Math.max(0, availableSlots)) : Math.max(0, availableSlots);
+}
 async function enqueueUserDemandBatch(env, userId, studio, localDate) {
   const evidence = await trendEvidence();
   if (evidence.filter(item => item.kind === "trend_feed").length < 2) return 0;
@@ -372,7 +375,7 @@ async function enqueueUserDemandBatch(env, userId, studio, localDate) {
   const previous = await env.DB.prepare(
     "SELECT title,summary FROM user_jobs WHERE user_id=? AND studio=? AND title<>'' ORDER BY created_at DESC LIMIT 40"
   ).bind(userId, studio).all();
-  const maxCandidates = studio === "book" ? Math.min(1, availableSlots) : availableSlots;
+  const maxCandidates = maxDemandCandidates(studio, availableSlots);
   const prompt = "You are an evidence-first opportunity selector. Based only on supplied current trend RSS signals, return JSON {candidates:[{topic,reason,priority}]}. Return zero candidates if evidence is weak, repetitive, or not commercially useful. Select distinct worthwhile candidates, no more than " + maxCandidates + " available daily slots. Do not claim sales, buyer intent, revenue or proven demand. Avoid prior work. For books, choose subjects supporting useful original practical ebooks; for products, choose concrete solvable customer problems. Evidence: " + JSON.stringify(evidence) + " Prior work: " + JSON.stringify(previous.results || []);
   const plan = await callModel(env, prompt, 3500, userId);
   await env.DB.prepare("UPDATE user_daily_limits SET model_calls=model_calls+1 WHERE user_id=? AND day_local=?").bind(userId, localDate).run();
@@ -793,4 +796,4 @@ export default {
   }
 };
 
-export { validateOutput, localClock, scheduledTaskResult, buildDailyReport, callModel, isBookPublishingDay, createUserJob, processNextUserScheduledTask };
+export { validateOutput, localClock, scheduledTaskResult, buildDailyReport, callModel, isBookPublishingDay, maxDemandCandidates, createUserJob, processNextUserScheduledTask };
