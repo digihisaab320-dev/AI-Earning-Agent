@@ -164,7 +164,7 @@ async function createEmailAction(env, userId, purpose, email, requestUrl) {
     .bind(new Date().toISOString(), userId, purpose).run();
   await env.DB.prepare("INSERT INTO email_action_tokens(id,user_id,purpose,token_hash,expires_at,created_at) VALUES(?,?,?,?,?,?)")
     .bind(crypto.randomUUID(), userId, purpose, tokenHash, expiresAt, new Date().toISOString()).run();
-  const base = (env.AUTH_PUBLIC_URL || new URL(requestUrl).origin).replace(/\\/$/, "");
+  const base = (env.AUTH_PUBLIC_URL || new URL(requestUrl).origin).replace(/\/$/, "");
   if (purpose === "verify") {
     const link = base + "/v1/auth/verify?token=" + encodeURIComponent(token);
     await sendAuthEmail(env, email, "Verify your MyEarning AI email", `<p>Verify your email address to activate your MyEarning AI account.</p><p><a href="${link}">Verify email address</a></p><p>This link expires in 24 hours and can be used once.</p>`);
