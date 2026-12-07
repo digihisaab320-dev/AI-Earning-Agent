@@ -190,7 +190,7 @@ test("v2 job listing is scoped to the authenticated user", async () => {
           if (sql.includes("FROM user_jobs")) {
             assert.match(sql, /WHERE user_id=\?/);
             assert.deepEqual(values, ["user-A"]);
-            return { all: async () => ({ results: [{ id: "job-A", studio: "shorts", status: "ready_for_review", title: "A", summary: "A summary", review_decision: null, error_code: null, created_at: "now", updated_at: "now" }] }) };
+            return { all: async () => ({ results: [{ id: "job-A", studio: "shorts", status: "ready_for_review", title: "A", summary: "A summary", reviewDecision: null, errorCode: null, createdAt: "now", updatedAt: "now" }] }) };
           }
           throw new Error("Unexpected SQL: " + sql);
         }
@@ -204,6 +204,8 @@ test("v2 job listing is scoped to the authenticated user", async () => {
   const body = await response.json();
   assert.equal(body.jobs.length, 1);
   assert.equal(body.jobs[0].id, "job-A");
+  assert.equal(body.jobs[0].reviewDecision, null);
+  assert.ok(calls.some(sql => sql.includes("review_decision AS reviewDecision")));
   assert.ok(calls.some(sql => sql.includes("user_sessions")));
 });
 
