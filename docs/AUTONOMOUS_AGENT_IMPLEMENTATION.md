@@ -44,7 +44,7 @@ Connect YouTube and selected selling/publishing platforms only after the user co
 ## Current implementation status (2026-12-07)
 
 ### Code now added (not yet deployed or fully device-verified)
-- Cloudflare Worker API in `agent-worker/src/index.js`: bearer authentication, Google Trends RSS discovery, Google Books catalog lookup, Gemini server-side generation, D1 job/audit records, R2 JSON artifacts, monthly book/product schedules, daily Short schedule, daily quota guard and server-side pause control.
+- Cloudflare Worker API in `agent-worker/src/index.js`: bearer authentication, Google Trends RSS discovery, Google Books catalog lookup, Gemini server-side generation, D1 job/audit records and bounded JSON artifacts, monthly book/product schedules, daily Short schedule, daily quota guard and server-side pause control.
 - D1 schema includes job history, audit log, daily limits and an automation pause flag defaulting to paused.
 - Android API client stores the Worker access token encrypted with Android Keystore. The credential preference file is excluded from Android cloud backup/device transfer.
 - Studios can request jobs, show generated previews and record content approve/reject decisions. Content approval never authorizes publishing.
@@ -54,7 +54,7 @@ Connect YouTube and selected selling/publishing platforms only after the user co
 - Worker unit/syntax CI has passed.
 
 ### Not complete / blocked on setup and verification
-- Cloudflare Worker, D1 and R2 are not deployed; the D1 ID is a placeholder. No AI job can run until the user completes the later setup walkthrough and supplies the required secrets directly to Cloudflare.
+- Cloudflare Worker and D1 are not deployed; the D1 ID is a placeholder. R2 was removed so the storage path stays D1-only. No AI job can run until the user completes the later setup walkthrough and supplies the required secrets directly to Cloudflare.
 - Gemini API quotas, availability and free-tier data-use terms can change. Only public, non-sensitive topic data may be sent after the user accepts the provider terms. No paid fallback is configured.
 - Research sources are limited to trend/catalog signals; they do not establish actual sales or purchase intent.
 - The Short renderer uses original typographic/graphic slides, not AI-generated or licensed stock footage. Device export, narration timing, playback and file-share QA are still required.
