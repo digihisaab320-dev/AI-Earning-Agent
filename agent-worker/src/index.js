@@ -226,11 +226,15 @@ async function planLocalDay(env, localDate) {
   await env.DB.prepare(
     "INSERT OR IGNORE INTO scheduled_tasks(id,local_date,studio,topic,reason,priority,status,created_at) VALUES(?,?, 'shorts','', 'One daily 40-second Short',60,'queued',?)"
   ).bind(id(), localDate, now()).run();
-  const products = await enqueueDemandBatch(env, "product", localDate);
-  const books = await enqueueDemandBatch(env, "book", localDate);
+  let products = 0, books = 0;
+  const planningWarnings = [];
+  try { products = await enqueueDemandBatch(env, "product", localDate); }
+  catch (error) { planningWarnings.push({ studio: "product", code: safeText(error?.message || "RESEARCH_FAILED", 180) }); }
+  try { books = await enqueueDemandBatch(env, "book", localDate); }
+  catch (error) { planningWarnings.push({ studio: "book", code: safeText(error?.message || "RESEARCH_FAILED", 180) }); }
   await env.DB.prepare("UPDATE daily_runs SET status='planned',planned_at=?,plan_json=? WHERE local_date=?")
-    .bind(now(), JSON.stringify({ shorts: 1, products, books, timezone: LOCAL_TIME_ZONE }), localDate).run();
-  await audit(env, null, "daily_plan_created", { localDate, timezone: LOCAL_TIME_ZONE, shorts: 1, products, books });
+    .bind(now(), JSON.stringify({ shorts: 1, products, books, planningWarnings, timezone: LOCAL_TIME_ZONE }), localDate).run();
+  await audit(env, null, "daily_plan_created", { localDate, timezone: LOCAL_TIME_ZONE, shorts: 1, products, books, planningWarnings });
 }
 async function processNextScheduledTask(env) {
   const plan = await env.DB.prepare("SELECT status FROM daily_runs WHERE local_date=?").bind(localClock().date).first();
