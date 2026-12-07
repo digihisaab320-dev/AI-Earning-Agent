@@ -76,9 +76,11 @@ class AgentConnectionStore(context: Context) {
 
 class AgentApiClient(private val store: AgentConnectionStore) {
     fun health(): JSONObject = request("/health", "GET", null, false)
-    fun createJob(studio: String): AgentJob {
-        val response = request("/v1/jobs", "POST", JSONObject().put("studio", studio), true)
-        return parseJob(response.getJSONObject("job"))
+    fun scheduleStatus(): String {
+        val status = request("/v1/schedule", "GET", null, true)
+        val sequential = if (status.optBoolean("sequential", true)) "ON" else "OFF"
+        return "Automatic schedule: " + status.optString("window", "06:00-00:00") + " Saudi local time • " +
+            status.optString("localTime", "--:--") + " now • sequential queue: " + sequential
     }
     fun automationPaused(): Boolean = request("/v1/control", "GET", null, true).optBoolean("automationPaused", true)
     fun setAutomationPaused(paused: Boolean): JSONObject = request("/v1/control", "POST", JSONObject().put("paused", paused), true)
