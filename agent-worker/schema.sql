@@ -98,6 +98,12 @@ CREATE TABLE IF NOT EXISTS user_sessions (
   FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS idx_user_sessions_user ON user_sessions(user_id, expires_at);
+
+CREATE TABLE IF NOT EXISTS auth_rate_limits (
+  bucket_key TEXT PRIMARY KEY,
+  window_started_at INTEGER NOT NULL,
+  attempts INTEGER NOT NULL DEFAULT 0
+);
 CREATE TABLE IF NOT EXISTS provider_credentials (
   user_id TEXT NOT NULL,
   provider TEXT NOT NULL CHECK(provider IN ('gemini','openai')),
