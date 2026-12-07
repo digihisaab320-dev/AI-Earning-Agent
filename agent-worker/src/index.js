@@ -163,15 +163,12 @@ async function createJob(env, studio, triggerType) {
   const control = await env.DB.prepare("SELECT emergency_stop FROM agent_settings WHERE id=1").first();
   if (Number(control?.emergency_stop || 0) !== 0) throw new Error("EMERGENCY_STOP_ACTIVE");
   const current = new Date();
-  const start = studio === "book"
-    ? new Date(Date.UTC(current.getUTCFullYear(), current.getUTCMonth(), 1))
-    : new Date(Date.UTC(current.getUTCFullYear(), current.getUTCMonth(), current.getUTCDate()));
-  const end = studio === "book"
-    ? new Date(Date.UTC(current.getUTCFullYear(), current.getUTCMonth() + 1, 1))
-    : new Date(start.getTime() + 86400000);
+  const start = new Date(Date.UTC(current.getUTCFullYear(), current.getUTCMonth(), current.getUTCDate()));
+  const windowMs = studio === "book" ? 3 * 86400000 : 86400000;
+  const recentCutoff = new Date(current.getTime() - windowMs).toISOString();
   const existing = await env.DB.prepare(
-    "SELECT id FROM jobs WHERE studio=? AND created_at>=? AND created_at<? ORDER BY created_at DESC LIMIT 1"
-  ).bind(studio, start.toISOString(), end.toISOString()).first();
+    "SELECT id FROM jobs WHERE studio=? AND created_at>=? ORDER BY created_at DESC LIMIT 1"
+  ).bind(studio, recentCutoff).first();
   if (existing) return await getJob(env, existing.id);
   if (!await dailyBudget(env)) throw new Error("DAILY_JOB_LIMIT_REACHED");
   const job = { id: id(), studio, triggerType, status: "queued", title: "", summary: "" };
@@ -270,8 +267,9 @@ export default {
       ctx.waitUntil(createJob(env, "shorts", "daily_schedule").catch(() => undefined));
     } else if (event.cron === "0 6 * * *") {
       ctx.waitUntil(createJob(env, "product", "daily_schedule").catch(() => undefined));
-    } else if (event.cron === "0 7 1 * *") {
-      ctx.waitUntil(createJob(env, "book", "monthly_schedule").catch(() => undefined));
+    } else if (event.cron === "0 7 * * *") {
+      // The daily trigger checks the rolling 72-hour window; this avoids month-boundary drift.
+      ctx.waitUntil(createJob(env, "book", "daily_schedule").catch(() => undefined));
     }
   }
 };
