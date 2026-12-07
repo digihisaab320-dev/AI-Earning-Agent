@@ -40,7 +40,13 @@ fun AgentConnectionScreen(back: () -> Unit) {
         executor.execute {
             val result = try { action() } catch (error: Exception) {
                 if (error.message?.contains("UNAUTHORIZED") == true) store.clear()
-                "Error: " + (error.message ?: "Request failed.")
+                val detail = when (error.message) {
+                    "EMAIL_NOT_VERIFIED" -> "Please verify your email using the link sent to your inbox, then sign in."
+                    "EMAIL_DELIVERY_NOT_CONFIGURED" -> "Email delivery is not configured by the service administrator yet."
+                    "EMAIL_DELIVERY_FAILED" -> "The email could not be sent. Please try again later."
+                    else -> error.message ?: "Request failed."
+                }
+                "Error: " + detail
             }
             Handler(Looper.getMainLooper()).post {
                 message = result
