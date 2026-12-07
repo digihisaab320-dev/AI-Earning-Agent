@@ -129,10 +129,57 @@ export async function authenticateUser(request, env) {
   if (!match) return null;
   const tokenHash = toBase64(await digest(match[1]));
   const row = await env.DB.prepare(
-    "SELECT u.id,u.email FROM user_sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.revoked_at IS NULL AND s.expires_at>? AND u.disabled_at IS NULL"
+    "SELECT u.id,u.email FROM user_sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.revoked_at IS NULL AND s.expires_at>? AND u.disabled_at IS NULL AND u.email_verified_at IS NOT NULL"
   ).bind(tokenHash, new Date().toISOString()).first();
   return row || null;
 }
+
+function authEmailConfigured(env) {
+  return Boolean(env.RESEND_API_KEY && env.AUTH_EMAIL_FROM);
+}
+function htmlPage(title, message) {
+  return new Response(`<!doctype html><html lang="en"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title><body style="font:16px system-ui;max-width:560px;margin:12vh auto;padding:24px;color:#172033"><h1>${title}</h1><p>${message}</p></body></html>`, {
+    headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }
+  });
+}
+async function sendAuthEmail(env, to, subject, html) {
+  if (!authEmailConfigured(env)) throw new Error("EMAIL_DELIVERY_NOT_CONFIGURED");
+  const response = await fetch("https://api.resend.com/emails", {
+    method: "POST",
+    headers: { authorization: "Bearer " + env.RESEND_API_KEY, "content-type": "application/json" },
+    body: JSON.stringify({ from: env.AUTH_EMAIL_FROM, to: [to], subject, html })
+  });
+  if (!response.ok) throw new Error("EMAIL_DELIVERY_FAILED");
+}
+async function createEmailAction(env, userId, purpose, email, requestUrl) {
+  const token = toBase64(randomBytes(32)).replace(/\\+/g, "-").replace(/\\//g, "_").replace(/=+$/g, "");
+  const tokenHash = toBase64(await digest(token));
+  const expiresAt = new Date(Date.now() + (purpose === "verify" ? 24 : 1) * 3600000).toISOString();
+  await env.DB.prepare("UPDATE email_action_tokens SET used_at=? WHERE user_id=? AND purpose=? AND used_at IS NULL")
+    .bind(new Date().toISOString(), userId, purpose).run();
+  await env.DB.prepare("INSERT INTO email_action_tokens(id,user_id,purpose,token_hash,expires_at,created_at) VALUES(?,?,?,?,?,?)")
+    .bind(crypto.randomUUID(), userId, purpose, tokenHash, expiresAt, new Date().toISOString()).run();
+  const base = (env.AUTH_PUBLIC_URL || new URL(requestUrl).origin).replace(/\\/$/, "");
+  if (purpose === "verify") {
+    const link = base + "/v1/auth/verify?token=" + encodeURIComponent(token);
+    await sendAuthEmail(env, email, "Verify your MyEarning AI email", `<p>Verify your email address to activate your MyEarning AI account.</p><p><a href="${link}">Verify email address</a></p><p>This link expires in 24 hours and can be used once.</p>`);
+  } else {
+    const link = base + "/v1/auth/reset?token=" + encodeURIComponent(token);
+    await sendAuthEmail(env, email, "Reset your MyEarning AI password", `<p>A password reset was requested for your MyEarning AI account.</p><p><a href="${link}">Reset password</a></p><p>This link expires in 1 hour and can be used once. If you did not request this, ignore this email.</p>`);
+  }
+}
+async function consumeEmailAction(env, token, purpose) {
+  if (typeof token !== "string" || !/^[A-Za-z0-9_-]{40,60}$/.test(token)) return null;
+  const tokenHash = toBase64(await digest(token));
+  const row = await env.DB.prepare(
+    "UPDATE email_action_tokens SET used_at=? WHERE token_hash=? AND purpose=? AND used_at IS NULL AND expires_at>? RETURNING user_id"
+  ).bind(new Date().toISOString(), tokenHash, purpose, new Date().toISOString()).first();
+  return row?.user_id || null;
+}
+function passwordIsValid(password) {
+  return typeof password === "string" && password.length >= 12 && password.length <= 128;
+}
+
 async function authRoute(request, env, url) {
   if (url.pathname === "/v1/auth/register" && request.method === "POST") {
     const body = await readJson(request);
@@ -141,7 +188,8 @@ async function authRoute(request, env, url) {
     const email = cleanEmail(body.email);
     const password = typeof body.password === "string" ? body.password : "";
     if (!EMAIL_RE.test(email)) return reply({ error: "INVALID_EMAIL" }, 400);
-    if (password.length < 12 || password.length > 128) return reply({ error: "PASSWORD_MUST_BE_12_TO_128_CHARACTERS" }, 400);
+    if (!passwordIsValid(password)) return reply({ error: "PASSWORD_MUST_BE_12_TO_128_CHARACTERS" }, 400);
+    if (!authEmailConfigured(env)) return reply({ error: "EMAIL_DELIVERY_NOT_CONFIGURED" }, 503);
     const exists = await env.DB.prepare("SELECT id FROM users WHERE email=?").bind(email).first();
     if (exists) return reply({ error: "ACCOUNT_UNAVAILABLE" }, 409);
     const userId = crypto.randomUUID();
@@ -155,8 +203,13 @@ async function authRoute(request, env, url) {
     }
     await env.DB.prepare("INSERT INTO user_agent_settings(user_id,automation_paused,emergency_stop,updated_at) VALUES(?,1,0,?)")
       .bind(userId, new Date().toISOString()).run();
-    const session = await createSession(env, userId);
-    return reply({ user: { id: userId, email }, session });
+    try {
+      await createEmailAction(env, userId, "verify", email, request.url);
+    } catch {
+      await env.DB.prepare("DELETE FROM users WHERE id=?").bind(userId).run();
+      return reply({ error: "EMAIL_DELIVERY_FAILED" }, 503);
+    }
+    return reply({ user: { id: userId, email }, verificationRequired: true });
   }
   if (url.pathname === "/v1/auth/login" && request.method === "POST") {
     const body = await readJson(request);
@@ -164,7 +217,7 @@ async function authRoute(request, env, url) {
     const email = cleanEmail(body.email);
     const password = typeof body.password === "string" ? body.password : "";
     if (await isRateLimited(env, "login:" + requestIp(request) + ":" + email, 10)) return reply({ error: "RATE_LIMITED_TRY_LATER" }, 429);
-    const user = await env.DB.prepare("SELECT id,email,password_hash,password_salt FROM users WHERE email=?")
+    const user = await env.DB.prepare("SELECT id,email,password_hash,password_salt,email_verified_at FROM users WHERE email=?")
       .bind(email).first();
     if (password.length > 128) return reply({ error: "INVALID_EMAIL_OR_PASSWORD" }, 401);
     let candidate, expectedHash;
@@ -174,8 +227,66 @@ async function authRoute(request, env, url) {
       candidate = await passwordHash(password, salt);
     } catch { return reply({ error: "INVALID_EMAIL_OR_PASSWORD" }, 401); }
     if (!user || !constantTimeEqual(candidate, expectedHash)) return reply({ error: "INVALID_EMAIL_OR_PASSWORD" }, 401);
+    if (!user.email_verified_at) return reply({ error: "EMAIL_NOT_VERIFIED" }, 403);
     const session = await createSession(env, user.id);
     return reply({ user: { id: user.id, email: user.email }, session });
+  }
+  if (url.pathname === "/v1/auth/resend-verification" && request.method === "POST") {
+    const body = await readJson(request);
+    if (!body) return reply({ error: "INVALID_JSON" }, 400);
+    if (await isRateLimited(env, "resend-verification:" + requestIp(request), 5)) return reply({ error: "RATE_LIMITED_TRY_LATER" }, 429);
+    const email = cleanEmail(body.email);
+    const user = await env.DB.prepare("SELECT id,email,email_verified_at FROM users WHERE email=?").bind(email).first();
+    if (user && !user.email_verified_at) {
+      try { await createEmailAction(env, user.id, "verify", user.email, request.url); }
+      catch { return reply({ error: "EMAIL_DELIVERY_FAILED" }, 503); }
+    }
+    return reply({ ok: true, message: "If the account needs verification, an email has been sent." });
+  }
+  if (url.pathname === "/v1/auth/forgot-password" && request.method === "POST") {
+    const body = await readJson(request);
+    if (!body) return reply({ error: "INVALID_JSON" }, 400);
+    if (await isRateLimited(env, "forgot-password:" + requestIp(request), 5)) return reply({ error: "RATE_LIMITED_TRY_LATER" }, 429);
+    const email = cleanEmail(body.email);
+    const user = await env.DB.prepare("SELECT id,email,email_verified_at FROM users WHERE email=?").bind(email).first();
+    if (user && user.email_verified_at) {
+      try { await createEmailAction(env, user.id, "reset", user.email, request.url); }
+      catch { return reply({ error: "EMAIL_DELIVERY_FAILED" }, 503); }
+    }
+    return reply({ ok: true, message: "If a verified account exists, a password reset email has been sent." });
+  }
+  if (url.pathname === "/v1/auth/verify" && request.method === "GET") {
+    const userId = await consumeEmailAction(env, url.searchParams.get("token"), "verify");
+    if (!userId) return htmlPage("Verification link expired", "This link is invalid, expired or already used. Request a new verification email in the app.");
+    await env.DB.prepare("UPDATE users SET email_verified_at=? WHERE id=?").bind(new Date().toISOString(), userId).run();
+    return htmlPage("Email verified", "Your MyEarning AI email is verified. Return to the app and sign in.");
+  }
+  if (url.pathname === "/v1/auth/reset" && request.method === "GET") {
+    const token = url.searchParams.get("token") || "";
+    if (!/^[A-Za-z0-9_-]{40,60}$/.test(token)) return htmlPage("Invalid reset link", "Request a new password reset email in the app.");
+    const safeToken = token.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
+    return new Response(`<!doctype html><html lang="en"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Reset password</title><body style="font:16px system-ui;max-width:560px;margin:8vh auto;padding:24px;color:#172033"><h1>Reset MyEarning AI password</h1><form method="post" action="/v1/auth/reset-password"><input type="hidden" name="token" value="${safeToken}"><label>New password (12–128 characters)<br><input name="password" type="password" minlength="12" maxlength="128" required autocomplete="new-password" style="padding:12px;width:100%;margin:12px 0"></label><button style="padding:12px 20px">Save new password</button></form></body></html>`, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
+  }
+  if (url.pathname === "/v1/auth/reset-password" && request.method === "POST") {
+    let form;
+    try { form = await request.formData(); } catch { return htmlPage("Invalid request", "Please request a new password reset email."); }
+    const token = String(form.get("token") || "");
+    const password = String(form.get("password") || "");
+    if (!passwordIsValid(password)) return htmlPage("Password not accepted", "Use a password between 12 and 128 characters, then request a new reset link if needed.");
+    const tokenHash = toBase64(await digest(token));
+    const candidate = await env.DB.prepare("SELECT user_id FROM email_action_tokens WHERE token_hash=? AND purpose='reset' AND used_at IS NULL AND expires_at>?")
+      .bind(tokenHash, new Date().toISOString()).first();
+    if (!candidate) return htmlPage("Reset link expired", "This link is invalid, expired or already used. Request a new password reset email in the app.");
+    const salt = randomBytes(16);
+    const hash = await passwordHash(password, salt);
+    const consumed = await consumeEmailAction(env, token, "reset");
+    if (!consumed || consumed !== candidate.user_id) return htmlPage("Reset link expired", "This link is invalid, expired or already used. Request a new password reset email in the app.");
+    const timestamp = new Date().toISOString();
+    await env.DB.prepare("UPDATE users SET password_hash=?,password_salt=? WHERE id=?")
+      .bind(toBase64(hash), toBase64(salt), consumed).run();
+    await env.DB.prepare("UPDATE user_sessions SET revoked_at=? WHERE user_id=? AND revoked_at IS NULL")
+      .bind(timestamp, consumed).run();
+    return htmlPage("Password updated", "Your password has been changed. All existing sessions have been signed out. Return to the app and sign in with your new password.");
   }
   if (url.pathname === "/v1/auth/logout" && request.method === "POST") {
     const user = await authenticateUser(request, env);
