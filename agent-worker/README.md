@@ -1,6 +1,6 @@
 # MyEarning AI Agent Worker
 
-This is a small orchestration service, not a 24/7 always-on research crawler. It runs scheduled jobs through Cloudflare Cron Triggers and stores job state in D1 and JSON artifacts in R2.
+This is a small orchestration service, not a 24/7 always-on research crawler. It runs scheduled jobs through Cloudflare Cron Triggers and stores job state, audit events and bounded JSON artifacts in D1.
 
 ## Safety model
 - Server-side secrets only: `GEMINI_API_KEY` and a random `APP_ACCESS_TOKEN`. Never put either in Android resources, Git, app preferences or chat.
@@ -17,13 +17,12 @@ This is a small orchestration service, not a 24/7 always-on research crawler. It
 ## Cloudflare setup (later, with the user)
 1. Create a Worker named `myearning-agent`.
 2. Create a D1 database named `myearning-agent`; run `schema.sql`.
-3. Create an R2 bucket named `myearning-agent-artifacts`.
-4. Replace the D1 `database_id` in `wrangler.toml` with the actual ID.
-5. Configure Worker secrets `GEMINI_API_KEY` and `APP_ACCESS_TOKEN`. Generate the access token randomly; do not reuse a password.
-6. Deploy with Wrangler. Configure Cron Triggers for 05:00 UTC daily (08:00 Saudi Arabia) and 06:00 UTC on the first day of each month.
-7. Verify `GET /health` reports configured, then connect the Android client in a dry-run. No publishing credentials are requested.
+3. Replace the D1 `database_id` in `wrangler.toml` with the actual ID.
+4. Configure Worker secrets `GEMINI_API_KEY` and `APP_ACCESS_TOKEN`. Generate the access token randomly; do not reuse a password.
+5. Deploy with Wrangler. Configure Cron Triggers for 05:00 UTC daily (08:00 Saudi Arabia) and 06:00 UTC on the first day of each month.
+6. Verify `GET /health` reports configured, then connect the Android client in a dry-run. No publishing credentials are requested.
 
-The free tier has limits and provider quotas may change. No paid plan or paid fallback should be enabled without explicit consent. R2 setup may ask for account billing details even when usage remains within included free allowances; stop and ask the user before any paid commitment.
+The Worker + D1 design avoids a separate R2 bucket or paid storage service. Cloudflare Free limits still apply: D1 has a 500 MB per-database size limit, 2 MB maximum row size, and daily read/write quotas. Artifacts are capped below 1.8 MB each. No paid plan or paid fallback should be enabled without explicit consent.
 
 ## API
 - `GET /health` — non-sensitive configuration status.
