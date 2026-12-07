@@ -556,8 +556,8 @@ async function migrateOwnerData(request, env, user) {
       "SELECT ?,local_date,status,planned_at,completed_at,plan_json,report_json,created_at FROM daily_runs").bind(user.id),
     env.DB.prepare("INSERT OR IGNORE INTO user_daily_limits(user_id,day_local,jobs_created,model_calls) " +
       "SELECT ?,day_utc,jobs_created,model_calls FROM daily_limits").bind(user.id),
-    env.DB.prepare("INSERT INTO user_audit_log(user_id,job_id,event,detail_json,created_at) " +
-      "SELECT ?,job_id,event,detail_json,created_at FROM audit_log").bind(user.id),
+    env.DB.prepare("INSERT OR IGNORE INTO user_audit_log(legacy_id,user_id,job_id,event,detail_json,created_at) " +
+      "SELECT id,?,job_id,event,detail_json,created_at FROM audit_log").bind(user.id),
     env.DB.prepare("UPDATE user_agent_settings SET automation_paused=COALESCE((SELECT automation_paused FROM agent_settings WHERE id=1),1), " +
       "emergency_stop=COALESCE((SELECT emergency_stop FROM agent_settings WHERE id=1),0),updated_at=? WHERE user_id=?").bind(now(), user.id)
   ];
