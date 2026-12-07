@@ -74,3 +74,28 @@ test("a user without saved credentials cannot fall back to the owner's global Ge
     globalThis.fetch = originalFetch;
   }
 });
+
+
+test("Gemini generation uses the authenticated user's encrypted provider key", async () => {
+  const apiKey = "AIza-user-private-test-key-1234567890";
+  const encrypted = await encryptedKey(apiKey);
+  const originalFetch = globalThis.fetch;
+  let captured;
+  globalThis.fetch = async (url, options) => {
+    captured = { url, options };
+    return new Response(JSON.stringify({
+      candidates: [{ content: { parts: [{ text: JSON.stringify({ title: "Gemini", summary: "Private" }) }] } }]
+    }), { status: 200, headers: { "content-type": "application/json" } });
+  };
+  try {
+    const result = await callModel({
+      DB: userDb("gemini", encrypted.stored),
+      USER_CREDENTIALS_ENCRYPTION_KEY: encrypted.secret
+    }, "Return JSON", 128, "user-private-123");
+    assert.deepEqual(result, { title: "Gemini", summary: "Private" });
+    assert.match(captured.url, /generativelanguage\.googleapis\.com/);
+    assert.equal(captured.options.headers["x-goog-api-key"], apiKey);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
