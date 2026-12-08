@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import worker, { validateOutput, localClock, scheduledTaskResult, buildDailyReport, isBookPublishingDay, maxDemandCandidates, processNextUserScheduledTask } from "../src/index.js";
 import { reserveUniqueContent } from "../src/duplicateGuard.js";
+import { trustedAccountEmails } from "../src/auth.js";
 
 test("health endpoint exposes status but no secret material", async () => {
   const response = await worker.fetch(new Request("https://agent.example/health"), {});
@@ -521,7 +522,7 @@ test("shared content registry rejects substantially similar scripts even with a 
 });
 
 
-test("registration is invite-only for exactly three trusted email addresses", async () => {
+test("registration supports owner-only launch and later expansion to three trusted accounts", async () => {
   const request = email => new Request("https://agent.example/v1/auth/register", {
     method: "POST", headers: { "content-type": "application/json", "cf-connecting-ip": "192.0.2.1" },
     body: JSON.stringify({ email, password: "a-very-long-test-password" })
@@ -536,8 +537,14 @@ test("registration is invite-only for exactly three trusted email addresses", as
   assert.equal(missing.status, 503);
   assert.equal((await missing.json()).error, "PRIVATE_ACCOUNT_ALLOWLIST_NOT_CONFIGURED");
 
-  const notInvited = await worker.fetch(request("stranger@example.com"), {
-    ...common, TRUSTED_ACCOUNT_EMAILS: "owner@example.com,friend1@example.com,friend2@example.com"
+  assert.deepEqual(trustedAccountEmails({ TRUSTED_ACCOUNT_EMAILS: "owner@example.com" }), ["owner@example.com"]);
+  assert.deepEqual(trustedAccountEmails({ TRUSTED_ACCOUNT_EMAILS: "owner@example.com,friend1@example.com,friend2@example.com" }),
+    ["owner@example.com", "friend1@example.com", "friend2@example.com"]);
+  assert.equal(trustedAccountEmails({ TRUSTED_ACCOUNT_EMAILS: "owner@example.com,not-an-email" }), null);
+  assert.equal(trustedAccountEmails({ TRUSTED_ACCOUNT_EMAILS: "owner@example.com,friend1@example.com,friend2@example.com,fourth@example.com" }), null);
+
+  const notInvited = await worker.fetch(request("friend1@example.com"), {
+    ...common, TRUSTED_ACCOUNT_EMAILS: "owner@example.com"
   });
   assert.equal(notInvited.status, 403);
   assert.equal((await notInvited.json()).error, "INVITE_ONLY_ACCOUNT");
