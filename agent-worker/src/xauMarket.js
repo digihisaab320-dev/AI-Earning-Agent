@@ -42,7 +42,6 @@ export async function getXauMarketSnapshot(fetcher = fetch, nowMs = Date.now()) 
     (!Number.isFinite(stateAge) || stateAge <= 180);
 
   const intradayState = intraday?.data_state || {};
-  const intradayAge = ageSeconds(intraday?.updated_at, nowMs);
   const points = Array.isArray(intraday?.points)
     ? intraday.points
       .filter(point => Number.isFinite(Number(point?.t)) && Number.isFinite(Number(point?.p)) && Number(point.p) > 0)
@@ -54,7 +53,6 @@ export async function getXauMarketSnapshot(fetcher = fetch, nowMs = Date.now()) 
   const latestPointAge = points.length ? (nowMs / 1000) - Number(points[points.length - 1].t) : Infinity;
   const intradayReady = Boolean(intradayResponse?.ok) &&
     intradayState.status === "fresh" &&
-    Number.isFinite(intradayAge) && intradayAge >= -60 && intradayAge <= 600 &&
     Number.isFinite(latestPointAge) && latestPointAge >= -60 && latestPointAge <= 600 &&
     coverageSeconds >= 4 * 60 * 60 && observedSpan >= 3.5 * 60 * 60 && points.length >= 24;
 
@@ -73,7 +71,7 @@ export async function getXauMarketSnapshot(fetcher = fetch, nowMs = Date.now()) 
     updatedAt: spot.updated_at, spotAgeSeconds: Math.max(0, Math.round(quoteAge)),
     intraday: {
       available: intradayReady, status: intradayReady ? "fresh" : (intradayState.status || "unavailable"),
-      sampleIntervalMinutes: 5, count: points.length,
+      sampleIntervalMinutes: 2, count: points.length,
       coverageSeconds: Number.isFinite(coverageSeconds) ? coverageSeconds : 0,
       points: points.map(point => ({ t: Number(point.t), p: Number(point.p) }))
     },
