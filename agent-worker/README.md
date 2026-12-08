@@ -15,16 +15,23 @@ A Cloudflare Worker + D1 orchestration service for autonomous draft generation. 
 - The legacy owner queue and data remain in place until the owner migration is explicitly run. The migration copies data into the owner's account, preserves legacy rows, preserves the existing Gemini key, and pauses legacy automation to prevent duplicate processing. The migration is idempotent and requires a private one-time token.
 - Android renders Short slide visuals plus device TTS to MP4. Books are exported as Markdown, PDF and EPUB in a ZIP; digital product files are packaged in a ZIP. This is not photorealistic AI video or stock footage.
 
+## Private owner-first access
+
+- Registration is invite-only. For the initial launch, set the Worker Secret `TRUSTED_ACCOUNT_EMAILS` to only the owner's email address. Later, add up to two friends' email addresses to the same secret; no app redesign or database change is needed. The Worker rejects registration when this secret is missing or malformed, rejects every non-allowlisted address, and enforces a hard maximum of three total accounts.
+- Existing account login is not affected by the allowlist. Keep this list private in Cloudflare Worker Secrets; never put it in the Android app or repository.
+- The global duplicate guard is active from the first account and checks Shorts, books and digital products across accounts. It backfills up to the 150 most recent historical drafts once, then stores only one-way fingerprints and hashed text shingles. Raw content is not copied between accounts or returned by the duplicate-check service. Similarity checks are heuristic, so human review remains necessary.
+
 ## Required Cloudflare configuration
 
 The production deployment workflow is manual-only (`workflow_dispatch`); merging a pull request does not deploy or run production D1 migrations. Before production rollout, the following must be configured in Cloudflare Dashboard → Workers & Pages → myearning-ai-backend → Settings → Variables and Secrets:
 
-1. USER_CREDENTIALS_ENCRYPTION_KEY — Worker Secret, base64 encoding of exactly 32 random bytes. Back it up securely outside GitHub. Losing it makes saved user provider keys undecryptable.
-2. OWNER_MIGRATION_TOKEN — Worker Secret, random value of at least 32 characters. Enter it only in the app's owner migration screen when copying the original owner's data.
-3. BREVO_API_KEY — Worker Secret for transactional verification and password-reset emails. Use a Brevo API key; never put it in the app or repository.
-4. AUTH_EMAIL_FROM — plain-text email address registered and verified as a sender in Brevo. Optional AUTH_EMAIL_NAME defaults to "MyEarning AI"; optional AUTH_PUBLIC_URL sets the public Worker origin used in email links.
-5. Keep the existing GEMINI_API_KEY Worker Secret until the owner migration has been completed and verified.
-6. APP_ACCESS_TOKEN is legacy-only. New account APIs use user sessions and do not require a new global token.
+1. TRUSTED_ACCOUNT_EMAILS — Worker Secret containing one comma-separated email address for the owner at launch. Add up to two friends later. Both registration and sign-in are restricted to this allowlist.
+2. USER_CREDENTIALS_ENCRYPTION_KEY — Worker Secret, base64 encoding of exactly 32 random bytes. Back it up securely outside GitHub. Losing it makes saved user provider keys undecryptable.
+3. OWNER_MIGRATION_TOKEN — Worker Secret, random value of at least 32 characters. Enter it only in the app's owner migration screen when copying the original owner's data.
+4. BREVO_API_KEY — Worker Secret for transactional verification and password-reset emails. Use a Brevo API key; never put it in the app or repository.
+5. AUTH_EMAIL_FROM — plain-text email address registered and verified as a sender in Brevo. Optional AUTH_EMAIL_NAME defaults to "MyEarning AI"; optional AUTH_PUBLIC_URL sets the public Worker origin used in email links.
+6. Keep the existing GEMINI_API_KEY Worker Secret until the owner migration has been completed and verified.
+7. APP_ACCESS_TOKEN is legacy-only. New account APIs use user sessions and do not require a new global token.
 
 Email delivery uses Brevo's transactional email API. A Brevo sender must be registered and verified; domain authentication is recommended for reliable delivery. The Worker refuses new registrations when the email service is not configured. Only token hashes are stored in D1. Verification links expire after 24 hours; reset links expire after 1 hour; both are single-use. Password reset revokes every active session for that account.
 

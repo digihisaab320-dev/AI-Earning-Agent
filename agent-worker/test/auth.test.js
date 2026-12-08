@@ -168,6 +168,7 @@ test("correct password is still rejected until email ownership is verified", asy
   const passwordHash = Buffer.from(bits).toString("base64");
   const db = { prepare(sql) {
     return {
+      first: async () => sql.includes("SELECT COUNT(*)") ? ({ total: 0 }) : null,
       bind() {
         if (sql.includes("auth_rate_limits")) return { first: async () => ({ attempts: 1 }) };
         if (sql.includes("FROM users")) return { first: async () => ({
@@ -181,7 +182,7 @@ test("correct password is still rejected until email ownership is verified", asy
   const response = await routeUserAuthForTest(new Request("https://agent.example/v1/auth/login", {
     method: "POST", headers: { "content-type": "application/json" },
     body: JSON.stringify({ email: "unverified@example.com", password })
-  }), { DB: db }, new URL("https://agent.example/v1/auth/login"));
+  }), { DB: db, TRUSTED_ACCOUNT_EMAILS: "unverified@example.com" }, new URL("https://agent.example/v1/auth/login"));
   assert.equal(response.status, 403);
   assert.deepEqual(await response.json(), { error: "EMAIL_NOT_VERIFIED" });
 });
@@ -242,6 +243,7 @@ test("registration sends a Brevo verification email and never creates a pre-veri
   const db = { prepare(sql) {
     statements.push(sql);
     return {
+      first: async () => sql.includes("SELECT COUNT(*)") ? ({ total: 0 }) : null,
       bind() {
         if (sql.includes("auth_rate_limits")) return { first: async () => ({ attempts: 1 }) };
         if (sql.includes("SELECT id FROM users")) return { first: async () => null };
@@ -257,7 +259,7 @@ test("registration sends a Brevo verification email and never creates a pre-veri
     const response = await routeUserAuthForTest(new Request("https://agent.example/v1/auth/register", {
       method: "POST", headers: { "content-type": "application/json" },
       body: JSON.stringify({ email: "new@example.com", password: "a-long-enough-password" })
-    }), { DB: db, BREVO_API_KEY: "test-api-key", AUTH_EMAIL_FROM: "noreply@example.test" },
+    }), { DB: db, BREVO_API_KEY: "test-api-key", AUTH_EMAIL_FROM: "noreply@example.test", TRUSTED_ACCOUNT_EMAILS: "owner@example.com,new@example.com,friend@example.com" },
     new URL("https://agent.example/v1/auth/register"));
     assert.equal(response.status, 200);
     const body = await response.json();

@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import worker, { validateOutput, localClock, scheduledTaskResult, buildDailyReport, isBookPublishingDay, maxDemandCandidates, processNextUserScheduledTask } from "../src/index.js";
+import { reserveUniqueContent } from "../src/duplicateGuard.js";
+import { trustedAccountEmails } from "../src/auth.js";
 
 test("health endpoint exposes status but no secret material", async () => {
   const response = await worker.fetch(new Request("https://agent.example/health"), {});
@@ -463,4 +465,169 @@ test("sales ledger rejects malformed amounts, currencies and imported entries wi
     }), env);
     assert.equal(response.status, 400);
   }
+});
+
+
+test("shared content registry blocks exact duplicates across separate accounts", async () => {
+  const stored = [];
+  const env = { DB: { prepare(sql) {
+    return { first: async () => sql.includes("global_content_registry_state") ? ({ value: "done" }) : null, bind(...values) {
+      if (sql.includes("global_content_registry_state")) return { first: async () => ({ value: "done" }) };
+      if (sql.includes("SELECT fingerprint,title_signature")) return { all: async () => ({ results: stored }) };
+      if (sql.includes("INSERT OR IGNORE INTO global_content_fingerprints")) return { run: async () => {
+        if (stored.some(row => row.fingerprint === values[0])) return { meta: { changes: 0 } };
+        stored.push({ fingerprint: values[0], studio: values[1], user_id: values[2],
+          title_signature: values[3], topic_hash: values[4], content_signature: values[5] });
+        return { meta: { changes: 1 } };
+      } };
+      throw new Error("Unexpected duplicate registry SQL: " + sql);
+    } };
+  } } };
+  const draft = { title: "Why the Moon Looks Larger Near the Horizon", summary: "An original science explanation",
+    topic: "Moon horizon illusion", hook: "A surprising visual effect",
+    script: Array.from({length: 90}, (_, i) => "science explanation visual perception horizon observation detail " + i).join(" "),
+    scenes: Array.from({length: 5}, (_, i) => ({ caption: "Scene " + i, voiceover: "Narration " + i, visualBrief: "Original visual " + i })) };
+  const first = await reserveUniqueContent(env, "shorts", draft, "friend-A");
+  const second = await reserveUniqueContent(env, "shorts", draft, "friend-B");
+  assert.equal(first.unique, true);
+  assert.equal(second.unique, false);
+  assert.equal(second.reason, "exact_match");
+  assert.equal(stored.length, 1);
+  assert.equal(stored[0].user_id, "friend-A");
+  assert.equal("script" in stored[0], false);
+});
+
+test("shared content registry rejects substantially similar scripts even with a different title", async () => {
+  const stored = [];
+  const env = { DB: { prepare(sql) {
+    return { first: async () => sql.includes("global_content_registry_state") ? ({ value: "done" }) : null, bind(...values) {
+      if (sql.includes("global_content_registry_state")) return { first: async () => ({ value: "done" }) };
+      if (sql.includes("SELECT fingerprint,title_signature")) return { all: async () => ({ results: stored }) };
+      if (sql.includes("INSERT OR IGNORE INTO global_content_fingerprints")) return { run: async () => {
+        stored.push({ fingerprint: values[0], studio: values[1], user_id: values[2],
+          title_signature: values[3], topic_hash: values[4], content_signature: values[5] });
+        return { meta: { changes: 1 } };
+      } };
+      throw new Error("Unexpected duplicate registry SQL: " + sql);
+    } };
+  } } };
+  const script = Array.from({length: 100}, (_, i) => "distinctive educational narrative explains a fascinating scientific principle through a clear practical example number " + i).join(" ");
+  const first = { title: "A Different Science Story", summary: "A short explanation", topic: "Topic Alpha", script,
+    scenes: Array.from({length: 5}, (_, i) => ({caption:"Caption "+i,voiceover:"Voice "+i,visualBrief:"Visual "+i})) };
+  const second = { ...first, title: "A Completely New Headline", topic: "Topic Beta" };
+  assert.equal((await reserveUniqueContent(env, "shorts", first, "friend-A")).unique, true);
+  const duplicate = await reserveUniqueContent(env, "shorts", second, "friend-C");
+  assert.equal(duplicate.unique, false);
+  assert.equal(duplicate.reason, "similar_content");
+});
+
+
+test("registration supports owner-only launch and later expansion to three trusted accounts", async () => {
+  const request = email => new Request("https://agent.example/v1/auth/register", {
+    method: "POST", headers: { "content-type": "application/json", "cf-connecting-ip": "192.0.2.1" },
+    body: JSON.stringify({ email, password: "a-very-long-test-password" })
+  });
+  const baseDb = { prepare(sql) { return { first: async () => sql.includes("COUNT(*)") ? ({ total: 2 }) : null, bind() { return { first: async () => {
+    if (sql.includes("auth_rate_limits")) return { attempts: 1 };
+    if (sql.includes("COUNT(*)")) return { total: 2 };
+    throw new Error("Unexpected registration query: " + sql);
+  } }; } }; } };
+  const common = { DB: baseDb, BREVO_API_KEY: "configured-test-key", AUTH_EMAIL_FROM: "verified@example.com" };
+  const missing = await worker.fetch(request("friend@example.com"), common);
+  assert.equal(missing.status, 503);
+  assert.equal((await missing.json()).error, "PRIVATE_ACCOUNT_ALLOWLIST_NOT_CONFIGURED");
+
+  assert.deepEqual(trustedAccountEmails({ TRUSTED_ACCOUNT_EMAILS: "owner@example.com" }), ["owner@example.com"]);
+  assert.deepEqual(trustedAccountEmails({ TRUSTED_ACCOUNT_EMAILS: "owner@example.com,friend1@example.com,friend2@example.com" }),
+    ["owner@example.com", "friend1@example.com", "friend2@example.com"]);
+  assert.equal(trustedAccountEmails({ TRUSTED_ACCOUNT_EMAILS: "owner@example.com,not-an-email" }), null);
+  assert.equal(trustedAccountEmails({ TRUSTED_ACCOUNT_EMAILS: "owner@example.com,friend1@example.com,friend2@example.com,fourth@example.com" }), null);
+
+  const notInvited = await worker.fetch(request("friend1@example.com"), {
+    ...common, TRUSTED_ACCOUNT_EMAILS: "owner@example.com"
+  });
+  assert.equal(notInvited.status, 403);
+  assert.equal((await notInvited.json()).error, "INVITE_ONLY_ACCOUNT");
+
+  const allowedButFull = await worker.fetch(request("friend1@example.com"), {
+    ...common, TRUSTED_ACCOUNT_EMAILS: "owner@example.com,friend1@example.com,friend2@example.com",
+    DB: { prepare(sql) { return { first: async () => sql.includes("COUNT(*)") ? ({ total: 3 }) : null, bind() { return { first: async () => {
+      if (sql.includes("auth_rate_limits")) return { attempts: 1 };
+      if (sql.includes("COUNT(*)")) return { total: 3 };
+      throw new Error("Unexpected registration query: " + sql);
+    } }; } }; } }
+  });
+  assert.equal(allowedButFull.status, 403);
+  assert.equal((await allowedButFull.json()).error, "TRUSTED_ACCOUNT_LIMIT_REACHED");
+});
+
+
+test("owner-first allowlist also blocks sign-in for non-invited accounts", async () => {
+  const request = email => new Request("https://agent.example/v1/auth/login", {
+    method: "POST", headers: { "content-type": "application/json", "cf-connecting-ip": "192.0.2.1" },
+    body: JSON.stringify({ email, password: "a-very-long-test-password" })
+  });
+  let userLookupCount = 0;
+  const db = { prepare(sql) { return { bind() { return { first: async () => {
+    if (sql.includes("auth_rate_limits")) return { attempts: 1 };
+    if (sql.includes("FROM users WHERE email")) { userLookupCount++; return null; }
+    throw new Error("Unexpected login query: " + sql);
+  } }; } }; } };
+  const common = { DB: db };
+  const missing = await worker.fetch(request("owner@example.com"), common);
+  assert.equal(missing.status, 503);
+  assert.equal((await missing.json()).error, "PRIVATE_ACCOUNT_ALLOWLIST_NOT_CONFIGURED");
+
+  const denied = await worker.fetch(request("friend@example.com"), {
+    ...common, TRUSTED_ACCOUNT_EMAILS: "owner@example.com"
+  });
+  assert.equal(denied.status, 403);
+  assert.equal((await denied.json()).error, "INVITE_ONLY_ACCOUNT");
+  assert.equal(userLookupCount, 0);
+
+  const owner = await worker.fetch(request("owner@example.com"), {
+    ...common, TRUSTED_ACCOUNT_EMAILS: "owner@example.com"
+  });
+  assert.equal(owner.status, 401);
+  assert.equal((await owner.json()).error, "INVALID_EMAIL_OR_PASSWORD");
+  assert.equal(userLookupCount, 1);
+});
+
+
+test("historical drafts are backfilled with content shingles before new generation", async () => {
+  const stored = [];
+  const historicalOutput = {
+    title: "An Older Science Short", summary: "Science explanation", topic: "Older topic",
+    script: Array.from({length: 100}, (_, i) => "recognizable educational narration explains the same natural science concept with detailed practical examples " + i).join(" "),
+    scenes: Array.from({length: 5}, (_, i) => ({caption:"Old caption "+i,voiceover:"Old narration "+i,visualBrief:"Old visual "+i}))
+  };
+  let seeded = false;
+  const env = { DB: { prepare(sql) {
+    return { first: async () => sql.includes("global_content_registry_state") && seeded ? ({ value: "done" }) : null,
+      all: async () => {
+        if (sql.includes("SELECT studio,user_id,artifact_json")) return { results: [{
+          studio: "shorts", user_id: "owner-id",
+          artifact_json: JSON.stringify({ generatedAt: "2026-12-08T00:00:00Z", output: historicalOutput })
+        }] };
+        if (sql.includes("SELECT fingerprint,title_signature")) return { results: stored };
+        throw new Error("Unexpected historical backfill query: " + sql);
+      },
+      bind(...values) {
+        if (sql.includes("SELECT fingerprint,title_signature")) return { all: async () => ({ results: stored }) };
+        if (sql.includes("INSERT OR IGNORE INTO global_content_fingerprints")) return { run: async () => {
+          stored.push({ fingerprint: values[0], studio: values[1], user_id: values[2],
+            title_signature: values[3], topic_hash: values[4], content_signature: values[5] });
+          return { meta: { changes: 1 } };
+        } };
+        if (sql.includes("global_content_registry_state")) return { run: async () => { seeded = true; return { meta: { changes: 1 } }; } };
+        throw new Error("Unexpected historical backfill write: " + sql);
+      }
+    };
+  } } };
+  const candidate = { ...historicalOutput, title: "A New Headline", topic: "A new angle" };
+  const result = await reserveUniqueContent(env, "shorts", candidate, "owner-id");
+  assert.equal(stored.length, 1);
+  assert.ok(JSON.parse(stored[0].content_signature).length > 0);
+  assert.equal(result.unique, false);
+  assert.equal(result.reason, "similar_content");
 });
