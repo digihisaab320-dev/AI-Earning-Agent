@@ -1,0 +1,335 @@
+package com.myearning.ai
+
+import android.content.Context
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import org.json.JSONArray
+import org.json.JSONObject
+
+private val Purple = Color(0xFF6654D9)
+private val Blue = Color(0xFF2876D2)
+private val Muted = Color(0xFF687386)
+private val Page = Color(0xFFF6F7FC)
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContent { MyEarningApp() }
+    }
+}
+
+private data class Idea(val title: String, val category: String, val demand: String, val competition: String, val source: String)
+
+private fun readIdeas(context: Context): List<Idea> {
+    val raw = context.getSharedPreferences("myearning", Context.MODE_PRIVATE).getString("ideas", "[]") ?: "[]"
+    return try {
+        val array = JSONArray(raw)
+        (0 until array.length()).map { i ->
+            val o = array.getJSONObject(i)
+            Idea(o.optString("title"), o.optString("category"), o.optString("demand"), o.optString("competition"), o.optString("source"))
+        }
+    } catch (_: Exception) { emptyList() }
+}
+
+private fun writeIdeas(context: Context, ideas: List<Idea>) {
+    val array = JSONArray()
+    ideas.forEach { idea ->
+        array.put(JSONObject().apply {
+            put("title", idea.title); put("category", idea.category); put("demand", idea.demand)
+            put("competition", idea.competition); put("source", idea.source)
+        })
+    }
+    context.getSharedPreferences("myearning", Context.MODE_PRIVATE).edit().putString("ideas", array.toString()).apply()
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun MyEarningApp() {
+    val context = LocalContext.current
+    var page by rememberSaveable { mutableStateOf("Home") }
+    var ideas by remember { mutableStateOf(readIdeas(context)) }
+    var paused by rememberSaveable { mutableStateOf(context.getSharedPreferences("myearning", Context.MODE_PRIVATE).getBoolean("paused", true)) }
+    var addDialog by remember { mutableStateOf(false) }
+
+    val nav = listOf("Home", "Research", "Studios", "More")
+    val navIcons = listOf(Icons.Default.Home, Icons.Default.Search, Icons.Default.MenuBook, Icons.Default.MoreHoriz)
+
+    MaterialTheme(colorScheme = lightColorScheme(primary = Purple, secondary = Blue, background = Page, surface = Color.White)) {
+        Scaffold(
+            containerColor = Page,
+            topBar = {
+                CenterAlignedTopAppBar(
+                    title = { Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("MyEarning AI", fontWeight = FontWeight.Bold)
+                        Text("Your digital business assistant", style = MaterialTheme.typography.labelSmall, color = Muted)
+                    } },
+                    actions = { IconButton(onClick = { page = "Settings" }) { Icon(Icons.Default.Settings, "Settings") } },
+                    colors = TopAppBarDefaults.centerAlignedTopAppBarColors(containerColor = Color.White)
+                )
+            },
+            bottomBar = {
+                NavigationBar(containerColor = Color.White) {
+                    nav.forEachIndexed { i, label ->
+                        NavigationBarItem(
+                            selected = page == label || (label == "Studios" && page in listOf("Book Studio", "Product Studio")),
+                            onClick = { page = label },
+                            icon = { Icon(navIcons[i], null) },
+                            label = { Text(label) }
+                        )
+                    }
+                }
+            }
+        ) { padding ->
+            Box(Modifier.fillMaxSize().padding(padding)) {
+                when (page) {
+                    "Home" -> HomeScreen(ideas.size, paused, { page = "Research" }, { page = "Studios" }, { page = "Approvals" })
+                    "Research" -> ResearchScreen(ideas, { addDialog = true })
+                    "Studios" -> StudiosScreen({ page = "Book Studio" }, { page = "Product Studio" })
+                    "Book Studio" -> StudioScreen("Book Publishing Studio", "Demand-led English ebooks, paperbacks and workbooks", listOf("Research reader problems and search demand", "Validate competing books and buyer intent", "Create an original outline and manuscript", "Fact-check, edit and proofread", "Format ebook and paperback files", "Prepare the store listing"), { page = "Studios" })
+                    "Product Studio" -> StudioScreen("Digital Product Studio", "Useful downloadable products and business tools", listOf("Find a real customer problem", "Validate demand and competition", "Create templates, spreadsheets or guides", "Test formulas and usability", "Prepare previews and listing copy"), { page = "Studios" })
+                    "More" -> MoreScreen { page = it }
+                    "Approvals" -> EmptyScreen(Icons.Default.VerifiedUser, "No pending approvals", "Public publishing, paid promotion and financial actions will appear here for your confirmation.")
+                    "Finance" -> EmptyScreen(Icons.Default.AccountBalanceWallet, "No sales recorded yet", "Actual sales and platform fees can be tracked here later. No sample income is being displayed.")
+                    "Settings" -> SettingsScreen(paused, {
+                        paused = it
+                        context.getSharedPreferences("myearning", Context.MODE_PRIVATE).edit().putBoolean("paused", it).apply()
+                    })
+                }
+            }
+        }
+    }
+
+    if (addDialog) {
+        AddIdeaDialog(
+            onClose = { addDialog = false },
+            onSave = { idea -> ideas = ideas + idea; writeIdeas(context, ideas); addDialog = false }
+        )
+    }
+}
+
+@Composable
+private fun HomeScreen(count: Int, paused: Boolean, research: () -> Unit, studios: () -> Unit, approvals: () -> Unit) {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        item {
+            Text("Build your publishing business", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+            Text("Research opportunities, create useful products and manage your workflow in one place.", color = Muted)
+        }
+        item { Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Metric("Books published", "0", Icons.Default.MenuBook, Modifier.weight(1f))
+            Metric("Products published", "0", Icons.Default.Inventory2, Modifier.weight(1f))
+        } }
+        item { Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Metric("Recorded sales", "0", Icons.Default.Payments, Modifier.weight(1f))
+            Metric("Research ideas", count.toString(), Icons.Default.Lightbulb, Modifier.weight(1f))
+        } }
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(if (paused) Icons.Default.PauseCircle else Icons.Default.PlayCircle, null, tint = Purple)
+                        Spacer(Modifier.width(8.dp))
+                        Text(if (paused) "Automation is paused" else "Automation is enabled", fontWeight = FontWeight.SemiBold)
+                    }
+                    Text("Phase 1 is a local control center. AI research and background jobs are not connected yet.", color = Muted)
+                    Text("Publishing and financial actions always require your confirmation.", color = Muted, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+        item { Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Button(onClick = research, modifier = Modifier.weight(1f)) { Icon(Icons.Default.Search, null); Spacer(Modifier.width(6.dp)); Text("Research") }
+            OutlinedButton(onClick = studios, modifier = Modifier.weight(1f)) { Icon(Icons.Default.MenuBook, null); Spacer(Modifier.width(6.dp)); Text("Studios") }
+        } }
+        item {
+            Card(Modifier.fillMaxWidth().clickable(onClick = approvals), colors = CardDefaults.cardColors(containerColor = Color.White)) {
+                Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.VerifiedUser, null, tint = Purple); Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("Approval Center", fontWeight = FontWeight.SemiBold)
+                        Text("No public action can run without your approval.", color = Muted, style = MaterialTheme.typography.bodySmall)
+                    }
+                    Icon(Icons.Default.ChevronRight, null)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Metric(title: String, value: String, icon: ImageVector, modifier: Modifier) {
+    Card(modifier, colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(18.dp)) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+            Icon(icon, null, tint = Purple)
+            Text(value, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+            Text(title, style = MaterialTheme.typography.bodySmall, color = Muted)
+        }
+    }
+}
+
+@Composable
+private fun ResearchScreen(ideas: List<Idea>, add: () -> Unit) {
+    Column(Modifier.fillMaxSize().padding(16.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Opportunity Research", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                Text("Save ideas and compare evidence before creating.", color = Muted)
+            }
+            FilledTonalIconButton(onClick = add) { Icon(Icons.Default.Add, "Add idea") }
+        }
+        Spacer(Modifier.height(14.dp))
+        if (ideas.isEmpty()) {
+            EmptyScreen(Icons.Default.Search, "No research ideas yet", "Add an idea manually for now. Automated market research will arrive in a later phase.")
+        } else {
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                items(ideas) { idea ->
+                    Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
+                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Text(idea.title, fontWeight = FontWeight.Bold)
+                            Text(idea.category, color = Purple, style = MaterialTheme.typography.labelMedium)
+                            Text("Demand: ${idea.demand.ifBlank { "Not researched" }}", color = Muted, style = MaterialTheme.typography.bodySmall)
+                            Text("Competition: ${idea.competition.ifBlank { "Not researched" }}", color = Muted, style = MaterialTheme.typography.bodySmall)
+                            if (idea.source.isNotBlank()) Text("Source: ${idea.source}", color = Blue, style = MaterialTheme.typography.bodySmall)
+                            Text("Research draft • Not validated", color = Color(0xFF9A6700), style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StudiosScreen(books: () -> Unit, products: () -> Unit) {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        item { Text("Creation Studios", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold); Text("Choose what you want to create. Nothing is published automatically.", color = Muted) }
+        item { StudioCard("Book Publishing Studio", "Research-led English ebooks, paperbacks, workbooks and original fiction/nonfiction.", Icons.Default.MenuBook, books) }
+        item { StudioCard("Digital Product Studio", "Templates, spreadsheets, planners, business kits and downloadable guides.", Icons.Default.Inventory2, products) }
+    }
+}
+
+@Composable
+private fun StudioCard(title: String, description: String, icon: ImageVector, click: () -> Unit) {
+    Card(Modifier.fillMaxWidth().clickable(onClick = click), colors = CardDefaults.cardColors(containerColor = Color.White)) {
+        Row(Modifier.padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(icon, null, tint = Purple, modifier = Modifier.size(34.dp)); Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) { Text(title, fontWeight = FontWeight.Bold); Text(description, color = Muted, style = MaterialTheme.typography.bodySmall) }
+            Icon(Icons.Default.ChevronRight, null)
+        }
+    }
+}
+
+@Composable
+private fun StudioScreen(title: String, subtitle: String, steps: List<String>, back: () -> Unit) {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        item { TextButton(onClick = back) { Icon(Icons.Default.ArrowBack, null); Text("  All studios") }; Text(title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold); Text(subtitle, color = Muted) }
+        items(steps) { step ->
+            Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
+                Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Default.RadioButtonUnchecked, null, tint = Purple); Spacer(Modifier.width(10.dp)); Text(step) }
+            }
+        }
+        item { Text("Workflow preview only. AI writing, file generation and marketplace connections will be added in later phases.", color = Muted, style = MaterialTheme.typography.bodySmall) }
+    }
+}
+
+@Composable
+private fun MoreScreen(navigate: (String) -> Unit) {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        item { Text("Business Management", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold); Text("Manage approvals, records and agent preferences.", color = Muted) }
+        item { MenuItem("Approval Center", "Review actions requiring your permission", Icons.Default.VerifiedUser) { navigate("Approvals") } }
+        item { MenuItem("Sales & Finance", "Track actual sales, fees and refunds", Icons.Default.AccountBalanceWallet) { navigate("Finance") } }
+        item { MenuItem("Settings", "Automation pause, budget and privacy", Icons.Default.Settings) { navigate("Settings") } }
+    }
+}
+
+@Composable
+private fun MenuItem(title: String, subtitle: String, icon: ImageVector, click: () -> Unit) {
+    Card(Modifier.fillMaxWidth().clickable(onClick = click), colors = CardDefaults.cardColors(containerColor = Color.White)) {
+        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(icon, null, tint = Purple); Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) { Text(title, fontWeight = FontWeight.SemiBold); Text(subtitle, color = Muted, style = MaterialTheme.typography.bodySmall) }
+            Icon(Icons.Default.ChevronRight, null)
+        }
+    }
+}
+
+@Composable
+private fun SettingsScreen(paused: Boolean, changePaused: (Boolean) -> Unit) {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item { Text("Settings & Safety", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold); Text("Starting budget: \$0. No paid action is enabled.", color = Muted) }
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
+                Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) { Text("Pause automation", fontWeight = FontWeight.SemiBold); Text("Future scheduled jobs remain paused until configured.", color = Muted, style = MaterialTheme.typography.bodySmall) }
+                    Switch(checked = paused, onCheckedChange = changePaused)
+                }
+            }
+        }
+        item { InfoCard("Budget cap", "\$0", "No paid API, hosting, advertising or marketplace expenses without permission.") }
+        item { InfoCard("Publishing protection", "Approval required", "Public publishing, paid promotion, refunds, withdrawals and legal declarations stay under your control.") }
+        item { InfoCard("Privacy", "No accounts connected", "Phase 1 does not request API keys, store passwords or banking details.") }
+        item { InfoCard("Current capability", "Local foundation only", "AI research, cloud scheduling and store integrations are not active yet.") }
+    }
+}
+
+@Composable
+private fun InfoCard(title: String, value: String, description: String) {
+    Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            Text(title, color = Muted, style = MaterialTheme.typography.labelMedium)
+            Text(value, fontWeight = FontWeight.Bold)
+            Text(description, color = Muted, style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}
+
+@Composable
+private fun EmptyScreen(icon: ImageVector, title: String, description: String) {
+    Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Icon(icon, null, tint = Purple, modifier = Modifier.size(42.dp))
+            Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            Text(description, color = Muted, style = MaterialTheme.typography.bodyMedium)
+        }
+    }
+}
+
+@Composable
+private fun AddIdeaDialog(onClose: () -> Unit, onSave: (Idea) -> Unit) {
+    var title by remember { mutableStateOf("") }
+    var category by remember { mutableStateOf("Book idea") }
+    var demand by remember { mutableStateOf("") }
+    var competition by remember { mutableStateOf("") }
+    var source by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("Add research idea") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                OutlinedTextField(title, { title = it }, label = { Text("Idea title *") }, singleLine = true)
+                OutlinedTextField(category, { category = it }, label = { Text("Category") }, singleLine = true)
+                OutlinedTextField(demand, { demand = it }, label = { Text("Demand evidence (optional)") })
+                OutlinedTextField(competition, { competition = it }, label = { Text("Competition notes (optional)") })
+                OutlinedTextField(source, { source = it }, label = { Text("Source URL (optional)") }, singleLine = true)
+            }
+        },
+        confirmButton = { Button(enabled = title.isNotBlank(), onClick = { onSave(Idea(title.trim(), category.trim(), demand.trim(), competition.trim(), source.trim())) }) { Text("Save idea") } },
+        dismissButton = { TextButton(onClick = onClose) { Text("Cancel") } }
+    )
+}
