@@ -691,10 +691,13 @@ async function handleUserApi(request, env, url, user) {
   }
   return json({ error: "NOT_FOUND" }, 404);
 }
+function credentialEncryptionKeyDecodedBytes(env) {
+  if (!env.USER_CREDENTIALS_ENCRYPTION_KEY) return 0;
+  try { return atob(env.USER_CREDENTIALS_ENCRYPTION_KEY).length; }
+  catch { return -1; }
+}
 function hasValidCredentialEncryptionKey(env) {
-  if (!env.USER_CREDENTIALS_ENCRYPTION_KEY) return false;
-  try { return atob(env.USER_CREDENTIALS_ENCRYPTION_KEY).length === 32; }
-  catch { return false; }
+  return credentialEncryptionKeyDecodedBytes(env) === 32;
 }
 async function handle(request, env) {
   const url = new URL(request.url);
@@ -705,7 +708,7 @@ async function handle(request, env) {
     if (!user) return json({ error: "UNAUTHORIZED" }, 401);
     return handleUserApi(request, env, url, user);
   }
-  if (url.pathname === "/health" && request.method === "GET") return json({ ok: true, service: "MyEarning AI Agent", configured: Boolean(env.DB && hasValidCredentialEncryptionKey(env)), legacyConfigured: Boolean(env.APP_ACCESS_TOKEN && env.GEMINI_API_KEY && env.DB), diagnostics: { databaseBound: Boolean(env.DB), encryptionKeyPresent: Boolean(env.USER_CREDENTIALS_ENCRYPTION_KEY), encryptionKeyValid: hasValidCredentialEncryptionKey(env) } });
+  if (url.pathname === "/health" && request.method === "GET") return json({ ok: true, service: "MyEarning AI Agent", configured: Boolean(env.DB && hasValidCredentialEncryptionKey(env)), legacyConfigured: Boolean(env.APP_ACCESS_TOKEN && env.GEMINI_API_KEY && env.DB), diagnostics: { databaseBound: Boolean(env.DB), encryptionKeyPresent: Boolean(env.USER_CREDENTIALS_ENCRYPTION_KEY), encryptionKeyValid: hasValidCredentialEncryptionKey(env), encryptionKeyDecodedBytes: credentialEncryptionKeyDecodedBytes(env) } });
   if (!await authorized(request, env)) return json({ error: "UNAUTHORIZED" }, 401);
   if (url.pathname === "/v1/schedule" && request.method === "GET") {
     const local = localClock();
