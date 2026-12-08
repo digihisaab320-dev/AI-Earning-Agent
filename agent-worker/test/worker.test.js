@@ -592,3 +592,41 @@ test("owner-first allowlist also blocks sign-in for non-invited accounts", async
   assert.equal((await owner.json()).error, "INVALID_EMAIL_OR_PASSWORD");
   assert.equal(userLookupCount, 1);
 });
+
+
+test("historical drafts are backfilled with content shingles before new generation", async () => {
+  const stored = [];
+  const historicalOutput = {
+    title: "An Older Science Short", summary: "Science explanation", topic: "Older topic",
+    script: Array.from({length: 100}, (_, i) => "recognizable educational narration explains the same natural science concept with detailed practical examples " + i).join(" "),
+    scenes: Array.from({length: 5}, (_, i) => ({caption:"Old caption "+i,voiceover:"Old narration "+i,visualBrief:"Old visual "+i}))
+  };
+  let seeded = false;
+  const env = { DB: { prepare(sql) {
+    return { first: async () => sql.includes("global_content_registry_state") && seeded ? ({ value: "done" }) : null,
+      all: async () => {
+        if (sql.includes("SELECT studio,user_id,artifact_json")) return { results: [{
+          studio: "shorts", user_id: "owner-id",
+          artifact_json: JSON.stringify({ generatedAt: "2026-12-08T00:00:00Z", output: historicalOutput })
+        }] };
+        if (sql.includes("SELECT fingerprint,title_signature")) return { results: stored };
+        throw new Error("Unexpected historical backfill query: " + sql);
+      },
+      bind(...values) {
+        if (sql.includes("INSERT OR IGNORE INTO global_content_fingerprints")) return { run: async () => {
+          stored.push({ fingerprint: values[0], studio: values[1], user_id: values[2],
+            title_signature: values[3], topic_hash: values[4], content_signature: values[5] });
+          return { meta: { changes: 1 } };
+        } };
+        if (sql.includes("global_content_registry_state")) return { run: async () => { seeded = true; return { meta: { changes: 1 } }; } };
+        throw new Error("Unexpected historical backfill write: " + sql);
+      }
+    };
+  } } };
+  const candidate = { ...historicalOutput, title: "A New Headline", topic: "A new angle" };
+  const result = await reserveUniqueContent(env, "shorts", candidate, "owner-id");
+  assert.equal(stored.length, 1);
+  assert.ok(JSON.parse(stored[0].content_signature).length > 0);
+  assert.equal(result.unique, false);
+  assert.equal(result.reason, "similar_content");
+});
