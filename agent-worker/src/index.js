@@ -1,5 +1,6 @@
 import { routeUserAuth, authenticateUser, loadUserProviderCredential, encryptUserProviderCredential } from "./auth.js";
 import { reserveUniqueContent } from "./duplicateGuard.js";
+import { getXauMarketSnapshot } from "./xauMarket.js";
 const JSON_HEADERS = { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" };
 const MAX_BODY_BYTES = 4096;
 const ALLOWED_STUDIOS = new Set(["shorts", "book", "product"]);
@@ -656,6 +657,9 @@ async function handleUserApi(request, env, url, user) {
       ownerMigration: { completed: Boolean(migration), migratedAt: migration?.migrated_at || null },
       readyForGeneration: Boolean(env.DB && encryptionKeyValid && providerConfigured && !automationPaused)
     });
+  }
+  if (url.pathname === "/v2/trading/market" && request.method === "GET") {
+    return json(await getXauMarketSnapshot());
   }
   if (url.pathname === "/v2/owner-migration" && request.method === "POST") {
     return migrateOwnerData(request, env, user);
