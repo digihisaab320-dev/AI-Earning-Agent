@@ -1,9 +1,14 @@
 package com.myearning.ai
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -21,6 +26,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -440,6 +446,15 @@ private fun SettingsScreen(paused: Boolean, changePaused: (Boolean) -> Unit) {
     val context = LocalContext.current
     val agentStore = remember { AgentConnectionStore(context) }
     val executor = remember { java.util.concurrent.Executors.newSingleThreadExecutor() }
+    var notificationsAllowed by remember {
+        mutableStateOf(
+            Build.VERSION.SDK_INT < 33 ||
+                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        )
+    }
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted -> notificationsAllowed = granted }
     var remoteStatus by remember { mutableStateOf(if (agentStore.isConfigured()) "Account session is saved on this device. Server status is checked when you change a control." else "Sign in under More → Account & AI Provider to control server-side automation.") }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item { Text("Settings & Safety", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold); Text("Starting budget: \$0. No paid action is enabled.", color = Muted) }
@@ -492,6 +507,24 @@ private fun SettingsScreen(paused: Boolean, changePaused: (Boolean) -> Unit) {
             }
         }
         item { Text(remoteStatus, color = Muted, style = MaterialTheme.typography.bodySmall) }
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
+                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Agent result notifications", fontWeight = FontWeight.SemiBold)
+                    Text(
+                        if (notificationsAllowed) "Notifications are enabled. Android can alert you when a draft is ready for review."
+                        else "Allow notifications to receive alerts when your Shorts, book or product draft is ready.",
+                        color = Muted,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    OutlinedButton(
+                        enabled = !notificationsAllowed && Build.VERSION.SDK_INT >= 33,
+                        onClick = { notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text(if (notificationsAllowed) "Notifications enabled" else "Enable result notifications") }
+                }
+            }
+        }
         item { InfoCard("Budget cap", "\$0", "No paid API, hosting, advertising or marketplace expenses without permission.") }
         item { InfoCard("Publishing protection", "Approval required", "Public publishing, paid promotion, refunds, withdrawals and legal declarations stay under your control.") }
         item { InfoCard("Account connection", if (agentStore.isConfigured()) "Session saved" else "Not signed in", "Your account session is encrypted with Android Keystore. Provider API keys remain encrypted on the server and are not stored in the APK.") }
