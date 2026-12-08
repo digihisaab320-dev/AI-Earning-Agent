@@ -173,6 +173,16 @@ class AgentApiClient(private val store: AgentConnectionStore) {
     fun setAutomationPaused(paused: Boolean): JSONObject = request("/v2/control", "POST", JSONObject().put("paused", paused), true)
     fun emergencyStop(): JSONObject = request("/v2/control", "POST", JSONObject().put("paused", true).put("emergencyStop", true), true)
     fun clearEmergencyStop(): JSONObject = request("/v2/control", "POST", JSONObject().put("paused", true).put("emergencyStop", false).put("clearEmergencyStop", true), true)
+    fun salesLedger(): JSONObject = request("/v2/sales", "GET", null, true)
+    fun recordSalesEntry(entryType: String, amountMinor: Long, currency: String, channel: String, occurredAt: String, note: String): JSONObject =
+        request("/v2/sales", "POST", JSONObject()
+            .put("entryType", entryType)
+            .put("amountMinor", amountMinor)
+            .put("currency", currency.uppercase())
+            .put("channel", channel)
+            .put("source", "manual")
+            .put("occurredAt", occurredAt)
+            .put("note", note), true)
     fun listJobSummaries(studio: String): List<AgentJob> = parseJobs(request("/v2/jobs?studio=$studio&summary=1", "GET", null, true))
     fun listJobs(studio: String): List<AgentJob> = parseJobs(request("/v2/jobs?studio=$studio", "GET", null, true))
     private fun parseJobs(response: JSONObject): List<AgentJob> {
