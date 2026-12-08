@@ -182,7 +182,7 @@ test("correct password is still rejected until email ownership is verified", asy
   const response = await routeUserAuthForTest(new Request("https://agent.example/v1/auth/login", {
     method: "POST", headers: { "content-type": "application/json" },
     body: JSON.stringify({ email: "unverified@example.com", password })
-  }), { DB: db }, new URL("https://agent.example/v1/auth/login"));
+  }), { DB: db, TRUSTED_ACCOUNT_EMAILS: "unverified@example.com" }, new URL("https://agent.example/v1/auth/login"));
   assert.equal(response.status, 403);
   assert.deepEqual(await response.json(), { error: "EMAIL_NOT_VERIFIED" });
 });
