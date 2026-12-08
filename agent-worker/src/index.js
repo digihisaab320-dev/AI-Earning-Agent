@@ -616,6 +616,39 @@ async function migrateOwnerData(request, env, user) {
 }
 
 async function handleUserApi(request, env, url, user) {
+  if (url.pathname === "/v2/readiness" && request.method === "GET") {
+    const [settings, credentials, migration, legacySettings] = await Promise.all([
+      env.DB.prepare("SELECT automation_paused,emergency_stop,selected_provider,fallback_provider,updated_at FROM user_agent_settings WHERE user_id=?")
+        .bind(user.id).first(),
+      env.DB.prepare("SELECT provider FROM provider_credentials WHERE user_id=? ORDER BY provider")
+        .bind(user.id).all(),
+      env.DB.prepare("SELECT migrated_at FROM user_migration_state WHERE user_id=? AND migration_key='legacy_owner_v1'")
+        .bind(user.id).first(),
+      env.DB.prepare("SELECT automation_paused,emergency_stop FROM agent_settings WHERE id=1").first()
+    ]);
+    const availableProviders = (credentials.results || []).map(row => row.provider);
+    const selectedProvider = settings?.selected_provider || "gemini";
+    const providerConfigured = availableProviders.includes(selectedProvider);
+    const automationPaused = !settings || Number(settings.automation_paused) !== 0 || Number(settings.emergency_stop) !== 0;
+    const emergencyStop = !settings || Number(settings.emergency_stop) !== 0;
+    const legacyAutomationPaused = !legacySettings || Number(legacySettings.automation_paused) !== 0 || Number(legacySettings.emergency_stop) !== 0;
+    const encryptionKeyValid = hasValidCredentialEncryptionKey(env);
+    return json({
+      ok: true,
+      account: { email: user.email, emailVerified: true },
+      backend: { databaseBound: Boolean(env.DB), encryptionKeyValid },
+      provider: {
+        selected: selectedProvider,
+        fallback: settings?.fallback_provider || null,
+        available: availableProviders,
+        configured: providerConfigured
+      },
+      automation: { paused: automationPaused, emergencyStop },
+      ownerMigration: { completed: Boolean(migration), migratedAt: migration?.migrated_at || null },
+      legacyAutomationPaused,
+      readyForGeneration: Boolean(env.DB && encryptionKeyValid && providerConfigured && !automationPaused)
+    });
+  }
   if (url.pathname === "/v2/owner-migration" && request.method === "POST") {
     return migrateOwnerData(request, env, user);
   }
