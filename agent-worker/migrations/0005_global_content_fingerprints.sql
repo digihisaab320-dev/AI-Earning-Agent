@@ -20,3 +20,11 @@ CREATE TABLE IF NOT EXISTS global_content_registry_state (
   value TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
+
+-- Enforce the three-account ceiling atomically, including concurrent registration attempts.
+CREATE TRIGGER IF NOT EXISTS enforce_three_trusted_accounts
+BEFORE INSERT ON users
+WHEN (SELECT COUNT(*) FROM users) >= 3
+BEGIN
+  SELECT RAISE(ABORT, 'TRUSTED_ACCOUNT_LIMIT_REACHED');
+END;
