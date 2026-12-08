@@ -16,10 +16,9 @@ const freshSpot = {
   data_state: { status: "fresh", age_seconds: 30 }
 };
 const freshIntraday = {
-  updated_at: "2026-12-09T11:58:00.000Z",
   data_state: { status: "fresh" },
   coverage_seconds: 4 * 60 * 60,
-  points: Array.from({ length: 48 }, (_, i) => ({ t: Math.floor(now / 1000) - (48 - i) * 300, p: 4200 + i / 10 }))
+  points: Array.from({ length: 48 }, (_, i) => ({ t: Math.floor(now / 1000) - (48 - i) * 120, p: 4200 + i / 10 }))
 };
 
 test("fresh indicative quote is returned but never becomes a BUY or SELL call", async () => {
@@ -27,6 +26,7 @@ test("fresh indicative quote is returned but never becomes a BUY or SELL call", 
   assert.equal(result.available, true);
   assert.equal(result.spotUsdPerTroyOunce, 4200.25);
   assert.equal(result.intraday.available, true);
+  assert.equal(result.intraday.sampleIntervalMinutes, 2);
   assert.equal(result.signal, "NO_TRADE");
   assert.match(result.signalReason, /not an Exness tradable bid\/ask/);
 });
