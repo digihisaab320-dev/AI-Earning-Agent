@@ -15,8 +15,6 @@ import android.os.Handler
 import android.os.Looper
 import org.json.JSONArray
 import org.json.JSONObject
-import java.math.BigDecimal
-import java.math.RoundingMode
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -95,10 +93,8 @@ fun SalesFinanceScreen(openConnection: () -> Unit) {
     }
 
     fun saveEntry() {
-        val minor = try {
-            BigDecimal(amount.trim()).movePointRight(2).setScale(0, RoundingMode.HALF_UP).longValueExact()
-        } catch (_: Exception) { 0L }
-        val code = currency.trim().uppercase(Locale.US)
+        val minor = FinanceInputValidator.amountToMinorUnits(amount) ?: 0L
+        val code = FinanceInputValidator.currencyCode(currency).orEmpty()
         val source = channel.trim().ifBlank { "Manual" }
         if (minor < 1 || !code.matches(Regex("[A-Z]{3}"))) {
             error = "Enter a valid amount and a three-letter currency code."
