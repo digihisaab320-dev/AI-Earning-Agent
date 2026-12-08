@@ -101,6 +101,16 @@ function cleanEmail(value) {
   return String(value || "").trim().toLowerCase().slice(0, 254);
 }
 
+// Comma-separated Cloudflare variable containing at most three invited
+// addresses. Fail closed when it is absent, malformed, or over the limit.
+function trustedAccountEmails(env) {
+  const raw = typeof env.TRUSTED_ACCOUNT_EMAILS === "string" ? env.TRUSTED_ACCOUNT_EMAILS : "";
+  if (!raw.trim()) return null;
+  const emails = raw.split(",").map(cleanEmail);
+  if (emails.length < 1 || emails.length > 3 || emails.some(email => !EMAIL_RE.test(email))) return null;
+  return new Set(emails);
+}
+
 async function isRateLimited(env, bucket, limit) {
   const bucketKey = toBase64(await digest(bucket));
   const row = await env.DB.prepare(
@@ -195,14 +205,22 @@ async function authRoute(request, env, url) {
     if (!EMAIL_RE.test(email)) return reply({ error: "INVALID_EMAIL" }, 400);
     if (!passwordIsValid(password)) return reply({ error: "PASSWORD_MUST_BE_12_TO_128_CHARACTERS" }, 400);
     if (!authEmailConfigured(env)) return reply({ error: "EMAIL_DELIVERY_NOT_CONFIGURED" }, 503);
+    const trustedEmails = trustedAccountEmails(env);
+    if (!trustedEmails) return reply({ error: "TRUSTED_ACCOUNTS_NOT_CONFIGURED" }, 503);
+    if (!trustedEmails.has(email)) return reply({ error: "EMAIL_NOT_INVITED" }, 403);
     const exists = await env.DB.prepare("SELECT id FROM users WHERE email=?").bind(email).first();
     if (exists) return reply({ error: "ACCOUNT_UNAVAILABLE" }, 409);
     const userId = crypto.randomUUID();
     const salt = randomBytes(16);
     const hash = await passwordHash(password, salt);
     try {
-      await env.DB.prepare("INSERT INTO users(id,email,password_hash,password_salt,created_at) VALUES(?,?,?,?,?)")
-        .bind(userId, email, toBase64(hash), toBase64(salt), new Date().toISOString()).run();
+      const created = await env.DB.prepare(
+        "INSERT INTO users(id,email,password_hash,password_salt,created_at) " +
+        "SELECT ?,?,?,?,? WHERE (SELECT COUNT(*) FROM users) < 3"
+      ).bind(userId, email, toBase64(hash), toBase64(salt), new Date().toISOString()).run();
+      if (Number(created?.meta?.changes ?? 0) !== 1) {
+        return reply({ error: "ACCOUNT_LIMIT_REACHED" }, 409);
+      }
     } catch {
       return reply({ error: "ACCOUNT_CREATE_FAILED" }, 409);
     }
