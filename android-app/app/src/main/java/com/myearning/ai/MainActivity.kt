@@ -163,7 +163,7 @@ private fun MyEarningApp() {
                     "More" -> MoreScreen { page = it }
                     "Approvals" -> ApprovalCenterScreen()
                     "Agent Connection" -> AgentConnectionScreen { page = "More" }
-                    "Finance" -> FinanceScreen()
+                    "Finance" -> SalesFinanceScreen { page = "Agent Connection" }
                     "Trading" -> TradingAssistantScreen { page = "Studios" }
                     "Settings" -> SettingsScreen(paused, {
                         paused = it
