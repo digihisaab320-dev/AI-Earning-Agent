@@ -15,11 +15,11 @@ A Cloudflare Worker + D1 orchestration service for autonomous draft generation. 
 - The legacy owner queue and data remain in place until the owner migration is explicitly run. The migration copies data into the owner's account, preserves legacy rows, preserves the existing Gemini key, and pauses legacy automation to prevent duplicate processing. The migration is idempotent and requires a private one-time token.
 - Android renders Short slide visuals plus device TTS to MP4. Books are exported as Markdown, PDF and EPUB in a ZIP; digital product files are packaged in a ZIP. This is not photorealistic AI video or stock footage.
 
-## Private three-account access
+## Private owner-first access
 
-- Registration is invite-only. Set the Worker Secret `TRUSTED_ACCOUNT_EMAILS` to exactly three comma-separated email addresses (the owner and the two invited friends). The Worker rejects registration when this secret is missing or malformed, rejects every non-allowlisted address, and enforces a hard maximum of three total accounts.
+- Registration is invite-only. For the initial launch, set the Worker Secret `TRUSTED_ACCOUNT_EMAILS` to only the owner's email address. Later, add up to two friends' email addresses to the same secret; no app redesign or database change is needed. The Worker rejects registration when this secret is missing or malformed, rejects every non-allowlisted address, and enforces a hard maximum of three total accounts.
 - Existing account login is not affected by the allowlist. Keep this list private in Cloudflare Worker Secrets; never put it in the Android app or repository.
-- The global duplicate guard checks Shorts, books and digital products across accounts. It backfills up to the 150 most recent historical drafts once, then stores only one-way fingerprints and hashed text shingles. Raw content is not copied between accounts or returned by the duplicate-check service. Similarity checks are heuristic, so human review remains necessary.
+- The global duplicate guard is active from the first account and checks Shorts, books and digital products across accounts. It backfills up to the 150 most recent historical drafts once, then stores only one-way fingerprints and hashed text shingles. Raw content is not copied between accounts or returned by the duplicate-check service. Similarity checks are heuristic, so human review remains necessary.
 
 ## Required Cloudflare configuration
 
