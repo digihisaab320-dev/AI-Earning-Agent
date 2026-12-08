@@ -32,4 +32,5 @@ dependencies {
     implementation("androidx.media3:media3-transformer:1.9.0")
     implementation("androidx.work:work-runtime-ktx:2.10.0")
     debugImplementation("androidx.compose.ui:ui-tooling")
+    testImplementation("junit:junit:4.13.2")
 }
