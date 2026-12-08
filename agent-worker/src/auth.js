@@ -181,6 +181,13 @@ async function consumeEmailAction(env, token, purpose) {
   ).bind(new Date().toISOString(), tokenHash, purpose, new Date().toISOString()).first();
   return row?.user_id || null;
 }
+function trustedAccountEmails(env) {
+  const configured = String(env.TRUSTED_ACCOUNT_EMAILS || "").split(/[;,\\n]/)
+    .map(value => value.trim().toLowerCase()).filter(Boolean);
+  const unique = [...new Set(configured)];
+  if (unique.length !== 3 || unique.some(email => !EMAIL_RE.test(email))) return null;
+  return unique;
+}
 function passwordIsValid(password) {
   return typeof password === "string" && password.length >= 12 && password.length <= 128;
 }
@@ -195,6 +202,11 @@ async function authRoute(request, env, url) {
     if (!EMAIL_RE.test(email)) return reply({ error: "INVALID_EMAIL" }, 400);
     if (!passwordIsValid(password)) return reply({ error: "PASSWORD_MUST_BE_12_TO_128_CHARACTERS" }, 400);
     if (!authEmailConfigured(env)) return reply({ error: "EMAIL_DELIVERY_NOT_CONFIGURED" }, 503);
+    const trustedEmails = trustedAccountEmails(env);
+    if (!trustedEmails) return reply({ error: "PRIVATE_ACCOUNT_ALLOWLIST_NOT_CONFIGURED" }, 503);
+    if (!trustedEmails.includes(email)) return reply({ error: "INVITE_ONLY_ACCOUNT" }, 403);
+    const accountCount = await env.DB.prepare("SELECT COUNT(*) AS total FROM users").first();
+    if (Number(accountCount?.total || 0) >= 3) return reply({ error: "TRUSTED_ACCOUNT_LIMIT_REACHED" }, 403);
     const exists = await env.DB.prepare("SELECT id FROM users WHERE email=?").bind(email).first();
     if (exists) return reply({ error: "ACCOUNT_UNAVAILABLE" }, 409);
     const userId = crypto.randomUUID();
