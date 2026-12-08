@@ -470,7 +470,7 @@ test("sales ledger rejects malformed amounts, currencies and imported entries wi
 test("shared content registry blocks exact duplicates across separate accounts", async () => {
   const stored = [];
   const env = { DB: { prepare(sql) {
-    return { bind(...values) {
+    return { first: async () => sql.includes("global_content_registry_state") ? ({ value: "done" }) : null, bind(...values) {
       if (sql.includes("global_content_registry_state")) return { first: async () => ({ value: "done" }) };
       if (sql.includes("SELECT fingerprint,title_signature")) return { all: async () => ({ results: stored }) };
       if (sql.includes("INSERT OR IGNORE INTO global_content_fingerprints")) return { run: async () => {
