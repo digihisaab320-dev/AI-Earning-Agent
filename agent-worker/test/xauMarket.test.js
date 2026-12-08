@@ -53,6 +53,14 @@ test("missing intraday coverage does not claim timeframe readiness", async () =>
   assert.equal(result.signal, "NO_TRADE");
 });
 
+test("old last intraday sample is not treated as current timeframe coverage", async () => {
+  const oldPoints = freshIntraday.points.map(point => ({ ...point, t: point.t - 3600 }));
+  const staleSeries = { ...freshIntraday, points: oldPoints };
+  const result = await getXauMarketSnapshot(fetcherFor(freshSpot, staleSeries), now);
+  assert.equal(result.available, true);
+  assert.equal(result.intraday.available, false);
+});
+
 test("network failure returns an honest unavailable state", async () => {
   const result = await getXauMarketSnapshot(async () => { throw new Error("offline"); }, now);
   assert.equal(result.available, false);
