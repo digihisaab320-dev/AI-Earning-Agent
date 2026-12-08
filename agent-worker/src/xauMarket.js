@@ -1,0 +1,77 @@
+const SPOT_URL = "https://xaus.com/api/v1/spot?compact=1";
+const INTRADAY_URL = "https://xaus.com/api/v1/intraday?symbol=xau&hours=48";
+
+function ageSeconds(timestamp, nowMs) {
+  const value = Date.parse(String(timestamp || ""));
+  return Number.isFinite(value) ? (nowMs - value) / 1000 : Infinity;
+}
+
+/**
+ * Read-only indicative market context. Never turns an indicative spot feed into a broker quote
+ * or a BUY/SELL recommendation. Stale/missing observations are suppressed.
+ */
+export async function getXauMarketSnapshot(fetcher = fetch, nowMs = Date.now()) {
+  let spotResponse, intradayResponse;
+  try {
+    [spotResponse, intradayResponse] = await Promise.all([
+      fetcher(SPOT_URL, { headers: { accept: "application/json" }, cf: { cacheTtl: 60, cacheEverything: true } }),
+      fetcher(INTRADAY_URL, { headers: { accept: "application/json" }, cf: { cacheTtl: 300, cacheEverything: true } })
+    ]);
+  } catch {
+    return {
+      available: false, status: "unavailable", source: "XAUS",
+      signal: "NO_TRADE", signalReason: "Market-data service could not be reached. No quote or setup is available."
+    };
+  }
+
+  let spot = null, intraday = null;
+  try { if (spotResponse?.ok) spot = await spotResponse.json(); } catch {}
+  try { if (intradayResponse?.ok) intraday = await intradayResponse.json(); } catch {}
+
+  const state = spot?.data_state || {};
+  const quoteTimestamp = spot?.price_as_of || state.as_of || "";
+  const responseAge = ageSeconds(spot?.updated_at, nowMs);
+  const quoteAge = ageSeconds(quoteTimestamp, nowMs);
+  const stateAge = Number(state.age_seconds);
+  const price = Number(spot?.spot_usd_oz);
+  const fresh = Boolean(spotResponse?.ok) &&
+    state.status === "fresh" &&
+    Number.isFinite(price) && price > 0 &&
+    Number.isFinite(responseAge) && responseAge >= -60 && responseAge <= 180 &&
+    Number.isFinite(quoteAge) && quoteAge >= -60 && quoteAge <= 180 &&
+    (!Number.isFinite(stateAge) || stateAge <= 180);
+
+  const intradayState = intraday?.data_state || {};
+  const intradayAge = ageSeconds(intraday?.updated_at, nowMs);
+  const points = Array.isArray(intraday?.points)
+    ? intraday.points.filter(point => Number.isFinite(Number(point?.t)) && Number.isFinite(Number(point?.p)) && Number(point.p) > 0).slice(-576)
+    : [];
+  const coverageSeconds = Number(intraday?.coverage_seconds || 0);
+  const intradayReady = Boolean(intradayResponse?.ok) &&
+    intradayState.status === "fresh" &&
+    Number.isFinite(intradayAge) && intradayAge >= -60 && intradayAge <= 600 &&
+    coverageSeconds >= 4 * 60 * 60 && points.length >= 24;
+
+  if (!fresh) {
+    return {
+      available: false, status: state.status === "stale" ? "stale" : "unavailable",
+      source: "XAUS", quoteAsOf: quoteTimestamp || null,
+      signal: "NO_TRADE",
+      signalReason: "No sufficiently fresh, validated XAU/USD spot quote is available. Refresh later; do not use a stale price."
+    };
+  }
+
+  return {
+    available: true, status: "fresh", source: "XAUS",
+    spotUsdPerTroyOunce: price, quoteAsOf: quoteTimestamp,
+    updatedAt: spot.updated_at, spotAgeSeconds: Math.max(0, Math.round(quoteAge)),
+    intraday: {
+      available: intradayReady, status: intradayReady ? "fresh" : (intradayState.status || "unavailable"),
+      sampleIntervalMinutes: 5, count: points.length,
+      coverageSeconds: Number.isFinite(coverageSeconds) ? coverageSeconds : 0,
+      points: points.map(point => ({ t: Number(point.t), p: Number(point.p) }))
+    },
+    signal: "NO_TRADE",
+    signalReason: "This is indicative mid-market data, not an Exness tradable bid/ask quote. A validated strategy, broker-spread check and realistic backtest are still required before any setup can be shown."
+  };
+}
