@@ -95,7 +95,7 @@ fun AgentConnectionScreen(back: () -> Unit) {
                 } else {
                     message = result
                 }
-                statusColor = !result.startsWith("Error:")
+                statusColor = !sessionExpired && !result.startsWith("Error:")
                 busy = false
             }
         }
