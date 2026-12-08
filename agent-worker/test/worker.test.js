@@ -613,6 +613,7 @@ test("historical drafts are backfilled with content shingles before new generati
         throw new Error("Unexpected historical backfill query: " + sql);
       },
       bind(...values) {
+        if (sql.includes("SELECT fingerprint,title_signature")) return { all: async () => ({ results: stored }) };
         if (sql.includes("INSERT OR IGNORE INTO global_content_fingerprints")) return { run: async () => {
           stored.push({ fingerprint: values[0], studio: values[1], user_id: values[2],
             title_signature: values[3], topic_hash: values[4], content_signature: values[5] });
