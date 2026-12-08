@@ -34,7 +34,7 @@ function shingles(value, max = 700) {
   for (let i = 0; i < max; i++) sampled.push(result[Math.floor(i * (result.length - 1) / (max - 1))]);
   return [...new Set(sampled)];
 }
-async function hashedShingles(value, max = 700) {
+async function hashedShingles(value, max = 96) {
   const raw = shingles(value, max);
   return Promise.all(raw.map(sha256));
 }
@@ -51,7 +51,7 @@ export async function buildContentSignature(studio, output) {
   const body = outputText(studio, output).slice(0, 120000);
   return {
     fingerprint: await sha256(studio + "\n" + normalize(title) + "\n" + normalize(body)),
-    titleSignature: await hashedShingles(title, 40),
+    titleSignature: await hashedShingles(title, 24),
     topicHash: await sha256(normalize(topic)),
     contentSignature: await hashedShingles(body, 700)
   };
@@ -59,7 +59,35 @@ export async function buildContentSignature(studio, output) {
 
 // This registry stores only one-way hashes, never another account's draft or text.
 // It is global by design so all three trusted accounts share duplicate protection.
+async function seedHistoricalContent(env) {
+  const state = await env.DB.prepare("SELECT value FROM global_content_registry_state WHERE key='historical_backfill_v1'").first();
+  if (state) return;
+  const historical = await env.DB.prepare(
+    "SELECT studio,user_id,artifact_json FROM (" +
+    "SELECT studio,user_id,artifact_json,created_at FROM user_jobs WHERE artifact_json IS NOT NULL " +
+    "UNION ALL SELECT studio,NULL AS user_id,artifact_json,created_at FROM jobs WHERE artifact_json IS NOT NULL" +
+    ") ORDER BY created_at DESC LIMIT 150"
+  ).all();
+  for (const row of historical.results || []) {
+    try {
+      const artifact = JSON.parse(row.artifact_json);
+      const output = artifact.output;
+      if (!output || !output.title) continue;
+      const title = String(output.title || "");
+      const topic = String(output.topic || output.customerProblem || output.subtitle || title);
+      const fingerprint = await sha256(row.studio + "\\n" + normalize(title) + "\\n" + normalize(outputText(row.studio, output)));
+      await env.DB.prepare(
+        "INSERT OR IGNORE INTO global_content_fingerprints(fingerprint,studio,user_id,title_signature,topic_hash,content_signature,created_at) VALUES(?,?,?,?,?,?,?)"
+      ).bind(fingerprint, row.studio, row.user_id || null, JSON.stringify(await hashedShingles(title, 24)),
+        await sha256(normalize(topic)), "[]", artifact.generatedAt || new Date().toISOString()).run();
+    } catch {}
+  }
+  await env.DB.prepare("INSERT OR IGNORE INTO global_content_registry_state(key,value,updated_at) VALUES('historical_backfill_v1','done',?)")
+    .bind(new Date().toISOString()).run();
+}
+
 export async function reserveUniqueContent(env, studio, output, userId = null) {
+  await seedHistoricalContent(env);
   const signature = await buildContentSignature(studio, output);
   const rows = await env.DB.prepare(
     "SELECT fingerprint,title_signature,topic_hash,content_signature FROM global_content_fingerprints WHERE studio=? ORDER BY created_at DESC LIMIT 5000"
