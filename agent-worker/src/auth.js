@@ -215,7 +215,10 @@ async function authRoute(request, env, url) {
     try {
       await env.DB.prepare("INSERT INTO users(id,email,password_hash,password_salt,created_at) VALUES(?,?,?,?,?)")
         .bind(userId, email, toBase64(hash), toBase64(salt), new Date().toISOString()).run();
-    } catch {
+    } catch (error) {
+      if (String(error?.message || "").includes("TRUSTED_ACCOUNT_LIMIT_REACHED")) {
+        return reply({ error: "TRUSTED_ACCOUNT_LIMIT_REACHED" }, 403);
+      }
       return reply({ error: "ACCOUNT_CREATE_FAILED" }, 409);
     }
     await env.DB.prepare("INSERT INTO user_agent_settings(user_id,automation_paused,emergency_stop,updated_at) VALUES(?,1,0,?)")
