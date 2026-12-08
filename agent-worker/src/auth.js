@@ -237,6 +237,9 @@ async function authRoute(request, env, url) {
     const email = cleanEmail(body.email);
     const password = typeof body.password === "string" ? body.password : "";
     if (await isRateLimited(env, "login:" + requestIp(request) + ":" + email, 10)) return reply({ error: "RATE_LIMITED_TRY_LATER" }, 429);
+    const trustedEmails = trustedAccountEmails(env);
+    if (!trustedEmails) return reply({ error: "PRIVATE_ACCOUNT_ALLOWLIST_NOT_CONFIGURED" }, 503);
+    if (!trustedEmails.includes(email)) return reply({ error: "INVITE_ONLY_ACCOUNT" }, 403);
     const user = await env.DB.prepare("SELECT id,email,password_hash,password_salt,EXISTS(SELECT 1 FROM verified_emails v WHERE v.user_id=users.id) AS email_verified FROM users WHERE email=?")
       .bind(email).first();
     if (password.length > 128) return reply({ error: "INVALID_EMAIL_OR_PASSWORD" }, 401);
