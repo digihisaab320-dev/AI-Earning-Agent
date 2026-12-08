@@ -29,6 +29,7 @@ fun AgentConnectionScreen(back: () -> Unit) {
     var fallbackProvider by remember { mutableStateOf("none") }
     var availableProviders by remember { mutableStateOf(emptyList<String>()) }
     var migrationToken by remember { mutableStateOf("") }
+    var accountConnected by remember { mutableStateOf(store.isConfigured()) }
     var configured by remember { mutableStateOf(false) }
     var backendReady by remember { mutableStateOf(false) }
     var readinessSummary by remember { mutableStateOf("Readiness will be checked after sign-in.") }
@@ -60,8 +61,12 @@ fun AgentConnectionScreen(back: () -> Unit) {
     fun runTask(action: () -> String) {
         busy = true
         executor.execute {
+            var sessionExpired = false
             val result = try { action() } catch (error: Exception) {
-                if (error.message?.contains("UNAUTHORIZED") == true) store.clear()
+                if (error.message == "UNAUTHORIZED") {
+                    store.clear()
+                    sessionExpired = true
+                }
                 val detail = when (error.message) {
                     "EMAIL_NOT_VERIFIED" -> "Please verify your email using the link sent to your inbox, then sign in."
                     "EMAIL_DELIVERY_NOT_CONFIGURED" -> "Email delivery is not configured by the service administrator yet."
@@ -81,7 +86,15 @@ fun AgentConnectionScreen(back: () -> Unit) {
                 "Error: " + detail
             }
             Handler(Looper.getMainLooper()).post {
-                message = result
+                if (sessionExpired) {
+                    accountConnected = false
+                    configured = false
+                    availableProviders = emptyList()
+                    apiKey = ""
+                    message = "Your session expired. Sign in again to reconnect your private account."
+                } else {
+                    message = result
+                }
                 statusColor = !result.startsWith("Error:")
                 busy = false
             }
@@ -116,7 +129,7 @@ fun AgentConnectionScreen(back: () -> Unit) {
             Text("MyEarning AI Account", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
             Text("Each account has its own private workspace, automation settings and AI provider key.", color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        if (!store.isConfigured()) {
+        if (!accountConnected) {
             item {
                 OutlinedTextField(
                     value = endpoint, onValueChange = { endpoint = it },
@@ -151,6 +164,7 @@ fun AgentConnectionScreen(back: () -> Unit) {
                                 "Account created. Check your inbox and open the verification link before signing in."
                             } else {
                                 pendingVerification = false
+                                accountConnected = true
                                 val health = api.health()
                                 if (!health.optBoolean("ok")) throw IllegalStateException("The agent service did not respond.")
                                 backendReady = health.optBoolean("configured")
@@ -316,6 +330,7 @@ fun AgentConnectionScreen(back: () -> Unit) {
                     enabled = !busy,
                     onClick = { runTask {
                         api.logout()
+                        accountConnected = false
                         configured = false
                         apiKey = ""
                         "Signed out. Your server-side account data remains saved."
