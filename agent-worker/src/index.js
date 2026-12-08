@@ -617,21 +617,19 @@ async function migrateOwnerData(request, env, user) {
 
 async function handleUserApi(request, env, url, user) {
   if (url.pathname === "/v2/readiness" && request.method === "GET") {
-    const [settings, credentials, migration, legacySettings] = await Promise.all([
+    const [settings, credentials, migration] = await Promise.all([
       env.DB.prepare("SELECT automation_paused,emergency_stop,selected_provider,fallback_provider,updated_at FROM user_agent_settings WHERE user_id=?")
         .bind(user.id).first(),
       env.DB.prepare("SELECT provider FROM provider_credentials WHERE user_id=? ORDER BY provider")
         .bind(user.id).all(),
       env.DB.prepare("SELECT migrated_at FROM user_migration_state WHERE user_id=? AND migration_key='legacy_owner_v1'")
-        .bind(user.id).first(),
-      env.DB.prepare("SELECT automation_paused,emergency_stop FROM agent_settings WHERE id=1").first()
+        .bind(user.id).first()
     ]);
     const availableProviders = (credentials.results || []).map(row => row.provider);
     const selectedProvider = settings?.selected_provider || "gemini";
     const providerConfigured = availableProviders.includes(selectedProvider);
     const automationPaused = !settings || Number(settings.automation_paused) !== 0 || Number(settings.emergency_stop) !== 0;
     const emergencyStop = !settings || Number(settings.emergency_stop) !== 0;
-    const legacyAutomationPaused = !legacySettings || Number(legacySettings.automation_paused) !== 0 || Number(legacySettings.emergency_stop) !== 0;
     const encryptionKeyValid = hasValidCredentialEncryptionKey(env);
     return json({
       ok: true,
@@ -645,7 +643,6 @@ async function handleUserApi(request, env, url, user) {
       },
       automation: { paused: automationPaused, emergencyStop },
       ownerMigration: { completed: Boolean(migration), migratedAt: migration?.migrated_at || null },
-      legacyAutomationPaused,
       readyForGeneration: Boolean(env.DB && encryptionKeyValid && providerConfigured && !automationPaused)
     });
   }
