@@ -199,7 +199,7 @@ private fun HomeScreen(count: Int, paused: Boolean, research: () -> Unit, studio
                         Spacer(Modifier.width(8.dp))
                         Text(if (paused) "Automation is paused" else "Automation is enabled", fontWeight = FontWeight.SemiBold)
                     }
-                    Text("The backend is not deployed yet. Connect it after setup to enable scheduled research and automatic generation.", color = Muted)
+                    Text("The secure backend is deployed. Sign in under More → Account & AI Provider, add and test your own Gemini or OpenAI key, complete owner-data migration if needed, then explicitly enable automation.", color = Muted)
                     Text("Publishing and financial actions always require your confirmation.", color = Muted, style = MaterialTheme.typography.bodySmall)
                 }
             }
