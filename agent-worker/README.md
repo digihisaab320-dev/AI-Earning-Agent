@@ -25,7 +25,7 @@ A Cloudflare Worker + D1 orchestration service for autonomous draft generation. 
 
 The production deployment workflow is manual-only (`workflow_dispatch`); merging a pull request does not deploy or run production D1 migrations. Before production rollout, the following must be configured in Cloudflare Dashboard → Workers & Pages → myearning-ai-backend → Settings → Variables and Secrets:
 
-1. TRUSTED_ACCOUNT_EMAILS — Worker Secret containing exactly three comma-separated trusted account email addresses. Registration stays closed until this is configured.
+1. TRUSTED_ACCOUNT_EMAILS — Worker Secret containing one comma-separated email address for the owner at launch. Add up to two friends later. Both registration and sign-in are restricted to this allowlist.
 2. USER_CREDENTIALS_ENCRYPTION_KEY — Worker Secret, base64 encoding of exactly 32 random bytes. Back it up securely outside GitHub. Losing it makes saved user provider keys undecryptable.
 3. OWNER_MIGRATION_TOKEN — Worker Secret, random value of at least 32 characters. Enter it only in the app's owner migration screen when copying the original owner's data.
 4. BREVO_API_KEY — Worker Secret for transactional verification and password-reset emails. Use a Brevo API key; never put it in the app or repository.
