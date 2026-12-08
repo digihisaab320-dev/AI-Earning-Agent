@@ -66,6 +66,16 @@ fun AgentConnectionScreen(back: () -> Unit) {
                     "EMAIL_NOT_VERIFIED" -> "Please verify your email using the link sent to your inbox, then sign in."
                     "EMAIL_DELIVERY_NOT_CONFIGURED" -> "Email delivery is not configured by the service administrator yet."
                     "EMAIL_DELIVERY_FAILED" -> "The email could not be sent. Please try again later."
+                    "PRIVATE_ACCOUNT_ALLOWLIST_NOT_CONFIGURED" -> "Private account invitations are not configured. Contact the account owner."
+                    "INVITE_ONLY_ACCOUNT" -> "This email address has not been invited to MyEarning AI."
+                    "TRUSTED_ACCOUNT_LIMIT_REACHED" -> "All three private account slots are already in use."
+                    "ACCOUNT_UNAVAILABLE" -> "An account already exists for this email. Try signing in or resetting its password."
+                    "ACCOUNT_CREATE_FAILED" -> "The account could not be created. Please try again later."
+                    "RATE_LIMITED_TRY_LATER" -> "Too many attempts. Wait a little while before trying again."
+                    "PASSWORD_MUST_BE_12_TO_128_CHARACTERS" -> "Use a password between 12 and 128 characters."
+                    "INVALID_EMAIL" -> "Enter a valid email address."
+                    "INVALID_EMAIL_OR_PASSWORD" -> "Email or password is incorrect."
+                    "UNAUTHORIZED" -> "Your session expired. Please sign in again."
                     else -> error.message ?: "Request failed."
                 }
                 "Error: " + detail
