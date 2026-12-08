@@ -405,7 +405,7 @@ private fun StudioScreen(title: String, subtitle: String, steps: List<String>, b
                 Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Default.RadioButtonUnchecked, null, tint = Purple); Spacer(Modifier.width(10.dp)); Text(step) }
             }
         }
-        item { Text("Workflow preview only. AI writing, file generation and marketplace connections will be added in later phases.", color = Muted, style = MaterialTheme.typography.bodySmall) }
+        item { Text("Generation and export workflows are being integrated. Marketplace publishing and payment imports are not connected; review every output before use.", color = Muted, style = MaterialTheme.typography.bodySmall) }
     }
 }
 
@@ -436,41 +436,11 @@ private fun MenuItem(title: String, subtitle: String, icon: ImageVector, click: 
 
 
 @Composable
-private fun TradingAssistantScreen(back: () -> Unit) {
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item {
-            TextButton(onClick = back) { Icon(Icons.Default.ArrowBack, null); Text("  More") }
-            Text("XAUUSD Trading Assistant", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-            Text("Exness MT5 • Android-first • Manual execution only", color = Muted)
-        }
-        item {
-            Card(colors = CardDefaults.cardColors(containerColor = Color(0xFFFFF4DF))) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.Info, null, tint = Color(0xFF9A6700))
-                        Spacer(Modifier.width(8.dp))
-                        Text("Not connected yet", fontWeight = FontWeight.Bold, color = Color(0xFF805500))
-                    }
-                    Text("No live market feed or verified trade setup is connected. This screen does not generate live BUY/SELL calls.", color = Color(0xFF805500))
-                }
-            }
-        }
-        item { InfoCard("Market", "XAUUSD (Gold)", "Use the closest available XAUUSD symbol and compare its quote with your Exness MT5 price. Broker feeds and spreads can differ.") }
-        item { InfoCard("Analysis timeframes", "H4 • H1 • M15 • M5", "Higher timeframes for directional context; M15/M5 for confirmation. Signals must be checked on a closed candle.") }
-        item { InfoCard("TradingView Free limitation", "3 price alerts • No webhooks", "The Free plan does not provide technical alerts or webhook delivery for automatic agent ingestion. A separate permitted data feed is needed for unattended monitoring.") }
-        item { InfoCard("Setup quality gate", "BUY / SELL / NO TRADE", "Require multi-timeframe alignment, structure confirmation, volatility and spread checks, and a defined invalidation level. If conditions are unclear, return NO TRADE.") }
-        item { InfoCard("Risk protection", "Manual approval only", "The assistant will show entry, stop-loss, targets and risk/reward only when supported by data. It will never place, modify or close MT5 orders.") }
-        item { InfoCard("Current development stage", "UI foundation only", "Live feed, scheduled monitoring, backtesting, setup scoring, notifications and trade journal are not implemented yet.") }
-        item { XauTradeJournal() }
-    }
-}
-
-@Composable
 private fun SettingsScreen(paused: Boolean, changePaused: (Boolean) -> Unit) {
     val context = LocalContext.current
     val agentStore = remember { AgentConnectionStore(context) }
     val executor = remember { java.util.concurrent.Executors.newSingleThreadExecutor() }
-    var remoteStatus by remember { mutableStateOf("Automation pause is stored locally until the agent backend is connected.") }
+    var remoteStatus by remember { mutableStateOf(if (agentStore.isConfigured()) "Account session is saved on this device. Server status is checked when you change a control." else "Sign in under More → Account & AI Provider to control server-side automation.") }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item { Text("Settings & Safety", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold); Text("Starting budget: \$0. No paid action is enabled.", color = Muted) }
         item {
@@ -524,8 +494,8 @@ private fun SettingsScreen(paused: Boolean, changePaused: (Boolean) -> Unit) {
         item { Text(remoteStatus, color = Muted, style = MaterialTheme.typography.bodySmall) }
         item { InfoCard("Budget cap", "\$0", "No paid API, hosting, advertising or marketplace expenses without permission.") }
         item { InfoCard("Publishing protection", "Approval required", "Public publishing, paid promotion, refunds, withdrawals and legal declarations stay under your control.") }
-        item { InfoCard("Privacy", "No accounts connected", "Phase 1 does not request API keys, store passwords or banking details.") }
-        item { InfoCard("Current capability", "Backend setup pending", "Agent code is in place, but scheduled generation starts only after the secure Worker setup is completed.") }
+        item { InfoCard("Account connection", if (agentStore.isConfigured()) "Session saved" else "Not signed in", "Your account session is encrypted with Android Keystore. Provider API keys remain encrypted on the server and are not stored in the APK.") }
+        item { InfoCard("Backend", "Cloudflare Worker deployed", "Sign in and check Account & AI Provider readiness. Automation remains paused until you explicitly enable it.") }
     }
 }
 
