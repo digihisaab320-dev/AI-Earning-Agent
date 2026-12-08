@@ -18,7 +18,7 @@ const freshSpot = {
 const freshIntraday = {
   data_state: { status: "fresh" },
   coverage_seconds: 4 * 60 * 60,
-  points: Array.from({ length: 48 }, (_, i) => ({ t: Math.floor(now / 1000) - (48 - i) * 120, p: 4200 + i / 10 }))
+  points: Array.from({ length: 121 }, (_, i) => ({ t: Math.floor(now / 1000) - (121 - i) * 120, p: 4200 + i / 10 }))
 };
 
 test("fresh indicative quote is returned but never becomes a BUY or SELL call", async () => {
