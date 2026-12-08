@@ -81,7 +81,7 @@ fun TradingAssistantScreen(back: () -> Unit, openConnection: () -> Unit) {
                         Text("Source: XAUS • Age: " + market?.optInt("spotAgeSeconds", -1) + " seconds", style = MaterialTheme.typography.bodySmall)
                         Text(
                             if (intraday?.optBoolean("available") == true)
-                                "Intraday history: " + intraday.optInt("count") + " samples • " + String.format(Locale.US, "%.1f hours coverage", coverageHours)
+                                "Intraday history (~2-minute samples): " + intraday.optInt("count") + " samples • " + String.format(Locale.US, "%.1f hours coverage", coverageHours)
                             else "Intraday history is not sufficiently fresh or complete for timeframe analysis.",
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
