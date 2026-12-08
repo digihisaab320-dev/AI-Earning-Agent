@@ -4,6 +4,12 @@ on:
   # Production deployment is manual-only. Merging a PR must never deploy
   # or apply production D1 migrations without the owner's explicit approval.
   workflow_dispatch:
+    inputs:
+      source_ref:
+        description: "Git branch to deploy (review the branch before running)"
+        required: true
+        default: "feature/xauusd-trading-assistant"
+        type: string
 
 permissions:
   contents: read
@@ -14,6 +20,8 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source_ref }}
       - name: Check deployment secrets
         id: credentials
         env:
