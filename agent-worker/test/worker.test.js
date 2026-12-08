@@ -499,7 +499,7 @@ test("shared content registry blocks exact duplicates across separate accounts",
 test("shared content registry rejects substantially similar scripts even with a different title", async () => {
   const stored = [];
   const env = { DB: { prepare(sql) {
-    return { bind(...values) {
+    return { first: async () => sql.includes("global_content_registry_state") ? ({ value: "done" }) : null, bind(...values) {
       if (sql.includes("global_content_registry_state")) return { first: async () => ({ value: "done" }) };
       if (sql.includes("SELECT fingerprint,title_signature")) return { all: async () => ({ results: stored }) };
       if (sql.includes("INSERT OR IGNORE INTO global_content_fingerprints")) return { run: async () => {
@@ -526,7 +526,7 @@ test("registration is invite-only for exactly three trusted email addresses", as
     method: "POST", headers: { "content-type": "application/json", "cf-connecting-ip": "192.0.2.1" },
     body: JSON.stringify({ email, password: "a-very-long-test-password" })
   });
-  const baseDb = { prepare(sql) { return { bind() { return { first: async () => {
+  const baseDb = { prepare(sql) { return { first: async () => sql.includes("COUNT(*)") ? ({ total: 2 }) : null, bind() { return { first: async () => {
     if (sql.includes("auth_rate_limits")) return { attempts: 1 };
     if (sql.includes("COUNT(*)")) return { total: 2 };
     throw new Error("Unexpected registration query: " + sql);
@@ -544,7 +544,7 @@ test("registration is invite-only for exactly three trusted email addresses", as
 
   const allowedButFull = await worker.fetch(request("friend1@example.com"), {
     ...common, TRUSTED_ACCOUNT_EMAILS: "owner@example.com,friend1@example.com,friend2@example.com",
-    DB: { prepare(sql) { return { bind() { return { first: async () => {
+    DB: { prepare(sql) { return { first: async () => sql.includes("COUNT(*)") ? ({ total: 3 }) : null, bind() { return { first: async () => {
       if (sql.includes("auth_rate_limits")) return { attempts: 1 };
       if (sql.includes("COUNT(*)")) return { total: 3 };
       throw new Error("Unexpected registration query: " + sql);
