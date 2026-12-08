@@ -31,9 +31,30 @@ fun AgentConnectionScreen(back: () -> Unit) {
     var migrationToken by remember { mutableStateOf("") }
     var configured by remember { mutableStateOf(false) }
     var backendReady by remember { mutableStateOf(false) }
+    var readinessSummary by remember { mutableStateOf("Readiness will be checked after sign-in.") }
+    var ownerMigrationStatus by remember { mutableStateOf("Not checked") }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("Sign in or create your MyEarning AI account.") }
     var statusColor by remember { mutableStateOf(false) }
+
+    fun refreshReadiness() {
+        val readiness = api.readiness()
+        val providerReady = readiness.optJSONObject("provider")?.optBoolean("configured") == true
+        val automation = readiness.optJSONObject("automation")
+        val paused = automation?.optBoolean("paused") != false
+        val emergencyStop = automation?.optBoolean("emergencyStop") == true
+        val backend = readiness.optJSONObject("backend")
+        val encryptionReady = backend?.optBoolean("encryptionKeyValid") == true
+        val ready = readiness.optBoolean("readyForGeneration")
+        val blockers = mutableListOf<String>()
+        if (!encryptionReady) blockers.add("Backend encryption is not ready")
+        if (!providerReady) blockers.add("Add and test your own Gemini/OpenAI API key")
+        if (emergencyStop) blockers.add("Emergency stop is active")
+        else if (paused) blockers.add("Automation is paused")
+        readinessSummary = if (ready) "Ready for generation. Automation is enabled." else blockers.joinToString(" • ").ifBlank { "Readiness check incomplete." }
+        val migration = readiness.optJSONObject("ownerMigration")
+        ownerMigrationStatus = if (migration?.optBoolean("completed") == true) "Completed" else "Not performed (only needed to transfer your original owner data)"
+    }
 
     fun runTask(action: () -> String) {
         busy = true
@@ -68,6 +89,7 @@ fun AgentConnectionScreen(back: () -> Unit) {
                 fallbackProvider = saved.optString("fallbackProvider", "none").ifBlank { "none" }
                 val available = saved.optJSONArray("availableProviders")
                 availableProviders = if (available == null) emptyList() else (0 until available.length()).map { available.getString(it) }
+                refreshReadiness()
                 "Signed in. " + if (configured) "Your AI provider is configured." else "Choose Gemini or OpenAI and add your own API key."
             }
         }
@@ -127,6 +149,7 @@ fun AgentConnectionScreen(back: () -> Unit) {
                                 fallbackProvider = saved.optString("fallbackProvider", "none").ifBlank { "none" }
                                 val available = saved.optJSONArray("availableProviders")
                                 availableProviders = if (available == null) emptyList() else (0 until available.length()).map { available.getString(it) }
+                                refreshReadiness()
                                 AgentSyncScheduler.ensureScheduled(context)
                                 "Signed in. " + if (configured) "Your AI provider is ready." else "Now add your Gemini or OpenAI API key."
                             }
@@ -165,6 +188,15 @@ fun AgentConnectionScreen(back: () -> Unit) {
                         if (!backendReady) {
                             Text("Server-side API-key encryption is not configured yet. You can sign in, but provider keys cannot be saved until the backend administrator completes setup.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                         }
+                    }
+                }
+            }
+            item {
+                Card {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Agent readiness", fontWeight = FontWeight.Bold)
+                        Text(readinessSummary, color = if (readinessSummary.startsWith("Ready")) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+                        Text("Original owner data migration: " + ownerMigrationStatus, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
@@ -217,6 +249,7 @@ fun AgentConnectionScreen(back: () -> Unit) {
                             configured = saved.optBoolean("configured")
                             fallbackProvider = saved.optString("fallbackProvider", "none").ifBlank { "none" }
                             apiKey = ""
+                            refreshReadiness()
                             "API key encrypted and saved. Available providers: " + availableProviders.joinToString(", ").ifBlank { "none" } + "."
                         }
                     },
@@ -259,6 +292,7 @@ fun AgentConnectionScreen(back: () -> Unit) {
                         runTask {
                             val result = api.migrateOwnerData(submittedToken)
                             migrationToken = ""
+                            refreshReadiness()
                             val counts = result.optJSONObject("migrated")
                             "Owner data copied safely. Jobs: " + (counts?.optInt("jobs") ?: 0) +
                                 ", tasks: " + (counts?.optInt("scheduledTasks") ?: 0) +
