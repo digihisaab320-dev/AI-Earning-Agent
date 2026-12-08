@@ -95,13 +95,15 @@ export async function reserveUniqueContent(env, studio, output, userId = null) {
   ).bind(studio).all();
   for (const row of rows.results || []) {
     if (row.fingerprint === signature.fingerprint) return { unique: false, reason: "exact_match" };
-    if (row.topic_hash === signature.topicHash) return { unique: false, reason: "topic_match" };
     let priorTitle = [], priorContent = [];
     try { priorTitle = JSON.parse(row.title_signature || "[]"); } catch {}
     try { priorContent = JSON.parse(row.content_signature || "[]"); } catch {}
     const titleOverlap = overlap(signature.titleSignature, priorTitle);
     if (titleOverlap.score >= 0.8 && titleOverlap.shared >= 3) return { unique: false, reason: "similar_title" };
     const contentOverlap = overlap(signature.contentSignature, priorContent);
+    if (row.topic_hash === signature.topicHash && contentOverlap.score >= 0.45 && contentOverlap.shared >= 8) {
+      return { unique: false, reason: "same_topic_similar_content" };
+    }
     if (contentOverlap.score >= 0.68 && contentOverlap.shared >= 12) return { unique: false, reason: "similar_content" };
   }
   const inserted = await env.DB.prepare(
