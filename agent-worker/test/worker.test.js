@@ -25,6 +25,44 @@ test("health marks account backend ready only with a valid 32-byte encryption ke
   assert.equal(body.legacyConfigured, false);
 });
 
+test("authenticated readiness endpoint reports per-account setup without exposing credentials", async () => {
+  const key = Buffer.alloc(32, 7).toString("base64");
+  const env = {
+    USER_CREDENTIALS_ENCRYPTION_KEY: key,
+    DB: {
+      prepare(sql) {
+        return {
+          bind() { return this; },
+          first: async () => {
+            if (sql.includes("FROM user_sessions")) return { id: "user-1", email: "owner@example.com" };
+            if (sql.includes("FROM user_agent_settings")) return {
+              automation_paused: 1, emergency_stop: 0, selected_provider: "gemini",
+              fallback_provider: null, updated_at: "2026-12-08T00:00:00.000Z"
+            };
+            if (sql.includes("FROM user_migration_state")) return { migrated_at: "2026-12-08T00:00:00.000Z" };
+            if (sql.includes("FROM agent_settings")) return { automation_paused: 1, emergency_stop: 0 };
+            return null;
+          },
+          all: async () => ({ results: [{ provider: "gemini" }] })
+        };
+      }
+    }
+  };
+  const response = await worker.fetch(new Request("https://agent.example/v2/readiness", {
+    headers: { authorization: "Bearer test-session-token" }
+  }), env);
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.equal(body.account.emailVerified, true);
+  assert.equal(body.backend.encryptionKeyValid, true);
+  assert.equal(body.provider.configured, true);
+  assert.equal(body.automation.paused, true);
+  assert.equal(body.ownerMigration.completed, true);
+  assert.equal(body.readyForGeneration, false);
+  assert.equal("apiKey" in body, false);
+  assert.equal("token" in body, false);
+});
+
 test("private jobs endpoint rejects requests without bearer token", async () => {
   const response = await worker.fetch(new Request("https://agent.example/v1/jobs"), {});
   assert.equal(response.status, 401);
