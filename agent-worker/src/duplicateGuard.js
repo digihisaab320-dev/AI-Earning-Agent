@@ -53,7 +53,7 @@ export async function buildContentSignature(studio, output) {
     fingerprint: await sha256(studio + "\n" + normalize(title) + "\n" + normalize(body)),
     titleSignature: await hashedShingles(title, 24),
     topicHash: await sha256(normalize(topic)),
-    contentSignature: await hashedShingles(body, 700)
+    contentSignature: await hashedShingles(body, 96)
   };
 }
 
@@ -75,7 +75,7 @@ async function seedHistoricalContent(env) {
       if (!output || !output.title) continue;
       const title = String(output.title || "");
       const topic = String(output.topic || output.customerProblem || output.subtitle || title);
-      const fingerprint = await sha256(row.studio + "\\n" + normalize(title) + "\\n" + normalize(outputText(row.studio, output)));
+      const fingerprint = await sha256(row.studio + "\n" + normalize(title) + "\n" + normalize(outputText(row.studio, output)));
       await env.DB.prepare(
         "INSERT OR IGNORE INTO global_content_fingerprints(fingerprint,studio,user_id,title_signature,topic_hash,content_signature,created_at) VALUES(?,?,?,?,?,?,?)"
       ).bind(fingerprint, row.studio, row.user_id || null, JSON.stringify(await hashedShingles(title, 24)),
