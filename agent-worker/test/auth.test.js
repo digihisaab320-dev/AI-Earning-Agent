@@ -243,6 +243,7 @@ test("registration sends a Brevo verification email and never creates a pre-veri
   const db = { prepare(sql) {
     statements.push(sql);
     return {
+      first: async () => sql.includes("SELECT COUNT(*)") ? ({ total: 0 }) : null,
       bind() {
         if (sql.includes("auth_rate_limits")) return { first: async () => ({ attempts: 1 }) };
         if (sql.includes("SELECT id FROM users")) return { first: async () => null };
