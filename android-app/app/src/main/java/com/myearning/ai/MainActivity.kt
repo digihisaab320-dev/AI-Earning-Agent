@@ -164,7 +164,7 @@ private fun MyEarningApp() {
                     "Approvals" -> ApprovalCenterScreen()
                     "Agent Connection" -> AgentConnectionScreen { page = "More" }
                     "Finance" -> SalesFinanceScreen { page = "Agent Connection" }
-                    "Trading" -> TradingAssistantScreen { page = "Studios" }
+                    "Trading" -> TradingAssistantScreen({ page = "Studios" }, { page = "Agent Connection" })
                     "Settings" -> SettingsScreen(paused, {
                         paused = it
                         accountPrefs(context).edit().putBoolean("paused", it).apply()
