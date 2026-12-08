@@ -182,7 +182,7 @@ async function consumeEmailAction(env, token, purpose) {
   return row?.user_id || null;
 }
 function trustedAccountEmails(env) {
-  const configured = String(env.TRUSTED_ACCOUNT_EMAILS || "").split(/[;,\\n]/)
+  const configured = String(env.TRUSTED_ACCOUNT_EMAILS || "").split(/[,;\\s]+/)
     .map(value => value.trim().toLowerCase()).filter(Boolean);
   const unique = [...new Set(configured)];
   if (unique.length !== 3 || unique.some(email => !EMAIL_RE.test(email))) return null;
