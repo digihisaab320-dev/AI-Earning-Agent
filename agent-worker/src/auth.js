@@ -185,7 +185,7 @@ function trustedAccountEmails(env) {
   const configured = String(env.TRUSTED_ACCOUNT_EMAILS || "").split(/[,;\s]+/)
     .map(value => value.trim().toLowerCase()).filter(Boolean);
   const unique = [...new Set(configured)];
-  if (unique.length !== 3 || unique.some(email => !EMAIL_RE.test(email))) return null;
+  if (unique.length < 1 || unique.length > 3 || unique.some(email => !EMAIL_RE.test(email))) return null;
   return unique;
 }
 function passwordIsValid(password) {
@@ -453,3 +453,5 @@ export async function routeUserAuth(request, env, url) {
   }
   return null;
 }
+
+export { trustedAccountEmails };
