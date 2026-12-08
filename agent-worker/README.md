@@ -63,6 +63,12 @@ The deployment workflow applies schema.sql and migrations/0002_user_scoped_data.
 - DELETE /v1/providers?provider=gemini — delete one provider key. DELETE /v1/providers deletes all keys for the current user.
 - POST /v2/owner-migration — owner-session only, requires the private X-Owner-Migration-Token header; copies legacy owner data additively and pauses the legacy queue.
 
+### Sales and actual revenue APIs
+
+- GET /v2/sales — return only this account's actual sales ledger entries and per-currency totals (sales minus refunds, fees and expenses).
+- POST /v2/sales — record an actual manual or imported entry in integer minor currency units. Imported entries require an external reference and are deduplicated per account/channel/reference. No estimated revenue is accepted.
+- Marketplace webhooks and Android sales dashboard are not yet implemented. See docs/SELLING_CHANNEL_RESEARCH.md for the first-channel assessment; Payhip is the leading zero-monthly-fee candidate, but its documented API does not currently create/upload products.
+
 ### User-scoped automation APIs
 
 All /v2/* endpoints require the current user's bearer session.
