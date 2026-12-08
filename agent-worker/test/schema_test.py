@@ -7,13 +7,16 @@ db.execute("PRAGMA foreign_keys = ON")
 db.executescript((root / "schema.sql").read_text())
 db.executescript((root / "migrations/0002_user_scoped_data.sql").read_text())
 db.executescript((root / "migrations/0003_email_verification_password_recovery.sql").read_text())
-# Re-applying the email migration is safe for repeated deployments.
-db.executescript((root / "migrations/0003_email_verification_password_recovery.sql").read_text())
+db.executescript((root / "migrations/0004_user_sales_ledger.sql").read_text())
+db.executescript((root / "migrations/0005_global_content_fingerprints.sql").read_text())
+# Re-applying all additive migrations is safe for repeated deployments.
+for migration in ("0003_email_verification_password_recovery.sql", "0004_user_sales_ledger.sql", "0005_global_content_fingerprints.sql"):
+    db.executescript((root / "migrations" / migration).read_text())
 
 tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
 required = {"users", "user_sessions", "provider_credentials", "user_agent_settings",
             "user_jobs", "user_scheduled_tasks", "user_daily_runs",
-            "user_daily_limits", "user_audit_log", "auth_rate_limits", "user_migration_state", "verified_emails", "email_action_tokens"}
+            "user_daily_limits", "user_audit_log", "auth_rate_limits", "user_migration_state", "verified_emails", "email_action_tokens", "user_sales_entries", "global_content_fingerprints", "global_content_registry_state"}
 assert required <= tables, f"Missing tables: {required - tables}"
 
 for user_id, email in (("u1", "one@example.test"), ("u2", "two@example.test")):
@@ -127,6 +130,31 @@ assert db.execute("SELECT COUNT(*) FROM user_daily_limits WHERE user_id=? AND da
 assert db.execute("SELECT COUNT(*) FROM user_audit_log WHERE user_id=? AND legacy_id=1", (owner_id,)).fetchone()[0] == 1
 assert db.execute("SELECT COUNT(*) FROM jobs WHERE id='legacy-job'").fetchone()[0] == 1
 assert db.execute("SELECT COUNT(*) FROM audit_log").fetchone()[0] == 1
+
+# The private account ceiling is enforced atomically by the database trigger.
+try:
+    db.execute(
+        "INSERT INTO users(id,email,password_hash,password_salt,created_at) VALUES(?,?,?,?,?)",
+        ("u4", "fourth@example.test", "hash", "salt", "2026-12-07T00:00:00Z"),
+    )
+    raise AssertionError("A fourth trusted account was accepted")
+except sqlite3.IntegrityError as error:
+    assert "TRUSTED_ACCOUNT_LIMIT_REACHED" in str(error)
+
+# The shared registry stores opaque signatures, not generated text, and the
+# fingerprint primary key is global across account IDs.
+db.execute(
+    "INSERT INTO global_content_fingerprints(fingerprint,studio,user_id,title_signature,topic_hash,content_signature,created_at) VALUES(?,?,?,?,?,?,?)",
+    ("fp-one", "shorts", "u1", "[]", "topic-hash", "[]", "2026-12-09"),
+)
+try:
+    db.execute(
+        "INSERT INTO global_content_fingerprints(fingerprint,studio,user_id,title_signature,topic_hash,content_signature,created_at) VALUES(?,?,?,?,?,?,?)",
+        ("fp-one", "shorts", "u2", "[]", "topic-hash", "[]", "2026-12-09"),
+    )
+    raise AssertionError("A global duplicate fingerprint was accepted")
+except sqlite3.IntegrityError:
+    pass
 
 
 # Re-running the owner migration must not reset automation settings changed
