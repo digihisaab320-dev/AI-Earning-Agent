@@ -44,13 +44,19 @@ export async function getXauMarketSnapshot(fetcher = fetch, nowMs = Date.now()) 
   const intradayState = intraday?.data_state || {};
   const intradayAge = ageSeconds(intraday?.updated_at, nowMs);
   const points = Array.isArray(intraday?.points)
-    ? intraday.points.filter(point => Number.isFinite(Number(point?.t)) && Number.isFinite(Number(point?.p)) && Number(point.p) > 0).slice(-576)
+    ? intraday.points
+      .filter(point => Number.isFinite(Number(point?.t)) && Number.isFinite(Number(point?.p)) && Number(point.p) > 0)
+      .sort((a, b) => Number(a.t) - Number(b.t))
+      .slice(-576)
     : [];
   const coverageSeconds = Number(intraday?.coverage_seconds || 0);
+  const observedSpan = points.length > 1 ? Number(points[points.length - 1].t) - Number(points[0].t) : 0;
+  const latestPointAge = points.length ? (nowMs / 1000) - Number(points[points.length - 1].t) : Infinity;
   const intradayReady = Boolean(intradayResponse?.ok) &&
     intradayState.status === "fresh" &&
     Number.isFinite(intradayAge) && intradayAge >= -60 && intradayAge <= 600 &&
-    coverageSeconds >= 4 * 60 * 60 && points.length >= 24;
+    Number.isFinite(latestPointAge) && latestPointAge >= -60 && latestPointAge <= 600 &&
+    coverageSeconds >= 4 * 60 * 60 && observedSpan >= 3.5 * 60 * 60 && points.length >= 24;
 
   if (!fresh) {
     return {
