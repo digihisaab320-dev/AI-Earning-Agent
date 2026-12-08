@@ -519,3 +519,37 @@ test("shared content registry rejects substantially similar scripts even with a 
   assert.equal(duplicate.unique, false);
   assert.equal(duplicate.reason, "similar_content");
 });
+
+
+test("registration is invite-only for exactly three trusted email addresses", async () => {
+  const request = email => new Request("https://agent.example/v1/auth/register", {
+    method: "POST", headers: { "content-type": "application/json", "cf-connecting-ip": "192.0.2.1" },
+    body: JSON.stringify({ email, password: "a-very-long-test-password" })
+  });
+  const baseDb = { prepare(sql) { return { bind() { return { first: async () => {
+    if (sql.includes("auth_rate_limits")) return { attempts: 1 };
+    if (sql.includes("COUNT(*)")) return { total: 2 };
+    throw new Error("Unexpected registration query: " + sql);
+  } }; } }; } };
+  const common = { DB: baseDb, BREVO_API_KEY: "configured-test-key", AUTH_EMAIL_FROM: "verified@example.com" };
+  const missing = await worker.fetch(request("friend@example.com"), common);
+  assert.equal(missing.status, 503);
+  assert.equal((await missing.json()).error, "PRIVATE_ACCOUNT_ALLOWLIST_NOT_CONFIGURED");
+
+  const notInvited = await worker.fetch(request("stranger@example.com"), {
+    ...common, TRUSTED_ACCOUNT_EMAILS: "owner@example.com,friend1@example.com,friend2@example.com"
+  });
+  assert.equal(notInvited.status, 403);
+  assert.equal((await notInvited.json()).error, "INVITE_ONLY_ACCOUNT");
+
+  const allowedButFull = await worker.fetch(request("friend1@example.com"), {
+    ...common, TRUSTED_ACCOUNT_EMAILS: "owner@example.com,friend1@example.com,friend2@example.com",
+    DB: { prepare(sql) { return { bind() { return { first: async () => {
+      if (sql.includes("auth_rate_limits")) return { attempts: 1 };
+      if (sql.includes("COUNT(*)")) return { total: 3 };
+      throw new Error("Unexpected registration query: " + sql);
+    } }; } }; } }
+  });
+  assert.equal(allowedButFull.status, 403);
+  assert.equal((await allowedButFull.json()).error, "TRUSTED_ACCOUNT_LIMIT_REACHED");
+});
