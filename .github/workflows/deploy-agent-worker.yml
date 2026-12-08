@@ -1,0 +1,46 @@
+name: Deploy MyEarning Agent Worker
+
+on:
+  # Production deployment is manual-only. Merging a PR must never deploy
+  # or apply production D1 migrations without the owner's explicit approval.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check deployment secrets
+        id: credentials
+        env:
+          CF_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CF_D1_ID: ${{ secrets.CLOUDFLARE_D1_DATABASE_ID }}
+        run: |
+          if [ -z "$CF_API_TOKEN" ] || [ -z "$CF_ACCOUNT_ID" ] || [ -z "$CF_D1_ID" ]; then
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "Deployment skipped: Cloudflare GitHub secrets are not configured."
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Deploy Worker and apply idempotent D1 schema
+        if: steps.credentials.outputs.ready == 'true'
+        uses: cloudflare/wrangler-action@v4
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          wranglerVersion: "4"
+          workingDirectory: agent-worker
+          preCommands: |
+            python3 -c 'import os,pathlib; p=pathlib.Path("wrangler.toml"); p.write_text(p.read_text().replace("SET_AFTER_CREATE_D1_DATABASE", os.environ["CLOUDFLARE_D1_DATABASE_ID"]))'
+          command: |
+            d1 execute myearning-agent --remote --file=schema.sql
+            d1 execute myearning-agent --remote --file=migrations/0002_user_scoped_data.sql
+            d1 execute myearning-agent --remote --file=migrations/0003_email_verification_password_recovery.sql
+            deploy
+        env:
+          CLOUDFLARE_D1_DATABASE_ID: ${{ secrets.CLOUDFLARE_D1_DATABASE_ID }}

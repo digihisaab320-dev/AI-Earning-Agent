@@ -1,0 +1,18 @@
+name = "myearning-ai-backend"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+
+[vars]
+APP_ENV = "production"
+AUTH_EMAIL_FROM = "digitalhisaab.app@gmail.com"
+MAX_DAILY_JOBS = "20"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "myearning-agent"
+database_id = "SET_AFTER_CREATE_D1_DATABASE"
+
+[triggers]
+crons = ["*/15 * * * *"]
+
+# Harmless configuration touch to trigger the GitHub Actions deployment workflow.

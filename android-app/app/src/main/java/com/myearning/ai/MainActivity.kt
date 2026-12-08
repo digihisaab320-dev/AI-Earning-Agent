@@ -32,14 +32,68 @@ private val Page = Color(0xFFF6F7FC)
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        AgentSyncScheduler.ensureScheduled(this)
         setContent { MyEarningApp() }
     }
 }
 
 private data class Idea(val title: String, val category: String, val demand: String, val competition: String, val source: String)
 
+private data class ShortDraft(
+    val date: String,
+    val topic: String,
+    val hook: String,
+    val script: String,
+    val title: String,
+    val description: String,
+    val status: String
+)
+
+private fun readShortDraft(context: Context): ShortDraft? {
+    val raw = accountPrefs(context).getString("short_draft", null) ?: return null
+    return try {
+        val o = JSONObject(raw)
+        ShortDraft(
+            o.optString("date"), o.optString("topic"), o.optString("hook"),
+            o.optString("script"), o.optString("title"), o.optString("description"),
+            o.optString("status", "Draft saved")
+        )
+    } catch (_: Exception) { null }
+}
+
+private fun writeShortDraft(context: Context, draft: ShortDraft) {
+    val value = JSONObject().apply {
+        put("date", draft.date); put("topic", draft.topic); put("hook", draft.hook)
+        put("script", draft.script); put("title", draft.title)
+        put("description", draft.description); put("status", draft.status)
+    }
+    val prefs = accountPrefs(context)
+    prefs.edit().putString("short_draft", value.toString()).apply()
+
+    // Keep one review-queue item per calendar day; updating today's candidate updates the same item.
+    val queue = try { JSONArray(prefs.getString("approval_queue", "[]") ?: "[]") } catch (_: Exception) { JSONArray() }
+    val id = "short_${draft.date}"
+    val updated = JSONArray()
+    var found = false
+    for (i in 0 until queue.length()) {
+        val item = queue.getJSONObject(i)
+        if (item.optString("id") == id) {
+            item.put("title", draft.title.ifBlank { draft.topic })
+            item.put("details", "Review today's 40-second Short draft, facts, sources and copyright before production.")
+            if (item.optString("status") == "Pending") item.put("status", "Pending")
+            found = true
+        }
+        updated.put(item)
+    }
+    if (!found) updated.put(JSONObject().put("id", id).put("type", "youtube_short")
+        .put("title", draft.title.ifBlank { draft.topic })
+        .put("details", "Review today's 40-second Short draft, facts, sources and copyright before production.")
+        .put("status", "Pending"))
+    prefs.edit().putString("approval_queue", updated.toString()).apply()
+}
+
 private fun readIdeas(context: Context): List<Idea> {
-    val raw = context.getSharedPreferences("myearning", Context.MODE_PRIVATE).getString("ideas", "[]") ?: "[]"
+    val raw = accountPrefs(context).getString("ideas", "[]") ?: "[]"
     return try {
         val array = JSONArray(raw)
         (0 until array.length()).map { i ->
@@ -57,7 +111,7 @@ private fun writeIdeas(context: Context, ideas: List<Idea>) {
             put("competition", idea.competition); put("source", idea.source)
         })
     }
-    context.getSharedPreferences("myearning", Context.MODE_PRIVATE).edit().putString("ideas", array.toString()).apply()
+    accountPrefs(context).edit().putString("ideas", array.toString()).apply()
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -66,8 +120,7 @@ private fun MyEarningApp() {
     val context = LocalContext.current
     var page by rememberSaveable { mutableStateOf("Home") }
     var ideas by remember { mutableStateOf(readIdeas(context)) }
-    var paused by rememberSaveable { mutableStateOf(context.getSharedPreferences("myearning", Context.MODE_PRIVATE).getBoolean("paused", true)) }
-    var addDialog by remember { mutableStateOf(false) }
+    var paused by rememberSaveable { mutableStateOf(accountPrefs(context).getBoolean("paused", true)) }
 
     val nav = listOf("Home", "Research", "Studios", "More")
     val navIcons = listOf(Icons.Default.Home, Icons.Default.Search, Icons.Default.MenuBook, Icons.Default.MoreHoriz)
@@ -89,7 +142,7 @@ private fun MyEarningApp() {
                 NavigationBar(containerColor = Color.White) {
                     nav.forEachIndexed { i, label ->
                         NavigationBarItem(
-                            selected = page == label || (label == "Studios" && page in listOf("Book Studio", "Product Studio")),
+                            selected = page == label || (label == "Studios" && page in listOf("Book Studio", "Product Studio", "Shorts Studio", "App Build Studio", "Trading")),
                             onClick = { page = label },
                             icon = { Icon(navIcons[i], null) },
                             label = { Text(label) }
@@ -101,28 +154,26 @@ private fun MyEarningApp() {
             Box(Modifier.fillMaxSize().padding(padding)) {
                 when (page) {
                     "Home" -> HomeScreen(ideas.size, paused, { page = "Research" }, { page = "Studios" }, { page = "Approvals" })
-                    "Research" -> ResearchScreen(ideas, { addDialog = true })
-                    "Studios" -> StudiosScreen({ page = "Book Studio" }, { page = "Product Studio" })
-                    "Book Studio" -> StudioScreen("Book Publishing Studio", "Demand-led English ebooks, paperbacks and workbooks", listOf("Research reader problems and search demand", "Validate competing books and buyer intent", "Create an original outline and manuscript", "Fact-check, edit and proofread", "Format ebook and paperback files", "Prepare the store listing"), { page = "Studios" })
-                    "Product Studio" -> StudioScreen("Digital Product Studio", "Useful downloadable products and business tools", listOf("Find a real customer problem", "Validate demand and competition", "Create templates, spreadsheets or guides", "Test formulas and usability", "Prepare previews and listing copy"), { page = "Studios" })
+                    "Research" -> ResearchScreen(ideas)
+                    "Studios" -> StudiosScreen({ page = "Book Studio" }, { page = "Product Studio" }, { page = "Shorts Studio" }, { page = "App Build Studio" }, { page = "Trading" })
+                    "Shorts Studio" -> AutonomousStudioScreen("YouTube Shorts Studio", { page = "Studios" }, { page = "Approvals" }, { page = "Agent Connection" })
+                    "App Build Studio" -> AppOpportunityScreen({ page = "Studios" }, { page = "Agent Connection" })
+                    "Book Studio" -> AutonomousStudioScreen("Book Publishing Studio", { page = "Studios" }, { page = "Approvals" }, { page = "Agent Connection" })
+                    "Product Studio" -> AutonomousStudioScreen("Digital Product Studio", { page = "Studios" }, { page = "Approvals" }, { page = "Agent Connection" })
                     "More" -> MoreScreen { page = it }
-                    "Approvals" -> EmptyScreen(Icons.Default.VerifiedUser, "No pending approvals", "Public publishing, paid promotion and financial actions will appear here for your confirmation.")
-                    "Finance" -> EmptyScreen(Icons.Default.AccountBalanceWallet, "No sales recorded yet", "Actual sales and platform fees can be tracked here later. No sample income is being displayed.")
+                    "Approvals" -> ApprovalCenterScreen()
+                    "Agent Connection" -> AgentConnectionScreen { page = "More" }
+                    "Finance" -> FinanceScreen()
+                    "Trading" -> TradingAssistantScreen { page = "Studios" }
                     "Settings" -> SettingsScreen(paused, {
                         paused = it
-                        context.getSharedPreferences("myearning", Context.MODE_PRIVATE).edit().putBoolean("paused", it).apply()
+                        accountPrefs(context).edit().putBoolean("paused", it).apply()
                     })
                 }
             }
         }
     }
 
-    if (addDialog) {
-        AddIdeaDialog(
-            onClose = { addDialog = false },
-            onSave = { idea -> ideas = ideas + idea; writeIdeas(context, ideas); addDialog = false }
-        )
-    }
 }
 
 @Composable
@@ -148,7 +199,7 @@ private fun HomeScreen(count: Int, paused: Boolean, research: () -> Unit, studio
                         Spacer(Modifier.width(8.dp))
                         Text(if (paused) "Automation is paused" else "Automation is enabled", fontWeight = FontWeight.SemiBold)
                     }
-                    Text("Phase 1 is a local control center. AI research and background jobs are not connected yet.", color = Muted)
+                    Text("The backend is not deployed yet. Connect it after setup to enable scheduled research and automatic generation.", color = Muted)
                     Text("Publishing and financial actions always require your confirmation.", color = Muted, style = MaterialTheme.typography.bodySmall)
                 }
             }
@@ -184,18 +235,17 @@ private fun Metric(title: String, value: String, icon: ImageVector, modifier: Mo
 }
 
 @Composable
-private fun ResearchScreen(ideas: List<Idea>, add: () -> Unit) {
+private fun ResearchScreen(ideas: List<Idea>) {
     Column(Modifier.fillMaxSize().padding(16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("Opportunity Research", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                 Text("Save ideas and compare evidence before creating.", color = Muted)
             }
-            FilledTonalIconButton(onClick = add) { Icon(Icons.Default.Add, "Add idea") }
         }
         Spacer(Modifier.height(14.dp))
         if (ideas.isEmpty()) {
-            EmptyScreen(Icons.Default.Search, "No research ideas yet", "Add an idea manually for now. Automated market research will arrive in a later phase.")
+            EmptyScreen(Icons.Default.Search, "Agent research will appear here", "No manual idea entry is needed. Demand research will appear after the secure agent backend is deployed and enabled.")
         } else {
             LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 items(ideas) { idea ->
@@ -216,11 +266,122 @@ private fun ResearchScreen(ideas: List<Idea>, add: () -> Unit) {
 }
 
 @Composable
-private fun StudiosScreen(books: () -> Unit, products: () -> Unit) {
+private fun StudiosScreen(books: () -> Unit, products: () -> Unit, shorts: () -> Unit, apps: () -> Unit, trading: () -> Unit) {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item { Text("Creation Studios", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold); Text("Choose what you want to create. Nothing is published automatically.", color = Muted) }
-        item { StudioCard("Book Publishing Studio", "Research-led English ebooks, paperbacks, workbooks and original fiction/nonfiction.", Icons.Default.MenuBook, books) }
-        item { StudioCard("Digital Product Studio", "Templates, spreadsheets, planners, business kits and downloadable guides.", Icons.Default.Inventory2, products) }
+        item { StudioCard("Book Publishing Studio", "Demand-led English books with no fixed quantity cap. The agent creates only distinct, quality-checked opportunities within free capacity.", Icons.Default.MenuBook, books) }
+        item { StudioCard("Digital Product Studio", "Demand-led templates, printables, educational kits and other useful downloads. No fixed per-studio quantity cap.", Icons.Default.Inventory2, products) }
+        item { StudioCard("YouTube Shorts Studio", "One 40-second English Short candidate per day, with preview and manual approval safeguards.", Icons.Default.SmartDisplay, shorts) }
+        item { StudioCard("Android App Opportunity & Build Studio", "One global opportunity research cycle per month. This studio is not automated yet; no manual project brief is required.", Icons.Default.Android, apps) }
+        item { StudioCard("XAUUSD Trading Assistant", "Daily XAUUSD market analysis, one validated setup at most, or NO TRADE. Manual Exness MT5 execution only.", Icons.Default.ShowChart, trading) }
+    }
+}
+
+
+@Composable
+private fun ShortsStudioScreen(openApprovals: () -> Unit) {
+    val context = LocalContext.current
+    val today = java.time.LocalDate.now().toString()
+    val saved = remember { readShortDraft(context) }
+    val isToday = saved?.date == today
+    var topic by rememberSaveable { mutableStateOf(if (isToday) saved?.topic.orEmpty() else "") }
+    var hook by rememberSaveable { mutableStateOf(if (isToday) saved?.hook.orEmpty() else "") }
+    var script by rememberSaveable { mutableStateOf(if (isToday) saved?.script.orEmpty() else "") }
+    var title by rememberSaveable { mutableStateOf(if (isToday) saved?.title.orEmpty() else "") }
+    var description by rememberSaveable { mutableStateOf(if (isToday) saved?.description.orEmpty() else "") }
+    var status by rememberSaveable { mutableStateOf(if (isToday) saved?.status ?: "Not started" else "Not started") }
+    var savedForToday by rememberSaveable { mutableStateOf(isToday && saved != null) }
+    val wordCount = script.trim().split(Regex("\\s+")).filter { it.isNotBlank() }.size
+    val hasSavedToday = savedForToday
+
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item {
+            Text("YouTube Shorts Studio", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+            Text("Daily creator workspace • English • 40-second target", color = Muted)
+        }
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = Color(0xFFEAF2FF))) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Daily limit: 1 candidate", fontWeight = FontWeight.Bold, color = Blue)
+                    Text("This local studio lets you prepare and save one candidate for today. It does not fetch trends, generate AI content, render a video or upload to YouTube yet.", color = Color(0xFF31577F), style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+        item {
+            OutlinedTextField(topic, { topic = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Topic / category") }, placeholder = { Text("Science, AI & tech, history, mysteries, useful life hacks…") }, minLines = 1)
+        }
+        item {
+            OutlinedTextField(hook, { hook = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Opening hook") }, placeholder = { Text("The first 2–3 seconds should make viewers curious.") }, minLines = 2)
+        }
+        item {
+            OutlinedTextField(script, { script = it }, modifier = Modifier.fillMaxWidth(), label = { Text("English voiceover script") }, placeholder = { Text("Write the narration here…") }, minLines = 5)
+            Text("$wordCount words • Aim roughly 80–100 words for a 40-second narration; actual timing depends on speaking pace.", color = Muted, style = MaterialTheme.typography.bodySmall)
+        }
+        item {
+            OutlinedTextField(title, { title = it }, modifier = Modifier.fillMaxWidth(), label = { Text("YouTube title") }, singleLine = true)
+        }
+        item {
+            OutlinedTextField(description, { description = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Description and hashtags") }, minLines = 3)
+        }
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Preview checklist", fontWeight = FontWeight.Bold)
+                    Text("• One clear idea and original script")
+                    Text("• Fact-check claims and source notes before production")
+                    Text("• Check copyright, safety and misleading-content risks")
+                    Text("• Add visuals, narration, captions and thumbnail before approval")
+                    Text("• Public upload remains disabled until you approve the final video")
+                }
+            }
+        }
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Today's draft status", fontWeight = FontWeight.Bold)
+                    Text(status, color = Purple, fontWeight = FontWeight.SemiBold)
+                    Text(if (hasSavedToday) "One candidate is already saved for $today. You can update this same candidate; a second one cannot be created today." else "No candidate saved for $today yet.", color = Muted, style = MaterialTheme.typography.bodySmall)
+                    Button(
+                        onClick = {
+                            val updated = ShortDraft(today, topic.trim(), hook.trim(), script.trim(), title.trim(), description.trim(), "Draft saved locally")
+                            writeShortDraft(context, updated)
+                            status = updated.status
+                            savedForToday = true
+                        },
+                        enabled = topic.isNotBlank() && hook.isNotBlank() && script.isNotBlank() && title.isNotBlank(),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Default.Save, null); Spacer(Modifier.width(8.dp))
+                        Text(if (hasSavedToday) "Update today's candidate" else "Save today's candidate")
+                    }
+                }
+            }
+        }
+        item {
+            Text("Saved inside this app on this phone. Saving also adds today's candidate to the local Approval Center. Trend research, AI video rendering and YouTube upload are not connected yet.", color = Muted, style = MaterialTheme.typography.bodySmall)
+            OutlinedButton(onClick = openApprovals, modifier = Modifier.fillMaxWidth()) { Text("Open Approval Center") }
+        }
+    }
+}
+
+@Composable
+private fun AppOpportunityScreen(back: () -> Unit, openConnection: () -> Unit) {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item {
+            TextButton(onClick = back) { Icon(Icons.Default.ArrowBack, null); Text("  All studios") }
+            Text("Android App Opportunity Studio", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+            Text("Monthly global opportunity research", color = Muted)
+        }
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Not active yet", fontWeight = FontWeight.Bold, color = Color(0xFF9A6700))
+                    Text("The monthly opportunity research and app-build workflow has not been connected to the backend. No idea is being researched or built automatically yet.", color = Muted)
+                    Text("The agent will only recommend an opportunity when evidence is strong enough. App creation, Play Console changes and public release will always require your separate approval.", color = Muted, style = MaterialTheme.typography.bodySmall)
+                    OutlinedButton(onClick = openConnection, modifier = Modifier.fillMaxWidth()) { Icon(Icons.Default.Cloud, null); Spacer(Modifier.width(8.dp)); Text("Agent connection setup") }
+                }
+            }
+        }
     }
 }
 
@@ -252,6 +413,10 @@ private fun StudioScreen(title: String, subtitle: String, steps: List<String>, b
 private fun MoreScreen(navigate: (String) -> Unit) {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item { Text("Business Management", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold); Text("Manage approvals, records and agent preferences.", color = Muted) }
+        
+        item { MenuItem("Android App Opportunity & Build Studio", "Global app research, Android build and Play release workflow", Icons.Default.Android) { navigate("App Build Studio") } }
+        item { MenuItem("YouTube Shorts Studio", "One 40-second English Short candidate per day", Icons.Default.SmartDisplay) { navigate("Shorts Studio") } }
+        item { MenuItem("Account & AI Provider", "Sign in and securely connect your own Gemini or OpenAI key", Icons.Default.Cloud) { navigate("Agent Connection") } }
         item { MenuItem("Approval Center", "Review actions requiring your permission", Icons.Default.VerifiedUser) { navigate("Approvals") } }
         item { MenuItem("Sales & Finance", "Track actual sales, fees and refunds", Icons.Default.AccountBalanceWallet) { navigate("Finance") } }
         item { MenuItem("Settings", "Automation pause, budget and privacy", Icons.Default.Settings) { navigate("Settings") } }
@@ -269,22 +434,98 @@ private fun MenuItem(title: String, subtitle: String, icon: ImageVector, click: 
     }
 }
 
+
+@Composable
+private fun TradingAssistantScreen(back: () -> Unit) {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item {
+            TextButton(onClick = back) { Icon(Icons.Default.ArrowBack, null); Text("  More") }
+            Text("XAUUSD Trading Assistant", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+            Text("Exness MT5 • Android-first • Manual execution only", color = Muted)
+        }
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = Color(0xFFFFF4DF))) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.Info, null, tint = Color(0xFF9A6700))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Not connected yet", fontWeight = FontWeight.Bold, color = Color(0xFF805500))
+                    }
+                    Text("No live market feed or verified trade setup is connected. This screen does not generate live BUY/SELL calls.", color = Color(0xFF805500))
+                }
+            }
+        }
+        item { InfoCard("Market", "XAUUSD (Gold)", "Use the closest available XAUUSD symbol and compare its quote with your Exness MT5 price. Broker feeds and spreads can differ.") }
+        item { InfoCard("Analysis timeframes", "H4 • H1 • M15 • M5", "Higher timeframes for directional context; M15/M5 for confirmation. Signals must be checked on a closed candle.") }
+        item { InfoCard("TradingView Free limitation", "3 price alerts • No webhooks", "The Free plan does not provide technical alerts or webhook delivery for automatic agent ingestion. A separate permitted data feed is needed for unattended monitoring.") }
+        item { InfoCard("Setup quality gate", "BUY / SELL / NO TRADE", "Require multi-timeframe alignment, structure confirmation, volatility and spread checks, and a defined invalidation level. If conditions are unclear, return NO TRADE.") }
+        item { InfoCard("Risk protection", "Manual approval only", "The assistant will show entry, stop-loss, targets and risk/reward only when supported by data. It will never place, modify or close MT5 orders.") }
+        item { InfoCard("Current development stage", "UI foundation only", "Live feed, scheduled monitoring, backtesting, setup scoring, notifications and trade journal are not implemented yet.") }
+        item { XauTradeJournal() }
+    }
+}
+
 @Composable
 private fun SettingsScreen(paused: Boolean, changePaused: (Boolean) -> Unit) {
+    val context = LocalContext.current
+    val agentStore = remember { AgentConnectionStore(context) }
+    val executor = remember { java.util.concurrent.Executors.newSingleThreadExecutor() }
+    var remoteStatus by remember { mutableStateOf("Automation pause is stored locally until the agent backend is connected.") }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item { Text("Settings & Safety", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold); Text("Starting budget: \$0. No paid action is enabled.", color = Muted) }
         item {
             Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
                 Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) { Text("Pause automation", fontWeight = FontWeight.SemiBold); Text("Future scheduled jobs remain paused until configured.", color = Muted, style = MaterialTheme.typography.bodySmall) }
-                    Switch(checked = paused, onCheckedChange = changePaused)
+                    Switch(checked = paused, onCheckedChange = { value ->
+                        changePaused(value)
+                        if (agentStore.isConfigured()) {
+                            remoteStatus = "Updating server pause control…"
+                            executor.execute {
+                                try {
+                                    AgentApiClient(agentStore).setAutomationPaused(value)
+                                    android.os.Handler(android.os.Looper.getMainLooper()).post { remoteStatus = if (value) "Server automation paused." else "Server automation enabled." }
+                                } catch (e: Exception) {
+                                    android.os.Handler(android.os.Looper.getMainLooper()).post { remoteStatus = "Server update failed: ${e.message}" }
+                                }
+                            }
+                        } else remoteStatus = "Local setting saved. Connect the backend later to control scheduled jobs."
+                    })
                 }
             }
         }
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(enabled = agentStore.isConfigured(), onClick = {
+                    changePaused(true)
+                    remoteStatus = "Activating emergency stop…"
+                    executor.execute {
+                        try {
+                            AgentApiClient(agentStore).emergencyStop()
+                            android.os.Handler(android.os.Looper.getMainLooper()).post { remoteStatus = "Emergency stop active. Manual and scheduled generation are blocked." }
+                        } catch (e: Exception) {
+                            android.os.Handler(android.os.Looper.getMainLooper()).post { remoteStatus = "Emergency stop failed: ${e.message}" }
+                        }
+                    }
+                }, modifier = Modifier.weight(1f)) { Text("Emergency stop") }
+                OutlinedButton(enabled = agentStore.isConfigured(), onClick = {
+                    remoteStatus = "Clearing emergency stop; automation will remain paused…"
+                    executor.execute {
+                        try {
+                            AgentApiClient(agentStore).clearEmergencyStop()
+                            android.os.Handler(android.os.Looper.getMainLooper()).post { remoteStatus = "Emergency stop cleared. Automation remains paused until you unpause it." }
+                        } catch (e: Exception) {
+                            android.os.Handler(android.os.Looper.getMainLooper()).post { remoteStatus = "Could not clear emergency stop: ${e.message}" }
+                        }
+                    }
+                }, modifier = Modifier.weight(1f)) { Text("Clear stop") }
+            }
+        }
+        item { Text(remoteStatus, color = Muted, style = MaterialTheme.typography.bodySmall) }
         item { InfoCard("Budget cap", "\$0", "No paid API, hosting, advertising or marketplace expenses without permission.") }
         item { InfoCard("Publishing protection", "Approval required", "Public publishing, paid promotion, refunds, withdrawals and legal declarations stay under your control.") }
         item { InfoCard("Privacy", "No accounts connected", "Phase 1 does not request API keys, store passwords or banking details.") }
-        item { InfoCard("Current capability", "Local foundation only", "AI research, cloud scheduling and store integrations are not active yet.") }
+        item { InfoCard("Current capability", "Backend setup pending", "Agent code is in place, but scheduled generation starts only after the secure Worker setup is completed.") }
     }
 }
 

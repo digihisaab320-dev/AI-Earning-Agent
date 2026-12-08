@@ -2,15 +2,19 @@ name: Android Phase 1 Build
 
 on:
   push:
-    branches: [android-phase1]
+    branches: [android-phase1, "feature/**"]
     paths:
       - "android-app/**"
       - ".github/workflows/android-build.yml"
   pull_request:
-    branches: [main]
+    branches: [main, android-phase1]
     paths:
       - "android-app/**"
       - ".github/workflows/android-build.yml"
+
+concurrency:
+  group: android-build-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -18,6 +22,7 @@ permissions:
 jobs:
   debug-build:
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
       - name: Check out source
         uses: actions/checkout@v4
@@ -36,6 +41,8 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.9"
+      - name: Run Android unit tests
+        run: gradle --no-daemon -p android-app testDebugUnitTest
       - name: Build debug APK
         run: gradle --no-daemon -p android-app assembleDebug
       - name: Upload debug APK
