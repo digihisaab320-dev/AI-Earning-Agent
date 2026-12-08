@@ -674,6 +674,54 @@ async function handleUserApi(request, env, url, user) {
       .bind(user.id, emergencyStop ? "emergency_stop_changed" : "automation_pause_changed", JSON.stringify({ paused, emergencyStop }), now()).run();
     return json({ ok: true, automationPaused: paused, emergencyStop });
   }
+  if (url.pathname === "/v2/sales" && request.method === "GET") {
+    const rows = await env.DB.prepare(
+      "SELECT id,entry_type AS entryType,amount_minor AS amountMinor,currency,channel,external_ref AS externalRef,source,occurred_at AS occurredAt,note,created_at AS createdAt " +
+      "FROM user_sales_entries WHERE user_id=? ORDER BY occurred_at DESC,created_at DESC LIMIT 200"
+    ).bind(user.id).all();
+    const totals = new Map();
+    for (const row of rows.results || []) {
+      const current = totals.get(row.currency) || { currency: row.currency, salesMinor: 0, refundsMinor: 0, feesMinor: 0, expensesMinor: 0, netMinor: 0 };
+      const amount = Number(row.amountMinor);
+      if (row.entryType === "sale") current.salesMinor += amount;
+      if (row.entryType === "refund") current.refundsMinor += amount;
+      if (row.entryType === "fee") current.feesMinor += amount;
+      if (row.entryType === "expense") current.expensesMinor += amount;
+      current.netMinor = current.salesMinor - current.refundsMinor - current.feesMinor - current.expensesMinor;
+      totals.set(row.currency, current);
+    }
+    return json({ entries: rows.results || [], totals: [...totals.values()], actualOnly: true, note: "Only actual entries recorded or imported are included; estimates and unverified revenue are excluded." });
+  }
+  if (url.pathname === "/v2/sales" && request.method === "POST") {
+    let body;
+    try {
+      const raw = await request.text();
+      if (new TextEncoder().encode(raw).byteLength > MAX_BODY_BYTES) return json({ error: "BODY_TOO_LARGE" }, 413);
+      body = JSON.parse(raw);
+    } catch { return json({ error: "INVALID_JSON" }, 400); }
+    const entryType = ["sale", "refund", "fee", "expense"].includes(body?.entryType) ? body.entryType : "";
+    const amountMinor = Number(body?.amountMinor);
+    const currency = String(body?.currency || "").toUpperCase();
+    const channel = safeText(body?.channel, 80);
+    const source = body?.source === "imported" ? "imported" : body?.source === "manual" || body?.source == null ? "manual" : "";
+    const occurredAt = safeText(body?.occurredAt, 40);
+    const externalRef = safeText(body?.externalRef, 160) || null;
+    const note = safeText(body?.note, 500);
+    if (!entryType || !Number.isSafeInteger(amountMinor) || amountMinor < 1 || amountMinor > 100000000000 ||
+        !/^[A-Z]{3}$/.test(currency) || !channel || !/^\d{4}-\d{2}-\d{2}(?:T.*)?$/.test(occurredAt) ||
+        !source || (source === "imported" && !externalRef)) return json({ error: "INVALID_SALES_ENTRY" }, 400);
+    const entryId = id();
+    const inserted = await env.DB.prepare(
+      "INSERT OR IGNORE INTO user_sales_entries(id,user_id,entry_type,amount_minor,currency,channel,external_ref,source,occurred_at,note,created_at) " +
+      "VALUES(?,?,?,?,?,?,?,?,?,?,?)"
+    ).bind(entryId, user.id, entryType, amountMinor, currency, channel, externalRef, source, occurredAt, note, now()).run();
+    const created = Number(inserted.meta?.changes || 0) === 1;
+    if (created) {
+      await env.DB.prepare("INSERT INTO user_audit_log(user_id,event,detail_json,created_at) VALUES(?,?,?,?)")
+        .bind(user.id, "sales_entry_recorded", JSON.stringify({ entryType, amountMinor, currency, channel, source }), now()).run();
+    }
+    return json({ ok: true, created, duplicateIgnored: !created, entryId: created ? entryId : null }, created ? 201 : 200);
+  }
   if (url.pathname === "/v2/schedule" && request.method === "GET") {
     const local = localClock();
     const tasks = await env.DB.prepare("SELECT id,studio,topic,priority,status,error_code,job_id FROM user_scheduled_tasks WHERE user_id=? AND local_date=? ORDER BY priority DESC,created_at ASC")
