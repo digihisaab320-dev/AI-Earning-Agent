@@ -404,3 +404,63 @@ test("book planner selects at most one book while product count follows remainin
   assert.equal(maxDemandCandidates("product", 20), 20);
   assert.equal(maxDemandCandidates("product", 3), 3);
 });
+
+
+test("sales ledger records actual entries with per-account isolation and duplicate import protection", async () => {
+  const inserted = [];
+  const audit = [];
+  const env = { DB: {
+    prepare(sql) {
+      return {
+        bind(...values) {
+          if (sql.includes("FROM user_sessions")) return { first: async () => ({ id: "sales-user-A", email: "a@example.com" }) };
+          if (sql.includes("INSERT OR IGNORE INTO user_sales_entries")) return { run: async () => { inserted.push({ sql, values }); return { meta: { changes: 1 } }; } };
+          if (sql.includes("INSERT INTO user_audit_log")) return { run: async () => { audit.push(values); return { meta: { changes: 1 } }; } };
+          if (sql.includes("FROM user_sales_entries")) {
+            assert.match(sql, /WHERE user_id=\?/);
+            assert.deepEqual(values, ["sales-user-A"]);
+            return { all: async () => ({ results: [
+              { id: "s1", entryType: "sale", amountMinor: 12500, currency: "USD", channel: "marketplace", source: "imported" },
+              { id: "r1", entryType: "refund", amountMinor: 2500, currency: "USD", channel: "marketplace", source: "imported" }
+            ] }) };
+          }
+          throw new Error("Unexpected SQL: " + sql);
+        }
+      };
+    }
+  } };
+  const response = await worker.fetch(new Request("https://agent.example/v2/sales", {
+    method: "POST",
+    headers: { authorization: "Bearer session-A", "content-type": "application/json" },
+    body: JSON.stringify({ entryType: "sale", amountMinor: 12500, currency: "USD", channel: "marketplace", source: "imported", externalRef: "order-123", occurredAt: "2026-12-09T00:00:00Z" })
+  }), env);
+  assert.equal(response.status, 201);
+  assert.equal(inserted.length, 1);
+  assert.equal(inserted[0].values[1], "sales-user-A");
+  assert.equal(audit.length, 1);
+
+  const summary = await worker.fetch(new Request("https://agent.example/v2/sales", {
+    headers: { authorization: "Bearer session-A" }
+  }), env);
+  const body = await summary.json();
+  assert.equal(summary.status, 200);
+  assert.deepEqual(body.totals, [{ currency: "USD", salesMinor: 12500, refundsMinor: 2500, feesMinor: 0, expensesMinor: 0, netMinor: 10000 }]);
+  assert.equal(body.actualOnly, true);
+});
+
+test("sales ledger rejects malformed amounts, currencies and imported entries without external references", async () => {
+  const env = { DB: { prepare(sql) { return { bind() {
+    if (sql.includes("FROM user_sessions")) return { first: async () => ({ id: "sales-user-A", email: "a@example.com" }) };
+    throw new Error("Invalid entry must not write to DB: " + sql);
+  } }; } } };
+  for (const entry of [
+    { entryType: "sale", amountMinor: -1, currency: "USD", channel: "store", occurredAt: "2026-12-09" },
+    { entryType: "sale", amountMinor: 100, currency: "US", channel: "store", occurredAt: "2026-12-09" },
+    { entryType: "sale", amountMinor: 100, currency: "USD", channel: "store", source: "imported", occurredAt: "2026-12-09" }
+  ]) {
+    const response = await worker.fetch(new Request("https://agent.example/v2/sales", {
+      method: "POST", headers: { authorization: "Bearer session-A", "content-type": "application/json" }, body: JSON.stringify(entry)
+    }), env);
+    assert.equal(response.status, 400);
+  }
+});
