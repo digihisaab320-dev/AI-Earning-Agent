@@ -560,3 +560,35 @@ test("registration supports owner-only launch and later expansion to three trust
   assert.equal(allowedButFull.status, 403);
   assert.equal((await allowedButFull.json()).error, "TRUSTED_ACCOUNT_LIMIT_REACHED");
 });
+
+
+test("owner-first allowlist also blocks sign-in for non-invited accounts", async () => {
+  const request = email => new Request("https://agent.example/v1/auth/login", {
+    method: "POST", headers: { "content-type": "application/json", "cf-connecting-ip": "192.0.2.1" },
+    body: JSON.stringify({ email, password: "a-very-long-test-password" })
+  });
+  let userLookupCount = 0;
+  const db = { prepare(sql) { return { bind() { return { first: async () => {
+    if (sql.includes("auth_rate_limits")) return { attempts: 1 };
+    if (sql.includes("FROM users WHERE email")) { userLookupCount++; return null; }
+    throw new Error("Unexpected login query: " + sql);
+  } }; } }; } };
+  const common = { DB: db };
+  const missing = await worker.fetch(request("owner@example.com"), common);
+  assert.equal(missing.status, 503);
+  assert.equal((await missing.json()).error, "PRIVATE_ACCOUNT_ALLOWLIST_NOT_CONFIGURED");
+
+  const denied = await worker.fetch(request("friend@example.com"), {
+    ...common, TRUSTED_ACCOUNT_EMAILS: "owner@example.com"
+  });
+  assert.equal(denied.status, 403);
+  assert.equal((await denied.json()).error, "INVITE_ONLY_ACCOUNT");
+  assert.equal(userLookupCount, 0);
+
+  const owner = await worker.fetch(request("owner@example.com"), {
+    ...common, TRUSTED_ACCOUNT_EMAILS: "owner@example.com"
+  });
+  assert.equal(owner.status, 401);
+  assert.equal((await owner.json()).error, "INVALID_EMAIL_OR_PASSWORD");
+  assert.equal(userLookupCount, 1);
+});
