@@ -37,6 +37,7 @@ fun AgentConnectionScreen(back: () -> Unit) {
     var message by remember { mutableStateOf("Sign in or create your MyEarning AI account.") }
     var statusColor by remember { mutableStateOf(false) }
 
+    // Refresh server-derived status; never cache or display provider key material.
     fun refreshReadiness() {
         val readiness = api.readiness()
         val providerReady = readiness.optJSONObject("provider")?.optBoolean("configured") == true
