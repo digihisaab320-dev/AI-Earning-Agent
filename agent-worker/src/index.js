@@ -215,10 +215,6 @@ async function generateJob(env, job) {
     } else {
       prompt = common + `\nCreate a practical digital product for this selected opportunity: "${topic}". It must address a specific problem and be supported by the supplied signals or a clearly labelled evergreen workflow. Do not claim proven demand. Create complete usable source files, not merely an idea. Provide at least 2 files with file names and full contents; prefer CSV/Markdown/HTML templates that are genuinely usable. JSON fields: title,summary,customerProblem,audience,files(array name/mime/content),instructions,listingDescription,keywords(array),qaChecklist(array),limitations(array).`;
     }
-    if (job.user_id) {
-      await env.DB.prepare("UPDATE user_daily_limits SET model_calls=model_calls+1 WHERE user_id=? AND day_local=?")
-        .bind(job.user_id, localClock().date).run();
-    }
     let generated = null;
     let duplicateCheck = null;
     for (let attempt = 0; attempt < 3; attempt++) {
