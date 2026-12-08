@@ -522,6 +522,40 @@ test("shared content registry rejects substantially similar scripts even with a 
 });
 
 
+test("shared content registry allows a genuinely new draft on an already-used topic", async () => {
+  const stored = [];
+  const env = { DB: { prepare(sql) {
+    return { first: async () => sql.includes("global_content_registry_state") ? ({ value: "done" }) : null, bind(...values) {
+      if (sql.includes("global_content_registry_state")) return { first: async () => ({ value: "done" }) };
+      if (sql.includes("SELECT fingerprint,title_signature")) return { all: async () => ({ results: stored }) };
+      if (sql.includes("INSERT OR IGNORE INTO global_content_fingerprints")) return { run: async () => {
+        stored.push({ fingerprint: values[0], studio: values[1], user_id: values[2],
+          title_signature: values[3], topic_hash: values[4], content_signature: values[5] });
+        return { meta: { changes: 1 } };
+      } };
+      throw new Error("Unexpected duplicate registry SQL: " + sql);
+    } };
+  } } };
+  const first = {
+    title: "A Practical Guide to Solar Energy at Home",
+    summary: "An original guide to household solar planning.",
+    topic: "solar energy",
+    script: Array.from({length: 90}, (_, i) => "panel installation roof orientation battery sizing household electricity savings example " + i).join(" "),
+    scenes: Array.from({length: 5}, (_, i) => ({ caption: "Solar scene " + i, voiceover: "Solar narration " + i, visualBrief: "Home solar visual " + i }))
+  };
+  const second = {
+    title: "How Solar Farms Store Energy for the Grid",
+    summary: "A separate explanation of grid-scale storage.",
+    topic: "solar energy",
+    script: Array.from({length: 90}, (_, i) => "utility scale grid balancing pumped hydro thermal storage transmission renewable electricity system " + i).join(" "),
+    scenes: Array.from({length: 5}, (_, i) => ({ caption: "Grid scene " + i, voiceover: "Grid narration " + i, visualBrief: "Power grid visual " + i }))
+  };
+  assert.equal((await reserveUniqueContent(env, "shorts", first, "friend-A")).unique, true);
+  const secondResult = await reserveUniqueContent(env, "shorts", second, "friend-B");
+  assert.equal(secondResult.unique, true);
+  assert.equal(stored.length, 2);
+});
+
 test("registration supports owner-only launch and later expansion to three trusted accounts", async () => {
   const request = email => new Request("https://agent.example/v1/auth/register", {
     method: "POST", headers: { "content-type": "application/json", "cf-connecting-ip": "192.0.2.1" },
