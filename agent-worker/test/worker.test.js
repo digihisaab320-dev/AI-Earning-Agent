@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import worker, { validateOutput, localClock, scheduledTaskResult, buildDailyReport, isBookPublishingDay, maxDemandCandidates, processNextUserScheduledTask } from "../src/index.js";
+import { reserveUniqueContent } from "../src/duplicateGuard.js";
 
 test("health endpoint exposes status but no secret material", async () => {
   const response = await worker.fetch(new Request("https://agent.example/health"), {});
@@ -463,4 +464,58 @@ test("sales ledger rejects malformed amounts, currencies and imported entries wi
     }), env);
     assert.equal(response.status, 400);
   }
+});
+
+
+test("shared content registry blocks exact duplicates across separate accounts", async () => {
+  const stored = [];
+  const env = { DB: { prepare(sql) {
+    return { bind(...values) {
+      if (sql.includes("global_content_registry_state")) return { first: async () => ({ value: "done" }) };
+      if (sql.includes("SELECT fingerprint,title_signature")) return { all: async () => ({ results: stored }) };
+      if (sql.includes("INSERT OR IGNORE INTO global_content_fingerprints")) return { run: async () => {
+        if (stored.some(row => row.fingerprint === values[0])) return { meta: { changes: 0 } };
+        stored.push({ fingerprint: values[0], studio: values[1], user_id: values[2],
+          title_signature: values[3], topic_hash: values[4], content_signature: values[5] });
+        return { meta: { changes: 1 } };
+      } };
+      throw new Error("Unexpected duplicate registry SQL: " + sql);
+    } };
+  } } };
+  const draft = { title: "Why the Moon Looks Larger Near the Horizon", summary: "An original science explanation",
+    topic: "Moon horizon illusion", hook: "A surprising visual effect",
+    script: Array.from({length: 90}, (_, i) => "science explanation visual perception horizon observation detail " + i).join(" "),
+    scenes: Array.from({length: 5}, (_, i) => ({ caption: "Scene " + i, voiceover: "Narration " + i, visualBrief: "Original visual " + i })) };
+  const first = await reserveUniqueContent(env, "shorts", draft, "friend-A");
+  const second = await reserveUniqueContent(env, "shorts", draft, "friend-B");
+  assert.equal(first.unique, true);
+  assert.equal(second.unique, false);
+  assert.equal(second.reason, "exact_match");
+  assert.equal(stored.length, 1);
+  assert.equal(stored[0].user_id, "friend-A");
+  assert.equal("script" in stored[0], false);
+});
+
+test("shared content registry rejects substantially similar scripts even with a different title", async () => {
+  const stored = [];
+  const env = { DB: { prepare(sql) {
+    return { bind(...values) {
+      if (sql.includes("global_content_registry_state")) return { first: async () => ({ value: "done" }) };
+      if (sql.includes("SELECT fingerprint,title_signature")) return { all: async () => ({ results: stored }) };
+      if (sql.includes("INSERT OR IGNORE INTO global_content_fingerprints")) return { run: async () => {
+        stored.push({ fingerprint: values[0], studio: values[1], user_id: values[2],
+          title_signature: values[3], topic_hash: values[4], content_signature: values[5] });
+        return { meta: { changes: 1 } };
+      } };
+      throw new Error("Unexpected duplicate registry SQL: " + sql);
+    } };
+  } } };
+  const script = Array.from({length: 100}, (_, i) => "distinctive educational narrative explains a fascinating scientific principle through a clear practical example number " + i).join(" ");
+  const first = { title: "A Different Science Story", summary: "A short explanation", topic: "Topic Alpha", script,
+    scenes: Array.from({length: 5}, (_, i) => ({caption:"Caption "+i,voiceover:"Voice "+i,visualBrief:"Visual "+i})) };
+  const second = { ...first, title: "A Completely New Headline", topic: "Topic Beta" };
+  assert.equal((await reserveUniqueContent(env, "shorts", first, "friend-A")).unique, true);
+  const duplicate = await reserveUniqueContent(env, "shorts", second, "friend-C");
+  assert.equal(duplicate.unique, false);
+  assert.equal(duplicate.reason, "similar_content");
 });
