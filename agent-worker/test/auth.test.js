@@ -257,7 +257,7 @@ test("registration sends a Brevo verification email and never creates a pre-veri
     const response = await routeUserAuthForTest(new Request("https://agent.example/v1/auth/register", {
       method: "POST", headers: { "content-type": "application/json" },
       body: JSON.stringify({ email: "new@example.com", password: "a-long-enough-password" })
-    }), { DB: db, BREVO_API_KEY: "test-api-key", AUTH_EMAIL_FROM: "noreply@example.test" },
+    }), { DB: db, BREVO_API_KEY: "test-api-key", AUTH_EMAIL_FROM: "noreply@example.test", TRUSTED_ACCOUNT_EMAILS: "new@example.com,friend1@example.com,friend2@example.com" },
     new URL("https://agent.example/v1/auth/register"));
     assert.equal(response.status, 200);
     const body = await response.json();
