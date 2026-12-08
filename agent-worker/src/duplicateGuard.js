@@ -79,7 +79,8 @@ async function seedHistoricalContent(env) {
       await env.DB.prepare(
         "INSERT OR IGNORE INTO global_content_fingerprints(fingerprint,studio,user_id,title_signature,topic_hash,content_signature,created_at) VALUES(?,?,?,?,?,?,?)"
       ).bind(fingerprint, row.studio, row.user_id || null, JSON.stringify(await hashedShingles(title, 24)),
-        await sha256(normalize(topic)), "[]", artifact.generatedAt || new Date().toISOString()).run();
+        await sha256(normalize(topic)), JSON.stringify(await hashedShingles(outputText(row.studio, output), 96)),
+        artifact.generatedAt || new Date().toISOString()).run();
     } catch {}
   }
   await env.DB.prepare("INSERT OR IGNORE INTO global_content_registry_state(key,value,updated_at) VALUES('historical_backfill_v1','done',?)")
