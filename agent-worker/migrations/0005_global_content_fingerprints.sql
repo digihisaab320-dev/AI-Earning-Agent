@@ -14,3 +14,9 @@ CREATE TABLE IF NOT EXISTS global_content_fingerprints (
 
 CREATE INDEX IF NOT EXISTS idx_global_content_fingerprints_studio_date
   ON global_content_fingerprints(studio, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS global_content_registry_state (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
