@@ -2,6 +2,7 @@ package com.myearning.ai
 
 import android.Manifest
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -36,10 +37,21 @@ private val Muted = Color(0xFF687386)
 private val Page = Color(0xFFF6F7FC)
 
 class MainActivity : ComponentActivity() {
+    private var openTradingFromNotification by mutableStateOf(false)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        openTradingFromNotification = intent?.getBooleanExtra("open_trading", false) == true
         AgentSyncScheduler.ensureScheduled(this)
-        setContent { MyEarningApp() }
+        setContent {
+            MyEarningApp(openTradingFromNotification) { openTradingFromNotification = false }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.getBooleanExtra("open_trading", false)) openTradingFromNotification = true
     }
 }
 
@@ -122,11 +134,18 @@ private fun writeIdeas(context: Context, ideas: List<Idea>) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun MyEarningApp() {
+private fun MyEarningApp(openTradingFromNotification: Boolean = false, onTradingDestinationConsumed: () -> Unit = {}) {
     val context = LocalContext.current
     var page by rememberSaveable { mutableStateOf("Home") }
     var ideas by remember { mutableStateOf(readIdeas(context)) }
     var paused by rememberSaveable { mutableStateOf(accountPrefs(context).getBoolean("paused", true)) }
+
+    LaunchedEffect(openTradingFromNotification) {
+        if (openTradingFromNotification) {
+            page = "Trading"
+            onTradingDestinationConsumed()
+        }
+    }
 
     val nav = listOf("Home", "Research", "Studios", "More")
     val navIcons = listOf(Icons.Default.Home, Icons.Default.Search, Icons.Default.MenuBook, Icons.Default.MoreHoriz)
