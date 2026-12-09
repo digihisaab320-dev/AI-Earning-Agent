@@ -12,8 +12,9 @@ db.executescript((root / "migrations/0005_global_content_fingerprints.sql").read
 db.executescript((root / "migrations/0006_passphrase_accounts.sql").read_text())
 db.executescript((root / "migrations/0007_shared_continuous_sequence.sql").read_text())
 db.executescript((root / "migrations/0008_user_publishing_integrations.sql").read_text())
+db.executescript((root / "migrations/0009_publish_authorization_guards.sql").read_text())
 # Re-applying all additive migrations is safe for repeated deployments.
-for migration in ("0003_email_verification_password_recovery.sql", "0004_user_sales_ledger.sql", "0005_global_content_fingerprints.sql", "0006_passphrase_accounts.sql", "0007_shared_continuous_sequence.sql", "0008_user_publishing_integrations.sql"):
+for migration in ("0003_email_verification_password_recovery.sql", "0004_user_sales_ledger.sql", "0005_global_content_fingerprints.sql", "0006_passphrase_accounts.sql", "0007_shared_continuous_sequence.sql", "0008_user_publishing_integrations.sql", "0009_publish_authorization_guards.sql"):
     db.executescript((root / "migrations" / migration).read_text())
 
 tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
@@ -228,7 +229,7 @@ except sqlite3.IntegrityError:
     pass
 
 db.execute(
-    """UPDATE user_jobs SET review_decision='approved',reviewed_at='now' WHERE id='j1' AND user_id='u1'"""
+    """UPDATE user_jobs SET status='ready_for_review',review_decision='approved',reviewed_at='now' WHERE id='j1' AND user_id='u1'"""
 )
 db.execute(
     """INSERT INTO user_publish_jobs
