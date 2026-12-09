@@ -164,7 +164,8 @@ fun TradingAssistantScreen(back: () -> Unit, openConnection: () -> Unit) {
         item {
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                 Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Tokyo M5 range strategy • research only", fontWeight = FontWeight.Bold)
+                    Text("Tokyo M5 Candidate B • research only", fontWeight = FontWeight.Bold)
+                    Text("KSA 02:30–03:30 • M5 close breakout • minimum range $4.00 • skip Wednesday/Friday • max 1 trade/day • opposite-boundary SL • 1:2 RR", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     if (tokyoResearch != null) {
                         Text("Research status: " + tokyoResearch.optString("status", "unavailable"))
                         if (tokyoRange != null) {
