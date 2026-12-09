@@ -76,18 +76,23 @@ fun AgentConnectionScreen(back: () -> Unit) {
     fun refreshPublishing() {
         val response = api.publishingConnections()
         val rows = response.optJSONArray("connections") ?: org.json.JSONArray()
-        youtubeConnected = false
-        gumroadConnected = false
-        youtubeLabel = "Not connected"
+        var nextYoutubeConnected = false
+        var nextGumroadConnected = false
+        var nextYoutubeLabel = "Not connected"
         for (index in 0 until rows.length()) {
             val row = rows.optJSONObject(index) ?: continue
             when (row.optString("platform")) {
                 "youtube" -> {
-                    youtubeConnected = row.optString("status") == "active"
-                    youtubeLabel = row.optString("label").ifBlank { row.optString("accountId") }
+                    nextYoutubeConnected = row.optString("status") == "active"
+                    nextYoutubeLabel = row.optString("label").ifBlank { row.optString("accountId") }
                 }
-                "gumroad" -> gumroadConnected = row.optString("status") == "active"
+                "gumroad" -> nextGumroadConnected = row.optString("status") == "active"
             }
+        }
+        Handler(Looper.getMainLooper()).post {
+            youtubeConnected = nextYoutubeConnected
+            gumroadConnected = nextGumroadConnected
+            youtubeLabel = nextYoutubeLabel
         }
     }
 
