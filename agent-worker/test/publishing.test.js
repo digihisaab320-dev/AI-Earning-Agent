@@ -1,0 +1,60 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { routePublishing } from "../src/publishing.js";
+
+test("YouTube OAuth start binds one-time state to the signed-in user and asks only for upload scope", async () => {
+  let inserted = null;
+  const env = {
+    GOOGLE_OAUTH_CLIENT_ID: "test-client.apps.googleusercontent.com",
+    GOOGLE_OAUTH_REDIRECT_URI: "https://agent.example/v1/publishing/youtube/callback",
+    USER_CREDENTIALS_ENCRYPTION_KEY: btoa(String.fromCharCode(...new Uint8Array(32))),
+    DB: { prepare(sql) {
+      assert.match(sql, /INSERT INTO user_oauth_states/);
+      return { bind(...values) { return { run: async () => { inserted = values; return { meta: { changes: 1 } }; } }; } };
+    } }
+  };
+  const response = await routePublishing(
+    new Request("https://agent.example/v2/publishing/youtube/connect", { method: "POST" }),
+    env, new URL("https://agent.example/v2/publishing/youtube/connect"),
+    { id: "user-A", email: "a@example.com" }
+  );
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  const auth = new URL(body.authorizationUrl);
+  assert.equal(auth.origin, "https://accounts.google.com");
+  assert.equal(auth.searchParams.get("client_id"), env.GOOGLE_OAUTH_CLIENT_ID);
+  assert.equal(auth.searchParams.get("redirect_uri"), env.GOOGLE_OAUTH_REDIRECT_URI);
+  assert.equal(auth.searchParams.get("access_type"), "offline");
+  assert.match(auth.searchParams.get("scope"), /youtube\.upload/);
+  assert.equal(inserted[1], "user-A");
+  assert.equal(inserted[2], "youtube");
+  assert.notEqual(inserted[3], auth.searchParams.get("state"));
+  assert.equal(inserted[4], env.GOOGLE_OAUTH_REDIRECT_URI);
+  assert.ok(body.expiresAt);
+});
+
+test("publishing connection listing is strictly scoped to the authenticated user", async () => {
+  let boundUser = null;
+  const env = { DB: { prepare(sql) {
+    assert.match(sql, /FROM user_platform_connections WHERE user_id=\?/);
+    return { bind(userId) { boundUser = userId; return { all: async () => ({ results: [
+      { platform: "youtube", external_account_id: "channel-A", account_label: "Channel A", token_expires_at: null,
+        scopes_json: '["https://www.googleapis.com/auth/youtube.upload"]', connection_status: "active",
+        metadata_json: '{"channelTitle":"Channel A"}', updated_at: "2026-12-10T00:00:00Z" }
+    ] }) }; } };
+  } } };
+  const response = await routePublishing(new Request("https://agent.example/v2/publishing/connections"), env,
+    new URL("https://agent.example/v2/publishing/connections"), { id: "user-A" });
+  assert.equal(response.status, 200);
+  assert.equal(boundUser, "user-A");
+  const body = await response.json();
+  assert.equal(body.connections.length, 1);
+  assert.equal(body.connections[0].label, "Channel A");
+  assert.equal("accessToken" in body.connections[0], false);
+});
+
+test("publishing routes reject unauthenticated connection management", async () => {
+  const response = await routePublishing(new Request("https://agent.example/v2/publishing/connections"), {},
+    new URL("https://agent.example/v2/publishing/connections"), null);
+  assert.equal(response.status, 401);
+});
