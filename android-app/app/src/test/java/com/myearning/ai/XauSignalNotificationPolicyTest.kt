@@ -5,7 +5,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class XauSignalNotificationPolicyTest {
-    private val now = 1_797_000_000_000L
+    private val now = 1_796_817_600_000L
     private fun candidate(
         signal: String = "BUY",
         score: Int = 85,
