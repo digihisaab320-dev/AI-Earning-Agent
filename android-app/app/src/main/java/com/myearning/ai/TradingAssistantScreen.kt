@@ -22,6 +22,8 @@ fun TradingAssistantScreen(back: () -> Unit, openConnection: () -> Unit) {
     val executor = remember { Executors.newSingleThreadExecutor() }
     var loading by remember { mutableStateOf(false) }
     var market by remember { mutableStateOf<JSONObject?>(null) }
+    var personalMarket by remember { mutableStateOf<JSONObject?>(null) }
+    var personalError by remember { mutableStateOf("") }
     var error by remember { mutableStateOf("") }
 
     fun refreshMarket() {
@@ -33,9 +35,22 @@ fun TradingAssistantScreen(back: () -> Unit, openConnection: () -> Unit) {
         error = ""
         executor.execute {
             try {
-                val result = AgentApiClient(store).tradingMarket()
+                val client = AgentApiClient(store)
+                val result = client.tradingMarket()
+                val personalResult = try {
+                    client.personalTradingMarket()
+                } catch (personalException: Exception) {
+                    JSONObject().put("available", false).put("signal", "NO_TRADE").put(
+                        "signalReason",
+                        if (personalException.message?.contains("PERSONAL_MARKET_NOT_ENABLED_FOR_ACCOUNT") == true)
+                            "Personal Twelve Data access is not enabled for this account yet."
+                        else "Personal Twelve Data feed is not configured or temporarily unavailable."
+                    )
+                }
                 android.os.Handler(android.os.Looper.getMainLooper()).post {
                     market = result
+                    personalMarket = personalResult
+                    personalError = ""
                     loading = false
                 }
             } catch (e: Exception) {
@@ -51,6 +66,9 @@ fun TradingAssistantScreen(back: () -> Unit, openConnection: () -> Unit) {
     LaunchedEffect(Unit) { if (store.isConfigured()) refreshMarket() }
 
     val available = market?.optBoolean("available") == true
+    val personalAvailable = personalMarket?.optBoolean("available") == true
+    val personalBars = personalMarket?.optJSONArray("bars")
+    val latestPersonalBar = personalBars?.optJSONObject((personalBars.length() - 1).coerceAtLeast(0))
     val intraday = market?.optJSONObject("intraday")
     val coverageHours = (intraday?.optLong("coverageSeconds") ?: 0L) / 3600.0
 
@@ -106,6 +124,39 @@ fun TradingAssistantScreen(back: () -> Unit, openConnection: () -> Unit) {
                         }
                     }
                     if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Personal Twelve Data • XAU/USD M5", fontWeight = FontWeight.Bold)
+                    if (personalAvailable && latestPersonalBar != null) {
+                        Text("Latest completed candle close: " + String.format(Locale.US, "$%,.2f", latestPersonalBar.optDouble("close")))
+                        Text(
+                            "O " + String.format(Locale.US, "%.2f", latestPersonalBar.optDouble("open")) +
+                                " • H " + String.format(Locale.US, "%.2f", latestPersonalBar.optDouble("high")) +
+                                " • L " + String.format(Locale.US, "%.2f", latestPersonalBar.optDouble("low")) +
+                                " • C " + String.format(Locale.US, "%.2f", latestPersonalBar.optDouble("close")),
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        Text(
+                            "Completed candles: " + personalMarket?.optInt("count", 0) +
+                                " • Last close: " + personalMarket?.optString("latestCandleCloseTime", "Unavailable"),
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    } else {
+                        Text(
+                            personalMarket?.optString("signalReason")
+                                ?: "Personal Twelve Data feed will appear here after the owner-only Worker secret and account access are configured.",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Text(
+                        "Personal third-party OHLC only • Not Exness broker data • Not a tradable quote • BUY/SELL disabled",
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall
+                    )
                 }
             }
         }
