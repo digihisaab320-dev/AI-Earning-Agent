@@ -37,26 +37,21 @@ function userDb(provider, stored, fallback = null, fallbackStored = null) {
   };
 }
 
-test("OpenAI generation uses only the authenticated user's decrypted key", async () => {
+test("zero-cost mode blocks OpenAI API calls even when a user key is configured", async () => {
   const apiKey = "sk-user-private-test-key-123456789012345";
   const encrypted = await encryptedKey(apiKey);
   const originalFetch = globalThis.fetch;
-  let captured;
-  globalThis.fetch = async (url, options) => {
-    captured = { url, options };
-    return new Response(JSON.stringify({
-      output: [{ type: "message", content: [{ type: "output_text", text: JSON.stringify({ title: "Hello", summary: "World" }) }] }]
-    }), { status: 200, headers: { "content-type": "application/json" } });
-  };
+  let requested = false;
+  globalThis.fetch = async () => { requested = true; throw new Error("OpenAI must not be called in zero-cost mode"); };
   try {
-    const result = await callModel({
-      DB: userDb("openai", encrypted.stored),
-      USER_CREDENTIALS_ENCRYPTION_KEY: encrypted.secret
-    }, "Return JSON", 128, "user-private-123");
-    assert.deepEqual(result, { title: "Hello", summary: "World" });
-    assert.equal(captured.url, "https://api.openai.com/v1/responses");
-    assert.equal(captured.options.headers.authorization, "Bearer " + apiKey);
-    assert.equal(JSON.parse(captured.options.body).model, "gpt-5-mini");
+    await assert.rejects(
+      callModel({
+        DB: userDb("openai", encrypted.stored),
+        USER_CREDENTIALS_ENCRYPTION_KEY: encrypted.secret
+      }, "Return JSON", 128, "user-private-123"),
+      /PAID_PROVIDER_DISABLED_ZERO_COST/
+    );
+    assert.equal(requested, false);
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -106,7 +101,7 @@ test("Gemini generation uses the authenticated user's encrypted provider key", a
 });
 
 
-test("configured fallback provider is used after primary quota failure", async () => {
+test("Gemini quota exhaustion does not fall back to potentially billable OpenAI", async () => {
   const primaryKey = "AIza-primary-user-key-123456789012345";
   const fallbackKey = "sk-fallback-user-key-123456789012345";
   const primary = await encryptedKey(primaryKey);
@@ -115,20 +110,18 @@ test("configured fallback provider is used after primary quota failure", async (
   const calls = [];
   globalThis.fetch = async (url, options) => {
     calls.push({ url, options });
-    if (url.includes("generativelanguage.googleapis.com")) return new Response("quota", { status: 429 });
-    return new Response(JSON.stringify({
-      output: [{ type: "message", content: [{ type: "output_text", text: JSON.stringify({ title: "Fallback", summary: "Used" }) }] }]
-    }), { status: 200, headers: { "content-type": "application/json" } });
+    return new Response("quota", { status: 429 });
   };
   try {
-    const result = await callModel({
-      DB: userDb("gemini", primary.stored, "openai", fallback.stored),
-      USER_CREDENTIALS_ENCRYPTION_KEY: primary.secret
-    }, "Return JSON", 128, "user-private-123");
-    assert.deepEqual(result, { title: "Fallback", summary: "Used" });
-    assert.equal(calls.length, 2);
-    assert.equal(calls[0].options.headers["x-goog-api-key"], primaryKey);
-    assert.equal(calls[1].options.headers.authorization, "Bearer " + fallbackKey);
+    await assert.rejects(
+      callModel({
+        DB: userDb("gemini", primary.stored, "openai", fallback.stored),
+        USER_CREDENTIALS_ENCRYPTION_KEY: primary.secret
+      }, "Return JSON", 128, "user-private-123"),
+      /PROVIDER_QUOTA_EXCEEDED/
+    );
+    assert.equal(calls.length, 1);
+    assert.match(calls[0].url, /generativelanguage/);
   } finally {
     globalThis.fetch = originalFetch;
   }
