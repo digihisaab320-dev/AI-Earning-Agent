@@ -68,7 +68,7 @@ fun AgentConnectionScreen(back: () -> Unit) {
         legacyGeminiKeyAvailable = migration?.optBoolean("legacyGeminiKeyAvailable") == true
     }
 
-    fun runTask(action: () -> String) {
+    fun runTask(action: () -> String, onSuccess: () -> Unit = {}) {
         busy = true
         executor.execute {
             var sessionExpired = false
@@ -107,6 +107,7 @@ fun AgentConnectionScreen(back: () -> Unit) {
                 }
                 statusColor = !sessionExpired && !result.startsWith("Error:")
                 busy = false
+                if (!sessionExpired && !result.startsWith("Error:")) onSuccess()
             }
         }
     }
@@ -360,14 +361,15 @@ fun AgentConnectionScreen(back: () -> Unit) {
                     onClick = {
                         val phrases = listOf(ownerPassphrase, friendOnePassphrase, friendTwoPassphrase)
                         val token = migrationToken
-                        runTask {
+                        runTask({
                             api.setupPassphrases(phrases, token)
+                            "Three private passphrase accounts are now provisioned. Sign out and use the new passphrase screen."
+                        }, onSuccess = {
                             ownerPassphrase = ""
                             friendOnePassphrase = ""
                             friendTwoPassphrase = ""
                             migrationToken = ""
-                            "Three private passphrase accounts are now provisioned. Sign out and use the new passphrase screen."
-                        }
+                        })
                     },
                     modifier = Modifier.fillMaxWidth()
                 ) { Text("Provision three private accounts") }
