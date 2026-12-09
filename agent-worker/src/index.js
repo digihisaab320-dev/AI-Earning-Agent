@@ -585,10 +585,10 @@ async function runSharedSequence(env) {
     const topics = evidence.flatMap(feed => feed.topics || []);
     if (!topics.length) return { status: "deferred", reason: "NO_RESEARCH_TOPICS_AVAILABLE" };
     const topicBase = safeText(topics[0], 120);
-    topic = topicBase + " — " + studio + " " + (Number(usage[studio] || 0) + 1);
+    topic = topicBase + " — " + studio;
     const taskId = id();
     const inserted = await env.DB.prepare(
-      "INSERT INTO user_scheduled_tasks(id,user_id,local_date,studio,topic,reason,priority,status,created_at) VALUES(?,?,?,?,?,'Shared monthly sequence',50,'queued',?)"
+      "INSERT INTO user_scheduled_tasks(id,user_id,local_date,studio,topic,reason,priority,status,created_at) VALUES(?,?,?,?,?,'Shared continuous sequence',50,'queued',?)"
     ).bind(taskId, userId, clock.date, studio, topic, now()).run();
     if (Number(inserted.meta?.changes || 0) !== 1) return { status: "deferred", reason: "TASK_INSERT_NOT_CONFIRMED" };
     const lock = await env.DB.prepare(
@@ -606,7 +606,7 @@ async function runSharedSequence(env) {
   try {
     const job = task.job_id
       ? await retryUserJob(env, userId, task.job_id, topic)
-      : await createUserJob(env, userId, studio, "monthly_schedule", topic);
+      : await createUserJob(env, userId, studio, "continuous_sequence", topic);
     if (job?.status === "ready_for_review") {
       await env.DB.prepare("UPDATE user_scheduled_tasks SET status='completed',job_id=?,error_code=NULL,finished_at=? WHERE id=? AND user_id=?")
         .bind(job.id, now(), task.id, userId).run();
