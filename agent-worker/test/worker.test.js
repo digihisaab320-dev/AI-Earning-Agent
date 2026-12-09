@@ -303,6 +303,7 @@ test("user scheduler uses one global queue and rotates by least recently started
   assert.deepEqual(result, { status: "idle" });
   const claim = sqlStatements.find(sql => sql.includes("RETURNING id,user_id,studio,topic"));
   assert.ok(claim.includes("MAX(previous.started_at)"));
+  assert.ok(claim.includes("CASE task.studio WHEN 'product' THEN 1 WHEN 'shorts' THEN 2 WHEN 'book' THEN 3"));
   assert.ok(claim.includes("limits.jobs_created"));
   assert.ok(claim.includes("NOT EXISTS(SELECT 1 FROM scheduled_tasks WHERE status='running')"));
 });
