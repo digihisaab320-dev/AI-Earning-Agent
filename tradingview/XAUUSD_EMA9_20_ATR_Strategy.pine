@@ -10,7 +10,9 @@ strategy(
      commission_value=0,
      slippage=0,
      process_orders_on_close=false,
-     calc_on_every_tick=false)
+     calc_on_every_tick=false,
+     calc_on_order_fills=true,
+     use_bar_magnifier=true)
 
 // Research strategy only. No broker connection or automatic trade execution.
 // Intended for XAUUSD on the 1-hour chart. TradingView feed may differ from Exness MT5.
@@ -23,8 +25,6 @@ atrLen = input.int(14, "ATR length", minval=1)
 atrMultiple = input.float(1.5, "Stop distance (ATR multiple)", minval=0.1, step=0.1)
 rewardRisk = input.float(2.0, "Take-profit (R multiple)", minval=0.5, step=0.25)
 closeAtUtcDayEnd = input.bool(true, "Close positions at UTC day end")
-riskPercent = input.float(0.5, "Backtest position size (% equity)", minval=0.01, maxval=5, step=0.05)
-
 emaFast = ta.ema(close, fastLen)
 emaSlow = ta.ema(close, slowLen)
 atrValue = ta.atr(atrLen)
