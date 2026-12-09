@@ -105,9 +105,9 @@ async function callProviderModel(credential, prompt, maxTokens, env) {
       outputText = data.candidates?.[0]?.content?.parts?.map(part => part.text || "").join("") || "";
     }
   } else if (credential.provider === "openai") {
-    // Strict zero-cost mode: API free-credit status cannot be verified per request.
-    // Never call OpenAI automatically because API billing may charge once credits expire.
-    if (env.ZERO_COST_MODE !== "false") throw new Error("PAID_PROVIDER_DISABLED_ZERO_COST");
+    // Permanent zero-cost policy: OpenAI API billing cannot be proven free per request.
+    // This branch is intentionally unreachable for network calls, even if env vars change.
+    throw new Error("PAID_PROVIDER_DISABLED_ZERO_COST");
     response = await fetch("https://api.openai.com/v1/responses", {
       method: "POST",
       headers: { "content-type": "application/json", authorization: "Bearer " + credential.apiKey },
@@ -139,7 +139,9 @@ async function callModel(env, prompt, maxTokens = 5000, userId = null) {
   let credentials;
   if (userId) {
     const configured = await loadUserProviderCredential(env, userId);
-    credentials = [configured.primary, configured.fallback].filter(Boolean);
+    // Only Gemini credentials are eligible for automatic generation. OpenAI API is
+    // excluded permanently because free-credit exhaustion can silently become paid usage.
+    credentials = [configured.primary, configured.fallback].filter(item => item?.provider === "gemini");
   } else {
     // Legacy owner-only pipeline remains until the tested owner migration is applied.
     if (!env.GEMINI_API_KEY) throw new Error("AI_PROVIDER_NOT_CONFIGURED");
@@ -433,23 +435,28 @@ async function planUserLocalDay(env, userId, localDate) {
   }
   let products = 0, books = 0;
   const planningWarnings = [];
+  let quotaPaused = false;
   try { products = await enqueueUserDemandBatch(env, userId, "product", localDate); }
-  catch (error) { planningWarnings.push({ studio: "product", code: safeText(error?.message || "RESEARCH_FAILED", 180) }); }
-  if (isBookPublishingDay(localDate)) {
+  catch (error) {
+    const code = safeText(error?.message || "RESEARCH_FAILED", 180);
+    planningWarnings.push({ studio: "product", code });
+    quotaPaused = code === "PROVIDER_QUOTA_EXCEEDED";
+  }
+  if (!quotaPaused && isBookPublishingDay(localDate)) {
     try { books = await enqueueUserDemandBatch(env, userId, "book", localDate); }
-    catch (error) { planningWarnings.push({ studio: "book", code: safeText(error?.message || "RESEARCH_FAILED", 180) }); }
+    catch (error) {
+      const code = safeText(error?.message || "RESEARCH_FAILED", 180);
+      planningWarnings.push({ studio: "book", code });
+      quotaPaused = code === "PROVIDER_QUOTA_EXCEEDED";
+    }
   }
   await env.DB.prepare("UPDATE user_daily_runs SET status='planned',planned_at=?,plan_json=? WHERE user_id=? AND local_date=?")
-    .bind(now(), JSON.stringify({ shorts: shortsScheduled ? 1 : 0, products, books, bookCadenceDays: 3, planningWarnings, timezone: LOCAL_TIME_ZONE }), userId, localDate).run();
+    .bind(now(), JSON.stringify({ shorts: shortsScheduled ? 1 : 0, products, books, bookCadenceDays: 3, planningWarnings, quotaPaused, quotaPausedAt: quotaPaused ? now() : null, timezone: LOCAL_TIME_ZONE }), userId, localDate).run();
   await env.DB.prepare("INSERT INTO user_audit_log(user_id,event,detail_json,created_at) VALUES(?,?,?,?)")
     .bind(userId, "daily_plan_created", JSON.stringify({ localDate, shorts: shortsScheduled ? 1 : 0, products, books, planningWarnings }), now()).run();
 }
 async function processNextUserScheduledTask(env) {
   const day = localClock().date;
-  const todayRun = await env.DB.prepare("SELECT plan_json FROM user_daily_runs WHERE user_id=(SELECT user_id FROM user_scheduled_tasks WHERE status='queued' ORDER BY CASE studio WHEN 'product' THEN 1 WHEN 'shorts' THEN 2 WHEN 'book' THEN 3 ELSE 4 END,created_at LIMIT 1) AND local_date=? AND status='planned' LIMIT 1").bind(day).first();
-  let todayPlan = {};
-  try { todayPlan = JSON.parse(todayRun?.plan_json || "{}"); } catch {}
-  if (todayPlan.quotaPaused === true) return { status: "deferred", reason: "WAITING_FOR_NEXT_DAY_FREE_QUOTA" };
   const dailyLimit = Math.max(1, Number(env.MAX_DAILY_JOBS || 20));
   const leaseExpiredAt = new Date(Date.now() - 60 * 60 * 1000).toISOString();
   await env.DB.prepare("UPDATE user_scheduled_tasks SET status='failed',error_code='WORKER_LEASE_EXPIRED',finished_at=? WHERE status='running' AND started_at < ?")
@@ -463,12 +470,13 @@ async function processNextUserScheduledTask(env) {
     "UPDATE user_scheduled_tasks SET status='running',started_at=? WHERE id=(" +
     "SELECT task.id FROM user_scheduled_tasks task WHERE task.status='queued' AND task.local_date<=? " +
     "AND EXISTS(SELECT 1 FROM user_daily_runs run WHERE run.user_id=task.user_id AND run.local_date=task.local_date AND run.status='planned') " +
+    "AND NOT EXISTS(SELECT 1 FROM user_daily_runs paused WHERE paused.user_id=task.user_id AND paused.local_date=? AND paused.status='planned' AND COALESCE(json_extract(paused.plan_json,'$.quotaPaused'),0)=1) " +
     "AND COALESCE((SELECT limits.jobs_created FROM user_daily_limits limits WHERE limits.user_id=task.user_id AND limits.day_local=?),0) < ? " +
     "ORDER BY CASE task.studio WHEN 'product' THEN 1 WHEN 'shorts' THEN 2 WHEN 'book' THEN 3 ELSE 4 END ASC, COALESCE((SELECT MAX(previous.started_at) FROM user_scheduled_tasks previous WHERE previous.user_id=task.user_id AND previous.started_at IS NOT NULL),'') ASC, task.priority DESC, task.created_at ASC LIMIT 1) " +
     "AND NOT EXISTS(SELECT 1 FROM user_scheduled_tasks WHERE status='running') " +
     "AND NOT EXISTS(SELECT 1 FROM scheduled_tasks WHERE status='running') " +
     "RETURNING id,user_id,studio,topic,local_date"
-  ).bind(now(), day, day, dailyLimit).first();
+  ).bind(now(), day, day, day, dailyLimit).first();
   if (!claimed) return { status: "idle" };
   try {
     const job = await createUserJob(env, claimed.user_id, claimed.studio, "daily_schedule", claimed.topic || "");
