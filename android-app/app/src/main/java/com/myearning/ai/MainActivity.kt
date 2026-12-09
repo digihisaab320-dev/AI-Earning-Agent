@@ -243,7 +243,7 @@ private fun HomeScreen(count: Int, paused: Boolean, research: () -> Unit, studio
                         Spacer(Modifier.width(8.dp))
                         Text(if (paused) "Automation is paused" else "Automation is enabled", fontWeight = FontWeight.SemiBold)
                     }
-                    Text("Sign in under More → Account & AI Provider, verify your email, connect your own Gemini Free Tier key, and complete any owner-data migration. Automation stays paused until you explicitly enable it.", color = Muted)
+                    Text("Unlock with your private passphrase. Each account has its own Gemini key and workspace. The owner can migrate existing data once from Account & AI Provider. Automation stays paused until you explicitly enable it.", color = Muted)
                     Text("Publishing and financial actions always require your confirmation.", color = Muted, style = MaterialTheme.typography.bodySmall)
                 }
             }
