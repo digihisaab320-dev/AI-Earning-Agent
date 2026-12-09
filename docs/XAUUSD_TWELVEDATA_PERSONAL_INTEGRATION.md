@@ -1,0 +1,32 @@
+# Personal Twelve Data XAU/USD integration
+
+## Scope
+This adapter is a personal, read-only market-context source for the owner account. It requests XAU/USD 5-minute candles from Twelve Data, keeps only completed candles, and returns a maximum of 300 bars. It does not place orders or emit BUY/SELL signals.
+
+Every response is explicitly marked:
+- `source: TWELVE_DATA_PERSONAL`
+- `dataQuality: third_party_ohlc_unverified`
+- `brokerVerified: false`
+- `tradable: false`
+- `signal: NO_TRADE`
+
+Twelve Data OHLC must not be described as Exness MT5 broker OHLC, bid/ask, spread, or verified volume. The adapter is not a substitute for a verified broker feed and does not certify the Tokyo M5 strategy for live use.
+
+## Access controls
+The endpoint is `GET /v2/trading/personal-market`. It is behind the existing authenticated `/v2/` account session and additionally requires:
+
+- Worker secret `XAU_PERSONAL_USER_ID`: exact owner account ID allowed to use this personal feed.
+- Worker secret `TWELVE_DATA_API_KEY`: the owner's Twelve Data key.
+
+If either value is missing, or the authenticated user ID does not match, the endpoint fails closed. The key is never sent to Android or included in JSON responses. The existing public indicative `/v2/trading/market` route is unchanged.
+
+## Deployment setup
+The GitHub Actions secret `TWELVE_DATA_API_KEY` used by the verification workflow is **not automatically available** to the deployed Cloudflare Worker. Before enabling this endpoint in production, configure both values as Cloudflare Worker secrets using the Cloudflare dashboard or Wrangler. Do not add either value to source control, `wrangler.toml`, Android resources, or app logs.
+
+Deployment remains manual-only through the existing workflow. Do not run it until the Worker secret values and the full PR have been reviewed.
+
+## Quota and freshness
+The adapter requests 500 five-minute candles and uses a 60-second edge cache hint. Twelve Data account limits still apply; repeated requests can exhaust the free quota. The latest fully closed candle must be no more than 10 minutes old. Missing, malformed, stale, rate-limited, or unavailable data returns `NO_TRADE`.
+
+## Validation status
+Unit tests cover valid data, incomplete-candle exclusion, stale data, provider quota errors, network errors, and missing keys. A successful unit test does not prove the deployed Worker secret is configured or that Twelve Data is suitable as a broker execution feed.
