@@ -65,9 +65,14 @@ fun evaluateTokyoCandidateB(bars: List<TokyoM5Bar>, nowMs: Long): TokyoCandidate
     val sessionOpenUtc = sessionDate.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
     val rangeStart = sessionOpenUtc - 30 * 60 * 1000L
     val rangeEnd = sessionOpenUtc + 30 * 60 * 1000L
-    val noTrade = { status: String, reason: String, high: Double? = null, low: Double? = null, width: Double? = null, candidate: TokyoCandidate? = null ->
-        TokyoCandidateBResult(status, reason, rangeStart, rangeEnd, high, low, width, candidate)
-    }
+    fun noTrade(
+        status: String,
+        reason: String,
+        high: Double? = null,
+        low: Double? = null,
+        width: Double? = null,
+        candidate: TokyoCandidate? = null
+    ): TokyoCandidateBResult = TokyoCandidateBResult(status, reason, rangeStart, rangeEnd, high, low, width, candidate)
 
     if (sessionDate.dayOfWeek == java.time.DayOfWeek.WEDNESDAY ||
         sessionDate.dayOfWeek == java.time.DayOfWeek.FRIDAY) {
