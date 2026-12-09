@@ -349,11 +349,11 @@ async function providerRoute(request, env, url, user) {
       .bind(user.id).first();
     const rows = await env.DB.prepare("SELECT provider,updated_at FROM provider_credentials WHERE user_id=?")
       .bind(user.id).all();
-    const availableProviders = (rows.results || []).map(row => row.provider);
+    const availableProviders = (rows.results || []).map(row => row.provider).filter(provider => provider === "gemini");
     const selected = settings?.selected_provider || "gemini";
     return reply({
       provider: selected,
-      fallbackProvider: settings?.fallback_provider || null,
+      fallbackProvider: settings?.fallback_provider === "gemini" ? "gemini" : null,
       configured: selected === "gemini" && availableProviders.includes("gemini"),
       availableProviders,
       updatedAt: settings?.updated_at || null
