@@ -42,13 +42,13 @@ Also required:
 - Cloudflare API token with minimum Workers Scripts Edit and D1 Edit permissions; never use the Global API Key.
 - Cron Trigger */15 * * * *.
 
-The deployment workflow applies schema.sql and migrations/0002_user_scoped_data.sql plus the repeat-safe migrations/0003_email_verification_password_recovery.sql before deploying. Do not manually run the deployment workflow or apply production migrations until the feature branch is reviewed and the owner has explicitly approved the rollout.
+The deployment workflow applies schema.sql and all additive migrations 0002 through 0005 before deploying. Do not manually run the deployment workflow or apply production migrations until the feature branch is reviewed and the owner has explicitly approved the rollout.
 
 ## Current rollout status
 
-- Implemented on feature/multi-user-ai-providers: account registration/login/logout, rate limits, PBKDF2 password hashing, per-user session auth, encrypted multiple provider keys, primary/fallback selection, provider tests, per-user v2 jobs/schedule/control APIs, per-user daily limits, fair sequential scheduling, owner-data migration and Android account/provider screens.
+- Implemented on the feature branch: account registration/login/logout, rate limits, PBKDF2 password hashing, per-user session auth, encrypted per-user Gemini credentials, free-tier gating, per-user v2 jobs/schedule/control APIs, per-user daily limits, fair sequential scheduling, owner-data migration and Android account/provider screens.
 - Android local workspaces and history are namespaced by account; first sign-in claims existing local-only preferences once, then clears the unscoped preference file so another account cannot inherit them.
-- Automated checks cover schema and migration isolation, repeat-safe owner migration, authentication/rate limits, provider-key privacy, Gemini/OpenAI generation and fallback, user job isolation and scheduler fairness.
+- Automated checks cover schema and migration isolation, repeat-safe owner migration, authentication/rate limits, provider-key privacy, Gemini free-tier gating, OpenAI blocking, user job isolation and scheduler fairness.
 - Email ownership verification and password recovery are implemented on the feature branch. New registrations require a verified Brevo transactional sender; password reset uses one-time, expiring links and revokes existing sessions. Do not advertise unrestricted public registration until the email provider is configured and end-to-end delivery and security checks pass.
 - The feature branch has not been merged or deployed. Production D1 data and the live Worker have not been changed. Do not publish the APK until Android tests/build and deployed end-to-end checks pass.
 
