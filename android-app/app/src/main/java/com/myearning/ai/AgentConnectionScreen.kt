@@ -11,6 +11,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
+import android.content.Intent
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import java.util.concurrent.Executors
@@ -45,6 +47,9 @@ fun AgentConnectionScreen(back: () -> Unit) {
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("Sign in or create your MyEarning AI account.") }
     var statusColor by remember { mutableStateOf(false) }
+    var youtubeConnected by remember { mutableStateOf(false) }
+    var youtubeLabel by remember { mutableStateOf("Not connected") }
+    var gumroadConnected by remember { mutableStateOf(false) }
 
     // Refresh server-derived status; never cache or display provider key material.
     fun refreshReadiness() {
@@ -66,6 +71,24 @@ fun AgentConnectionScreen(back: () -> Unit) {
         val migration = readiness.optJSONObject("ownerMigration")
         ownerMigrationStatus = if (migration?.optBoolean("completed") == true) "Completed" else "Not performed (only needed to transfer your original owner data)"
         legacyGeminiKeyAvailable = migration?.optBoolean("legacyGeminiKeyAvailable") == true
+    }
+
+    fun refreshPublishing() {
+        val response = api.publishingConnections()
+        val rows = response.optJSONArray("connections") ?: org.json.JSONArray()
+        youtubeConnected = false
+        gumroadConnected = false
+        youtubeLabel = "Not connected"
+        for (index in 0 until rows.length()) {
+            val row = rows.optJSONObject(index) ?: continue
+            when (row.optString("platform")) {
+                "youtube" -> {
+                    youtubeConnected = row.optString("status") == "active"
+                    youtubeLabel = row.optString("label").ifBlank { row.optString("accountId") }
+                }
+                "gumroad" -> gumroadConnected = row.optString("status") == "active"
+            }
+        }
     }
 
     fun runTask(action: () -> String) {
