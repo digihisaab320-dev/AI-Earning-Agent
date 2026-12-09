@@ -67,6 +67,9 @@ fun TradingAssistantScreen(back: () -> Unit, openConnection: () -> Unit) {
     val personalAvailable = personalMarket?.optBoolean("available") == true
     val personalBars = personalMarket?.optJSONArray("bars")
     val latestPersonalBar = personalBars?.let { it.optJSONObject((it.length() - 1).coerceAtLeast(0)) }
+    val tokyoResearch = personalMarket?.optJSONObject("tokyoResearch")
+    val tokyoRange = tokyoResearch?.optJSONObject("range")
+    val tokyoCandidate = tokyoResearch?.optJSONObject("candidate")
     val intraday = market?.optJSONObject("intraday")
     val coverageHours = (intraday?.optLong("coverageSeconds") ?: 0L) / 3600.0
 
@@ -152,6 +155,40 @@ fun TradingAssistantScreen(back: () -> Unit, openConnection: () -> Unit) {
                     }
                     Text(
                         "Personal third-party OHLC only • Not Exness broker data • Not a tradable quote • BUY/SELL disabled",
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+            }
+        }
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Tokyo M5 range strategy • research only", fontWeight = FontWeight.Bold)
+                    if (tokyoResearch != null) {
+                        Text("Research status: " + tokyoResearch.optString("status", "unavailable"))
+                        if (tokyoRange != null) {
+                            Text(
+                                "Range high: " + String.format(Locale.US, "%.2f", tokyoRange.optDouble("high")) +
+                                    " • Range low: " + String.format(Locale.US, "%.2f", tokyoRange.optDouble("low")),
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                        if (tokyoCandidate != null) {
+                            Text(
+                                "Historical-only " + tokyoCandidate.optString("direction") +
+                                    " candidate • Entry " + String.format(Locale.US, "%.2f", tokyoCandidate.optDouble("entry")) +
+                                    " • SL " + String.format(Locale.US, "%.2f", tokyoCandidate.optDouble("stopLoss")) +
+                                    " • TP " + String.format(Locale.US, "%.2f", tokyoCandidate.optDouble("takeProfit")),
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                        Text(tokyoResearch.optString("reason", "No research result available."), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                    } else {
+                        Text("Tokyo range analysis will appear when the personal M5 data feed is configured.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Text(
+                        "Research only: completed Twelve Data candles cannot provide a timely next-bar entry or verified Exness bid/ask. This section never sends BUY/SELL or notifications.",
                         color = MaterialTheme.colorScheme.error,
                         style = MaterialTheme.typography.bodySmall
                     )
