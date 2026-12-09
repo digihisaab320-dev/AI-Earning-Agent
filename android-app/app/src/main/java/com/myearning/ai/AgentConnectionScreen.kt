@@ -8,6 +8,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import android.os.Handler
 import android.os.Looper
@@ -16,6 +18,7 @@ import java.util.concurrent.Executors
 @Composable
 fun AgentConnectionScreen(back: () -> Unit) {
     val context = LocalContext.current
+    val clipboardManager = LocalClipboardManager.current
     val store = remember { AgentConnectionStore(context) }
     val api = remember { AgentApiClient(store) }
     val executor = remember { Executors.newSingleThreadExecutor() }
@@ -214,7 +217,12 @@ fun AgentConnectionScreen(back: () -> Unit) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text("Account connected", fontWeight = FontWeight.Bold)
                         Text("Your session token is protected by Android Keystore. Your password is not saved.", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
-                        if (accountId.isNotBlank()) Text("Personal feed account ID: $accountId", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (accountId.isNotBlank()) {
+                            Text("Personal feed account ID: $accountId", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            TextButton(onClick = { clipboardManager.setText(AnnotatedString(accountId)) }) {
+                                Text("Copy personal feed account ID")
+                            }
+                        }
                         if (!backendReady) {
                             Text("Server-side API-key encryption is not configured yet. You can sign in, but provider keys cannot be saved until the backend administrator completes setup.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                         }
