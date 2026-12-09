@@ -44,31 +44,42 @@ function atr(bars, period = 14) {
 
 function adx(bars, period = 14) {
   if (bars.length < period * 2 + 1) return null;
+  const trueRanges = [], plusMoves = [], minusMoves = [];
+  for (let i = 1; i < bars.length; i++) {
+    const current = bars[i], previous = bars[i - 1];
+    const up = Number(current.high) - Number(previous.high);
+    const down = Number(previous.low) - Number(current.low);
+    plusMoves.push(up > down && up > 0 ? up : 0);
+    minusMoves.push(down > up && down > 0 ? down : 0);
+    trueRanges.push(Math.max(Number(current.high) - Number(current.low),
+      Math.abs(Number(current.high) - Number(previous.close)),
+      Math.abs(Number(current.low) - Number(previous.close))));
+  }
+  let smoothedTr = trueRanges.slice(0, period).reduce((a, b) => a + b, 0);
+  let smoothedPlus = plusMoves.slice(0, period).reduce((a, b) => a + b, 0);
+  let smoothedMinus = minusMoves.slice(0, period).reduce((a, b) => a + b, 0);
   const dxValues = [];
-  for (let end = period; end < bars.length; end++) {
-    let plus = 0, minus = 0, tr = 0;
-    for (let i = end - period + 1; i <= end; i++) {
-      const current = bars[i], previous = bars[i - 1];
-      const up = Number(current.high) - Number(previous.high);
-      const down = Number(previous.low) - Number(current.low);
-      plus += up > down && up > 0 ? up : 0;
-      minus += down > up && down > 0 ? down : 0;
-      tr += Math.max(Number(current.high) - Number(current.low),
-        Math.abs(Number(current.high) - Number(previous.close)),
-        Math.abs(Number(current.low) - Number(previous.close)));
+  for (let i = period - 1; i < trueRanges.length; i++) {
+    if (i >= period) {
+      smoothedTr = smoothedTr - smoothedTr / period + trueRanges[i];
+      smoothedPlus = smoothedPlus - smoothedPlus / period + plusMoves[i];
+      smoothedMinus = smoothedMinus - smoothedMinus / period + minusMoves[i];
     }
-    if (tr <= 0) continue;
-    const p = 100 * plus / tr, m = 100 * minus / tr;
+    if (smoothedTr <= 0) continue;
+    const p = 100 * smoothedPlus / smoothedTr, m = 100 * smoothedMinus / smoothedTr;
     dxValues.push(p + m === 0 ? 0 : 100 * Math.abs(p - m) / (p + m));
   }
   if (dxValues.length < period) return null;
-  return dxValues.slice(-period).reduce((sum, value) => sum + value, 0) / period;
+  let value = dxValues.slice(0, period).reduce((a, b) => a + b, 0) / period;
+  for (const dx of dxValues.slice(period)) value = (value * (period - 1) + dx) / period;
+  return value;
 }
 
 function sessionVwap(bars) {
   if (!bars.length) return null;
-  const lastDay = new Date(Number(bars[bars.length - 1].t)).toISOString().slice(0, 10);
-  const session = bars.filter(bar => new Date(Number(bar.t)).toISOString().slice(0, 10) === lastDay);
+  const sessionId = String(bars[bars.length - 1].sessionId || "");
+  if (!sessionId) return null;
+  const session = bars.filter(bar => String(bar.sessionId || "") === sessionId);
   if (session.length < 3 || session.some(bar => !finite(bar.volume) || Number(bar.volume) <= 0)) return null;
   const volume = session.reduce((sum, bar) => sum + Number(bar.volume), 0);
   if (volume <= 0) return null;
