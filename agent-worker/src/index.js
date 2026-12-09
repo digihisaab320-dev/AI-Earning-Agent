@@ -5,6 +5,20 @@ import { getPersonalTwelveDataSnapshot } from "./xauTwelveData.js";
 const JSON_HEADERS = { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" };
 const MAX_BODY_BYTES = 4096;
 const ALLOWED_STUDIOS = new Set(["shorts", "book", "product"]);
+const STUDIO_SEQUENCE = ["product", "shorts", "book"];
+const MONTHLY_STUDIO_LIMITS = Object.freeze({ product: 30, shorts: 20, book: 15 });
+function nextStudioInSequence(current) {
+  const index = STUDIO_SEQUENCE.indexOf(current);
+  return STUDIO_SEQUENCE[(index < 0 ? 0 : index + 1) % STUDIO_SEQUENCE.length];
+}
+function nextAvailableMonthlyStudio(current, usage = {}) {
+  const start = Math.max(0, STUDIO_SEQUENCE.indexOf(current));
+  for (let offset = 0; offset < STUDIO_SEQUENCE.length; offset++) {
+    const studio = STUDIO_SEQUENCE[(start + offset) % STUDIO_SEQUENCE.length];
+    if (Number(usage[studio] || 0) < MONTHLY_STUDIO_LIMITS[studio]) return studio;
+  }
+  return null;
+}
 
 function json(data, status = 200) {
   return new Response(JSON.stringify(data), { status, headers: JSON_HEADERS });
@@ -520,37 +534,136 @@ async function processNextUserScheduledTask(env) {
 }
 async function runUserAutomation(env) {
   if (env.GEMINI_FREE_TIER_ONLY !== "true") return { status: "paused", reason: "FREE_TIER_NOT_CONFIRMED_ZERO_COST" };
-  const day = localClock().date;
-  const activeUsers = await env.DB.prepare(
-    "SELECT settings.user_id FROM user_agent_settings settings " +
-    "JOIN provider_credentials credentials ON credentials.user_id=settings.user_id " +
-    "WHERE settings.automation_paused=0 AND settings.emergency_stop=0 ORDER BY settings.updated_at ASC LIMIT 25"
-  ).all();
-  for (const item of activeUsers.results || []) {
-    try {
-      await planUserLocalDay(env, item.user_id, day);
-    } catch (error) {
-      await env.DB.prepare("INSERT INTO user_daily_runs(user_id,local_date,status,created_at,report_json) VALUES(?,?,'failed',?,?) " +
-        "ON CONFLICT(user_id,local_date) DO UPDATE SET status='failed',report_json=excluded.report_json")
-        .bind(item.user_id, day, now(), JSON.stringify({ error: safeText(error?.message || "PLAN_FAILED", 180) })).run();
-    } finally {
-      // Rotate planning priority so accounts beyond the first page are not starved.
-      await env.DB.prepare("UPDATE user_agent_settings SET updated_at=? WHERE user_id=?").bind(now(), item.user_id).run();
-    }
+  return await runSharedSequence(env);
+}
+async function sharedMonthlyUsage(env, monthKey) {
+  for (const studio of STUDIO_SEQUENCE) {
+    await env.DB.prepare("INSERT OR IGNORE INTO shared_monthly_quotas(month_key,studio,generated_count,updated_at) VALUES(?,?,0,?)")
+      .bind(monthKey, studio, now()).run();
   }
-  const userResult = await processNextUserScheduledTask(env);
-  if (userResult.status !== "idle" || !env.APP_ACCESS_TOKEN || !env.GEMINI_API_KEY || await automationPaused(env)) return userResult;
+  const rows = await env.DB.prepare("SELECT studio,generated_count FROM shared_monthly_quotas WHERE month_key=?")
+    .bind(monthKey).all();
+  return Object.fromEntries((rows.results || []).map(row => [row.studio, Number(row.generated_count || 0)]));
+}
+async function retryUserJob(env, userId, jobId, topic) {
+  const row = await env.DB.prepare("SELECT * FROM user_jobs WHERE id=? AND user_id=?").bind(jobId, userId).first();
+  if (!row) return null;
+  if (row.status !== "failed") return await getJob(env, jobId, userId);
+  const job = { id: row.id, user_id: userId, studio: row.studio, triggerType: row.trigger_type, topicHint: topic, status: "queued", title: row.title || "", summary: row.summary || "" };
+  await env.DB.prepare("UPDATE user_jobs SET status='queued',error_code=NULL,updated_at=? WHERE id=? AND user_id=?")
+    .bind(now(), jobId, userId).run();
+  await generateJob(env, job);
+  return await getJob(env, jobId, userId);
+}
+async function runSharedSequence(env) {
+  const clock = localClock();
+  const monthKey = clock.date.slice(0, 7);
+  const state = await env.DB.prepare("SELECT * FROM shared_automation_state WHERE id=1").first();
+  if (!state) return { status: "not_configured", reason: "SHARED_AUTOMATION_MIGRATION_REQUIRED" };
 
-  // Preserve the legacy owner's queue during the staged owner-data migration.
-  const legacyPlan = await env.DB.prepare("SELECT status FROM daily_runs WHERE local_date=?").bind(day).first();
-  if (legacyPlan?.status !== "planned" && legacyPlan?.status !== "completed") {
-    try { await planLocalDay(env, day); }
-    catch (error) {
-      await audit(env, null, "daily_plan_failed", { localDate: day, code: safeText(error?.message || "PLAN_FAILED", 220) });
-      return userResult;
+  let task = null;
+  let userId = state.active_user_id || null;
+  let studio = state.active_studio || null;
+  let topic = state.active_topic || "";
+  if (state.active_task_id) {
+    task = await env.DB.prepare("SELECT * FROM user_scheduled_tasks WHERE id=? AND user_id=?")
+      .bind(state.active_task_id, userId).first();
+    if (!task) {
+      await env.DB.prepare("UPDATE shared_automation_state SET active_task_id=NULL,active_user_id=NULL,active_studio=NULL,active_topic=NULL,updated_at=? WHERE id=1")
+        .bind(now()).run();
+      return { status: "recovered_missing_task" };
     }
+    if (task.status === "running" && task.started_at && Date.now() - Date.parse(task.started_at) < 60 * 60 * 1000) {
+      return { status: "busy", taskId: task.id };
+    }
+    if (task.status === "running") {
+      await env.DB.prepare("UPDATE user_scheduled_tasks SET status='queued',started_at=NULL,error_code='WORKER_RESTART_RESUME' WHERE id=? AND user_id=?")
+        .bind(task.id, userId).run();
+    }
+    topic = task.topic || topic;
+    studio = task.studio || studio;
+  } else {
+    const usage = await sharedMonthlyUsage(env, monthKey);
+    studio = nextAvailableMonthlyStudio(state.next_studio || "product", usage);
+    if (!studio) return { status: "monthly_limits_reached", month: monthKey, usage, limits: MONTHLY_STUDIO_LIMITS };
+
+    const account = await env.DB.prepare(
+      "SELECT settings.user_id FROM user_agent_settings settings " +
+      "JOIN provider_credentials credentials ON credentials.user_id=settings.user_id AND credentials.provider='gemini' " +
+      "WHERE settings.selected_provider='gemini' AND settings.automation_paused=0 AND settings.emergency_stop=0 " +
+      "ORDER BY CASE WHEN settings.user_id=? THEN 1 ELSE 0 END, settings.updated_at ASC LIMIT 1"
+    ).bind(state.last_user_id || "").first();
+    if (!account) return { status: "idle", reason: "NO_ACTIVE_GEMINI_ACCOUNTS" };
+    userId = account.user_id;
+
+    let evidence;
+    try { evidence = await trendEvidence(); }
+    catch (error) { return { status: "deferred", reason: safeText(error?.message || "TREND_SOURCE_UNAVAILABLE", 180) }; }
+    const topics = evidence.flatMap(feed => feed.topics || []);
+    if (!topics.length) return { status: "deferred", reason: "NO_RESEARCH_TOPICS_AVAILABLE" };
+    const topicBase = safeText(topics[0], 120);
+    topic = topicBase + " — " + studio + " " + (Number(usage[studio] || 0) + 1);
+    const taskId = id();
+    const inserted = await env.DB.prepare(
+      "INSERT INTO user_scheduled_tasks(id,user_id,local_date,studio,topic,reason,priority,status,created_at) VALUES(?,?,?,?,?,'Shared monthly sequence',50,'queued',?)"
+    ).bind(taskId, userId, clock.date, studio, topic, now()).run();
+    if (Number(inserted.meta?.changes || 0) !== 1) return { status: "deferred", reason: "TASK_INSERT_NOT_CONFIRMED" };
+    const lock = await env.DB.prepare(
+      "UPDATE shared_automation_state SET active_task_id=?,active_user_id=?,active_studio=?,active_topic=?,updated_at=? WHERE id=1 AND active_task_id IS NULL RETURNING id"
+    ).bind(taskId, userId, studio, topic, now()).first();
+    if (!lock) {
+      await env.DB.prepare("DELETE FROM user_scheduled_tasks WHERE id=? AND user_id=? AND status='queued'").bind(taskId, userId).run();
+      return { status: "busy" };
+    }
+    task = { id: taskId, user_id: userId, studio, topic, status: "queued", job_id: null };
   }
-  return await processNextScheduledTask(env);
+
+  await env.DB.prepare("UPDATE user_scheduled_tasks SET status='running',started_at=?,error_code=NULL WHERE id=? AND user_id=?")
+    .bind(now(), task.id, userId).run();
+  try {
+    const job = task.job_id
+      ? await retryUserJob(env, userId, task.job_id, topic)
+      : await createUserJob(env, userId, studio, "monthly_schedule", topic);
+    if (job?.status === "ready_for_review") {
+      await env.DB.prepare("UPDATE user_scheduled_tasks SET status='completed',job_id=?,error_code=NULL,finished_at=? WHERE id=? AND user_id=?")
+        .bind(job.id, now(), task.id, userId).run();
+      await env.DB.prepare("UPDATE shared_monthly_quotas SET generated_count=generated_count+1,updated_at=? WHERE month_key=? AND studio=? AND generated_count < ?")
+        .bind(now(), monthKey, studio, MONTHLY_STUDIO_LIMITS[studio]).run();
+      const nextStudio = nextStudioInSequence(studio);
+      await env.DB.prepare("UPDATE shared_automation_state SET next_studio=?,last_user_id=?,active_task_id=NULL,active_user_id=NULL,active_studio=NULL,active_topic=NULL,updated_at=? WHERE id=1")
+        .bind(nextStudio, userId, now()).run();
+      await env.DB.prepare("UPDATE user_agent_settings SET updated_at=? WHERE user_id=?").bind(now(), userId).run();
+      await env.DB.prepare("INSERT INTO user_audit_log(user_id,job_id,event,detail_json,created_at) VALUES(?,?,?,?,?)")
+        .bind(userId, job.id, "shared_sequence_deliverable_ready", JSON.stringify({ studio, month: monthKey, monthlyLimit: MONTHLY_STUDIO_LIMITS[studio] }), now()).run();
+      return { status: "completed", studio, jobId: job.id, nextStudio };
+    }
+
+    const errorCode = safeText(job?.errorCode || "GENERATION_DID_NOT_COMPLETE", 220);
+    if (errorCode === "PROVIDER_QUOTA_EXCEEDED" || errorCode === "WAITING_FOR_FREE_QUOTA" || errorCode.startsWith("PROVIDER_REQUEST_FAILED_")) {
+      await env.DB.prepare("UPDATE user_scheduled_tasks SET status='queued',job_id=?,error_code='WAITING_FOR_FREE_QUOTA',started_at=NULL,finished_at=NULL WHERE id=? AND user_id=?")
+        .bind(job?.id || task.job_id || null, task.id, userId).run();
+      return { status: "deferred", studio, taskId: task.id, reason: errorCode };
+    }
+    await env.DB.prepare("UPDATE user_scheduled_tasks SET status='failed',job_id=?,error_code=?,finished_at=? WHERE id=? AND user_id=?")
+      .bind(job?.id || task.job_id || null, errorCode, now(), task.id, userId).run();
+    const nextStudio = nextStudioInSequence(studio);
+    await env.DB.prepare("UPDATE shared_automation_state SET next_studio=?,last_user_id=?,active_task_id=NULL,active_user_id=NULL,active_studio=NULL,active_topic=NULL,updated_at=? WHERE id=1")
+      .bind(nextStudio, userId, now()).run();
+    return { status: "failed", studio, taskId: task.id, errorCode, nextStudio };
+  } catch (error) {
+    const code = safeText(error?.message || "TASK_FAILED", 220);
+    if (code === "PROVIDER_QUOTA_EXCEEDED" || code.startsWith("PROVIDER_REQUEST_FAILED_")) {
+      await env.DB.prepare("UPDATE user_scheduled_tasks SET status='queued',error_code='WAITING_FOR_FREE_QUOTA',started_at=NULL,finished_at=NULL WHERE id=? AND user_id=?")
+        .bind(task.id, userId).run();
+      return { status: "deferred", studio, taskId: task.id, reason: code };
+    }
+    await env.DB.prepare("UPDATE user_scheduled_tasks SET status='failed',error_code=?,finished_at=? WHERE id=? AND user_id=?")
+      .bind(code, now(), task.id, userId).run();
+    const nextStudio = nextStudioInSequence(studio);
+    await env.DB.prepare("UPDATE shared_automation_state SET next_studio=?,last_user_id=?,active_task_id=NULL,active_user_id=NULL,active_studio=NULL,active_topic=NULL,updated_at=? WHERE id=1")
+      .bind(nextStudio, userId, now()).run();
+    return { status: "failed", studio, taskId: task.id, errorCode: code };
+  }
 }
 async function finalizeUserDays(env, localDate) {
   const runs = await env.DB.prepare("SELECT user_id FROM user_daily_runs WHERE local_date=? AND status IN ('planned','failed')").bind(localDate).all();
@@ -591,7 +704,6 @@ async function createUserJob(env, userId, studio, triggerType = "daily_schedule"
   if (Number(control.automation_paused || 0) !== 0) throw new Error("AUTOMATION_PAUSED");
   const provider = await env.DB.prepare("SELECT provider FROM provider_credentials WHERE user_id=?").bind(userId).first();
   if (!provider) throw new Error("AI_PROVIDER_NOT_CONFIGURED");
-  if (!await userDailyBudget(env, userId)) throw new Error("USER_DAILY_JOB_LIMIT_REACHED");
   const job = { id: id(), user_id: userId, studio, triggerType, topicHint: safeText(selectedTopic, 160), status: "queued", title: "", summary: "" };
   await env.DB.prepare("INSERT INTO user_jobs(id,user_id,studio,trigger_type,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?)")
     .bind(job.id, userId, studio, triggerType, "queued", now(), now()).run();
@@ -789,15 +901,20 @@ async function handleUserApi(request, env, url, user) {
   }
   if (url.pathname === "/v2/schedule" && request.method === "GET") {
     const local = localClock();
-    const tasks = await env.DB.prepare("SELECT id,studio,topic,priority,status,error_code,job_id FROM user_scheduled_tasks WHERE user_id=? AND local_date=? ORDER BY priority DESC,created_at ASC")
+    const tasks = await env.DB.prepare("SELECT id,studio,topic,priority,status,error_code,job_id FROM user_scheduled_tasks WHERE user_id=? AND local_date=? ORDER BY created_at DESC LIMIT 20")
       .bind(user.id, local.date).all();
-    const run = await env.DB.prepare("SELECT status,planned_at,completed_at,report_json FROM user_daily_runs WHERE user_id=? AND local_date=?")
-      .bind(user.id, local.date).first();
-    return json({ timezone: LOCAL_TIME_ZONE, localDate: local.date,
-      localTime: String(local.hour).padStart(2,"0")+":"+String(local.minute).padStart(2,"0"),
-      window: "06:00-00:00", sequential: true, planStatus: run?.status || "not_started",
-      plannedAt: run?.planned_at || null, completedAt: run?.completed_at || null,
-      tasks: tasks.results || [], report: run?.report_json ? JSON.parse(run.report_json) : null });
+    const monthKey = local.date.slice(0, 7);
+    const quotaRows = await env.DB.prepare("SELECT studio,generated_count FROM shared_monthly_quotas WHERE month_key=?")
+      .bind(monthKey).all();
+    const usage = Object.fromEntries((quotaRows.results || []).map(row => [row.studio, Number(row.generated_count || 0)]));
+    const monthlyQuota = Object.fromEntries(STUDIO_SEQUENCE.map(studio => [studio, {
+      used: Number(usage[studio] || 0), limit: MONTHLY_STUDIO_LIMITS[studio],
+      remaining: Math.max(0, MONTHLY_STUDIO_LIMITS[studio] - Number(usage[studio] || 0))
+    }]));
+    const sharedState = await env.DB.prepare("SELECT next_studio,active_studio,active_task_id FROM shared_automation_state WHERE id=1").first();
+    return json({ timezone: LOCAL_TIME_ZONE, localDate: local.date, sequential: true,
+      automationMode: "continuous_shared_monthly_sequence", nextStudio: sharedState?.active_studio || sharedState?.next_studio || "product",
+      activeTask: Boolean(sharedState?.active_task_id), monthlyQuota, tasks: tasks.results || [] });
   }
   if (url.pathname === "/v2/jobs" && request.method === "GET") {
     const studio = url.searchParams.get("studio");
@@ -918,35 +1035,21 @@ async function handle(request, env) {
 export default {
   fetch: handle,
   async scheduled(event, env, ctx) {
-    if (!env.DB) return;
+    if (!env.DB || env.GEMINI_FREE_TIER_ONLY !== "true") return;
     ctx.waitUntil(env.DB.prepare("DELETE FROM auth_rate_limits WHERE window_started_at < unixepoch()-86400").run().catch(() => undefined));
-    const local = localClock();
-    if (local.hour === 0 && local.minute === 0) {
-      const previousDay = new Date(Date.UTC(Number(local.date.slice(0,4)), Number(local.date.slice(5,7))-1, Number(local.date.slice(8,10))-1)).toISOString().slice(0,10);
-      ctx.waitUntil(Promise.all([
-        finalizeUserDays(env, previousDay).catch(() => undefined),
-        env.APP_ACCESS_TOKEN ? finalizeLocalDay(env, previousDay).catch(() => undefined) : Promise.resolve()
-      ]));
-      return;
-    }
-    if (local.hour < 6 || local.hour >= 24) return;
-    // Do not even plan generation work until a free-tier-only Gemini project
-    // has been explicitly verified and attested by the operator.
-    if (env.GEMINI_FREE_TIER_ONLY !== "true") return;
-
     const activeUser = await env.DB.prepare(
       "SELECT settings.user_id FROM user_agent_settings settings JOIN provider_credentials credentials " +
-      "ON credentials.user_id=settings.user_id AND credentials.provider='gemini' WHERE settings.selected_provider='gemini' AND settings.automation_paused=0 AND settings.emergency_stop=0 LIMIT 1"
+      "ON credentials.user_id=settings.user_id AND credentials.provider='gemini' " +
+      "WHERE settings.selected_provider='gemini' AND settings.automation_paused=0 AND settings.emergency_stop=0 LIMIT 1"
     ).first();
     if (activeUser) {
       ctx.waitUntil(runUserAutomation(env).catch(() => undefined));
       return;
     }
-
-    // Keep the legacy owner's queue available until the owner explicitly
-    // completes the tested data migration to their account.
+    // Legacy owner scheduling is retained only for accounts not yet migrated.
     if (!env.APP_ACCESS_TOKEN || !env.GEMINI_API_KEY || await automationPaused(env)) return;
     ctx.waitUntil((async () => {
+      const local = localClock();
       const plan = await env.DB.prepare("SELECT status FROM daily_runs WHERE local_date=?").bind(local.date).first();
       if (plan?.status !== "planned" && plan?.status !== "completed") {
         try { await planLocalDay(env, local.date); }
@@ -957,4 +1060,4 @@ export default {
   }
 };
 
-export { validateOutput, localClock, scheduledTaskResult, buildDailyReport, callModel, isBookPublishingDay, maxDemandCandidates, createUserJob, processNextUserScheduledTask, reserveUniqueContent };
+export { validateOutput, localClock, scheduledTaskResult, buildDailyReport, callModel, isBookPublishingDay, maxDemandCandidates, createUserJob, processNextUserScheduledTask, runSharedSequence, nextStudioInSequence, nextAvailableMonthlyStudio, MONTHLY_STUDIO_LIMITS, reserveUniqueContent };
