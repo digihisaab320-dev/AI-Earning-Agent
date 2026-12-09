@@ -88,21 +88,21 @@ test("provider status returns available provider names but never encrypted crede
   assert.equal(response.status, 200);
   const body = await response.json();
   assert.deepEqual(body, {
-    provider: "gemini", fallbackProvider: "openai", configured: true,
-    availableProviders: ["gemini", "openai"], updatedAt: "2026-12-07T00:00:00.000Z"
+    provider: "gemini", fallbackProvider: null, configured: true,
+    availableProviders: ["gemini"], updatedAt: "2026-12-07T00:00:00.000Z"
   });
   assert.equal(JSON.stringify(body).includes("ciphertext-secret"), false);
 });
 
 
-test("provider keys are stored independently per user and provider", async () => {
+test("OpenAI API keys cannot be saved under the permanent zero-cost policy", async () => {
   const { routeUserAuth } = await import("../src/auth.js");
-  const statements = [];
-  const env = { USER_CREDENTIALS_ENCRYPTION_KEY: Buffer.alloc(32, 7).toString("base64"), DB: {
+  let wrote = false;
+  const env = { DB: {
     prepare(query) {
-      return { bind(...values) {
+      return { bind() {
         if (query.includes("FROM user_sessions")) return { first: async () => ({ id: "user-1", email: "user@example.com" }) };
-        statements.push({ query, values });
+        wrote = true;
         return { run: async () => ({ meta: { changes: 1 } }) };
       } };
     }
@@ -112,36 +112,31 @@ test("provider keys are stored independently per user and provider", async () =>
     headers: { authorization: "Bearer valid-session-token", "content-type": "application/json" },
     body: JSON.stringify({ provider: "openai", apiKey: "sk-user-private-api-key-123456789012" })
   }), env, new URL("https://agent.example/v1/providers"));
-  assert.equal(response.status, 200);
-  assert.equal(statements.length, 2);
-  assert.ok(statements[0].query.includes("ON CONFLICT(user_id,provider)"));
-  assert.deepEqual(statements[0].values.slice(0, 2), ["user-1", "openai"]);
-  assert.notEqual(statements[0].values[2], "sk-user-private-api-key-123456789012");
-  assert.ok(statements[1].query.includes("selected_provider"));
+  assert.equal(response.status, 403);
+  assert.deepEqual(await response.json(), { error: "PAID_PROVIDER_DISABLED_ZERO_COST" });
+  assert.equal(wrote, false);
 });
 
-test("provider selection validates both primary and optional fallback keys", async () => {
+test("OpenAI cannot be selected as primary or fallback", async () => {
   const { routeUserAuth } = await import("../src/auth.js");
-  const updates = [];
+  let wrote = false;
   const env = { DB: {
     prepare(query) {
-      return { bind(...values) {
+      return { bind() {
         if (query.includes("FROM user_sessions")) return { first: async () => ({ id: "user-1", email: "user@example.com" }) };
-        if (query.includes("SELECT 1 AS configured")) return { first: async () => ({ configured: 1 }) };
-        updates.push({ query, values });
-        return { run: async () => ({ meta: { changes: 1 } }) };
+        wrote = true;
+        return { first: async () => ({ configured: 1 }), run: async () => ({ meta: { changes: 1 } }) };
       } };
     }
   } };
   const response = await routeUserAuth(new Request("https://agent.example/v1/providers/selection", {
     method: "PUT",
     headers: { authorization: "Bearer valid-session-token", "content-type": "application/json" },
-    body: JSON.stringify({ provider: "openai", fallbackProvider: "gemini" })
+    body: JSON.stringify({ provider: "gemini", fallbackProvider: "openai" })
   }), env, new URL("https://agent.example/v1/providers/selection"));
-  assert.equal(response.status, 200);
-  assert.deepEqual(await response.json(), { ok: true, provider: "openai", fallbackProvider: "gemini" });
-  assert.equal(updates.length, 1);
-  assert.deepEqual(updates[0].values.slice(0, 2), ["openai", "gemini"]);
+  assert.equal(response.status, 403);
+  assert.deepEqual(await response.json(), { error: "PAID_PROVIDER_DISABLED_ZERO_COST" });
+  assert.equal(wrote, false);
 });
 
 
