@@ -11,7 +11,7 @@ Research-only runner for a reproducible XAUUSD 1-hour EMA 9/20 strategy. GitHub 
 - Equity model risks 0.5% per trade, expressed in R.
 
 ## Run it
-In GitHub open Actions -> XAUUSD Historical Backtest -> Run workflow. Choose dates and cost assumptions. Default history starts 2021-01-01 and end date defaults to current UTC date. Reports and downloaded data are saved as a workflow artifact.
+In GitHub open Actions -> XAUUSD Historical Backtest -> Run workflow. Choose dates and cost assumptions. Default history starts 2021-01-01 and end date defaults to current UTC date. Reports and downloaded data are saved as a workflow artifact. If the workflow runs automatically on a branch push, it uses the default start date (2021-01-01), current UTC end date, and documented cost assumptions.
 
 No phone Pine Editor, broker login, API key or paid market-data subscription is needed.
 
