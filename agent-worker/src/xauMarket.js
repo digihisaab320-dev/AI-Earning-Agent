@@ -1,6 +1,21 @@
 const SPOT_URL = "https://xaus.com/api/v1/spot?compact=1";
 const INTRADAY_URL = "https://xaus.com/api/v1/intraday?symbol=xau&hours=48";
 
+function strategyReadiness() {
+  return {
+    mode: "scalping_and_intraday",
+    status: "blocked_until_verified_broker_ohlcv",
+    signal: "NO_TRADE",
+    minimumScore: 80,
+    weeklySetupTarget: 4,
+    weeklyTargetIsMandatory: false,
+    maxSelectedSetupsPerDay: 1,
+    indicators: ["EMA 20/50/200", "Session VWAP", "Anchored VWAP context", "RSI 14", "ATR 14", "ADX 14", "Price action", "Market structure"],
+    requiredBeforeSignal: ["verified broker OHLCV with volume", "fresh verified bid/ask", "fresh high-impact USD news check", "confirmed entry candle", "valid stop-loss and 1:2 risk/reward"],
+    reason: "The current XAUS feed is indicative sampled spot data without broker OHLCV volume or a tradable Exness bid/ask quote. It cannot produce a live BUY/SELL signal."
+  };
+}
+
 function ageSeconds(timestamp, nowMs) {
   const value = Date.parse(String(timestamp || ""));
   return Number.isFinite(value) ? (nowMs - value) / 1000 : Infinity;
@@ -19,7 +34,7 @@ export async function getXauMarketSnapshot(fetcher = fetch, nowMs = Date.now()) 
     ]);
   } catch {
     return {
-      available: false, status: "unavailable", source: "XAUS",
+      available: false, status: "unavailable", source: "XAUS", strategyReadiness: strategyReadiness(),
       signal: "NO_TRADE", signalReason: "Market-data service could not be reached. No quote or setup is available."
     };
   }
@@ -59,14 +74,14 @@ export async function getXauMarketSnapshot(fetcher = fetch, nowMs = Date.now()) 
   if (!fresh) {
     return {
       available: false, status: state.status === "stale" ? "stale" : "unavailable",
-      source: "XAUS", quoteAsOf: quoteTimestamp || null,
+      source: "XAUS", strategyReadiness: strategyReadiness(), quoteAsOf: quoteTimestamp || null,
       signal: "NO_TRADE",
       signalReason: "No sufficiently fresh, validated XAU/USD spot quote is available. Refresh later; do not use a stale price."
     };
   }
 
   return {
-    available: true, status: "fresh", source: "XAUS",
+    available: true, status: "fresh", source: "XAUS", strategyReadiness: strategyReadiness(),
     spotUsdPerTroyOunce: price, quoteAsOf: quoteTimestamp,
     updatedAt: spot.updated_at, spotAgeSeconds: Math.max(0, Math.round(quoteAge)),
     intraday: {
