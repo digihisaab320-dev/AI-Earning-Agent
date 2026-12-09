@@ -110,6 +110,24 @@ fun TradingAssistantScreen(back: () -> Unit, openConnection: () -> Unit) {
             }
         }
         item {
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Dual-style strategy engine", fontWeight = FontWeight.Bold)
+                    Text("Scalping: H1 trend + M15 context + M5 trigger. Intraday: H4/H1 trend + M15 trigger.")
+                    Text("Indicators: EMA 20/50/200, session VWAP, RSI 14, ATR 14, ADX 14, price action and market structure.")
+                    Text("Only the best qualifying setup is selected. Minimum score 80/100 and target risk/reward 1:2. Weekly 4 setups is an aspiration, never a forced quota.")
+                    val readiness = market?.optJSONObject("strategyReadiness")
+                    Text(
+                        readiness?.optString("reason")
+                            ?: "Live signals remain locked until verified broker OHLCV with real volume, fresh bid/ask and a current USD news check are available.",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Text("VWAP is not calculated from the current indicative XAUS sample feed because it does not provide verified traded volume.", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+        item {
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
                 Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("NO TRADE", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onErrorContainer)
