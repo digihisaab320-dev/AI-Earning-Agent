@@ -23,7 +23,6 @@ fun TradingAssistantScreen(back: () -> Unit, openConnection: () -> Unit) {
     var loading by remember { mutableStateOf(false) }
     var market by remember { mutableStateOf<JSONObject?>(null) }
     var personalMarket by remember { mutableStateOf<JSONObject?>(null) }
-    var personalError by remember { mutableStateOf("") }
     var error by remember { mutableStateOf("") }
 
     fun refreshMarket() {
@@ -50,7 +49,6 @@ fun TradingAssistantScreen(back: () -> Unit, openConnection: () -> Unit) {
                 android.os.Handler(android.os.Looper.getMainLooper()).post {
                     market = result
                     personalMarket = personalResult
-                    personalError = ""
                     loading = false
                 }
             } catch (e: Exception) {
@@ -68,7 +66,7 @@ fun TradingAssistantScreen(back: () -> Unit, openConnection: () -> Unit) {
     val available = market?.optBoolean("available") == true
     val personalAvailable = personalMarket?.optBoolean("available") == true
     val personalBars = personalMarket?.optJSONArray("bars")
-    val latestPersonalBar = personalBars?.optJSONObject((personalBars.length() - 1).coerceAtLeast(0))
+    val latestPersonalBar = personalBars?.let { it.optJSONObject((it.length() - 1).coerceAtLeast(0)) }
     val intraday = market?.optJSONObject("intraday")
     val coverageHours = (intraday?.optLong("coverageSeconds") ?: 0L) / 3600.0
 
