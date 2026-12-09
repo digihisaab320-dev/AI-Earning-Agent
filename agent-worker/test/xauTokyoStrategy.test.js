@@ -59,6 +59,26 @@ test("skips ranges narrower than $4.00", () => {
   assert.equal(result.signal, "NO_TRADE");
 });
 
+
+test("ignores wick-only excursions when the candle closes back inside the range", () => {
+  const bars = [
+    ...baseBars(),
+    candle(midnight + 30 * 60000, 4200, 4208, 4199, 4204),
+    candle(midnight + 35 * 60000, 4204, 4206, 4202, 4205)
+  ];
+  const result = evaluateTokyoM5Research(bars, now);
+  assert.equal(result.status, "no_breakout");
+  assert.equal(result.candidate, null);
+  assert.equal(result.signal, "NO_TRADE");
+});
+
+test("accepts a range exactly $4.00 wide", () => {
+  const bars = Array.from({ length: 12 }, (_, i) => candle(rangeStart + i * 300000, 4200, 4202, 4198, 4200));
+  const result = evaluateTokyoM5Research(bars, now);
+  assert.equal(result.range.widthUsd, 4);
+  assert.equal(result.status, "no_breakout");
+});
+
 test("detects first close breakout only and calculates opposite-boundary stop with 1:2 target", () => {
   const bars = [
     ...baseBars(),
