@@ -105,6 +105,9 @@ async function callProviderModel(credential, prompt, maxTokens, env) {
       outputText = data.candidates?.[0]?.content?.parts?.map(part => part.text || "").join("") || "";
     }
   } else if (credential.provider === "openai") {
+    // Strict zero-cost mode: API free-credit status cannot be verified per request.
+    // Never call OpenAI automatically because API billing may charge once credits expire.
+    if (env.ZERO_COST_MODE !== "false") throw new Error("PAID_PROVIDER_DISABLED_ZERO_COST");
     response = await fetch("https://api.openai.com/v1/responses", {
       method: "POST",
       headers: { "content-type": "application/json", authorization: "Bearer " + credential.apiKey },
@@ -148,7 +151,8 @@ async function callModel(env, prompt, maxTokens = 5000, userId = null) {
     } catch (error) {
       const code = String(error?.message || "");
       const canFallback = index === 0 && credentials.length > 1 &&
-        (error instanceof TypeError || code === "PROVIDER_AUTH_FAILED" || code === "PROVIDER_QUOTA_EXCEEDED" || code.startsWith("PROVIDER_REQUEST_FAILED_"));
+        (error instanceof TypeError || code === "PROVIDER_AUTH_FAILED" || code === "PROVIDER_QUOTA_EXCEEDED" || code.startsWith("PROVIDER_REQUEST_FAILED_")) &&
+        credentials[index + 1]?.provider !== "openai";
       if (!canFallback) throw error;
     }
   }
@@ -456,7 +460,7 @@ async function processNextUserScheduledTask(env) {
     "SELECT task.id FROM user_scheduled_tasks task WHERE task.status='queued' AND task.local_date<=? " +
     "AND EXISTS(SELECT 1 FROM user_daily_runs run WHERE run.user_id=task.user_id AND run.local_date=task.local_date AND run.status='planned') " +
     "AND COALESCE((SELECT limits.jobs_created FROM user_daily_limits limits WHERE limits.user_id=task.user_id AND limits.day_local=?),0) < ? " +
-    "ORDER BY COALESCE((SELECT MAX(previous.started_at) FROM user_scheduled_tasks previous WHERE previous.user_id=task.user_id AND previous.started_at IS NOT NULL),'') ASC, task.priority DESC, task.created_at ASC LIMIT 1) " +
+    "ORDER BY CASE task.studio WHEN 'product' THEN 1 WHEN 'shorts' THEN 2 WHEN 'book' THEN 3 ELSE 4 END ASC, COALESCE((SELECT MAX(previous.started_at) FROM user_scheduled_tasks previous WHERE previous.user_id=task.user_id AND previous.started_at IS NOT NULL),'') ASC, task.priority DESC, task.created_at ASC LIMIT 1) " +
     "AND NOT EXISTS(SELECT 1 FROM user_scheduled_tasks WHERE status='running') " +
     "AND NOT EXISTS(SELECT 1 FROM scheduled_tasks WHERE status='running') " +
     "RETURNING id,user_id,studio,topic,local_date"
@@ -465,6 +469,19 @@ async function processNextUserScheduledTask(env) {
   try {
     const job = await createUserJob(env, claimed.user_id, claimed.studio, "daily_schedule", claimed.topic || "");
     const result = scheduledTaskResult(job);
+    if (result.errorCode === "PROVIDER_QUOTA_EXCEEDED") {
+      await env.DB.prepare("UPDATE user_scheduled_tasks SET status='queued',error_code='WAITING_FOR_FREE_QUOTA',started_at=NULL,finished_at=NULL,job_id=NULL WHERE id=? AND user_id=?")
+        .bind(claimed.id, claimed.user_id).run();
+      const run = await env.DB.prepare("SELECT plan_json FROM user_daily_runs WHERE user_id=? AND local_date=?")
+        .bind(claimed.user_id, day).first();
+      let plan = {};
+      try { plan = JSON.parse(run?.plan_json || "{}"); } catch {}
+      plan.quotaPaused = true;
+      plan.quotaPausedAt = now();
+      await env.DB.prepare("UPDATE user_daily_runs SET plan_json=? WHERE user_id=? AND local_date=?")
+        .bind(JSON.stringify(plan), claimed.user_id, day).run();
+      return { status: "deferred", taskId: claimed.id, reason: "WAITING_FOR_FREE_QUOTA" };
+    }
     await env.DB.prepare("UPDATE user_scheduled_tasks SET status=?,error_code=?,finished_at=?,job_id=? WHERE id=? AND user_id=?")
       .bind(result.status, result.errorCode, now(), job?.id || null, claimed.id, claimed.user_id).run();
     await finalizeUserDays(env, claimed.local_date);
