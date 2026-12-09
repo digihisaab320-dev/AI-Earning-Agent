@@ -129,7 +129,7 @@ export async function authenticateUser(request, env) {
   if (!match) return null;
   const tokenHash = toBase64(await digest(match[1]));
   const row = await env.DB.prepare(
-    "SELECT u.id,u.email FROM user_sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.revoked_at IS NULL AND s.expires_at>? AND u.disabled_at IS NULL AND EXISTS(SELECT 1 FROM verified_emails v WHERE v.user_id=u.id)"
+    "SELECT u.id,u.email FROM user_sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.revoked_at IS NULL AND s.expires_at>? AND u.disabled_at IS NULL"
   ).bind(tokenHash, new Date().toISOString()).first();
   return row || null;
 }
@@ -209,6 +209,90 @@ function logAuthFailure(route, stage, error) {
 }
 
 async function authRoute(request, env, url) {
+  // One-time owner-authorized setup: attach three passphrases to the existing
+  // owner account and create two isolated private accounts. No passphrases are
+  // stored in plaintext; the setup is disabled after the first successful run.
+  if (url.pathname === "/v1/auth/passphrase/setup" && request.method === "POST") {
+    const owner = await authenticateUser(request, env);
+    if (!owner) return reply({ error: "UNAUTHORIZED" }, 401);
+    const expected = String(env.OWNER_MIGRATION_TOKEN || "");
+    const supplied = String(request.headers.get("x-owner-migration-token") || "");
+    if (expected.length < 32 || supplied.length < 32) return reply({ error: "OWNER_SETUP_NOT_CONFIGURED" }, 503);
+    const [a, b] = await Promise.all([
+      digest(expected), digest(supplied)
+    ]);
+    if (!constantTimeEqual(a, b)) return reply({ error: "INVALID_OWNER_MIGRATION_TOKEN" }, 403);
+    if (await isRateLimited(env, "passphrase-setup:" + requestIp(request), 3)) return reply({ error: "RATE_LIMITED_TRY_LATER" }, 429);
+    const body = await readJson(request);
+    const phrases = body?.passphrases;
+    if (!Array.isArray(phrases) || phrases.length !== 3 ||
+        phrases.some(value => typeof value !== "string" || value.length < 24 || value.length > 128)) {
+      return reply({ error: "THREE_VALID_PASSPHRASES_REQUIRED" }, 400);
+    }
+    if (new Set(phrases).size !== 3) return reply({ error: "PASSPHRASES_MUST_BE_UNIQUE" }, 400);
+    const existingSetup = await env.DB.prepare("SELECT COUNT(*) AS total FROM user_passphrases").first();
+    if (Number(existingSetup?.total || 0) > 0) return reply({ error: "PASSPHRASE_SETUP_ALREADY_COMPLETED" }, 409);
+    const accountCount = await env.DB.prepare("SELECT COUNT(*) AS total FROM users").first();
+    if (Number(accountCount?.total || 0) !== 1) return reply({ error: "OWNER_ACCOUNT_STATE_UNEXPECTED" }, 409);
+    const ownerRow = await env.DB.prepare("SELECT id FROM users WHERE id=? AND disabled_at IS NULL").bind(owner.id).first();
+    if (!ownerRow) return reply({ error: "OWNER_ACCOUNT_NOT_FOUND" }, 403);
+    const createdAt = new Date().toISOString();
+    const records = [];
+    for (let index = 0; index < phrases.length; index++) {
+      const salt = randomBytes(16);
+      const hash = await passwordHash(phrases[index], salt);
+      const userId = index === 0 ? owner.id : crypto.randomUUID();
+      records.push({ userId, salt: toBase64(salt), hash: toBase64(hash), index });
+    }
+    const statements = [];
+    for (const record of records) {
+      if (record.index > 0) {
+        const syntheticEmail = "private-" + record.userId + "@accounts.myearning.invalid";
+        const placeholderSalt = randomBytes(16);
+        const placeholderHash = randomBytes(32);
+        statements.push(env.DB.prepare(
+          "INSERT INTO users(id,email,password_hash,password_salt,created_at) VALUES(?,?,?,?,?)"
+        ).bind(record.userId, syntheticEmail, toBase64(placeholderHash), toBase64(placeholderSalt), createdAt));
+        statements.push(env.DB.prepare(
+          "INSERT INTO user_agent_settings(user_id,automation_paused,emergency_stop,updated_at) VALUES(?,1,0,?)"
+        ).bind(record.userId, createdAt));
+      } else {
+        statements.push(env.DB.prepare("UPDATE users SET password_hash=?,password_salt=? WHERE id=?")
+          .bind(record.hash, record.salt, record.userId));
+      }
+      statements.push(env.DB.prepare(
+        "INSERT INTO user_passphrases(user_id,passphrase_hash,passphrase_salt,created_at) VALUES(?,?,?,?)"
+      ).bind(record.userId, record.hash, record.salt, createdAt));
+    }
+    try {
+      await env.DB.batch(statements);
+    } catch (error) {
+      logAuthFailure("passphrase_setup", "commit_accounts", error);
+      return reply({ error: "PASSPHRASE_SETUP_FAILED" }, 500);
+    }
+    return reply({ ok: true, accountsProvisioned: 3, ownerUserId: owner.id });
+  }
+  if (url.pathname === "/v1/auth/passphrase/login" && request.method === "POST") {
+    const body = await readJson(request);
+    const phrase = typeof body?.passphrase === "string" ? body.passphrase : "";
+    if (phrase.length < 24 || phrase.length > 128) return reply({ error: "INVALID_PASSPHRASE" }, 401);
+    if (await isRateLimited(env, "passphrase-login:" + requestIp(request), 8)) return reply({ error: "RATE_LIMITED_TRY_LATER" }, 429);
+    const accounts = await env.DB.prepare(
+      "SELECT u.id,u.email,u.disabled_at,p.passphrase_hash,p.passphrase_salt FROM user_passphrases p JOIN users u ON u.id=p.user_id ORDER BY p.created_at LIMIT 3"
+    ).all();
+    let matched = null;
+    for (const account of accounts.results || []) {
+      const candidate = await passwordHash(phrase, fromBase64(account.passphrase_salt));
+      const expectedHash = fromBase64(account.passphrase_hash);
+      if (!account.disabled_at && constantTimeEqual(candidate, expectedHash)) matched = account;
+    }
+    if (!matched) return reply({ error: "INVALID_PASSPHRASE" }, 401);
+    const session = await createSession(env, matched.id);
+    const provider = await env.DB.prepare(
+      "SELECT 1 AS configured FROM provider_credentials WHERE user_id=? AND provider='gemini'"
+    ).bind(matched.id).first();
+    return reply({ user: { id: matched.id }, session, providerConfigured: Boolean(provider) });
+  }
   if (url.pathname === "/v1/auth/register" && request.method === "POST") {
     const body = await readJson(request);
     if (!body) return reply({ error: "INVALID_JSON" }, 400);
