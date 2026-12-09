@@ -201,7 +201,6 @@ private fun MyEarningApp(openTradingFromNotification: Boolean = false, onTrading
                     "Research" -> ResearchScreen(ideas)
                     "Studios" -> StudiosScreen({ page = "Book Studio" }, { page = "Product Studio" }, { page = "Shorts Studio" }, { page = "App Build Studio" }, { page = "Trading" })
                     "Shorts Studio" -> AutonomousStudioScreen("YouTube Shorts Studio", { page = "Studios" }, { page = "Approvals" }, { page = "Agent Connection" })
-                    "App Build Studio" -> AppOpportunityScreen({ page = "Studios" }, { page = "Agent Connection" })
                     "Book Studio" -> AutonomousStudioScreen("Book Publishing Studio", { page = "Studios" }, { page = "Approvals" }, { page = "Agent Connection" })
                     "Product Studio" -> AutonomousStudioScreen("Digital Product Studio", { page = "Studios" }, { page = "Approvals" }, { page = "Agent Connection" })
                     "More" -> MoreScreen { page = it }
@@ -311,13 +310,12 @@ private fun ResearchScreen(ideas: List<Idea>) {
 }
 
 @Composable
-private fun StudiosScreen(books: () -> Unit, products: () -> Unit, shorts: () -> Unit, apps: () -> Unit, trading: () -> Unit) {
+private fun StudiosScreen(books: () -> Unit, products: () -> Unit, shorts: () -> Unit, trading: () -> Unit) {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item { Text("Creation Studios", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold); Text("Choose what you want to create. Nothing is published automatically.", color = Muted) }
         item { StudioCard("Book Publishing Studio", "Demand-led English books with no fixed quantity cap. The agent creates only distinct, quality-checked opportunities within free capacity.", Icons.Default.MenuBook, books) }
         item { StudioCard("Digital Product Studio", "Demand-led templates, printables, educational kits and other useful downloads. No fixed per-studio quantity cap.", Icons.Default.Inventory2, products) }
         item { StudioCard("YouTube Shorts Studio", "One 40-second English Short candidate per day, with preview and manual approval safeguards.", Icons.Default.SmartDisplay, shorts) }
-        item { StudioCard("Android App Opportunity & Build Studio", "One global opportunity research cycle per month. This studio is not automated yet; no manual project brief is required.", Icons.Default.Android, apps) }
     }
 }
 
@@ -458,7 +456,6 @@ private fun MoreScreen(navigate: (String) -> Unit) {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item { Text("Business Management", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold); Text("Manage approvals, records and agent preferences.", color = Muted) }
         
-        item { MenuItem("Android App Opportunity & Build Studio", "Global app research, Android build and Play release workflow", Icons.Default.Android) { navigate("App Build Studio") } }
         item { MenuItem("YouTube Shorts Studio", "One 40-second English Short candidate per day", Icons.Default.SmartDisplay) { navigate("Shorts Studio") } }
         item { MenuItem("Account & AI Provider", "Sign in and securely connect your Gemini free-tier key", Icons.Default.Cloud) { navigate("Agent Connection") } }
         item { MenuItem("Approval Center", "Review actions requiring your permission", Icons.Default.VerifiedUser) { navigate("Approvals") } }
