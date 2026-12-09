@@ -105,25 +105,8 @@ async function callProviderModel(credential, prompt, maxTokens, env) {
       outputText = data.candidates?.[0]?.content?.parts?.map(part => part.text || "").join("") || "";
     }
   } else if (credential.provider === "openai") {
-    // Permanent zero-cost policy: OpenAI API billing cannot be proven free per request.
-    // This branch is intentionally unreachable for network calls, even if env vars change.
+    // OpenAI API is permanently excluded: free-credit status cannot be guaranteed.
     throw new Error("PAID_PROVIDER_DISABLED_ZERO_COST");
-    response = await fetch("https://api.openai.com/v1/responses", {
-      method: "POST",
-      headers: { "content-type": "application/json", authorization: "Bearer " + credential.apiKey },
-      body: JSON.stringify({
-        model: env.OPENAI_MODEL || "gpt-5-mini",
-        input: prompt,
-        max_output_tokens: maxTokens,
-        text: { format: { type: "json_object" } }
-      })
-    });
-    if (response.ok) {
-      const data = await response.json();
-      outputText = (data.output || []).flatMap(item =>
-        item.type === "message" ? (item.content || []).filter(part => part.type === "output_text").map(part => part.text || "") : []
-      ).join("");
-    }
   } else {
     throw new Error("UNSUPPORTED_AI_PROVIDER");
   }
@@ -142,6 +125,9 @@ async function callModel(env, prompt, maxTokens = 5000, userId = null) {
     // Only Gemini credentials are eligible for automatic generation. OpenAI API is
     // excluded permanently because free-credit exhaustion can silently become paid usage.
     credentials = [configured.primary, configured.fallback].filter(item => item?.provider === "gemini");
+    if (!credentials.length && [configured.primary, configured.fallback].some(item => item?.provider === "openai")) {
+      throw new Error("PAID_PROVIDER_DISABLED_ZERO_COST");
+    }
   } else {
     // Legacy owner-only pipeline remains until the tested owner migration is applied.
     if (!env.GEMINI_API_KEY) throw new Error("AI_PROVIDER_NOT_CONFIGURED");
