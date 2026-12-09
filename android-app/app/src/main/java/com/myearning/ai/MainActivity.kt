@@ -531,8 +531,8 @@ private fun SettingsScreen(paused: Boolean, changePaused: (Boolean) -> Unit) {
                 Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Agent result notifications", fontWeight = FontWeight.SemiBold)
                     Text(
-                        if (notificationsAllowed) "Notifications are enabled. Android can alert you when a draft is ready for review."
-                        else "Allow notifications to receive alerts when your Shorts, book or product draft is ready.",
+                        if (notificationsAllowed) "Notifications are enabled. Android can alert you when a draft or a verified XAUUSD setup is ready for review."
+                        else "Allow notifications for review-ready drafts and verified XAUUSD setups.",
                         color = Muted,
                         style = MaterialTheme.typography.bodySmall
                     )
@@ -540,7 +540,7 @@ private fun SettingsScreen(paused: Boolean, changePaused: (Boolean) -> Unit) {
                         enabled = !notificationsAllowed && Build.VERSION.SDK_INT >= 33,
                         onClick = { notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) },
                         modifier = Modifier.fillMaxWidth()
-                    ) { Text(if (notificationsAllowed) "Notifications enabled" else "Enable result notifications") }
+                    ) { Text(if (notificationsAllowed) "Notifications enabled" else "Enable app notifications") }
                 }
             }
         }
