@@ -13,6 +13,12 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import android.os.Handler
 import android.os.Looper
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import java.util.concurrent.Executors
 
 @Composable
@@ -20,7 +26,15 @@ fun PassphraseGateScreen(onUnlocked: () -> Unit, onFirstTimeSetup: () -> Unit) {
     val context = LocalContext.current
     val store = remember { AgentConnectionStore(context) }
     val api = remember { AgentApiClient(store) }
+    val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     val executor = remember { Executors.newSingleThreadExecutor() }
+
+    fun askNotificationPermission() {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
     val endpoint = remember { store.endpoint().ifBlank { "https://myearning-ai-backend.digitalhisaab-app.workers.dev" } }
     var passphrase by remember { mutableStateOf("") }
     var apiKey by remember { mutableStateOf("") }
@@ -84,7 +98,7 @@ fun PassphraseGateScreen(onUnlocked: () -> Unit, onFirstTimeSetup: () -> Unit) {
                         else "Welcome back. Your workspace is unlocked."
                     }, onSuccess = {
                         passphrase = ""
-                        if (keyRequired) needsKey = true else onUnlocked()
+                        if (keyRequired) needsKey = true else { askNotificationPermission(); onUnlocked() }
                     })
                 }
             ) { Text(if (busy) "Please wait…" else "Next") }
@@ -114,6 +128,7 @@ fun PassphraseGateScreen(onUnlocked: () -> Unit, onFirstTimeSetup: () -> Unit) {
                         "Gemini key encrypted and verified. Workspace unlocked."
                     }, onSuccess = {
                         apiKey = ""
+                        askNotificationPermission()
                         onUnlocked()
                     })
                 }
