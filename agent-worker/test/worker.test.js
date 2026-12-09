@@ -87,6 +87,7 @@ test("unknown routes fail closed", async () => {
   assert.equal(response.status, 401);
 });
 
+// Regression coverage for the stricter deliverable contract used by the three active studios.
 test("Short validator requires five scenes and exactly 40 seconds", () => {
   const valid = {
     title: "A short fact", summary: "A short summary", hook: "An intriguing opening hook", description: "A short description", hashtags: ["#science", "#facts", "#shorts"],
