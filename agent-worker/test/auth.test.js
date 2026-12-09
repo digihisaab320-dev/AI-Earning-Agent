@@ -415,15 +415,18 @@ test("passphrase login creates a user-scoped session without requiring an email 
   const DB = { prepare(sql) {
     statements.push(sql);
     return {
-      bind() {
-        if (sql.includes("auth_rate_limits")) return { first: async () => ({ attempts: 1 }) };
-        if (sql.includes("FROM user_passphrases")) return { all: async () => ({ results: [{
+      async all() {
+        if (sql.includes("FROM user_passphrases")) return { results: [{
           id: "friend-1", email: "private@accounts.myearning.invalid", disabled_at: null,
           passphrase_hash: storedHash, passphrase_salt: salt.toString("base64")
-        }] }) };
+        }] };
+        throw new Error("Unexpected all SQL: " + sql);
+      },
+      bind() {
+        if (sql.includes("auth_rate_limits")) return { first: async () => ({ attempts: 1 }) };
         if (sql.includes("INSERT INTO user_sessions")) return { run: async () => ({ meta: { changes: 1 } }) };
         if (sql.includes("FROM provider_credentials")) return { first: async () => null };
-        throw new Error("Unexpected SQL: " + sql);
+        throw new Error("Unexpected bound SQL: " + sql);
       }
     };
   } };
@@ -445,13 +448,16 @@ test("passphrase setup is owner-authenticated, token-protected and one-time", as
   const DB = { prepare(sql) {
     statements.push(sql);
     return {
+      async first() {
+        if (sql.includes("COUNT(*) AS total FROM user_passphrases")) return { total: 0 };
+        if (sql.includes("COUNT(*) AS total FROM users")) return { total: 1 };
+        throw new Error("Unexpected unbound first SQL: " + sql);
+      },
       bind() {
         if (sql.includes("FROM user_sessions")) return { first: async () => ({ id: "owner-1", email: "owner@example.com" }) };
         if (sql.includes("auth_rate_limits")) return { first: async () => ({ attempts: 1 }) };
-        if (sql.includes("COUNT(*) AS total FROM user_passphrases")) return { first: async () => ({ total: 0 }) };
-        if (sql.includes("COUNT(*) AS total FROM users")) return { first: async () => ({ total: 1 }) };
         if (sql.includes("FROM users WHERE id=?")) return { first: async () => ({ id: "owner-1" }) };
-        throw new Error("Unexpected SQL: " + sql);
+        throw new Error("Unexpected bound SQL: " + sql);
       }
     };
   }, async batch(items) { batches.push(items); return items.map(() => ({ meta: { changes: 1 } })); } };
@@ -460,16 +466,16 @@ test("passphrase setup is owner-authenticated, token-protected and one-time", as
     "friend-river-copper-willow-pixel-comet-663!",
     "friend-pixel-onyx-summit-amber-nova-868!"
   ];
+  const token = "owner-migration-token-with-more-than-32-characters";
   const response = await routeUserAuthForTest(new Request("https://agent.example/v1/auth/passphrase/setup", {
     method: "POST",
     headers: {
       authorization: "Bearer valid-session-token",
-      "x-owner-migration-token": "owner-migration-token-with-more-than-32-characters",
+      "x-owner-migration-token": token,
       "content-type": "application/json"
     },
     body: JSON.stringify({ passphrases: phrases })
-  }), { DB, OWNER_MIGRATION_TOKEN: "owner-migration-token-with-more-than-32-characters" },
-  new URL("https://agent.example/v1/auth/passphrase/setup"));
+  }), { DB, OWNER_MIGRATION_TOKEN: token }, new URL("https://agent.example/v1/auth/passphrase/setup"));
   assert.equal(response.status, 200);
   assert.deepEqual(await response.json(), { ok: true, accountsProvisioned: 3, ownerUserId: "owner-1" });
   assert.equal(batches.length, 1);
