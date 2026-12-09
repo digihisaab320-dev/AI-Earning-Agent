@@ -43,23 +43,26 @@ function atr(bars, period = 14) {
 }
 
 function adx(bars, period = 14) {
-  if (bars.length <= period + 1) return null;
-  const plus = [], minus = [], ranges = [];
-  for (let i = 1; i < bars.length; i++) {
-    const current = bars[i], previous = bars[i - 1];
-    const up = Number(current.high) - Number(previous.high);
-    const down = Number(previous.low) - Number(current.low);
-    plus.push(up > down && up > 0 ? up : 0);
-    minus.push(down > up && down > 0 ? down : 0);
-    ranges.push(Math.max(Number(current.high) - Number(current.low),
-      Math.abs(Number(current.high) - Number(previous.close)),
-      Math.abs(Number(current.low) - Number(previous.close))));
+  if (bars.length < period * 2 + 1) return null;
+  const dxValues = [];
+  for (let end = period; end < bars.length; end++) {
+    let plus = 0, minus = 0, tr = 0;
+    for (let i = end - period + 1; i <= end; i++) {
+      const current = bars[i], previous = bars[i - 1];
+      const up = Number(current.high) - Number(previous.high);
+      const down = Number(previous.low) - Number(current.low);
+      plus += up > down && up > 0 ? up : 0;
+      minus += down > up && down > 0 ? down : 0;
+      tr += Math.max(Number(current.high) - Number(current.low),
+        Math.abs(Number(current.high) - Number(previous.close)),
+        Math.abs(Number(current.low) - Number(previous.close)));
+    }
+    if (tr <= 0) continue;
+    const p = 100 * plus / tr, m = 100 * minus / tr;
+    dxValues.push(p + m === 0 ? 0 : 100 * Math.abs(p - m) / (p + m));
   }
-  const tr = ranges.slice(-period).reduce((a, b) => a + b, 0);
-  if (tr <= 0) return 0;
-  const p = 100 * plus.slice(-period).reduce((a, b) => a + b, 0) / tr;
-  const m = 100 * minus.slice(-period).reduce((a, b) => a + b, 0) / tr;
-  return p + m === 0 ? 0 : 100 * Math.abs(p - m) / (p + m);
+  if (dxValues.length < period) return null;
+  return dxValues.slice(-period).reduce((sum, value) => sum + value, 0) / period;
 }
 
 function sessionVwap(bars) {
@@ -88,15 +91,21 @@ function candidate(style, triggerBars, h1Bars, h4Bars, quote, news, nowMs) {
   if (!quote || quote.verified !== true || !finite(quote.bid) || !finite(quote.ask) ||
       Number(quote.bid) <= 0 || Number(quote.ask) <= Number(quote.bid)) return null;
   const quoteTime = Date.parse(String(quote.asOf || ""));
-  if (!Number.isFinite(quoteTime) || nowMs - quoteTime < -30000 || nowMs - quoteTime > 60000) return null;
+  if (quote.source !== "EXNESS_MT5" || !Number.isFinite(quoteTime) ||
+      nowMs - quoteTime < -30000 || nowMs - quoteTime > 60000) return null;
   if (!news || news.clear !== true) return null;
   const newsTime = Date.parse(String(news.checkedAt || ""));
   if (!Number.isFinite(newsTime) || nowMs - newsTime < -30000 || nowMs - newsTime > 15 * 60 * 1000) return null;
 
   const h1 = trendDirection(h1Bars), h4 = trendDirection(h4Bars);
   if (h1 === "unknown" || h4 === "unknown" || h1 !== h4 || h1 === "mixed") return null;
-  const closes = triggerBars.map(bar => Number(bar.close));
+  const intervalMs = style === "scalping" ? 5 * 60 * 1000 : 15 * 60 * 1000;
   const last = triggerBars.at(-1), previous = triggerBars.at(-2);
+  const lastBarTime = Number(last.t);
+  if (nowMs - lastBarTime < -30000 || nowMs - lastBarTime > intervalMs * 2) return null;
+  if (nowMs - Number(h1Bars.at(-1).t) > 2 * 60 * 60 * 1000 ||
+      nowMs - Number(h4Bars.at(-1).t) > 8 * 60 * 60 * 1000) return null;
+  const closes = triggerBars.map(bar => Number(bar.close));
   const atrValue = atr(triggerBars), rsiValue = rsi(closes), adxValue = adx(triggerBars);
   const vwap = sessionVwap(triggerBars);
   if (![atrValue, rsiValue, adxValue, vwap].every(Number.isFinite) || atrValue <= 0) return null;
@@ -134,7 +143,10 @@ function candidate(style, triggerBars, h1Bars, h4Bars, quote, news, nowMs) {
     takeProfit2: bullish ? mid + risk * 2 : mid - risk * 2,
     riskReward: "1:2", vwap, rsi: Number(rsiValue.toFixed(1)), adx: Number(adxValue.toFixed(1)),
     atr: Number(atrValue.toFixed(4)), spread: Number(spread.toFixed(4)),
-    quoteAsOf: quote.asOf, setupId: style + "-" + direction + "-" + quote.asOf
+    quoteAsOf: quote.asOf, validUntil: new Date(nowMs + intervalMs * 2).toISOString(),
+    source: quote.source, dataQuality: "broker_verified", tradableDataVerified: true,
+    brokerQuoteVerified: true, newsFilterPassed: true,
+    setupId: style + "-" + direction + "-" + quote.asOf
   };
 }
 
