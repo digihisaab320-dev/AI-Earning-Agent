@@ -37,7 +37,7 @@ object ArtifactExporter {
                     required.forEach { name -> require(epub.getEntry(name) != null) { "EPUB is missing $name." } }
                     require(epub.getEntry("OEBPS/chapter1.xhtml") != null) { "EPUB has no readable chapter content." }
                     epub.entries().asSequence().forEach { entry ->
-                        if (!entry.isDirectory) epub.getInputStream(entry).use { it.copyTo(java.io.OutputStream.nullOutputStream()) }
+                        if (!entry.isDirectory) epub.getInputStream(entry).use { run { val buffer = ByteArray(8192); while (it.read(buffer) != -1) { } } }
                     }
                 }
                 val pdfHeader = pdfFile.inputStream().use { input -> ByteArray(5).also { input.read(it) } }
@@ -68,7 +68,7 @@ object ArtifactExporter {
             val entries = packageZip.entries().asSequence().filterNot { it.isDirectory }.toList()
             require(entries.isNotEmpty()) { "Export package contains no deliverable files." }
             entries.forEach { entry ->
-                packageZip.getInputStream(entry).use { it.copyTo(java.io.OutputStream.nullOutputStream()) }
+                packageZip.getInputStream(entry).use { run { val buffer = ByteArray(8192); while (it.read(buffer) != -1) { } } }
             }
             if (studio == "book") {
                 require(entries.any { it.name.endsWith(".md") } && entries.any { it.name.endsWith(".pdf") } && entries.any { it.name.endsWith(".epub") }) {
