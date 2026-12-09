@@ -137,7 +137,8 @@ private fun writeIdeas(context: Context, ideas: List<Idea>) {
 private fun MyEarningApp(openTradingFromNotification: Boolean = false, onTradingDestinationConsumed: () -> Unit = {}) {
     val context = LocalContext.current
     var page by rememberSaveable { mutableStateOf("Home") }
-    var unlocked by remember { mutableStateOf(false) }
+    val connectionStore = remember { AgentConnectionStore(context) }
+    var unlocked by remember { mutableStateOf(connectionStore.isDeviceTrusted()) }
     var showFirstTimeSetup by rememberSaveable { mutableStateOf(false) }
     var pendingTradingDestination by remember { mutableStateOf(openTradingFromNotification) }
     var ideas by remember { mutableStateOf(readIdeas(context)) }
