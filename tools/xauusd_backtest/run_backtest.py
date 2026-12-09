@@ -112,12 +112,24 @@ def main():
     trades,summary=run_backtest(df,a.spread_usd,a.slippage_usd_per_side,a.commission_usd_per_oz_per_side,a.risk_pct)
     out=Path(a.output_dir); out.mkdir(parents=True,exist_ok=True)
     pd.DataFrame(trades).to_csv(out/"trades.csv",index=False)
+    period_summary=[]
+    if trades:
+        tf=pd.DataFrame(trades)
+        tf["entry_dt"]=pd.to_datetime(tf["entry_time"],utc=True)
+        for label, keys in (("year",tf["entry_dt"].dt.strftime("%Y")),("month",tf["entry_dt"].dt.strftime("%Y-%m"))):
+            for period, group in tf.groupby(keys):
+                vals=group["r_multiple"].astype(float).tolist()
+                wins=sum(v>0 for v in vals); gp=sum(v for v in vals if v>0); gl=abs(sum(v for v in vals if v<0))
+                period_summary.append({"period_type":label,"period":period,"trades":len(vals),
+                    "win_rate_pct":round(100*wins/len(vals),2),"net_r":round(sum(vals),3),
+                    "profit_factor":round(gp/gl,3) if gl else (None if not gp else "infinite")})
+    pd.DataFrame(period_summary).to_csv(out/"period_summary.csv",index=False)
     meta={"strategy":"XAUUSD H1 EMA9/EMA20 crossover; ATR14 stop 1.5x; target 2R",
       "data_source":"Dukascopy historical BID OHLC via dukascopy-node","data_file":str(path),"bars":len(df),
       "first_bar_utc":df["time"].iloc[0].isoformat(),"last_bar_utc":df["time"].iloc[-1].isoformat(),
       "spread_usd_full":a.spread_usd,"slippage_usd_per_side":a.slippage_usd_per_side,
       "commission_usd_per_oz_per_side":a.commission_usd_per_oz_per_side,"risk_pct_per_trade":a.risk_pct,
-      "execution_notes":["Confirmed H1 signal; entry at next candle open.","No overnight positions; close on last available UTC candle of day.",
+      "period_summary":period_summary,"execution_notes":["Confirmed H1 signal; entry at next candle open.","No overnight positions; close on last available UTC candle of day.",
       "If stop and target are both touched in one candle, stop is assumed first.","BID feed is not Exness MT5.",
       "Spread/slippage/commission are scenario assumptions, not verified historical broker costs.",
       "No missing candles are fabricated; research only, not a live signal."],"summary":summary}
