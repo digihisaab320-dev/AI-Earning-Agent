@@ -33,8 +33,15 @@ object ArtifactExporter {
                 val epubFile = File(dir, "${base}.epub")
                 writeEpub(epubFile, output)
                 ZipFile(epubFile).use { epub ->
-                    require(epub.getEntry("mimetype") != null && epub.getEntry("OEBPS/content.opf") != null) { "EPUB package is incomplete." }
+                    val required = listOf("mimetype", "META-INF/container.xml", "OEBPS/content.opf", "OEBPS/nav.xhtml")
+                    required.forEach { name -> require(epub.getEntry(name) != null) { "EPUB is missing $name." } }
+                    require(epub.getEntry("OEBPS/chapter1.xhtml") != null) { "EPUB has no readable chapter content." }
+                    epub.entries().asSequence().forEach { entry ->
+                        if (!entry.isDirectory) epub.getInputStream(entry).use { it.copyTo(java.io.OutputStream.nullOutputStream()) }
+                    }
                 }
+                val pdfHeader = pdfFile.inputStream().use { input -> ByteArray(5).also { input.read(it) } }
+                require(String(pdfHeader, Charsets.US_ASCII) == "%PDF-") { "PDF file signature is invalid." }
                 addFile(zip, mdFile, "book/${base}.md")
                 addFile(zip, pdfFile, "book/${base}.pdf")
                 addFile(zip, epubFile, "book/${base}.epub")
@@ -57,6 +64,22 @@ object ArtifactExporter {
             } else error("Shorts are exported by the video renderer.")
         }
         require(target.exists() && target.length() > 300) { "Export package did not pass basic file validation." }
+        ZipFile(target).use { packageZip ->
+            val entries = packageZip.entries().asSequence().filterNot { it.isDirectory }.toList()
+            require(entries.isNotEmpty()) { "Export package contains no deliverable files." }
+            entries.forEach { entry ->
+                packageZip.getInputStream(entry).use { it.copyTo(java.io.OutputStream.nullOutputStream()) }
+            }
+            if (studio == "book") {
+                require(entries.any { it.name.endsWith(".md") } && entries.any { it.name.endsWith(".pdf") } && entries.any { it.name.endsWith(".epub") }) {
+                    "Book package is missing one or more required formats."
+                }
+            } else if (studio == "product") {
+                require(entries.any { it.name == "README.md" } && entries.count { it.name.startsWith("product/") } >= 2) {
+                    "Digital product ZIP is missing its instructions or source files."
+                }
+            }
+        }
         return target
     }
 
