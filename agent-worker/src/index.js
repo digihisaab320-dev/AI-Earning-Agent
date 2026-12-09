@@ -900,6 +900,9 @@ export default {
       return;
     }
     if (local.hour < 6 || local.hour >= 24) return;
+    // Do not even plan generation work until a free-tier-only Gemini project
+    // has been explicitly verified and attested by the operator.
+    if (env.GEMINI_FREE_TIER_ONLY !== "true") return;
 
     const activeUser = await env.DB.prepare(
       "SELECT settings.user_id FROM user_agent_settings settings JOIN provider_credentials credentials " +
