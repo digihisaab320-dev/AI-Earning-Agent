@@ -671,3 +671,15 @@ test("historical drafts are backfilled with content shingles before new generati
   assert.equal(result.unique, false);
   assert.equal(result.reason, "similar_content");
 });
+
+
+test("continuous shared sequence cycles product, shorts, and book without quota caps", async () => {
+  assert.deepEqual(
+    [nextStudioInSequence("product"), nextStudioInSequence("shorts"), nextStudioInSequence("book")],
+    ["shorts", "book", "product"]
+  );
+  assert.equal(nextAvailableStudio("product"), "product");
+  assert.equal(nextAvailableStudio("shorts"), "shorts");
+  assert.equal(nextAvailableStudio("book"), "book");
+  assert.equal(nextAvailableStudio("unknown"), "product");
+});
