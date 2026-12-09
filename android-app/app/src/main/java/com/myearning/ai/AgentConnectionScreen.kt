@@ -32,6 +32,9 @@ fun AgentConnectionScreen(back: () -> Unit) {
     var fallbackProvider by remember { mutableStateOf("none") }
     var availableProviders by remember { mutableStateOf(emptyList<String>()) }
     var migrationToken by remember { mutableStateOf("") }
+    var ownerPassphrase by remember { mutableStateOf("") }
+    var friendOnePassphrase by remember { mutableStateOf("") }
+    var friendTwoPassphrase by remember { mutableStateOf("") }
     var accountConnected by remember { mutableStateOf(store.isConfigured()) }
     var configured by remember { mutableStateOf(false) }
     var backendReady by remember { mutableStateOf(false) }
@@ -328,6 +331,46 @@ fun AgentConnectionScreen(back: () -> Unit) {
                     },
                     modifier = Modifier.fillMaxWidth()
                 ) { Text("Migrate existing owner data") }
+                Divider()
+                Text("One-time three-account passphrase setup", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                Text(
+                    "Owner account se sign in karke teen alag passphrases yahan set karein. Iske liye existing Owner migration token chahiye. Passphrases sirf salted PBKDF2 hashes ke roop mein save hongi.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = ownerPassphrase, onValueChange = { ownerPassphrase = it },
+                    modifier = Modifier.fillMaxWidth(), label = { Text("Owner passphrase") },
+                    singleLine = true, visualTransformation = PasswordVisualTransformation()
+                )
+                OutlinedTextField(
+                    value = friendOnePassphrase, onValueChange = { friendOnePassphrase = it },
+                    modifier = Modifier.fillMaxWidth(), label = { Text("Friend 1 passphrase") },
+                    singleLine = true, visualTransformation = PasswordVisualTransformation()
+                )
+                OutlinedTextField(
+                    value = friendTwoPassphrase, onValueChange = { friendTwoPassphrase = it },
+                    modifier = Modifier.fillMaxWidth(), label = { Text("Friend 2 passphrase") },
+                    singleLine = true, visualTransformation = PasswordVisualTransformation()
+                )
+                Button(
+                    enabled = !busy && backendReady && migrationToken.length >= 32 &&
+                        ownerPassphrase.length >= 24 && friendOnePassphrase.length >= 24 &&
+                        friendTwoPassphrase.length >= 24,
+                    onClick = {
+                        val phrases = listOf(ownerPassphrase, friendOnePassphrase, friendTwoPassphrase)
+                        val token = migrationToken
+                        runTask {
+                            api.setupPassphrases(phrases, token)
+                            ownerPassphrase = ""
+                            friendOnePassphrase = ""
+                            friendTwoPassphrase = ""
+                            migrationToken = ""
+                            "Three private passphrase accounts are now provisioned. Sign out and use the new passphrase screen."
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Provision three private accounts") }
                 OutlinedButton(
                     enabled = !busy,
                     onClick = { runTask {
