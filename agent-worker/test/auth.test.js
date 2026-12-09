@@ -401,3 +401,78 @@ test("unexpected auth database exceptions return a safe service error instead of
   }
 });
 
+
+
+test("passphrase login creates a user-scoped session without requiring an email address", async () => {
+  const phrase = "river-copper-willow-pixel-comet-663!";
+  const salt = Buffer.alloc(16, 17);
+  const material = await crypto.subtle.importKey("raw", new TextEncoder().encode(phrase), "PBKDF2", false, ["deriveBits"]);
+  const bits = await crypto.subtle.deriveBits(
+    { name: "PBKDF2", salt, iterations: 310000, hash: "SHA-256" }, material, 256
+  );
+  const storedHash = Buffer.from(bits).toString("base64");
+  const statements = [];
+  const DB = { prepare(sql) {
+    statements.push(sql);
+    return {
+      bind() {
+        if (sql.includes("auth_rate_limits")) return { first: async () => ({ attempts: 1 }) };
+        if (sql.includes("FROM user_passphrases")) return { all: async () => ({ results: [{
+          id: "friend-1", email: "private@accounts.myearning.invalid", disabled_at: null,
+          passphrase_hash: storedHash, passphrase_salt: salt.toString("base64")
+        }] }) };
+        if (sql.includes("INSERT INTO user_sessions")) return { run: async () => ({ meta: { changes: 1 } }) };
+        if (sql.includes("FROM provider_credentials")) return { first: async () => null };
+        throw new Error("Unexpected SQL: " + sql);
+      }
+    };
+  } };
+  const response = await routeUserAuthForTest(new Request("https://agent.example/v1/auth/passphrase/login", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ passphrase: phrase })
+  }), { DB }, new URL("https://agent.example/v1/auth/passphrase/login"));
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.equal(body.user.id, "friend-1");
+  assert.ok(body.session.token.length >= 40);
+  assert.equal(body.providerConfigured, false);
+  assert.ok(statements.some(sql => sql.includes("INSERT INTO user_sessions")));
+});
+
+test("passphrase setup is owner-authenticated, token-protected and one-time", async () => {
+  const statements = [];
+  const batches = [];
+  const DB = { prepare(sql) {
+    statements.push(sql);
+    return {
+      bind() {
+        if (sql.includes("FROM user_sessions")) return { first: async () => ({ id: "owner-1", email: "owner@example.com" }) };
+        if (sql.includes("auth_rate_limits")) return { first: async () => ({ attempts: 1 }) };
+        if (sql.includes("COUNT(*) AS total FROM user_passphrases")) return { first: async () => ({ total: 0 }) };
+        if (sql.includes("COUNT(*) AS total FROM users")) return { first: async () => ({ total: 1 }) };
+        if (sql.includes("FROM users WHERE id=?")) return { first: async () => ({ id: "owner-1" }) };
+        throw new Error("Unexpected SQL: " + sql);
+      }
+    };
+  }, async batch(items) { batches.push(items); return items.map(() => ({ meta: { changes: 1 } })); } };
+  const phrases = [
+    "owner-nova-falcon-maple-quartz-onyx-744!",
+    "friend-river-copper-willow-pixel-comet-663!",
+    "friend-pixel-onyx-summit-amber-nova-868!"
+  ];
+  const response = await routeUserAuthForTest(new Request("https://agent.example/v1/auth/passphrase/setup", {
+    method: "POST",
+    headers: {
+      authorization: "Bearer valid-session-token",
+      "x-owner-migration-token": "owner-migration-token-with-more-than-32-characters",
+      "content-type": "application/json"
+    },
+    body: JSON.stringify({ passphrases: phrases })
+  }), { DB, OWNER_MIGRATION_TOKEN: "owner-migration-token-with-more-than-32-characters" },
+  new URL("https://agent.example/v1/auth/passphrase/setup"));
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { ok: true, accountsProvisioned: 3, ownerUserId: "owner-1" });
+  assert.equal(batches.length, 1);
+  assert.equal(batches[0].length, 8);
+  assert.ok(statements.some(sql => sql.includes("FROM user_passphrases")));
+});
