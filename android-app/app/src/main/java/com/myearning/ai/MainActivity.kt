@@ -422,7 +422,7 @@ private fun MoreScreen(navigate: (String) -> Unit) {
         
         item { MenuItem("Android App Opportunity & Build Studio", "Global app research, Android build and Play release workflow", Icons.Default.Android) { navigate("App Build Studio") } }
         item { MenuItem("YouTube Shorts Studio", "One 40-second English Short candidate per day", Icons.Default.SmartDisplay) { navigate("Shorts Studio") } }
-        item { MenuItem("Account & AI Provider", "Sign in and securely connect your own Gemini or OpenAI key", Icons.Default.Cloud) { navigate("Agent Connection") } }
+        item { MenuItem("Account & AI Provider", "Sign in and securely connect your Gemini free-tier key", Icons.Default.Cloud) { navigate("Agent Connection") } }
         item { MenuItem("Approval Center", "Review actions requiring your permission", Icons.Default.VerifiedUser) { navigate("Approvals") } }
         item { MenuItem("Sales & Finance", "Track actual sales, fees and refunds", Icons.Default.AccountBalanceWallet) { navigate("Finance") } }
         item { MenuItem("Settings", "Automation pause, budget and privacy", Icons.Default.Settings) { navigate("Settings") } }
