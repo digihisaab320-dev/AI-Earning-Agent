@@ -89,7 +89,7 @@ test("unknown routes fail closed", async () => {
 
 test("Short validator requires five scenes and exactly 40 seconds", () => {
   const valid = {
-    title: "A short fact", summary: "A short summary",
+    title: "A short fact", summary: "A short summary", hook: "An intriguing opening hook", description: "A short description", hashtags: ["#science", "#facts", "#shorts"],
     script: Array(85).fill("word").join(" "),
     scenes: Array.from({ length: 5 }, (_, i) => ({ seconds: 8, visualBrief: "Original graphic scene " + i, caption: "Caption " + i }))
   };
@@ -98,14 +98,14 @@ test("Short validator requires five scenes and exactly 40 seconds", () => {
 });
 
 test("Book validator rejects incomplete chapter bodies", () => {
-  const body = Array(500).fill("original").join(" ");
-  const valid = { title: "A practical guide", summary: "A guide summary", chapters: Array.from({ length: 4 }, (_, i) => ({ title: "Chapter " + i, body })) };
+  const body = Array(700).fill("original").join(" ");
+  const valid = { title: "A practical guide", summary: "A guide summary", subtitle: "A practical subtitle", audience: "Adult learners", sourceNotes: ["Verify all references"], chapters: Array.from({ length: 4 }, (_, i) => ({ title: "Chapter " + i, body })) };
   assert.equal(validateOutput("book", valid).chapters.length, 4);
   assert.throws(() => validateOutput("book", { ...valid, chapters: valid.chapters.map((chapter, i) => i === 0 ? { ...chapter, body: "Too short" } : chapter) }), /BOOK_OUTPUT_INCOMPLETE/);
 });
 
 test("Digital product validator requires at least two usable files", () => {
-  const valid = { title: "Shop toolkit", summary: "A shop toolkit", files: [
+  const valid = { title: "Shop toolkit", summary: "A shop toolkit", customerProblem: "A clear customer problem", audience: "Small shop owners", instructions: "Use the guide and tracker every week.", listingDescription: "A useful small shop toolkit.", qaChecklist: ["Review the guide", "Check the tracker"], files: [
     { name: "guide.md", content: "A".repeat(120) },
     { name: "tracker.csv", content: "B".repeat(120) }
   ] };
