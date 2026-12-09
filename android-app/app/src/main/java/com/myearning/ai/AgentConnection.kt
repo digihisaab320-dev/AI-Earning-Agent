@@ -174,6 +174,7 @@ class AgentApiClient(private val store: AgentConnectionStore) {
     fun emergencyStop(): JSONObject = request("/v2/control", "POST", JSONObject().put("paused", true).put("emergencyStop", true), true)
     fun clearEmergencyStop(): JSONObject = request("/v2/control", "POST", JSONObject().put("paused", true).put("emergencyStop", false).put("clearEmergencyStop", true), true)
     fun tradingMarket(): JSONObject = request("/v2/trading/market", "GET", null, true)
+    fun personalTradingMarket(): JSONObject = request("/v2/trading/personal-market", "GET", null, true)
     fun salesLedger(): JSONObject = request("/v2/sales", "GET", null, true)
     fun recordSalesEntry(entryType: String, amountMinor: Long, currency: String, channel: String, occurredAt: String, note: String): JSONObject =
         request("/v2/sales", "POST", JSONObject()
