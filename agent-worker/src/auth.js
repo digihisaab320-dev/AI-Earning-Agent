@@ -364,7 +364,8 @@ async function providerRoute(request, env, url, user) {
     if (!body) return reply({ error: "INVALID_JSON" }, 400);
     const provider = String(body.provider || "").toLowerCase();
     const apiKey = typeof body.apiKey === "string" ? body.apiKey.trim() : "";
-    if (!["gemini", "openai"].includes(provider)) return reply({ error: "UNSUPPORTED_PROVIDER" }, 400);
+    if (provider === "openai") return reply({ error: "PAID_PROVIDER_DISABLED_ZERO_COST" }, 403);
+    if (provider !== "gemini") return reply({ error: "UNSUPPORTED_PROVIDER" }, 400);
     if (apiKey.length < 20 || apiKey.length > 512 || /[\r\n]/.test(apiKey)) return reply({ error: "INVALID_API_KEY" }, 400);
     let encrypted;
     try { encrypted = await encryptSecret(env, apiKey); }
@@ -384,8 +385,9 @@ async function providerRoute(request, env, url, user) {
     const provider = String(body.provider || "").toLowerCase();
     const fallbackProvider = body.fallbackProvider == null || body.fallbackProvider === ""
       ? null : String(body.fallbackProvider).toLowerCase();
-    if (!["gemini", "openai"].includes(provider)) return reply({ error: "UNSUPPORTED_PROVIDER" }, 400);
-    if (fallbackProvider && (!["gemini", "openai"].includes(fallbackProvider) || fallbackProvider === provider)) {
+    if (provider === "openai" || fallbackProvider === "openai") return reply({ error: "PAID_PROVIDER_DISABLED_ZERO_COST" }, 403);
+    if (provider !== "gemini") return reply({ error: "UNSUPPORTED_PROVIDER" }, 400);
+    if (fallbackProvider && (fallbackProvider !== "gemini" || fallbackProvider === provider)) {
       return reply({ error: "INVALID_FALLBACK_PROVIDER" }, 400);
     }
     const primaryKey = await env.DB.prepare("SELECT 1 AS configured FROM provider_credentials WHERE user_id=? AND provider=?")
@@ -423,7 +425,9 @@ async function providerRoute(request, env, url, user) {
     if (request.headers.get("content-length") && Number(request.headers.get("content-length")) > 8192) return reply({ error: "INVALID_JSON" }, 400);
     const settings = await env.DB.prepare("SELECT selected_provider FROM user_agent_settings WHERE user_id=?").bind(user.id).first();
     const provider = String(body?.provider || settings?.selected_provider || "gemini").toLowerCase();
-    if (!["gemini", "openai"].includes(provider)) return reply({ error: "UNSUPPORTED_PROVIDER" }, 400);
+    if (provider === "openai") return reply({ error: "PAID_PROVIDER_DISABLED_ZERO_COST" }, 403);
+    if (provider !== "gemini") return reply({ error: "UNSUPPORTED_PROVIDER" }, 400);
+    if (env.GEMINI_FREE_TIER_ONLY !== "true") return reply({ error: "FREE_TIER_NOT_CONFIRMED_ZERO_COST" }, 409);
     const row = await env.DB.prepare("SELECT provider,encrypted_api_key FROM provider_credentials WHERE user_id=? AND provider=?")
       .bind(user.id, provider).first();
     if (!row) return reply({ error: "PROVIDER_NOT_CONFIGURED" }, 409);
@@ -437,8 +441,6 @@ async function providerRoute(request, env, url, user) {
         headers: { "content-type": "application/json", "x-goog-api-key": key },
         body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: "Reply with OK only." }] }], generationConfig: { maxOutputTokens: 8 } })
       });
-    } else {
-      response = await fetch("https://api.openai.com/v1/models", { headers: { authorization: "Bearer " + key } });
     }
     if (!response.ok) return reply({ ok: false, error: response.status === 401 || response.status === 403 ? "PROVIDER_AUTH_FAILED" : response.status === 429 ? "PROVIDER_QUOTA_EXCEEDED" : "PROVIDER_REQUEST_FAILED", provider: row.provider }, 502);
     return reply({ ok: true, provider: row.provider, message: "Provider connection verified." });
