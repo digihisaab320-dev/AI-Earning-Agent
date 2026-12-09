@@ -682,6 +682,7 @@ async function handleUserApi(request, env, url, user) {
     });
   }
   if (url.pathname === "/v2/trading/market" && request.method === "GET") {
+    if (env.XAUUSD_ENABLED !== "true") return json({ available: false, signal: "NO_TRADE", signalReason: "XAUUSD_FEATURE_ON_HOLD" }, 423);
     return json(await getXauMarketSnapshot());
   }
   if (url.pathname === "/v2/owner-migration" && request.method === "POST") {
