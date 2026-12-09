@@ -144,7 +144,6 @@ class ShortVideoRenderer(context: Context) {
                             val retriever = MediaMetadataRetriever()
                             retriever.setDataSource(output.absolutePath)
                             val duration = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
-                            retriever.release()
                             val hasAudio = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO) == "yes"
                             retriever.release()
                             if (!output.exists() || output.length() < 100_000L) {
