@@ -33,6 +33,7 @@ fun AgentConnectionScreen(back: () -> Unit) {
     var configured by remember { mutableStateOf(false) }
     var backendReady by remember { mutableStateOf(false) }
     var readinessSummary by remember { mutableStateOf("Readiness will be checked after sign-in.") }
+    var accountId by remember { mutableStateOf("") }
     var ownerMigrationStatus by remember { mutableStateOf("Not checked") }
     var legacyGeminiKeyAvailable by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
@@ -42,6 +43,7 @@ fun AgentConnectionScreen(back: () -> Unit) {
     // Refresh server-derived status; never cache or display provider key material.
     fun refreshReadiness() {
         val readiness = api.readiness()
+        accountId = readiness.optJSONObject("account")?.optString("id").orEmpty()
         val providerReady = readiness.optJSONObject("provider")?.optBoolean("configured") == true
         val automation = readiness.optJSONObject("automation")
         val paused = automation?.optBoolean("paused") != false
@@ -212,6 +214,7 @@ fun AgentConnectionScreen(back: () -> Unit) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text("Account connected", fontWeight = FontWeight.Bold)
                         Text("Your session token is protected by Android Keystore. Your password is not saved.", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                        if (accountId.isNotBlank()) Text("Personal feed account ID: $accountId", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         if (!backendReady) {
                             Text("Server-side API-key encryption is not configured yet. You can sign in, but provider keys cannot be saved until the backend administrator completes setup.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                         }
