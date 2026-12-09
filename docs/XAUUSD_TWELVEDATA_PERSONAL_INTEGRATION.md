@@ -18,10 +18,10 @@ The endpoint is `GET /v2/trading/personal-market`. It is behind the existing aut
 - Worker secret `XAU_PERSONAL_USER_ID`: exact owner account ID allowed to use this personal feed.
 - Worker secret `TWELVE_DATA_API_KEY`: the owner's Twelve Data key.
 
-If either value is missing, or the authenticated user ID does not match, the endpoint fails closed. The key is never sent to Android or included in JSON responses. The existing public indicative `/v2/trading/market` route is unchanged.
+If either value is missing, or the authenticated user ID does not match, the endpoint fails closed. The authenticated `/v2/readiness` response now includes the current account ID so the owner can copy it from the Android Account connected section. The key is never sent to Android or included in JSON responses. The existing public indicative `/v2/trading/market` route is unchanged.
 
 ## Deployment setup
-The GitHub Actions secret `TWELVE_DATA_API_KEY` used by the verification workflow is **not automatically available** to the deployed Cloudflare Worker. Before enabling this endpoint in production, configure both values as Cloudflare Worker secrets using the Cloudflare dashboard or Wrangler. Do not add either value to source control, `wrangler.toml`, Android resources, or app logs.
+The GitHub Actions secret `TWELVE_DATA_API_KEY` used by the verification workflow is **not automatically available** to the deployed Cloudflare Worker. Before enabling this endpoint in production, add both values as GitHub repository Actions secrets: `TWELVE_DATA_API_KEY` (already used by the CI verification workflow) and `XAU_PERSONAL_USER_ID` (copy the ID shown in the Android Account connected section). The approved manual deployment workflow provisions them as Cloudflare Worker secrets after deploying. If either is absent, the personal endpoint remains disabled. Do not add either value to source control, `wrangler.toml`, Android resources, or app logs.
 
 Deployment remains manual-only through the existing workflow. Do not run it until the Worker secret values and the full PR have been reviewed.
 
