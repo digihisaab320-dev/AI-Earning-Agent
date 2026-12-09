@@ -446,7 +446,7 @@ async function planUserLocalDay(env, userId, localDate) {
 }
 async function processNextUserScheduledTask(env) {
   const day = localClock().date;
-  const todayRun = await env.DB.prepare("SELECT plan_json FROM user_daily_runs WHERE user_id IN (SELECT user_id FROM user_scheduled_tasks WHERE status='queued') AND local_date=? AND status='planned' LIMIT 1").bind(day).first();
+  const todayRun = await env.DB.prepare("SELECT plan_json FROM user_daily_runs WHERE user_id=(SELECT user_id FROM user_scheduled_tasks WHERE status='queued' ORDER BY CASE studio WHEN 'product' THEN 1 WHEN 'shorts' THEN 2 WHEN 'book' THEN 3 ELSE 4 END,created_at LIMIT 1) AND local_date=? AND status='planned' LIMIT 1").bind(day).first();
   let todayPlan = {};
   try { todayPlan = JSON.parse(todayRun?.plan_json || "{}"); } catch {}
   if (todayPlan.quotaPaused === true) return { status: "deferred", reason: "WAITING_FOR_NEXT_DAY_FREE_QUOTA" };
