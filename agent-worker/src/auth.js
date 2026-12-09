@@ -196,7 +196,7 @@ function passwordIsValid(password) {
 // Never log request bodies, email addresses, passwords, session tokens, or verification tokens.
 function logAuthFailure(route, stage, error) {
   const message = String(error?.message || "Unknown error")
-    .replace(/[\\r\\n\\t]/g, " ")
+    .replace(/\\s+/g, " ")
     .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}/gi, "[redacted-email]")
     .slice(0, 160);
   console.error("AUTH_ROUTE_FAILURE", JSON.stringify({
