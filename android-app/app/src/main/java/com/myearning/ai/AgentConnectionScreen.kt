@@ -34,6 +34,7 @@ fun AgentConnectionScreen(back: () -> Unit) {
     var backendReady by remember { mutableStateOf(false) }
     var readinessSummary by remember { mutableStateOf("Readiness will be checked after sign-in.") }
     var ownerMigrationStatus by remember { mutableStateOf("Not checked") }
+    var legacyGeminiKeyAvailable by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("Sign in or create your MyEarning AI account.") }
     var statusColor by remember { mutableStateOf(false) }
@@ -56,6 +57,7 @@ fun AgentConnectionScreen(back: () -> Unit) {
         readinessSummary = if (ready) "Ready for generation. Automation is enabled." else blockers.joinToString(" • ").ifBlank { "Readiness check incomplete." }
         val migration = readiness.optJSONObject("ownerMigration")
         ownerMigrationStatus = if (migration?.optBoolean("completed") == true) "Completed" else "Not performed (only needed to transfer your original owner data)"
+        legacyGeminiKeyAvailable = migration?.optBoolean("legacyGeminiKeyAvailable") == true
     }
 
     fun runTask(action: () -> String) {
@@ -300,7 +302,7 @@ fun AgentConnectionScreen(back: () -> Unit) {
                     singleLine = true, visualTransformation = PasswordVisualTransformation()
                 )
                 Button(
-                    enabled = !busy && backendReady && configured && migrationToken.length >= 32,
+                    enabled = !busy && backendReady && (configured || legacyGeminiKeyAvailable) && migrationToken.length >= 32,
                     onClick = {
                         val submittedToken = migrationToken
                         runTask {
@@ -334,7 +336,7 @@ fun AgentConnectionScreen(back: () -> Unit) {
                 color = if (statusColor) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
             )
             Text(
-                "Security: API keys are encrypted on the server and never returned to the app. Each user's jobs and settings are accessed with that user's session only. Provider API usage may incur charges under your own Gemini/OpenAI account.",
+                "Security: API keys are encrypted on the server and never returned to the app. Each user's jobs and settings are accessed with that user's session only. Gemini generation is blocked unless the backend confirms free-tier-only mode. Never enable Google Cloud Billing for this key; if the free quota runs out, generation pauses.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
