@@ -1,0 +1,86 @@
+name: XAUUSD Historical Backtest
+
+on:
+  workflow_dispatch:
+    inputs:
+      start_date:
+        description: "Start date (UTC), YYYY-MM-DD"
+        required: true
+        default: "2021-01-01"
+        type: string
+      end_date:
+        description: "End date (UTC), YYYY-MM-DD; blank means today"
+        required: false
+        default: ""
+        type: string
+      spread_usd:
+        description: "Assumed full spread in USD per ounce"
+        required: true
+        default: "0.30"
+        type: string
+      slippage_usd_per_side:
+        description: "Assumed slippage in USD per ounce per side"
+        required: true
+        default: "0.05"
+        type: string
+      commission_usd_per_oz_per_side:
+        description: "Commission in USD per ounce per side"
+        required: true
+        default: "0.00"
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  backtest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Python dependency
+        run: python -m pip install --upgrade pip pandas
+      - name: Resolve date range
+        id: dates
+        env:
+          START_DATE: ${{ inputs.start_date }}
+          END_DATE_INPUT: ${{ inputs.end_date }}
+        run: |
+          END_DATE="$END_DATE_INPUT"
+          if [ -z "$END_DATE" ]; then END_DATE="$(date -u +%F)"; fi
+          START_DATE="$START_DATE" END_DATE="$END_DATE" python -c 'from datetime import date; import os; date.fromisoformat(os.environ["START_DATE"]); date.fromisoformat(os.environ["END_DATE"])'
+          echo "end_date=$END_DATE" >> "$GITHUB_OUTPUT"
+      - name: Download XAUUSD H1 BID history from Dukascopy
+        env:
+          START_DATE: ${{ inputs.start_date }}
+          END_DATE: ${{ steps.dates.outputs.end_date }}
+        run: |
+          npx --yes dukascopy-node@1.52.0 -i xauusd -from "$START_DATE" -to "$END_DATE" -t h1 -f csv -v
+      - name: Locate data and run backtest
+        env:
+          SPREAD_USD: ${{ inputs.spread_usd }}
+          SLIPPAGE_USD: ${{ inputs.slippage_usd_per_side }}
+          COMMISSION_USD: ${{ inputs.commission_usd_per_oz_per_side }}
+        run: |
+          DATA_FILE="$(find download -maxdepth 1 -type f -name 'xauusd-h1-bid-*.csv' | head -n 1)"
+          if [ -z "$DATA_FILE" ]; then
+            echo "Dukascopy download produced no XAUUSD H1 BID CSV."
+            find . -maxdepth 3 -type f | sort | head -100
+            exit 1
+          fi
+          python tools/xauusd_backtest/run_backtest.py --data-file "$DATA_FILE" --spread-usd "$SPREAD_USD" --slippage-usd-per-side "$SLIPPAGE_USD" --commission-usd-per-oz-per-side "$COMMISSION_USD" --output-dir backtest-results
+      - name: Upload backtest report and raw data
+        uses: actions/upload-artifact@v4
+        with:
+          name: xauusd-backtest-${{ inputs.start_date }}-${{ steps.dates.outputs.end_date }}
+          path: |
+            backtest-results/
+            download/xauusd-h1-bid-*.csv
+          if-no-files-found: error
+          retention-days: 30
