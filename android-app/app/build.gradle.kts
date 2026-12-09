@@ -10,8 +10,25 @@ android {
         applicationId = "com.digihisaab.aiearningagent"
         minSdk = 26
         targetSdk = 35
-        versionCode = 6
-        versionName = "0.6.0"
+        versionCode = 7
+        versionName = "0.7.0"
+    }
+    signingConfigs {
+        create("release") {
+            val keystorePath = System.getenv("MYEARNING_KEYSTORE_PATH")
+            if (!keystorePath.isNullOrBlank()) {
+                storeFile = file(keystorePath)
+                storePassword = System.getenv("MYEARNING_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("MYEARNING_KEY_ALIAS")
+                keyPassword = System.getenv("MYEARNING_KEY_PASSWORD")
+            }
+        }
+    }
+    buildTypes {
+        getByName("release") {
+            signingConfig = signingConfigs.getByName("release")
+            isMinifyEnabled = false
+        }
     }
     buildFeatures { compose = true }
     compileOptions {
