@@ -136,7 +136,7 @@ private fun writeIdeas(context: Context, ideas: List<Idea>) {
 @Composable
 private fun MyEarningApp(openTradingFromNotification: Boolean = false, onTradingDestinationConsumed: () -> Unit = {}) {
     val context = LocalContext.current
-    var page by rememberSaveable { mutableStateOf("Home") }
+    var page by rememberSaveable { mutableStateOf(if (AgentConnectionStore(context).isConfigured()) "Home" else "Agent Connection") }
     var ideas by remember { mutableStateOf(readIdeas(context)) }
     var paused by rememberSaveable { mutableStateOf(accountPrefs(context).getBoolean("paused", true)) }
 
@@ -224,7 +224,7 @@ private fun HomeScreen(count: Int, paused: Boolean, research: () -> Unit, studio
                         Spacer(Modifier.width(8.dp))
                         Text(if (paused) "Automation is paused" else "Automation is enabled", fontWeight = FontWeight.SemiBold)
                     }
-                    Text("The secure backend is deployed. Sign in under More → Account & AI Provider, add and test your own Gemini or OpenAI key, complete owner-data migration if needed, then explicitly enable automation.", color = Muted)
+                    Text("Sign in under More → Account & AI Provider, verify your email, connect your own Gemini Free Tier key, and complete any owner-data migration. Automation stays paused until you explicitly enable it.", color = Muted)
                     Text("Publishing and financial actions always require your confirmation.", color = Muted, style = MaterialTheme.typography.bodySmall)
                 }
             }
