@@ -1,0 +1,79 @@
+name: XAUUSD Liquidity Sweep Backtest
+
+on:
+  push:
+    branches: ["feature/xauusd-liquidity-sweep-backtest"]
+    paths:
+      - "tools/xauusd_backtest/liquidity_sweep_backtest.py"
+      - ".github/workflows/xauusd-liquidity-sweep-backtest.yml"
+  workflow_dispatch:
+    inputs:
+      start_date:
+        description: "Start date UTC (YYYY-MM-DD)"
+        required: true
+        default: "2025-12-09"
+        type: string
+      end_date:
+        description: "End date UTC (YYYY-MM-DD)"
+        required: true
+        default: "2026-12-04"
+        type: string
+      spread_usd:
+        description: "Assumed full spread USD/oz"
+        required: true
+        default: "0.30"
+        type: string
+      slippage_usd_per_side:
+        description: "Assumed slippage USD/oz per side"
+        required: true
+        default: "0.05"
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  backtest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependency
+        run: python -m pip install --upgrade pip pandas
+      - name: Validate dates
+        env:
+          START: ${{ inputs.start_date }}
+          END: ${{ inputs.end_date }}
+        run: |
+          START="${START:-2025-12-09}"
+          END="${END:-2026-12-04}"
+          START="$START" END="$END" python -c 'from datetime import date; import os; assert date.fromisoformat(os.environ["START"]) <= date.fromisoformat(os.environ["END"])'
+          echo "start=$START" >> "$GITHUB_ENV"
+          echo "end=$END" >> "$GITHUB_ENV"
+      - name: Download XAUUSD M5 BID history from Dukascopy
+        run: npx --yes dukascopy-node@1.52.0 -i xauusd -from "$start" -to "$end" -t m5 -f csv -v
+      - name: Run liquidity sweep strategy comparison
+        env:
+          SPREAD: ${{ inputs.spread_usd }}
+          SLIPPAGE: ${{ inputs.slippage_usd_per_side }}
+        run: |
+          DATA_FILE="$(find download -maxdepth 1 -type f -name 'xauusd-m5-bid-*.csv' | head -n 1)"
+          if [ -z "$DATA_FILE" ]; then
+            echo "No Dukascopy XAUUSD M5 BID CSV found."
+            find . -maxdepth 3 -type f | sort | head -100
+            exit 1
+          fi
+          python -m py_compile tools/xauusd_backtest/liquidity_sweep_backtest.py
+          python tools/xauusd_backtest/liquidity_sweep_backtest.py --data-file "$DATA_FILE" --spread-usd "${SPREAD:-0.30}" --slippage-usd-per-side "${SLIPPAGE:-0.05}" --output-dir liquidity-sweep-results
+      - name: Upload comparison and raw data
+        uses: actions/upload-artifact@v4
+        with:
+          name: xauusd-liquidity-sweep-${{ env.start }}-${{ env.end }}
+          path: |
+            liquidity-sweep-results/
+            download/xauusd-m5-bid-*.csv
+          if-no-files-found: error
+          retention-days: 30
