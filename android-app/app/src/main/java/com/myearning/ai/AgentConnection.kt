@@ -33,6 +33,15 @@ class AgentConnectionStore(private val context: Context) {
     fun endpoint(): String = prefs.getString("endpoint", "") ?: ""
     fun isConfigured(): Boolean = endpoint().startsWith("https://") && prefs.contains("token_enc")
 
+    // A device remains trusted until app data is removed/reinstalled or another account is signed in.
+    fun isDeviceTrusted(): Boolean =
+        isConfigured() && prefs.getString("trusted_user_id", null) == userId()
+
+    fun markDeviceTrusted() {
+        check(isConfigured()) { "Agent connection is not configured." }
+        prefs.edit().putString("trusted_user_id", userId()).apply()
+    }
+
     fun setEndpoint(endpointInput: String) {
         val endpoint = endpointInput.trim().trimEnd('/')
         require(endpoint.startsWith("https://")) { "Worker URL must use HTTPS." }
@@ -43,6 +52,10 @@ class AgentConnectionStore(private val context: Context) {
         val endpoint = endpointInput.trim().trimEnd('/')
         val token = tokenInput.trim()
         val accountId = userId.trim()
+        val previousAccountId = prefs.getString("user_id", null)
+        if (!previousAccountId.isNullOrBlank() && previousAccountId != accountId) {
+            prefs.edit().remove("trusted_user_id").apply()
+        }
         require(endpoint.startsWith("https://")) { "Worker URL must use HTTPS." }
         require(token.length >= 32) { "Session token appears too short." }
         require(accountId.isNotBlank()) { "Account ID is missing." }
