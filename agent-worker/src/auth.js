@@ -209,7 +209,7 @@ function logAuthFailure(route, stage, error) {
 }
 
 async function authRoute(request, env, url) {
-  // One-time owner-authorized setup: attach three passphrases to the existing
+  // One-time owner-authorized setup: preserve the existing owner user ID and attach three passphrases to the existing
   // owner account and create two isolated private accounts. No passphrases are
   // stored in plaintext; the setup is disabled after the first successful run.
   if (url.pathname === "/v1/auth/passphrase/setup" && request.method === "POST") {
