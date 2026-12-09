@@ -115,10 +115,10 @@ async function isRateLimited(env, bucket, limit) {
 function requestIp(request) {
   return request.headers.get("CF-Connecting-IP") || "unknown";
 }
-async function createSession(env, userId) {
+async function createSession(env, userId, sessionDays = SESSION_DAYS) {
   const token = toBase64(randomBytes(32)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
   const tokenHash = toBase64(await digest(token));
-  const expiresAt = new Date(Date.now() + SESSION_DAYS * 86400000).toISOString();
+  const expiresAt = new Date(Date.now() + sessionDays * 86400000).toISOString();
   await env.DB.prepare("INSERT INTO user_sessions(id,user_id,token_hash,expires_at,created_at) VALUES(?,?,?,?,?)")
     .bind(crypto.randomUUID(), userId, tokenHash, expiresAt, new Date().toISOString()).run();
   return { token, expiresAt };
@@ -288,7 +288,8 @@ async function authRoute(request, env, url) {
       if (!account.disabled_at && constantTimeEqual(candidate, expectedHash)) matched = account;
     }
     if (!matched) return reply({ error: "INVALID_PASSPHRASE" }, 401);
-    const session = await createSession(env, matched.id);
+    // Long-lived, revocable device session: the Android app keeps it encrypted in Android Keystore.
+    const session = await createSession(env, matched.id, 3650);
     const provider = await env.DB.prepare(
       "SELECT 1 AS configured FROM provider_credentials WHERE user_id=? AND provider='gemini'"
     ).bind(matched.id).first();
