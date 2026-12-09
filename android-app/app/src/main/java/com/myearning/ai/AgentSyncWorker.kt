@@ -72,21 +72,19 @@ class AgentSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
 
     private fun maybeNotifyXauSetup(market: org.json.JSONObject) {
         val signal = market.optString("signal").uppercase()
-        val score = market.optInt("setupScore", 0)
         val setupId = market.optString("setupId")
-        val quoteAsOf = market.optString("quoteAsOf")
-        val quoteTime = try { java.time.Instant.parse(quoteAsOf).toEpochMilli() } catch (_: Exception) { 0L }
-        val ageMs = System.currentTimeMillis() - quoteTime
-        val validUntil = try { java.time.Instant.parse(market.optString("validUntil")).toEpochMilli() } catch (_: Exception) { 0L }
-        val safeToNotify = signal in setOf("BUY", "SELL") &&
-            market.optBoolean("tradableDataVerified", false) &&
-            market.optBoolean("brokerQuoteVerified", false) &&
-            market.optBoolean("newsFilterPassed", false) &&
-            market.optString("dataQuality") == "broker_verified" &&
-            score >= 80 && setupId.isNotBlank() &&
-            quoteTime > 0L && ageMs in -30_000..60_000 &&
-            validUntil > System.currentTimeMillis()
-        if (!safeToNotify) return
+        val candidate = XauSignalAlertCandidate(
+            signal = signal,
+            setupScore = market.optInt("setupScore", 0),
+            setupId = setupId,
+            quoteAsOf = market.optString("quoteAsOf"),
+            validUntil = market.optString("validUntil"),
+            tradableDataVerified = market.optBoolean("tradableDataVerified", false),
+            brokerQuoteVerified = market.optBoolean("brokerQuoteVerified", false),
+            newsFilterPassed = market.optBoolean("newsFilterPassed", false),
+            dataQuality = market.optString("dataQuality")
+        )
+        if (!isEligibleXauSignalAlert(candidate, System.currentTimeMillis())) return
 
         val context = applicationContext
         if (Build.VERSION.SDK_INT >= 33 &&
