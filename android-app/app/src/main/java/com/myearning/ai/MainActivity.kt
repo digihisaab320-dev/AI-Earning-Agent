@@ -186,7 +186,7 @@ private fun MyEarningApp(openTradingFromNotification: Boolean = false, onTrading
                 NavigationBar(containerColor = Color.White) {
                     nav.forEachIndexed { i, label ->
                         NavigationBarItem(
-                            selected = page == label || (label == "Studios" && page in listOf("Book Studio", "Product Studio", "Shorts Studio", "App Build Studio", "Trading")),
+                            selected = page == label || (label == "Studios" && page in listOf("Book Studio", "Product Studio", "Shorts Studio", "App Build Studio")),
                             onClick = { page = label },
                             icon = { Icon(navIcons[i], null) },
                             label = { Text(label) }
@@ -318,7 +318,6 @@ private fun StudiosScreen(books: () -> Unit, products: () -> Unit, shorts: () ->
         item { StudioCard("Digital Product Studio", "Demand-led templates, printables, educational kits and other useful downloads. No fixed per-studio quantity cap.", Icons.Default.Inventory2, products) }
         item { StudioCard("YouTube Shorts Studio", "One 40-second English Short candidate per day, with preview and manual approval safeguards.", Icons.Default.SmartDisplay, shorts) }
         item { StudioCard("Android App Opportunity & Build Studio", "One global opportunity research cycle per month. This studio is not automated yet; no manual project brief is required.", Icons.Default.Android, apps) }
-        item { StudioCard("XAUUSD Trading Assistant", "Daily XAUUSD market analysis, one validated setup at most, or NO TRADE. Manual Exness MT5 execution only.", Icons.Default.ShowChart, trading) }
     }
 }
 
