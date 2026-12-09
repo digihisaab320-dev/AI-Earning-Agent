@@ -345,6 +345,7 @@ test("registration creates user and default settings in one D1 batch", async () 
   const db = {
     prepare(sql) {
       return {
+        first: async () => sql.includes("SELECT COUNT(*)") ? ({ total: 0 }) : null,
         bind() {
           if (sql.includes("auth_rate_limits")) return { first: async () => ({ attempts: 1 }) };
           if (sql.includes("SELECT COUNT(*)")) return { first: async () => ({ total: 0 }) };
