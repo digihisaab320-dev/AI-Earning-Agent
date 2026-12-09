@@ -6,7 +6,7 @@ const JSON_HEADERS = { "content-type": "application/json; charset=utf-8", "cache
 const MAX_BODY_BYTES = 4096;
 const ALLOWED_STUDIOS = new Set(["shorts", "book", "product"]);
 const STUDIO_SEQUENCE = ["product", "shorts", "book"];
-const MONTHLY_STUDIO_LIMITS = Object.freeze({ product: 30, shorts: 20, book: 15 });
+const MONTHLY_STUDIO_LIMITS = Object.freeze({ product: Infinity, shorts: Infinity, book: Infinity });
 function nextStudioInSequence(current) {
   const index = STUDIO_SEQUENCE.indexOf(current);
   return STUDIO_SEQUENCE[(index < 0 ? 0 : index + 1) % STUDIO_SEQUENCE.length];
@@ -15,7 +15,7 @@ function nextAvailableMonthlyStudio(current, usage = {}) {
   const start = Math.max(0, STUDIO_SEQUENCE.indexOf(current));
   for (let offset = 0; offset < STUDIO_SEQUENCE.length; offset++) {
     const studio = STUDIO_SEQUENCE[(start + offset) % STUDIO_SEQUENCE.length];
-    if (Number(usage[studio] || 0) < MONTHLY_STUDIO_LIMITS[studio]) return studio;
+    return studio;
   }
   return null;
 }
@@ -585,7 +585,7 @@ async function runSharedSequence(env) {
   } else {
     const usage = await sharedMonthlyUsage(env, monthKey);
     studio = nextAvailableMonthlyStudio(state.next_studio || "product", usage);
-    if (!studio) return { status: "monthly_limits_reached", month: monthKey, usage, limits: MONTHLY_STUDIO_LIMITS };
+    if (!studio) return { status: "idle" };
 
     const account = await env.DB.prepare(
       "SELECT settings.user_id FROM user_agent_settings settings " +
@@ -627,8 +627,8 @@ async function runSharedSequence(env) {
     if (job?.status === "ready_for_review") {
       await env.DB.prepare("UPDATE user_scheduled_tasks SET status='completed',job_id=?,error_code=NULL,finished_at=? WHERE id=? AND user_id=?")
         .bind(job.id, now(), task.id, userId).run();
-      await env.DB.prepare("UPDATE shared_monthly_quotas SET generated_count=generated_count+1,updated_at=? WHERE month_key=? AND studio=? AND generated_count < ?")
-        .bind(now(), monthKey, studio, MONTHLY_STUDIO_LIMITS[studio]).run();
+      await env.DB.prepare("UPDATE shared_monthly_quotas SET generated_count=generated_count+1,updated_at=? WHERE month_key=? AND studio=?")
+        .bind(now(), monthKey, studio).run();
       const nextStudio = nextStudioInSequence(studio);
       await env.DB.prepare("UPDATE shared_automation_state SET next_studio=?,last_user_id=?,active_task_id=NULL,active_user_id=NULL,active_studio=NULL,active_topic=NULL,updated_at=? WHERE id=1")
         .bind(nextStudio, userId, now()).run();
@@ -914,7 +914,7 @@ async function handleUserApi(request, env, url, user) {
     const sharedState = await env.DB.prepare("SELECT next_studio,active_studio,active_task_id FROM shared_automation_state WHERE id=1").first();
     return json({ timezone: LOCAL_TIME_ZONE, localDate: local.date, sequential: true,
       automationMode: "continuous_shared_monthly_sequence", nextStudio: sharedState?.active_studio || sharedState?.next_studio || "product",
-      activeTask: Boolean(sharedState?.active_task_id), monthlyQuota, tasks: tasks.results || [] });
+      activeTask: Boolean(sharedState?.active_task_id), monthlyUsage: usage, monthlyLimits: null, tasks: tasks.results || [] });
   }
   if (url.pathname === "/v2/jobs" && request.method === "GET") {
     const studio = url.searchParams.get("studio");
