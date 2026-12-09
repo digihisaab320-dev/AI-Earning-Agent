@@ -67,9 +67,9 @@ fun TradingAssistantScreen(back: () -> Unit, openConnection: () -> Unit) {
     val personalAvailable = personalMarket?.optBoolean("available") == true
     val personalBars = personalMarket?.optJSONArray("bars")
     val latestPersonalBar = personalBars?.let { it.optJSONObject((it.length() - 1).coerceAtLeast(0)) }
-    val tokyoResearch = personalMarket?.optJSONObject("tokyoResearch")
-    val tokyoRange = tokyoResearch?.optJSONObject("range")
-    val tokyoCandidate = tokyoResearch?.optJSONObject("candidate")
+    val tokyoResearch = remember(personalBars) {
+        evaluateTokyoCandidateB(parseTokyoM5Bars(personalBars), System.currentTimeMillis())
+    }
     val intraday = market?.optJSONObject("intraday")
     val coverageHours = (intraday?.optLong("coverageSeconds") ?: 0L) / 3600.0
 
@@ -166,28 +166,25 @@ fun TradingAssistantScreen(back: () -> Unit, openConnection: () -> Unit) {
                 Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Tokyo M5 Candidate B • research only", fontWeight = FontWeight.Bold)
                     Text("KSA 02:30–03:30 • M5 close breakout • minimum range $4.00 • skip Wednesday/Friday • max 1 trade/day • opposite-boundary SL • 1:2 RR", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    if (tokyoResearch != null) {
-                        Text("Research status: " + tokyoResearch.optString("status", "unavailable"))
-                        if (tokyoRange != null) {
-                            Text(
-                                "Range high: " + String.format(Locale.US, "%.2f", tokyoRange.optDouble("high")) +
-                                    " • Range low: " + String.format(Locale.US, "%.2f", tokyoRange.optDouble("low")),
-                                style = MaterialTheme.typography.bodySmall
-                            )
-                        }
-                        if (tokyoCandidate != null) {
-                            Text(
-                                "Historical-only " + tokyoCandidate.optString("direction") +
-                                    " candidate • Entry " + String.format(Locale.US, "%.2f", tokyoCandidate.optDouble("entry")) +
-                                    " • SL " + String.format(Locale.US, "%.2f", tokyoCandidate.optDouble("stopLoss")) +
-                                    " • TP " + String.format(Locale.US, "%.2f", tokyoCandidate.optDouble("takeProfit")),
-                                style = MaterialTheme.typography.bodySmall
-                            )
-                        }
-                        Text(tokyoResearch.optString("reason", "No research result available."), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
-                    } else {
-                        Text("Tokyo range analysis will appear when the personal M5 data feed is configured.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Research status: " + tokyoResearch.status)
+                    if (tokyoResearch.rangeHigh != null && tokyoResearch.rangeLow != null) {
+                        Text(
+                            "Range high: " + String.format(Locale.US, "%.2f", tokyoResearch.rangeHigh) +
+                                " • Range low: " + String.format(Locale.US, "%.2f", tokyoResearch.rangeLow) +
+                                " • Width: " + String.format(Locale.US, "%.2f", tokyoResearch.rangeWidthUsd ?: 0.0),
+                            style = MaterialTheme.typography.bodySmall
+                        )
                     }
+                    tokyoResearch.candidate?.let { candidate ->
+                        Text(
+                            "Historical-only " + candidate.direction +
+                                " candidate • Entry " + String.format(Locale.US, "%.2f", candidate.entry) +
+                                " • SL " + String.format(Locale.US, "%.2f", candidate.stopLoss) +
+                                " • TP " + String.format(Locale.US, "%.2f", candidate.takeProfit),
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                    Text(tokyoResearch.reason, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                     Text(
                         "Research only: completed Twelve Data candles cannot provide a timely next-bar entry or verified Exness bid/ask. This section never sends BUY/SELL or notifications.",
                         color = MaterialTheme.colorScheme.error,
