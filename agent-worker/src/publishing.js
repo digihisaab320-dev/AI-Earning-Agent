@@ -17,7 +17,7 @@ async function hash(value) {
 }
 function randomToken(size = 32) {
   const bytes = crypto.getRandomValues(new Uint8Array(size));
-  return b64(bytes).replace(/\\+/g, "-").replace(/\\//g, "_").replace(/=+$/g, "");
+  return b64(bytes).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
 }
 async function encryptionKey(env) {
   if (!env.USER_CREDENTIALS_ENCRYPTION_KEY) throw new Error("PUBLISHING_ENCRYPTION_NOT_CONFIGURED");
