@@ -90,6 +90,9 @@ async function bookEvidence(topic) {
 async function callProviderModel(credential, prompt, maxTokens, env) {
   let response, outputText = "";
   if (credential.provider === "gemini") {
+    // Fail closed unless an operator has verified that this key belongs to a
+    // Google project with Cloud Billing disabled and free-tier-only access.
+    if (env.GEMINI_FREE_TIER_ONLY !== "true") throw new Error("FREE_TIER_NOT_CONFIRMED_ZERO_COST");
     const model = env.GEMINI_MODEL || "gemini-2.5-flash";
     const endpoint = "https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent";
     response = await fetch(endpoint, {
