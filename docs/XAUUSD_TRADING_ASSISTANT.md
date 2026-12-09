@@ -15,11 +15,19 @@ Official references:
 - https://www.tradingview.com/support/solutions/43000520149-introduction-to-tradingview-alerts/
 - https://www.tradingview.com/support/solutions/43000529348-how-to-configure-webhook-alerts/
 
-## Included in this foundation PR
-- Android navigation entry for XAUUSD Trading Assistant.
-- Clear not-connected state; no fabricated live quote or signal.
-- TradingView Free limitations shown in the app.
-- A Pine Script v6 chart-context indicator prototype at `tradingview/XAUUSD_Context_Helper.pine`.
+## Implemented in the integration branch
+- Android navigation entry and read-only XAUUSD Trading Assistant.
+- XAUS indicative spot/intraday adapter with strict freshness checks; it never creates a BUY/SELL call.
+- Fail-closed dual-style strategy evaluator in `agent-worker/src/xauStrategy.js`:
+  - Scalping: H1/H4 directional alignment, M5 trigger.
+  - Intraday: H1/H4 directional alignment, M15 trigger.
+  - EMA 20/50/200, session VWAP from actual positive volume, RSI 14, ATR 14, ADX-style trend-strength filter, structure break, confirmed candle and risk checks.
+  - Minimum quality score 80/100; 1:2 target risk/reward; maximum one selected setup/day.
+  - Four setups/week is an aspirational target only. The evaluator never relaxes rules or forces a trade to meet a quota.
+- The evaluator requires fresh Exness MT5 broker bid/ask, broker OHLCV with volume and a recent clear high-impact-news check. Indicative XAUS sampled prices cannot satisfy these requirements.
+- Android WorkManager checks for a new setup on its existing 15-minute schedule. It only posts an alert when the API explicitly certifies broker-verified data, fresh quote, news clearance, score >=80 and an unexpired setup. Duplicate setup IDs are suppressed.
+- Tapping a verified XAUUSD notification opens the Trading screen. No broker login or order execution is implemented.
+- TradingView Pine v6 context helper now plots session VWAP and ADX alongside trend, EMA, RSI and ATR context.
 
 ## Indicator prototype
 Designed as a visual context helper, not a profitable strategy claim:
