@@ -446,6 +446,10 @@ async function planUserLocalDay(env, userId, localDate) {
 }
 async function processNextUserScheduledTask(env) {
   const day = localClock().date;
+  const todayRun = await env.DB.prepare("SELECT plan_json FROM user_daily_runs WHERE user_id IN (SELECT user_id FROM user_scheduled_tasks WHERE status='queued') AND local_date=? AND status='planned' LIMIT 1").bind(day).first();
+  let todayPlan = {};
+  try { todayPlan = JSON.parse(todayRun?.plan_json || "{}"); } catch {}
+  if (todayPlan.quotaPaused === true) return { status: "deferred", reason: "WAITING_FOR_NEXT_DAY_FREE_QUOTA" };
   const dailyLimit = Math.max(1, Number(env.MAX_DAILY_JOBS || 20));
   const leaseExpiredAt = new Date(Date.now() - 60 * 60 * 1000).toISOString();
   await env.DB.prepare("UPDATE user_scheduled_tasks SET status='failed',error_code='WORKER_LEASE_EXPIRED',finished_at=? WHERE status='running' AND started_at < ?")
