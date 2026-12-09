@@ -6,18 +6,12 @@ const JSON_HEADERS = { "content-type": "application/json; charset=utf-8", "cache
 const MAX_BODY_BYTES = 4096;
 const ALLOWED_STUDIOS = new Set(["shorts", "book", "product"]);
 const STUDIO_SEQUENCE = ["product", "shorts", "book"];
-const MONTHLY_STUDIO_LIMITS = Object.freeze({ product: Infinity, shorts: Infinity, book: Infinity });
 function nextStudioInSequence(current) {
   const index = STUDIO_SEQUENCE.indexOf(current);
   return STUDIO_SEQUENCE[(index < 0 ? 0 : index + 1) % STUDIO_SEQUENCE.length];
 }
-function nextAvailableMonthlyStudio(current, usage = {}) {
-  const start = Math.max(0, STUDIO_SEQUENCE.indexOf(current));
-  for (let offset = 0; offset < STUDIO_SEQUENCE.length; offset++) {
-    const studio = STUDIO_SEQUENCE[(start + offset) % STUDIO_SEQUENCE.length];
-    return studio;
-  }
-  return null;
+function nextAvailableStudio(current) {
+  return STUDIO_SEQUENCE.includes(current) ? current : STUDIO_SEQUENCE[0];
 }
 
 function json(data, status = 200) {
@@ -536,15 +530,7 @@ async function runUserAutomation(env) {
   if (env.GEMINI_FREE_TIER_ONLY !== "true") return { status: "paused", reason: "FREE_TIER_NOT_CONFIRMED_ZERO_COST" };
   return await runSharedSequence(env);
 }
-async function sharedMonthlyUsage(env, monthKey) {
-  for (const studio of STUDIO_SEQUENCE) {
-    await env.DB.prepare("INSERT OR IGNORE INTO shared_monthly_quotas(month_key,studio,generated_count,updated_at) VALUES(?,?,0,?)")
-      .bind(monthKey, studio, now()).run();
-  }
-  const rows = await env.DB.prepare("SELECT studio,generated_count FROM shared_monthly_quotas WHERE month_key=?")
-    .bind(monthKey).all();
-  return Object.fromEntries((rows.results || []).map(row => [row.studio, Number(row.generated_count || 0)]));
-}
+
 async function retryUserJob(env, userId, jobId, topic) {
   const row = await env.DB.prepare("SELECT * FROM user_jobs WHERE id=? AND user_id=?").bind(jobId, userId).first();
   if (!row) return null;
@@ -557,7 +543,6 @@ async function retryUserJob(env, userId, jobId, topic) {
 }
 async function runSharedSequence(env) {
   const clock = localClock();
-  const monthKey = clock.date.slice(0, 7);
   const state = await env.DB.prepare("SELECT * FROM shared_automation_state WHERE id=1").first();
   if (!state) return { status: "not_configured", reason: "SHARED_AUTOMATION_MIGRATION_REQUIRED" };
 
@@ -583,9 +568,7 @@ async function runSharedSequence(env) {
     topic = task.topic || topic;
     studio = task.studio || studio;
   } else {
-    const usage = await sharedMonthlyUsage(env, monthKey);
-    studio = nextAvailableMonthlyStudio(state.next_studio || "product", usage);
-    if (!studio) return { status: "idle" };
+    studio = nextAvailableStudio(state.next_studio || "product");
 
     const account = await env.DB.prepare(
       "SELECT settings.user_id FROM user_agent_settings settings " +
@@ -627,14 +610,12 @@ async function runSharedSequence(env) {
     if (job?.status === "ready_for_review") {
       await env.DB.prepare("UPDATE user_scheduled_tasks SET status='completed',job_id=?,error_code=NULL,finished_at=? WHERE id=? AND user_id=?")
         .bind(job.id, now(), task.id, userId).run();
-      await env.DB.prepare("UPDATE shared_monthly_quotas SET generated_count=generated_count+1,updated_at=? WHERE month_key=? AND studio=?")
-        .bind(now(), monthKey, studio).run();
       const nextStudio = nextStudioInSequence(studio);
       await env.DB.prepare("UPDATE shared_automation_state SET next_studio=?,last_user_id=?,active_task_id=NULL,active_user_id=NULL,active_studio=NULL,active_topic=NULL,updated_at=? WHERE id=1")
         .bind(nextStudio, userId, now()).run();
       await env.DB.prepare("UPDATE user_agent_settings SET updated_at=? WHERE user_id=?").bind(now(), userId).run();
       await env.DB.prepare("INSERT INTO user_audit_log(user_id,job_id,event,detail_json,created_at) VALUES(?,?,?,?,?)")
-        .bind(userId, job.id, "shared_sequence_deliverable_ready", JSON.stringify({ studio, month: monthKey, monthlyLimit: MONTHLY_STUDIO_LIMITS[studio] }), now()).run();
+        .bind(userId, job.id, "shared_sequence_deliverable_ready", JSON.stringify({ studio, sequence: STUDIO_SEQUENCE }), now()).run();
       return { status: "completed", studio, jobId: job.id, nextStudio };
     }
 
@@ -903,18 +884,10 @@ async function handleUserApi(request, env, url, user) {
     const local = localClock();
     const tasks = await env.DB.prepare("SELECT id,studio,topic,priority,status,error_code,job_id FROM user_scheduled_tasks WHERE user_id=? AND local_date=? ORDER BY created_at DESC LIMIT 20")
       .bind(user.id, local.date).all();
-    const monthKey = local.date.slice(0, 7);
-    const quotaRows = await env.DB.prepare("SELECT studio,generated_count FROM shared_monthly_quotas WHERE month_key=?")
-      .bind(monthKey).all();
-    const usage = Object.fromEntries((quotaRows.results || []).map(row => [row.studio, Number(row.generated_count || 0)]));
-    const monthlyQuota = Object.fromEntries(STUDIO_SEQUENCE.map(studio => [studio, {
-      used: Number(usage[studio] || 0), limit: MONTHLY_STUDIO_LIMITS[studio],
-      remaining: Math.max(0, MONTHLY_STUDIO_LIMITS[studio] - Number(usage[studio] || 0))
-    }]));
     const sharedState = await env.DB.prepare("SELECT next_studio,active_studio,active_task_id FROM shared_automation_state WHERE id=1").first();
     return json({ timezone: LOCAL_TIME_ZONE, localDate: local.date, sequential: true,
       automationMode: "continuous_shared_monthly_sequence", nextStudio: sharedState?.active_studio || sharedState?.next_studio || "product",
-      activeTask: Boolean(sharedState?.active_task_id), monthlyUsage: usage, monthlyLimits: null, tasks: tasks.results || [] });
+      activeTask: Boolean(sharedState?.active_task_id), tasks: tasks.results || [] });
   }
   if (url.pathname === "/v2/jobs" && request.method === "GET") {
     const studio = url.searchParams.get("studio");
@@ -1060,4 +1033,4 @@ export default {
   }
 };
 
-export { validateOutput, localClock, scheduledTaskResult, buildDailyReport, callModel, isBookPublishingDay, maxDemandCandidates, createUserJob, processNextUserScheduledTask, runSharedSequence, nextStudioInSequence, nextAvailableMonthlyStudio, MONTHLY_STUDIO_LIMITS, reserveUniqueContent };
+export { validateOutput, localClock, scheduledTaskResult, buildDailyReport, callModel, isBookPublishingDay, maxDemandCandidates, createUserJob, processNextUserScheduledTask, runSharedSequence, nextStudioInSequence, nextAvailableStudio, reserveUniqueContent };
