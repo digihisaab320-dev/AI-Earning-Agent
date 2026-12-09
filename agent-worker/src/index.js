@@ -1,6 +1,7 @@
 import { routeUserAuth, authenticateUser, loadUserProviderCredential, encryptUserProviderCredential } from "./auth.js";
 import { reserveUniqueContent } from "./duplicateGuard.js";
 import { getXauMarketSnapshot } from "./xauMarket.js";
+import { getPersonalTwelveDataSnapshot } from "./xauTwelveData.js";
 const JSON_HEADERS = { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" };
 const MAX_BODY_BYTES = 4096;
 const ALLOWED_STUDIOS = new Set(["shorts", "book", "product"]);
@@ -683,6 +684,17 @@ async function handleUserApi(request, env, url, user) {
   }
   if (url.pathname === "/v2/trading/market" && request.method === "GET") {
     return json(await getXauMarketSnapshot());
+  }
+  if (url.pathname === "/v2/trading/personal-market" && request.method === "GET") {
+    const personalUserId = String(env.XAU_PERSONAL_USER_ID || "").trim();
+    if (!personalUserId || user.id !== personalUserId) {
+      return json({ error: "PERSONAL_MARKET_NOT_ENABLED_FOR_ACCOUNT" }, 403);
+    }
+    if (!env.TWELVE_DATA_API_KEY) {
+      return json({ available: false, status: "not_configured", source: "TWELVE_DATA_PERSONAL",
+        signal: "NO_TRADE", signalReason: "The personal Twelve Data Worker secret is not configured." }, 503);
+    }
+    return json(await getPersonalTwelveDataSnapshot(env.TWELVE_DATA_API_KEY));
   }
   if (url.pathname === "/v2/owner-migration" && request.method === "POST") {
     return migrateOwnerData(request, env, user);
