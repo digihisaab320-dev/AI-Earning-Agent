@@ -39,15 +39,15 @@ jobs:
         run: gradle --no-daemon -p android-app testDebugUnitTest
       - name: Build signed release APK
         env:
-          MYEARING_KEYSTORE_PATH: ${{ runner.temp }}/myearning-upload.jks
-          MYEARING_KEYSTORE_PASSWORD: ${{ secrets.MYEAR_KEYSTORE_PASSWORD }}
-          MYEARING_KEY_ALIAS: ${{ secrets.MYEAR_KEY_ALIAS }}
-          MYEARING_KEY_PASSWORD: ${{ secrets.MYEAR_KEY_PASSWORD }}
+          MYEARNING_KEYSTORE_PATH: ${{ runner.temp }}/myearning-upload.jks
+          MYEARNING_KEYSTORE_PASSWORD: ${{ secrets.MYEAR_KEYSTORE_PASSWORD }}
+          MYEARNING_KEY_ALIAS: ${{ secrets.MYEAR_KEY_ALIAS }}
+          MYEARNING_KEY_PASSWORD: ${{ secrets.MYEAR_KEY_PASSWORD }}
         run: |
-          export MYEARING_KEYSTORE_PATH="$MYEARING_KEYSTORE_PATH"
-          export MYEARING_KEYSTORE_PASSWORD="$MYEARING_KEYSTORE_PASSWORD"
-          export MYEARING_KEY_ALIAS="$MYEARING_KEY_ALIAS"
-          export MYEARING_KEY_PASSWORD="$MYEARING_KEY_PASSWORD"
+          export MYEARNING_KEYSTORE_PATH="$MYEARNING_KEYSTORE_PATH"
+          export MYEARNING_KEYSTORE_PASSWORD="$MYEARNING_KEYSTORE_PASSWORD"
+          export MYEARNING_KEY_ALIAS="$MYEARNING_KEY_ALIAS"
+          export MYEARNING_KEY_PASSWORD="$MYEARNING_KEY_PASSWORD"
           gradle --no-daemon -p android-app assembleRelease
       - uses: actions/upload-artifact@v4
         with:
