@@ -607,7 +607,10 @@ async function migrateOwnerData(request, env, user) {
     try { encryptedOwnerKey = await encryptUserProviderCredential(env, "gemini", env.GEMINI_API_KEY); }
     catch { return json({ error: "OWNER_PROVIDER_KEY_ENCRYPTION_FAILED" }, 503); }
   }
+  // An existing OpenAI key may be retained as user-owned data, but it is never
+  // an eligible provider under the zero-cost policy and must not imply readiness.
   if (!anyProvider && !encryptedOwnerKey) return json({ error: "ADD_OR_CONFIGURE_OWNER_PROVIDER_KEY_FIRST" }, 409);
+  const freeTierProviderConfigured = Boolean(existingGemini || encryptedOwnerKey);
 
   const statements = [
     env.DB.prepare("INSERT OR IGNORE INTO user_jobs(id,user_id,studio,trigger_type,status,title,summary,evidence_json,qa_json,artifact_json,artifact_mime,artifact_bytes,error_code,created_at,updated_at,reviewed_at,review_decision) " +
@@ -638,7 +641,7 @@ async function migrateOwnerData(request, env, user) {
     ok: true,
     ownerDataMigrated: true,
     legacyDataPreserved: true,
-    providerConfigured: true,
+    providerConfigured: freeTierProviderConfigured,
     migrated: {
       jobs: changed[0], scheduledTasks: changed[1], dailyRuns: changed[2],
       dailyLimits: changed[3], auditEntries: changed[4]
