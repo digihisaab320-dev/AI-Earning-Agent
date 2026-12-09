@@ -31,6 +31,7 @@ test("authenticated readiness endpoint reports per-account setup without exposin
   const key = Buffer.alloc(32, 7).toString("base64");
   const env = {
     USER_CREDENTIALS_ENCRYPTION_KEY: key,
+    GEMINI_FREE_TIER_ONLY: "true",
     DB: {
       prepare(sql) {
         return {
@@ -58,6 +59,7 @@ test("authenticated readiness endpoint reports per-account setup without exposin
   assert.equal(body.account.emailVerified, true);
   assert.equal(body.backend.encryptionKeyValid, true);
   assert.equal(body.provider.configured, true);
+  assert.deepEqual(body.aiCostPolicy, { mode: "free_only", openaiApiEnabled: false, geminiFreeTierConfirmed: true });
   assert.equal(body.automation.paused, true);
   assert.equal(body.ownerMigration.completed, true);
   assert.equal(body.readyForGeneration, false);
