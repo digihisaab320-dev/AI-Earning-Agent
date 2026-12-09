@@ -1,17 +1,23 @@
 const FIVE_MINUTES_MS = 5 * 60 * 1000;
 const TOKYO_UTC_OFFSET_MS = 9 * 60 * 60 * 1000;
+const MIN_RANGE_WIDTH_USD = 4.00;
+const SKIPPED_TOKYO_WEEKDAYS = new Set([3, 5]); // Wednesday, Friday (Asia/Tokyo)
 
 /**
- * Research-only implementation of the agreed Tokyo M5 range-breakout rules.
- * This uses third-party completed OHLC bars and MUST NOT issue tradable signals:
- * the next-bar open is only known after that bar is complete in this feed, and
- * Twelve Data is not a verified Exness bid/ask feed.
+ * Research-only Candidate B implementation.
+ * KSA range 02:30-03:30 is Tokyo 08:30-09:30 (JST).
+ * A third-party completed-candle feed cannot provide a timely next-bar entry
+ * or verified Exness bid/ask, so this evaluator always fails closed to NO_TRADE.
  */
 export function evaluateTokyoM5Research(bars, nowMs = Date.now()) {
   const noTrade = (status, reason, extra = {}) => ({
-    strategy: "TOKYO_M5_30_BEFORE_30_AFTER",
+    strategy: "TOKYO_M5_CANDIDATE_B",
+    strategyName: "Tokyo M5 Candidate B",
     sessionTimezone: "Asia/Tokyo",
+    sessionRangeKsa: "02:30-03:30",
     sessionRangeUtc: null,
+    minimumRangeWidthUsd: MIN_RANGE_WIDTH_USD,
+    skippedWeekdays: ["Wednesday", "Friday"],
     status,
     candidate: null,
     signal: "NO_TRADE",
@@ -29,9 +35,21 @@ export function evaluateTokyoM5Research(bars, nowMs = Date.now()) {
 
   const sessionDate = new Date(nowMs + TOKYO_UTC_OFFSET_MS).toISOString().slice(0, 10);
   const tokyoMidnightUtc = Date.parse(sessionDate + "T00:00:00.000Z");
+  const weekday = new Date(tokyoMidnightUtc).getUTCDay();
   const rangeStart = tokyoMidnightUtc - 30 * 60 * 1000;
   const rangeEnd = tokyoMidnightUtc + 30 * 60 * 1000;
   const nextSessionStart = tokyoMidnightUtc + 24 * 60 * 60 * 1000;
+  const sessionRangeUtc = {
+    start: new Date(rangeStart).toISOString(),
+    end: new Date(rangeEnd).toISOString()
+  };
+
+  if (SKIPPED_TOKYO_WEEKDAYS.has(weekday)) {
+    return noTrade("weekday_filtered", "Candidate B skips Wednesday and Friday in the Tokyo session timezone.", {
+      sessionRangeUtc,
+      tokyoWeekday: ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"][weekday]
+    });
+  }
 
   const normalized = bars
     .filter(bar => bar && Number.isFinite(bar.t) &&
@@ -42,11 +60,6 @@ export function evaluateTokyoM5Research(bars, nowMs = Date.now()) {
     .sort((a, b) => a.t - b.t);
 
   const rangeBars = normalized.filter(bar => bar.t >= rangeStart && bar.t < rangeEnd);
-  const sessionRangeUtc = {
-    start: new Date(rangeStart).toISOString(),
-    end: new Date(rangeEnd).toISOString()
-  };
-
   if (nowMs < rangeEnd) {
     return noTrade("range_not_complete", "Tokyo range is not complete yet.", { sessionRangeUtc });
   }
@@ -63,10 +76,18 @@ export function evaluateTokyoM5Research(bars, nowMs = Date.now()) {
 
   const rangeHigh = Math.max(...rangeBars.map(bar => bar.high));
   const rangeLow = Math.min(...rangeBars.map(bar => bar.low));
-  const breakoutBars = normalized.filter(bar => bar.t >= rangeEnd && bar.t < nextSessionStart);
-  const breakout = breakoutBars.find(bar => bar.close > rangeHigh || bar.close < rangeLow);
+  const rangeWidth = Number((rangeHigh - rangeLow).toFixed(8));
+  const range = { high: rangeHigh, low: rangeLow, widthUsd: rangeWidth, candleCount: rangeBars.length };
 
-  const range = { high: rangeHigh, low: rangeLow, candleCount: rangeBars.length };
+  if (rangeWidth < MIN_RANGE_WIDTH_USD) {
+    return noTrade("range_too_narrow", "Candidate B requires a Tokyo range width of at least $4.00.", {
+      sessionRangeUtc, range
+    });
+  }
+
+  const breakoutBars = normalized.filter(bar => bar.t >= rangeEnd && bar.t < nextSessionStart);
+  // Close outside the boundary is required; wick-only excursions are ignored.
+  const breakout = breakoutBars.find(bar => bar.close > rangeHigh || bar.close < rangeLow);
   if (!breakout) {
     return noTrade("no_breakout", "No completed M5 candle has closed outside the Tokyo range.", {
       sessionRangeUtc, range
@@ -92,7 +113,7 @@ export function evaluateTokyoM5Research(bars, nowMs = Date.now()) {
   }
 
   const takeProfit = direction === "BUY" ? entry + 2 * risk : entry - 2 * risk;
-  return noTrade("historical_candidate_blocked", "A historical 1:2 Tokyo breakout candidate was detected. It is not actionable: the completed-candle feed reveals the next candle open only after that candle has closed, and Twelve Data is not verified Exness bid/ask data.", {
+  return noTrade("historical_candidate_blocked", "Candidate B historical setup detected. It remains research-only: the completed-candle feed reveals the next candle open only after it has closed, and Twelve Data is not verified Exness bid/ask data.", {
     sessionRangeUtc,
     range,
     candidate: {
@@ -103,7 +124,9 @@ export function evaluateTokyoM5Research(bars, nowMs = Date.now()) {
       stopLoss,
       takeProfit,
       riskReward: "1:2",
-      tradesPerSessionMaximum: 1
+      tradesPerSessionMaximum: 1,
+      rangeMinimumUsd: MIN_RANGE_WIDTH_USD,
+      weekdayFilter: "Monday, Tuesday, Thursday, Saturday, Sunday"
     }
   });
 }
