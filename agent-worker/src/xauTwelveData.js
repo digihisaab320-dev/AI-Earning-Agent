@@ -1,3 +1,4 @@
+import { evaluateTokyoM5Research } from "./xauTokyoStrategy.js";
 const API_BASE = "https://api.twelvedata.com/time_series";
 const INTERVAL_MS = 5 * 60 * 1000;
 const MAX_BAR_AGE_MS = 10 * 60 * 1000;
@@ -128,6 +129,7 @@ export async function getPersonalTwelveDataSnapshot(apiKey, fetcher = fetch, now
     latestCandleAgeSeconds: Math.max(0, Math.round(ageMs / 1000)),
     count: closedBars.length,
     bars: closedBars.slice(-300),
+    tokyoResearch: evaluateTokyoM5Research(closedBars, nowMs),
     dataQuality: "third_party_ohlc_unverified",
     brokerVerified: false,
     tradable: false,
