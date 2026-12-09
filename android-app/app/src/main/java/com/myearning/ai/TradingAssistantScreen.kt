@@ -166,25 +166,34 @@ fun TradingAssistantScreen(back: () -> Unit, openConnection: () -> Unit) {
                 Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Tokyo M5 Candidate B • research only", fontWeight = FontWeight.Bold)
                     Text("KSA 02:30–03:30 • M5 close breakout • minimum range $4.00 • skip Wednesday/Friday • max 1 trade/day • opposite-boundary SL • 1:2 RR", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text("Research status: " + tokyoResearch.status)
-                    if (tokyoResearch.rangeHigh != null && tokyoResearch.rangeLow != null) {
+                    if (personalAvailable) {
+                        Text("Research status: " + tokyoResearch.status)
+                        if (tokyoResearch.rangeHigh != null && tokyoResearch.rangeLow != null) {
+                            Text(
+                                "Range high: " + String.format(Locale.US, "%.2f", tokyoResearch.rangeHigh) +
+                                    " • Range low: " + String.format(Locale.US, "%.2f", tokyoResearch.rangeLow) +
+                                    " • Width: " + String.format(Locale.US, "%.2f", tokyoResearch.rangeWidthUsd ?: 0.0),
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                        tokyoResearch.candidate?.let { candidate ->
+                            Text(
+                                "Historical-only " + candidate.direction +
+                                    " candidate • Entry " + String.format(Locale.US, "%.2f", candidate.entry) +
+                                    " • SL " + String.format(Locale.US, "%.2f", candidate.stopLoss) +
+                                    " • TP " + String.format(Locale.US, "%.2f", candidate.takeProfit),
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                        Text(tokyoResearch.reason, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                    } else {
                         Text(
-                            "Range high: " + String.format(Locale.US, "%.2f", tokyoResearch.rangeHigh) +
-                                " • Range low: " + String.format(Locale.US, "%.2f", tokyoResearch.rangeLow) +
-                                " • Width: " + String.format(Locale.US, "%.2f", tokyoResearch.rangeWidthUsd ?: 0.0),
+                            personalMarket?.optString("signalReason")
+                                ?: "Personal Twelve Data feed is not configured for this account yet.",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             style = MaterialTheme.typography.bodySmall
                         )
                     }
-                    tokyoResearch.candidate?.let { candidate ->
-                        Text(
-                            "Historical-only " + candidate.direction +
-                                " candidate • Entry " + String.format(Locale.US, "%.2f", candidate.entry) +
-                                " • SL " + String.format(Locale.US, "%.2f", candidate.stopLoss) +
-                                " • TP " + String.format(Locale.US, "%.2f", candidate.takeProfit),
-                            style = MaterialTheme.typography.bodySmall
-                        )
-                    }
-                    Text(tokyoResearch.reason, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                     Text(
                         "Research only: completed Twelve Data candles cannot provide a timely next-bar entry or verified Exness bid/ask. This section never sends BUY/SELL or notifications.",
                         color = MaterialTheme.colorScheme.error,
