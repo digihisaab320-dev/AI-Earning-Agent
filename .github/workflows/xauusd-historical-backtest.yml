@@ -5,6 +5,7 @@ on:
     branches: ["feature/xauusd-automatic-backtest"]
     paths:
       - "tools/xauusd_backtest/**"
+      - "tradingview/**"
       - ".github/workflows/xauusd-historical-backtest.yml"
   workflow_dispatch:
     inputs:
@@ -60,7 +61,7 @@ jobs:
           END_DATE_INPUT: ${{ inputs.end_date }}
         run: |
           START_DATE="$START_DATE_INPUT"
-          if [ -z "$START_DATE" ]; then START_DATE="2021-01-01"; fi
+          if [ -z "$START_DATE" ]; then START_DATE="$(date -u -d \"1 year ago\" +%F)"; fi
           END_DATE="$END_DATE_INPUT"
           if [ -z "$END_DATE" ]; then END_DATE="$(date -u +%F)"; fi
           START_DATE="$START_DATE" END_DATE="$END_DATE" python -c 'from datetime import date; import os; date.fromisoformat(os.environ["START_DATE"]); date.fromisoformat(os.environ["END_DATE"])'
