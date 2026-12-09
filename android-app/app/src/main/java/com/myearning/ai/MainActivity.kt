@@ -139,12 +139,14 @@ private fun MyEarningApp(openTradingFromNotification: Boolean = false, onTrading
     var page by rememberSaveable { mutableStateOf("Home") }
     var unlocked by remember { mutableStateOf(false) }
     var showFirstTimeSetup by rememberSaveable { mutableStateOf(false) }
+    var pendingTradingDestination by remember { mutableStateOf(openTradingFromNotification) }
     var ideas by remember { mutableStateOf(readIdeas(context)) }
     var paused by rememberSaveable { mutableStateOf(accountPrefs(context).getBoolean("paused", true)) }
 
     LaunchedEffect(openTradingFromNotification) {
         if (openTradingFromNotification) {
-            page = "Trading"
+            pendingTradingDestination = !unlocked
+            if (unlocked) page = "Trading"
             onTradingDestinationConsumed()
         }
     }
@@ -160,7 +162,8 @@ private fun MyEarningApp(openTradingFromNotification: Boolean = false, onTrading
                 PassphraseGateScreen(
                     onUnlocked = {
                         unlocked = true
-                        page = if (openTradingFromNotification) "Trading" else "Home"
+                        page = if (pendingTradingDestination) "Trading" else "Home"
+                        pendingTradingDestination = false
                     },
                     onFirstTimeSetup = { showFirstTimeSetup = true }
                 )
