@@ -6,6 +6,7 @@ compatibility_date = "2026-12-01"
 APP_ENV = "production"
 AUTH_EMAIL_FROM = "digitalhisaab.app@gmail.com"
 MAX_DAILY_JOBS = "20"
+GEMINI_FREE_TIER_ONLY = "true"
 
 [[d1_databases]]
 binding = "DB"
