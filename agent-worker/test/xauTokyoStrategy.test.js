@@ -1,0 +1,77 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { evaluateTokyoM5Research } from "../src/xauTokyoStrategy.js";
+
+const sessionDate = "2026-12-09";
+const now = Date.parse("2026-12-09T04:00:00.000Z");
+const midnight = Date.parse(sessionDate + "T00:00:00.000Z");
+const rangeStart = midnight - 30 * 60 * 1000;
+function candle(t, open = 4200, high = 4205, low = 4195, close = 4200) {
+  return { t, open, high, low, close, volume: 100 };
+}
+function baseBars() {
+  return Array.from({ length: 12 }, (_, i) => candle(rangeStart + i * 300000));
+}
+
+test("builds exact 12-candle Tokyo range and reports no breakout as NO_TRADE", () => {
+  const result = evaluateTokyoM5Research(baseBars(), now);
+  assert.equal(result.status, "no_breakout");
+  assert.equal(result.range.candleCount, 12);
+  assert.equal(result.range.high, 4205);
+  assert.equal(result.range.low, 4195);
+  assert.equal(result.signal, "NO_TRADE");
+  assert.equal(result.canNotify, false);
+  assert.equal(result.tradable, false);
+});
+
+test("requires every one of the 12 range candles", () => {
+  const bars = baseBars().filter((_, index) => index !== 4);
+  const result = evaluateTokyoM5Research(bars, now);
+  assert.equal(result.status, "range_data_incomplete");
+  assert.equal(result.requiredRangeCandles, 12);
+  assert.equal(result.signal, "NO_TRADE");
+});
+
+test("does not evaluate a range before the first 30 minutes after Tokyo open are complete", () => {
+  const result = evaluateTokyoM5Research(baseBars(), Date.parse("2026-12-09T00:20:00.000Z"));
+  assert.equal(result.status, "range_not_complete");
+  assert.equal(result.signal, "NO_TRADE");
+});
+
+test("detects the first breakout only and calculates opposite-boundary stop with 1:2 target", () => {
+  const bars = [
+    ...baseBars(),
+    candle(midnight + 30 * 60000, 4200, 4207, 4199, 4206),
+    candle(midnight + 35 * 60000, 4207, 4210, 4206, 4208),
+    candle(midnight + 40 * 60000, 4210, 4220, 4209, 4219)
+  ];
+  const result = evaluateTokyoM5Research(bars, now);
+  assert.equal(result.status, "historical_candidate_blocked");
+  assert.equal(result.candidate.direction, "BUY");
+  assert.equal(result.candidate.entry, 4207);
+  assert.equal(result.candidate.stopLoss, 4195);
+  assert.equal(result.candidate.takeProfit, 4231);
+  assert.equal(result.candidate.riskReward, "1:2");
+  assert.equal(result.signal, "NO_TRADE");
+  assert.equal(result.canNotify, false);
+});
+
+test("handles SELL breakout using range high as stop", () => {
+  const bars = [
+    ...baseBars(),
+    candle(midnight + 30 * 60000, 4200, 4201, 4193, 4194),
+    candle(midnight + 35 * 60000, 4193, 4194, 4190, 4191)
+  ];
+  const result = evaluateTokyoM5Research(bars, now);
+  assert.equal(result.candidate.direction, "SELL");
+  assert.equal(result.candidate.entry, 4193);
+  assert.equal(result.candidate.stopLoss, 4205);
+  assert.equal(result.candidate.takeProfit, 4169);
+});
+
+test("uses Tokyo calendar date, not UTC date, when it is already the next day in Japan", () => {
+  const tokyoNextDay = Date.parse("2026-12-08T23:00:00.000Z");
+  const result = evaluateTokyoM5Research([], tokyoNextDay);
+  assert.equal(result.sessionRangeUtc.start, "2026-12-08T23:30:00.000Z");
+  assert.equal(result.sessionRangeUtc.end, "2026-12-09T00:30:00.000Z");
+});
