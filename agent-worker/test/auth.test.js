@@ -337,3 +337,67 @@ test("password recovery emails a reset link and revokes sessions after a valid r
     globalThis.fetch = originalFetch;
   }
 });
+
+test("registration creates user and default settings in one D1 batch", async () => {
+  const originalFetch = globalThis.fetch;
+  const batches = [];
+  globalThis.fetch = async () => new Response(JSON.stringify({ messageId: "test-message" }), { status: 201 });
+  const db = {
+    prepare(sql) {
+      return {
+        first: async () => sql.includes("SELECT COUNT(*)") ? ({ total: 0 }) : null,
+        bind() {
+          if (sql.includes("auth_rate_limits")) return { first: async () => ({ attempts: 1 }) };
+          if (sql.includes("SELECT COUNT(*)")) return { first: async () => ({ total: 0 }) };
+          if (sql.includes("SELECT id FROM users")) return { first: async () => null };
+          if (sql.includes("INSERT INTO users") || sql.includes("INSERT INTO user_agent_settings") ||
+              sql.includes("UPDATE email_action_tokens") || sql.includes("INSERT INTO email_action_tokens")) {
+            return { run: async () => ({ meta: { changes: 1 } }) };
+          }
+          throw new Error("Unexpected SQL outside batch: " + sql);
+        }
+      };
+    },
+    async batch(statements) {
+      batches.push(statements);
+      return statements.map(() => ({ meta: { changes: 1 } }));
+    }
+  };
+  try {
+    const response = await routeUserAuthForTest(new Request("https://agent.example/v1/auth/register", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ email: "new@example.com", password: "a-long-enough-password" })
+    }), {
+      DB: db, BREVO_API_KEY: "test-api-key", AUTH_EMAIL_FROM: "noreply@example.test",
+      TRUSTED_ACCOUNT_EMAILS: "owner@example.com,new@example.com"
+    }, new URL("https://agent.example/v1/auth/register"));
+    assert.equal(response.status, 200);
+    assert.equal(batches.length, 1);
+    assert.equal(batches[0].length, 2);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("unexpected auth database exceptions return a safe service error instead of an unhandled Worker exception", async () => {
+  const originalError = console.error;
+  let logged = "";
+  console.error = (...args) => { logged += args.join(" "); };
+  try {
+    const response = await routeUserAuthForTest(new Request("https://agent.example/v1/auth/register", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ email: "private@example.com", password: "a-long-enough-password" })
+    }), {
+      DB: { prepare() { throw new Error("D1 database temporarily unavailable"); } },
+      BREVO_API_KEY: "test-api-key", AUTH_EMAIL_FROM: "noreply@example.test",
+      TRUSTED_ACCOUNT_EMAILS: "private@example.com"
+    }, new URL("https://agent.example/v1/auth/register"));
+    assert.equal(response.status, 503);
+    assert.deepEqual(await response.json(), { error: "AUTH_TEMPORARILY_UNAVAILABLE" });
+    assert.match(logged, /unhandled_route_exception/);
+    assert.equal(logged.includes("private@example.com"), false);
+  } finally {
+    console.error = originalError;
+  }
+});
+

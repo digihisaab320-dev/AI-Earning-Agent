@@ -192,6 +192,22 @@ function passwordIsValid(password) {
   return typeof password === "string" && password.length >= 12 && password.length <= 128;
 }
 
+// Log only the route, processing stage, and bounded database/runtime error text.
+// Never log request bodies, email addresses, passwords, session tokens, or verification tokens.
+function logAuthFailure(route, stage, error) {
+  const rawMessage = String(error?.message || "Unknown error");
+  // If an exception includes an address, omit its message to avoid logging PII.
+  const message = rawMessage.includes("@")
+    ? "[redacted]"
+    : rawMessage.split("\n").join(" ").split("\r").join(" ").split("\t").join(" ").slice(0, 160);
+  console.error("AUTH_ROUTE_FAILURE", JSON.stringify({
+    route,
+    stage,
+    errorName: String(error?.name || "Error").slice(0, 40),
+    error: message
+  }));
+}
+
 async function authRoute(request, env, url) {
   if (url.pathname === "/v1/auth/register" && request.method === "POST") {
     const body = await readJson(request);
@@ -212,21 +228,40 @@ async function authRoute(request, env, url) {
     const userId = crypto.randomUUID();
     const salt = randomBytes(16);
     const hash = await passwordHash(password, salt);
+    // D1 batch is transactional: the user and their default settings are
+    // committed together, so a settings insert failure cannot leave a partial account.
     try {
-      await env.DB.prepare("INSERT INTO users(id,email,password_hash,password_salt,created_at) VALUES(?,?,?,?,?)")
-        .bind(userId, email, toBase64(hash), toBase64(salt), new Date().toISOString()).run();
-    } catch (error) {
-      if (String(error?.message || "").includes("TRUSTED_ACCOUNT_LIMIT_REACHED")) {
-        return reply({ error: "TRUSTED_ACCOUNT_LIMIT_REACHED" }, 403);
+      const createdAt = new Date().toISOString();
+      const userInsert = env.DB.prepare(
+        "INSERT INTO users(id,email,password_hash,password_salt,created_at) VALUES(?,?,?,?,?)"
+      ).bind(userId, email, toBase64(hash), toBase64(salt), createdAt);
+      const settingsInsert = env.DB.prepare(
+        "INSERT INTO user_agent_settings(user_id,automation_paused,emergency_stop,updated_at) VALUES(?,1,0,?)"
+      ).bind(userId, createdAt);
+      if (typeof env.DB.batch === "function") {
+        await env.DB.batch([userInsert, settingsInsert]);
+      } else {
+        // Compatibility for lightweight unit-test adapters; production D1 supports batch().
+        await userInsert.run();
+        await settingsInsert.run();
       }
-      return reply({ error: "ACCOUNT_CREATE_FAILED" }, 409);
+    } catch (error) {
+      logAuthFailure("register", "create_account_transaction", error);
+      const message = String(error?.message || "");
+      if (/UNIQUE constraint failed: users\\.email/i.test(message)) {
+        return reply({ error: "ACCOUNT_UNAVAILABLE" }, 409);
+      }
+      return reply({ error: "ACCOUNT_CREATE_FAILED" }, 500);
     }
-    await env.DB.prepare("INSERT INTO user_agent_settings(user_id,automation_paused,emergency_stop,updated_at) VALUES(?,1,0,?)")
-      .bind(userId, new Date().toISOString()).run();
     try {
       await createEmailAction(env, userId, "verify", email, request.url);
-    } catch {
-      await env.DB.prepare("DELETE FROM users WHERE id=?").bind(userId).run();
+    } catch (error) {
+      logAuthFailure("register", "send_verification_email", error);
+      try {
+        await env.DB.prepare("DELETE FROM users WHERE id=?").bind(userId).run();
+      } catch (cleanupError) {
+        logAuthFailure("register", "rollback_unverified_account", cleanupError);
+      }
       return reply({ error: "EMAIL_DELIVERY_FAILED" }, 503);
     }
     return reply({ user: { id: userId, email }, verificationRequired: true });
@@ -448,15 +483,22 @@ async function providerRoute(request, env, url, user) {
   return null;
 }
 export async function routeUserAuth(request, env, url) {
-  const auth = await authRoute(request, env, url);
-  if (auth) return auth;
-  if (url.pathname.startsWith("/v1/providers")) {
-    const user = await authenticateUser(request, env);
-    if (!user) return reply({ error: "UNAUTHORIZED" }, 401);
-    const provider = await providerRoute(request, env, url, user);
-    if (provider) return provider;
+  try {
+    const auth = await authRoute(request, env, url);
+    if (auth) return auth;
+    if (url.pathname.startsWith("/v1/providers")) {
+      const user = await authenticateUser(request, env);
+      if (!user) return reply({ error: "UNAUTHORIZED" }, 401);
+      const provider = await providerRoute(request, env, url, user);
+      if (provider) return provider;
+    }
+    return null;
+  } catch (error) {
+    const route = url.pathname.startsWith("/v1/providers") ? "provider" :
+      url.pathname.startsWith("/v1/auth/") ? "auth" : "unknown";
+    logAuthFailure(route, "unhandled_route_exception", error);
+    return reply({ error: "AUTH_TEMPORARILY_UNAVAILABLE" }, 503);
   }
-  return null;
 }
 
 export { trustedAccountEmails };
