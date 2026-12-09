@@ -4,6 +4,6 @@
   "type": "module",
   "scripts": {
     "test": "node --test",
-    "check": "node --check src/index.js && node --check src/auth.js && node --check src/duplicateGuard.js && node --check src/xauMarket.js && node --check src/xauStrategy.js"
+    "check": "node --check src/index.js && node --check src/auth.js && node --check src/duplicateGuard.js && node --check src/xauMarket.js && node --check src/xauTwelveData.js && node --check src/xauStrategy.js"
   }
 }
