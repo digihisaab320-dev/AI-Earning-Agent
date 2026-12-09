@@ -422,6 +422,49 @@ fun AgentConnectionScreen(back: () -> Unit) {
                 ) { Text("Sign out") }
             }
         }
+        if (accountConnected) {
+            item {
+                Text("Publishing accounts", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Text("Har MyEarning AI account ka apna YouTube/Gumroad connection hota hai. Aapke dost apne Google account se connect karenge; aapka OAuth secret unhe nahi dikhega.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Card {
+                    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("YouTube", fontWeight = FontWeight.Bold)
+                        Text(if (youtubeConnected) "Connected: $youtubeLabel" else "Not connected", color = if (youtubeConnected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                        Button(enabled = !busy, onClick = { runTask {
+                            val response = api.connectYouTube()
+                            val authUrl = response.optString("authorizationUrl")
+                            if (!authUrl.startsWith("https://accounts.google.com/")) error("INVALID_GOOGLE_AUTH_URL")
+                            Handler(Looper.getMainLooper()).post {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(authUrl)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                            }
+                            "Google sign-in opened. Apna YouTube channel choose karke requested permission allow karein; phir yahan Refresh connections dabayein."
+                        } }, modifier = Modifier.fillMaxWidth()) { Text(if (youtubeConnected) "Reconnect YouTube" else "Connect YouTube") }
+                        if (youtubeConnected) OutlinedButton(enabled = !busy, onClick = { runTask {
+                            api.disconnectPublishing("youtube")
+                            refreshPublishing()
+                            "YouTube disconnected from this MyEarning AI account."
+                        } }, modifier = Modifier.fillMaxWidth()) { Text("Disconnect YouTube") }
+                        OutlinedButton(enabled = !busy, onClick = { runTask {
+                            refreshPublishing()
+                            "Publishing connection status refreshed."
+                        } }, modifier = Modifier.fillMaxWidth()) { Text("Refresh connections") }
+                    }
+                }
+                Card {
+                    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Gumroad", fontWeight = FontWeight.Bold)
+                        Text(if (gumroadConnected) "Connected" else "Manual publishing workflow", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("Official product-file upload support verify hone tak Gumroad par final listing/upload manually hoga. Password ya token app mein paste mat karein.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                Card {
+                    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Amazon KDP / Google Play Books", fontWeight = FontWeight.Bold)
+                        Text("Ready-to-upload book files, cover and listing metadata prepare honge. Account publishing filhaal platform ke official dashboard se manually complete hoga.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+        }
         item {
             Text(
                 message,
