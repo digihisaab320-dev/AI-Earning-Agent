@@ -457,6 +457,8 @@ test("passphrase setup is owner-authenticated, token-protected and one-time", as
         if (sql.includes("FROM user_sessions")) return { first: async () => ({ id: "owner-1", email: "owner@example.com" }) };
         if (sql.includes("auth_rate_limits")) return { first: async () => ({ attempts: 1 }) };
         if (sql.includes("FROM users WHERE id=?")) return { first: async () => ({ id: "owner-1" }) };
+        if (sql.includes("UPDATE users SET password_hash") || sql.includes("INSERT INTO users") ||
+            sql.includes("INSERT INTO user_agent_settings") || sql.includes("INSERT INTO user_passphrases")) return {};
         throw new Error("Unexpected bound SQL: " + sql);
       }
     };
