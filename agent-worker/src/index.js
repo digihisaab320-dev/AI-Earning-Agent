@@ -668,7 +668,7 @@ async function handleUserApi(request, env, url, user) {
     const encryptionKeyValid = hasValidCredentialEncryptionKey(env);
     return json({
       ok: true,
-      account: { email: user.email, emailVerified: true },
+      account: { id: user.id, email: user.email, emailVerified: true },
       backend: { databaseBound: Boolean(env.DB), encryptionKeyValid },
       aiCostPolicy: { mode: "free_only", openaiApiEnabled: false, geminiFreeTierConfirmed: env.GEMINI_FREE_TIER_ONLY === "true" },
       provider: {
