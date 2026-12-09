@@ -47,7 +47,8 @@ test("zero-cost mode blocks OpenAI API calls even when a user key is configured"
     await assert.rejects(
       callModel({
         DB: userDb("openai", encrypted.stored),
-        USER_CREDENTIALS_ENCRYPTION_KEY: encrypted.secret
+        USER_CREDENTIALS_ENCRYPTION_KEY: encrypted.secret,
+        GEMINI_FREE_TIER_ONLY: "true"
       }, "Return JSON", 128, "user-private-123"),
       /PAID_PROVIDER_DISABLED_ZERO_COST/
     );
@@ -75,6 +76,26 @@ test("a user without saved credentials cannot fall back to the owner's global Ge
   }
 });
 
+
+test("Gemini API calls fail closed unless free-tier-only billing is explicitly verified", async () => {
+  const apiKey = "AIza-user-private-test-key-1234567890";
+  const encrypted = await encryptedKey(apiKey);
+  const originalFetch = globalThis.fetch;
+  let requested = false;
+  globalThis.fetch = async () => { requested = true; throw new Error("Gemini must not be called without free-tier confirmation"); };
+  try {
+    await assert.rejects(
+      callModel({
+        DB: userDb("gemini", encrypted.stored),
+        USER_CREDENTIALS_ENCRYPTION_KEY: encrypted.secret
+      }, "Return JSON", 128, "user-private-123"),
+      /FREE_TIER_NOT_CONFIRMED_ZERO_COST/
+    );
+    assert.equal(requested, false);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
 
 test("Gemini generation uses the authenticated user's encrypted provider key", async () => {
   const apiKey = "AIza-user-private-test-key-1234567890";
@@ -116,7 +137,8 @@ test("Gemini quota exhaustion does not fall back to potentially billable OpenAI"
     await assert.rejects(
       callModel({
         DB: userDb("gemini", primary.stored, "openai", fallback.stored),
-        USER_CREDENTIALS_ENCRYPTION_KEY: primary.secret
+        USER_CREDENTIALS_ENCRYPTION_KEY: primary.secret,
+        GEMINI_FREE_TIER_ONLY: "true"
       }, "Return JSON", 128, "user-private-123"),
       /PROVIDER_QUOTA_EXCEEDED/
     );
