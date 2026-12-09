@@ -350,7 +350,8 @@ test("registration creates user and default settings in one D1 batch", async () 
           if (sql.includes("auth_rate_limits")) return { first: async () => ({ attempts: 1 }) };
           if (sql.includes("SELECT COUNT(*)")) return { first: async () => ({ total: 0 }) };
           if (sql.includes("SELECT id FROM users")) return { first: async () => null };
-          if (sql.includes("UPDATE email_action_tokens") || sql.includes("INSERT INTO email_action_tokens")) {
+          if (sql.includes("INSERT INTO users") || sql.includes("INSERT INTO user_agent_settings") ||
+              sql.includes("UPDATE email_action_tokens") || sql.includes("INSERT INTO email_action_tokens")) {
             return { run: async () => ({ meta: { changes: 1 } }) };
           }
           throw new Error("Unexpected SQL outside batch: " + sql);
