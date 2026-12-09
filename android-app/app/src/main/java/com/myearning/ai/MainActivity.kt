@@ -37,21 +37,18 @@ private val Muted = Color(0xFF687386)
 private val Page = Color(0xFFF6F7FC)
 
 class MainActivity : ComponentActivity() {
-    private var openTradingFromNotification by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        openTradingFromNotification = intent?.getBooleanExtra("open_trading", false) == true
         AgentSyncScheduler.ensureScheduled(this)
         setContent {
-            MyEarningApp(openTradingFromNotification) { openTradingFromNotification = false }
+            MyEarningApp()
         }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        if (intent.getBooleanExtra("open_trading", false)) openTradingFromNotification = true
     }
 }
 
@@ -134,18 +131,11 @@ private fun writeIdeas(context: Context, ideas: List<Idea>) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun MyEarningApp(openTradingFromNotification: Boolean = false, onTradingDestinationConsumed: () -> Unit = {}) {
+private fun MyEarningApp() {
     val context = LocalContext.current
     var page by rememberSaveable { mutableStateOf("Home") }
     var ideas by remember { mutableStateOf(readIdeas(context)) }
     var paused by rememberSaveable { mutableStateOf(accountPrefs(context).getBoolean("paused", true)) }
-
-    LaunchedEffect(openTradingFromNotification) {
-        if (openTradingFromNotification) {
-            page = "Trading"
-            onTradingDestinationConsumed()
-        }
-    }
 
     val nav = listOf("Home", "Research", "Studios", "More")
     val navIcons = listOf(Icons.Default.Home, Icons.Default.Search, Icons.Default.MenuBook, Icons.Default.MoreHoriz)
@@ -167,7 +157,7 @@ private fun MyEarningApp(openTradingFromNotification: Boolean = false, onTrading
                 NavigationBar(containerColor = Color.White) {
                     nav.forEachIndexed { i, label ->
                         NavigationBarItem(
-                            selected = page == label || (label == "Studios" && page in listOf("Book Studio", "Product Studio", "Shorts Studio", "App Build Studio", "Trading")),
+                            selected = page == label || (label == "Studios" && page in listOf("Book Studio", "Product Studio", "Shorts Studio", "App Build Studio")),
                             onClick = { page = label },
                             icon = { Icon(navIcons[i], null) },
                             label = { Text(label) }
@@ -180,7 +170,7 @@ private fun MyEarningApp(openTradingFromNotification: Boolean = false, onTrading
                 when (page) {
                     "Home" -> HomeScreen(ideas.size, paused, { page = "Research" }, { page = "Studios" }, { page = "Approvals" })
                     "Research" -> ResearchScreen(ideas)
-                    "Studios" -> StudiosScreen({ page = "Book Studio" }, { page = "Product Studio" }, { page = "Shorts Studio" }, { page = "App Build Studio" }, { page = "Trading" })
+                    "Studios" -> StudiosScreen({ page = "Book Studio" }, { page = "Product Studio" }, { page = "Shorts Studio" }, { page = "App Build Studio" })
                     "Shorts Studio" -> AutonomousStudioScreen("YouTube Shorts Studio", { page = "Studios" }, { page = "Approvals" }, { page = "Agent Connection" })
                     "App Build Studio" -> AppOpportunityScreen({ page = "Studios" }, { page = "Agent Connection" })
                     "Book Studio" -> AutonomousStudioScreen("Book Publishing Studio", { page = "Studios" }, { page = "Approvals" }, { page = "Agent Connection" })
@@ -189,7 +179,6 @@ private fun MyEarningApp(openTradingFromNotification: Boolean = false, onTrading
                     "Approvals" -> ApprovalCenterScreen()
                     "Agent Connection" -> AgentConnectionScreen { page = "More" }
                     "Finance" -> SalesFinanceScreen { page = "Agent Connection" }
-                    "Trading" -> TradingAssistantScreen({ page = "Studios" }, { page = "Agent Connection" })
                     "Settings" -> SettingsScreen(paused, {
                         paused = it
                         accountPrefs(context).edit().putBoolean("paused", it).apply()
@@ -291,14 +280,13 @@ private fun ResearchScreen(ideas: List<Idea>) {
 }
 
 @Composable
-private fun StudiosScreen(books: () -> Unit, products: () -> Unit, shorts: () -> Unit, apps: () -> Unit, trading: () -> Unit) {
+private fun StudiosScreen(books: () -> Unit, products: () -> Unit, shorts: () -> Unit, apps: () -> Unit) {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item { Text("Creation Studios", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold); Text("Choose what you want to create. Nothing is published automatically.", color = Muted) }
         item { StudioCard("Book Publishing Studio", "Demand-led English books with no fixed quantity cap. The agent creates only distinct, quality-checked opportunities within free capacity.", Icons.Default.MenuBook, books) }
         item { StudioCard("Digital Product Studio", "Demand-led templates, printables, educational kits and other useful downloads. No fixed per-studio quantity cap.", Icons.Default.Inventory2, products) }
         item { StudioCard("YouTube Shorts Studio", "One 40-second English Short candidate per day, with preview and manual approval safeguards.", Icons.Default.SmartDisplay, shorts) }
         item { StudioCard("Android App Opportunity & Build Studio", "One global opportunity research cycle per month. This studio is not automated yet; no manual project brief is required.", Icons.Default.Android, apps) }
-        item { StudioCard("XAUUSD Trading Assistant", "Daily XAUUSD market analysis, one validated setup at most, or NO TRADE. Manual Exness MT5 execution only.", Icons.Default.ShowChart, trading) }
     }
 }
 
