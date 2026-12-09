@@ -1,5 +1,6 @@
 import { routeUserAuth, authenticateUser, loadUserProviderCredential, encryptUserProviderCredential } from "./auth.js";
 import { reserveUniqueContent } from "./duplicateGuard.js";
+import { routePublishing } from "./publishing.js";
 import { getXauMarketSnapshot } from "./xauMarket.js";
 import { getPersonalTwelveDataSnapshot } from "./xauTwelveData.js";
 const JSON_HEADERS = { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" };
@@ -934,11 +935,15 @@ function hasValidCredentialEncryptionKey(env) {
 }
 async function handle(request, env) {
   const url = new URL(request.url);
+  const publicPublishingResponse = await routePublishing(request, env, url, null);
+  if (publicPublishingResponse) return publicPublishingResponse;
   const accountResponse = await routeUserAuth(request, env, url);
   if (accountResponse) return accountResponse;
   if (url.pathname.startsWith("/v2/")) {
     const user = await authenticateUser(request, env);
     if (!user) return json({ error: "UNAUTHORIZED" }, 401);
+    const publishingResponse = await routePublishing(request, env, url, user);
+    if (publishingResponse) return publishingResponse;
     return handleUserApi(request, env, url, user);
   }
   if (url.pathname === "/health" && request.method === "GET") return json({ ok: true, service: "MyEarning AI Agent", configured: Boolean(env.DB && hasValidCredentialEncryptionKey(env)), legacyConfigured: Boolean(env.APP_ACCESS_TOKEN && env.GEMINI_API_KEY && env.DB), diagnostics: { databaseBound: Boolean(env.DB), encryptionKeyPresent: Boolean(env.USER_CREDENTIALS_ENCRYPTION_KEY), encryptionKeyValid: hasValidCredentialEncryptionKey(env), encryptionKeyDecodedBytes: credentialEncryptionKeyDecodedBytes(env) } });
