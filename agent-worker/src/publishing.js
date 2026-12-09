@@ -39,7 +39,10 @@ async function decrypt(env, value) {
 function safe(value, max = 180) {
   return String(value || "").replace(/[\\u0000-\\u001f\\u007f]/g, " ").trim().slice(0, max);
 }
+function escapeHtml(value) { return String(value).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;"); }
 function page(title, message, ok = false) {
+  title = escapeHtml(title);
+  message = escapeHtml(message);
   const color = ok ? "#137333" : "#b3261e";
   const deepLink = ok ? '<p><a href="myearningai://oauth/success?platform=youtube">Return to MyEarning AI</a></p>' : "";
   return new Response(`<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title></head><body style="font:16px system-ui;max-width:560px;margin:12vh auto;padding:24px;color:#172033"><h2 style="color:${color}">${title}</h2><p>${message}</p>${deepLink}</body></html>`, {
@@ -92,6 +95,8 @@ async function callbackYouTube(request, env, url) {
       headers: { authorization: "Bearer " + token.access_token }
     });
     if (!channelResponse.ok) return page("Channel lookup failed", "Google authorized the account, but YouTube did not return a channel. Check that a channel exists and retry.");
+    const grantedScopes = String(token.scope || "").split(" ").filter(Boolean);
+    if (!grantedScopes.includes(YOUTUBE_SCOPE)) return page("Permission not granted", "MyEarning AI needs YouTube upload permission. Please reconnect and approve the requested scope.");
     const channelData = await channelResponse.json();
     const channel = channelData.items?.[0];
     if (!channel?.id) return page("YouTube channel not found", "Create a YouTube channel for this Google account, then connect again.");
