@@ -50,7 +50,7 @@ fun AgentConnectionScreen(back: () -> Unit) {
         val ready = readiness.optBoolean("readyForGeneration")
         val blockers = mutableListOf<String>()
         if (!encryptionReady) blockers.add("Backend encryption is not ready")
-        if (!providerReady) blockers.add("Add and test your own Gemini/OpenAI API key")
+        if (!providerReady) blockers.add("Add and test your own Gemini free-tier API key")
         if (emergencyStop) blockers.add("Emergency stop is active")
         else if (paused) blockers.add("Automation is paused")
         readinessSummary = if (ready) "Ready for generation. Automation is enabled." else blockers.joinToString(" • ").ifBlank { "Readiness check incomplete." }
@@ -114,7 +114,7 @@ fun AgentConnectionScreen(back: () -> Unit) {
                 val available = saved.optJSONArray("availableProviders")
                 availableProviders = if (available == null) emptyList() else (0 until available.length()).map { available.getString(it) }
                 refreshReadiness()
-                "Signed in. " + if (configured) "Your AI provider is configured." else "Choose Gemini or OpenAI and add your own API key."
+                "Signed in. " + if (configured) "Your AI provider is configured." else "Add your Gemini free-tier API key."
             }
         }
     }
@@ -176,7 +176,7 @@ fun AgentConnectionScreen(back: () -> Unit) {
                                 availableProviders = if (available == null) emptyList() else (0 until available.length()).map { available.getString(it) }
                                 refreshReadiness()
                                 AgentSyncScheduler.ensureScheduled(context)
-                                "Signed in. " + if (configured) "Your AI provider is ready." else "Now add your Gemini or OpenAI API key."
+                                "Signed in. " + if (configured) "Your AI provider is ready." else "Now add your Gemini free-tier API key."
                             }
                         }
                     },
@@ -226,40 +226,29 @@ fun AgentConnectionScreen(back: () -> Unit) {
                 }
             }
             item {
-                Text("Choose your AI provider", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Text("AI provider — zero-cost mode", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Text(
+                    "Automatic generation uses Google Gemini free tier only. OpenAI API is disabled because it may become paid when free credits end. Do not use a Google project with Cloud Billing enabled.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall
+                )
                 Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                    RadioButton(selected = provider == "gemini", onClick = { provider = "gemini" })
-                    Text("Google Gemini")
-                }
-                Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                    RadioButton(selected = provider == "openai", onClick = { provider = "openai" })
-                    Text("OpenAI")
-                }
-                Text("Optional fallback provider", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                    RadioButton(selected = fallbackProvider == "none", onClick = { fallbackProvider = "none" })
-                    Text("None")
-                }
-                Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                    RadioButton(selected = fallbackProvider == "gemini", enabled = provider != "gemini" && availableProviders.contains("gemini"), onClick = { fallbackProvider = "gemini" })
-                    Text("Gemini" + if (availableProviders.contains("gemini")) " (saved)" else " (add key first)")
-                }
-                Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                    RadioButton(selected = fallbackProvider == "openai", enabled = provider != "openai" && availableProviders.contains("openai"), onClick = { fallbackProvider = "openai" })
-                    Text("OpenAI" + if (availableProviders.contains("openai")) " (saved)" else " (add key first)")
+                    RadioButton(selected = true, onClick = { provider = "gemini"; fallbackProvider = "none" })
+                    Text("Google Gemini (free tier only)")
                 }
                 Button(
-                    enabled = !busy && backendReady && availableProviders.contains(provider) &&
-                        (fallbackProvider == "none" || (fallbackProvider != provider && availableProviders.contains(fallbackProvider))),
+                    enabled = !busy && backendReady && availableProviders.contains("gemini"),
                     onClick = { runTask {
-                        api.selectProvider(provider, fallbackProvider.takeIf { it != "none" })
-                        "Primary provider: " + provider.uppercase() + "; fallback: " + fallbackProvider.uppercase() + "."
+                        provider = "gemini"
+                        fallbackProvider = "none"
+                        api.selectProvider("gemini", null)
+                        "Gemini is selected. OpenAI automatic usage remains disabled."
                     } },
                     modifier = Modifier.fillMaxWidth()
-                ) { Text("Save provider selection") }
+                ) { Text("Use Gemini only") }
                 OutlinedTextField(
                     value = apiKey, onValueChange = { apiKey = it },
-                    modifier = Modifier.fillMaxWidth(), label = { Text("Your ${if (provider == "openai") "OpenAI" else "Gemini"} API key") },
+                    modifier = Modifier.fillMaxWidth(), label = { Text("Your Gemini free-tier API key") },
                     singleLine = true, visualTransformation = PasswordVisualTransformation()
                 )
                 Button(
@@ -267,7 +256,7 @@ fun AgentConnectionScreen(back: () -> Unit) {
                     onClick = {
                         val submittedKey = apiKey
                         runTask {
-                            api.saveProvider(provider, submittedKey)
+                            api.saveProvider("gemini", submittedKey)
                             val saved = api.providerStatus()
                             val available = saved.optJSONArray("availableProviders")
                             availableProviders = if (available == null) emptyList() else (0 until available.length()).map { available.getString(it) }
@@ -283,7 +272,7 @@ fun AgentConnectionScreen(back: () -> Unit) {
                 OutlinedButton(
                     enabled = !busy && configured,
                     onClick = { runTask {
-                        val result = api.testProvider(provider)
+                        val result = api.testProvider("gemini")
                         "Connection successful: " + result.optString("provider", provider).uppercase() + " is ready."
                     } },
                     modifier = Modifier.fillMaxWidth()
@@ -291,7 +280,7 @@ fun AgentConnectionScreen(back: () -> Unit) {
                 OutlinedButton(
                     enabled = !busy && configured,
                     onClick = { runTask {
-                        api.deleteProvider(provider)
+                        api.deleteProvider("gemini")
                         val saved = api.providerStatus()
                         provider = saved.optString("provider", "gemini").ifBlank { "gemini" }
                         fallbackProvider = saved.optString("fallbackProvider", "none").ifBlank { "none" }
@@ -299,7 +288,7 @@ fun AgentConnectionScreen(back: () -> Unit) {
                         availableProviders = if (available == null) emptyList() else (0 until available.length()).map { available.getString(it) }
                         configured = saved.optBoolean("configured")
                         apiKey = ""
-                        "Selected provider key deleted. Other provider keys remain saved."
+                        "Saved Gemini API key deleted. OpenAI keys, if any, are not used for automatic generation."
                     } },
                     modifier = Modifier.fillMaxWidth()
                 ) { Text("Delete saved API key") }
