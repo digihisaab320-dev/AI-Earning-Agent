@@ -121,3 +121,13 @@ CREATE TABLE IF NOT EXISTS user_agent_settings (
   updated_at TEXT NOT NULL,
   FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
 );
+
+
+-- Passphrase-only authentication for the three private accounts.
+CREATE TABLE IF NOT EXISTS user_passphrases (
+  user_id TEXT PRIMARY KEY,
+  passphrase_hash TEXT NOT NULL,
+  passphrase_salt TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
+);
