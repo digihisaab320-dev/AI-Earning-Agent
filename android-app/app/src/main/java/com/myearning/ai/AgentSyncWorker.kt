@@ -40,10 +40,7 @@ class AgentSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
         if (!store.isConfigured()) return Result.success()
         return try {
             val api = AgentApiClient(store)
-            // Read-only XAUUSD signal checks remain independent of content-generation pause.
-            // The backend must explicitly certify fresh broker data, news clearance and risk checks.
-            val market = api.tradingMarket()
-            maybeNotifyXauSetup(market)
+            // XAUUSD monitoring is intentionally disabled while the trading system is on hold.
             if (paused) return Result.success()
             val jobs = listOf("shorts", "book", "product").flatMap { api.listJobSummaries(it) }
                 .filter { it.status == "ready_for_review" }
