@@ -677,7 +677,7 @@ async function handleUserApi(request, env, url, user) {
         configured: providerConfigured
       },
       automation: { paused: automationPaused, emergencyStop },
-      ownerMigration: { completed: Boolean(migration), migratedAt: migration?.migrated_at || null },
+      ownerMigration: { completed: Boolean(migration), migratedAt: migration?.migrated_at || null, legacyGeminiKeyAvailable: Boolean(env.GEMINI_API_KEY) && !Boolean(migration) },
       readyForGeneration: Boolean(env.DB && encryptionKeyValid && providerConfigured && !automationPaused)
     });
   }
