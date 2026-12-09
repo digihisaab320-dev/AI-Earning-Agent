@@ -354,7 +354,7 @@ async function providerRoute(request, env, url, user) {
     return reply({
       provider: selected,
       fallbackProvider: settings?.fallback_provider || null,
-      configured: availableProviders.includes(selected),
+      configured: selected === "gemini" && availableProviders.includes("gemini"),
       availableProviders,
       updatedAt: settings?.updated_at || null
     });
