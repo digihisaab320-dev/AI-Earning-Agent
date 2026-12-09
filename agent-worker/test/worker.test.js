@@ -381,7 +381,7 @@ test("registration, login and provider tests are rate limited", async () => {
 });
 
 
-test("owner migration can preserve an already configured OpenAI key without a global Gemini key", async () => {
+test("owner migration preserves an existing OpenAI key but does not report zero-cost generation as configured", async () => {
   const env = {
     OWNER_MIGRATION_TOKEN: "owner-migration-test-token-with-32-plus-chars",
     DB: {
@@ -401,7 +401,7 @@ test("owner migration can preserve an already configured OpenAI key without a gl
     headers: { authorization: "Bearer owner-session", "x-owner-migration-token": env.OWNER_MIGRATION_TOKEN }
   }), env);
   assert.equal(response.status, 200);
-  assert.equal((await response.json()).providerConfigured, true);
+  assert.equal((await response.json()).providerConfigured, false);
 });
 
 
