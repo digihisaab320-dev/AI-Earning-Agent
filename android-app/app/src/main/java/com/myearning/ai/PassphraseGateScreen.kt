@@ -41,7 +41,7 @@ fun PassphraseGateScreen(onUnlocked: () -> Unit, onFirstTimeSetup: () -> Unit) {
     var needsKey by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("Enter your private passphrase to continue.") }
-    var error by remember { mutableStateOf(false) }
+    var hasError by remember { mutableStateOf(false) }
 
     fun runTask(action: () -> String, onSuccess: () -> Unit = {}) {
         busy = true
@@ -60,7 +60,7 @@ fun PassphraseGateScreen(onUnlocked: () -> Unit, onFirstTimeSetup: () -> Unit) {
             }
             Handler(Looper.getMainLooper()).post {
                 message = result.first
-                error = result.second
+                hasError = result.second
                 busy = false
                 if (!result.second) onSuccess()
             }
@@ -135,7 +135,7 @@ fun PassphraseGateScreen(onUnlocked: () -> Unit, onFirstTimeSetup: () -> Unit) {
             ) { Text(if (busy) "Saving securely…" else "Save and continue") }
         }
         Spacer(Modifier.height(16.dp))
-        Text(message, color = if (error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(message, color = if (hasError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(24.dp))
         Text(
             "Three separate accounts • private data • Gemini only • zero-cost mode",
