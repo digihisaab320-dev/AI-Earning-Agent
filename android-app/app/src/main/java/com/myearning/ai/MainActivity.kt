@@ -136,7 +136,9 @@ private fun writeIdeas(context: Context, ideas: List<Idea>) {
 @Composable
 private fun MyEarningApp(openTradingFromNotification: Boolean = false, onTradingDestinationConsumed: () -> Unit = {}) {
     val context = LocalContext.current
-    var page by rememberSaveable { mutableStateOf(if (AgentConnectionStore(context).isConfigured()) "Home" else "Agent Connection") }
+    var page by rememberSaveable { mutableStateOf("Home") }
+    var unlocked by rememberSaveable { mutableStateOf(false) }
+    var showFirstTimeSetup by rememberSaveable { mutableStateOf(false) }
     var ideas by remember { mutableStateOf(readIdeas(context)) }
     var paused by rememberSaveable { mutableStateOf(accountPrefs(context).getBoolean("paused", true)) }
 
@@ -151,6 +153,19 @@ private fun MyEarningApp(openTradingFromNotification: Boolean = false, onTrading
     val navIcons = listOf(Icons.Default.Home, Icons.Default.Search, Icons.Default.MenuBook, Icons.Default.MoreHoriz)
 
     MaterialTheme(colorScheme = lightColorScheme(primary = Purple, secondary = Blue, background = Page, surface = Color.White)) {
+        if (!unlocked) {
+            if (showFirstTimeSetup) {
+                AgentConnectionScreen { showFirstTimeSetup = false }
+            } else {
+                PassphraseGateScreen(
+                    onUnlocked = {
+                        unlocked = true
+                        page = if (openTradingFromNotification) "Trading" else "Home"
+                    },
+                    onFirstTimeSetup = { showFirstTimeSetup = true }
+                )
+            }
+        } else {
         Scaffold(
             containerColor = Page,
             topBar = {
@@ -196,6 +211,7 @@ private fun MyEarningApp(openTradingFromNotification: Boolean = false, onTrading
                     })
                 }
             }
+        }
         }
     }
 
