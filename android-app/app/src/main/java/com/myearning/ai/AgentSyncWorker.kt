@@ -40,10 +40,6 @@ class AgentSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
         if (!store.isConfigured()) return Result.success()
         return try {
             val api = AgentApiClient(store)
-            // Read-only XAUUSD signal checks remain independent of content-generation pause.
-            // The backend must explicitly certify fresh broker data, news clearance and risk checks.
-            val market = api.tradingMarket()
-            maybeNotifyXauSetup(market)
             if (paused) return Result.success()
             val jobs = listOf("shorts", "book", "product").flatMap { api.listJobSummaries(it) }
                 .filter { it.status == "ready_for_review" }
@@ -68,54 +64,6 @@ class AgentSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
         } catch (_: Exception) {
             Result.retry()
         }
-    }
-
-    private fun maybeNotifyXauSetup(market: org.json.JSONObject) {
-        val signal = market.optString("signal").uppercase()
-        val setupId = market.optString("setupId")
-        val candidate = XauSignalAlertCandidate(
-            signal = signal,
-            setupScore = market.optInt("setupScore", 0),
-            setupId = setupId,
-            quoteAsOf = market.optString("quoteAsOf"),
-            validUntil = market.optString("validUntil"),
-            tradableDataVerified = market.optBoolean("tradableDataVerified", false),
-            brokerQuoteVerified = market.optBoolean("brokerQuoteVerified", false),
-            newsFilterPassed = market.optBoolean("newsFilterPassed", false),
-            dataQuality = market.optString("dataQuality")
-        )
-        if (!isEligibleXauSignalAlert(candidate, System.currentTimeMillis())) return
-
-        val context = applicationContext
-        if (Build.VERSION.SDK_INT >= 33 &&
-            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
-        val prefs = context.getSharedPreferences("agent_sync_" + AgentConnectionStore(context).userId(), Context.MODE_PRIVATE)
-        if (prefs.getString("last_xau_setup_id", null) == setupId) return
-        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        if (Build.VERSION.SDK_INT >= 26) {
-            manager.createNotificationChannel(NotificationChannel("xau_signals", "XAUUSD trading setups", NotificationManager.IMPORTANCE_HIGH))
-        }
-        val intent = Intent(context, MainActivity::class.java)
-            .putExtra("open_trading", true)
-            .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-        val pending = PendingIntent.getActivity(
-            context, 4103, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-        val notification = NotificationCompat.Builder(context, "xau_signals")
-            .setSmallIcon(android.R.drawable.stat_notify_more)
-            .setContentTitle("XAUUSD $signal setup available")
-            .setContentText("Quality score ${candidate.setupScore}/100 • Review entry, stop-loss and targets in Studio.")
-            .setStyle(NotificationCompat.BigTextStyle().bigText(
-                "A verified XAUUSD $signal setup passed the strategy, VWAP, news and risk filters. Open Studio and review it before deciding."
-            ))
-            .setContentIntent(pending)
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setAutoCancel(true)
-            .build()
-        try {
-            NotificationManagerCompat.from(context).notify(4103, notification)
-            prefs.edit().putString("last_xau_setup_id", setupId).apply()
-        } catch (_: SecurityException) { }
     }
 
     private fun notifyReady(count: Int, title: String) {
