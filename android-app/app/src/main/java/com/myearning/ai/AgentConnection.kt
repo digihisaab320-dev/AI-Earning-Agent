@@ -133,6 +133,24 @@ class AgentApiClient(private val store: AgentConnectionStore) {
         return result
     }
 
+    fun authenticatePassphrase(endpoint: String, passphrase: String): JSONObject {
+        store.setEndpoint(endpoint)
+        val result = request("/v1/auth/passphrase/login", "POST", JSONObject().put("passphrase", passphrase), false)
+        val sessionToken = result.getJSONObject("session").getString("token")
+        val userId = result.getJSONObject("user").getString("id")
+        store.save(endpoint, sessionToken, userId)
+        return result
+    }
+
+    fun setupPassphrases(passphrases: List<String>, ownerMigrationToken: String): JSONObject {
+        require(passphrases.size == 3) { "THREE_VALID_PASSPHRASES_REQUIRED" }
+        return request(
+            "/v1/auth/passphrase/setup", "POST",
+            JSONObject().put("passphrases", JSONArray(passphrases)),
+            true, mapOf("X-Owner-Migration-Token" to ownerMigrationToken)
+        )
+    }
+
     fun resendVerification(email: String): JSONObject =
         request("/v1/auth/resend-verification", "POST", JSONObject().put("email", email), false)
     fun requestPasswordReset(email: String): JSONObject =
