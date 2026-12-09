@@ -93,3 +93,5 @@ def main():
       "Research only; not a live trading recommendation."],"comparisons":all_rows}
     (out/"summary.json").write_text(json.dumps(meta,indent=2)); print(json.dumps(meta,indent=2))
 if __name__=="__main__": main()
+
+# Validation runner: fixed OOS period 2024-12-09 through 2025-12-08.
