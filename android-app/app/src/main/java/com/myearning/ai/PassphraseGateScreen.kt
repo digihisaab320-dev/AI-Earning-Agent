@@ -98,7 +98,11 @@ fun PassphraseGateScreen(onUnlocked: () -> Unit, onFirstTimeSetup: () -> Unit) {
                         else "Welcome back. Your workspace is unlocked."
                     }, onSuccess = {
                         passphrase = ""
-                        if (keyRequired) needsKey = true else { askNotificationPermission(); onUnlocked() }
+                        if (keyRequired) needsKey = true else {
+                            store.markDeviceTrusted()
+                            askNotificationPermission()
+                            onUnlocked()
+                        }
                     })
                 }
             ) { Text(if (busy) "Please wait…" else "Next") }
@@ -124,6 +128,7 @@ fun PassphraseGateScreen(onUnlocked: () -> Unit, onFirstTimeSetup: () -> Unit) {
                         api.saveProvider("gemini", submitted)
                         api.testProvider("gemini")
                         api.selectProvider("gemini", null)
+                        store.markDeviceTrusted()
                         AgentSyncScheduler.ensureScheduled(context)
                         "Gemini key encrypted and verified. Workspace unlocked."
                     }, onSuccess = {
