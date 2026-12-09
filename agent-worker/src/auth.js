@@ -280,6 +280,7 @@ async function authRoute(request, env, url) {
     const accounts = await env.DB.prepare(
       "SELECT u.id,u.email,u.disabled_at,p.passphrase_hash,p.passphrase_salt FROM user_passphrases p JOIN users u ON u.id=p.user_id ORDER BY p.created_at LIMIT 3"
     ).all();
+    if (!(accounts.results || []).length) return reply({ error: "PASSPHRASE_SETUP_NOT_COMPLETED" }, 409);
     let matched = null;
     for (const account of accounts.results || []) {
       const candidate = await passwordHash(phrase, fromBase64(account.passphrase_salt));
