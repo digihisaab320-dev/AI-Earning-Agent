@@ -163,7 +163,10 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
                             Text("Quality checks", fontWeight = FontWeight.SemiBold)
                             for (q in 0 until qa.length()) {
                                 val check = qa.optJSONObject(q) ?: continue
-                                Text((if (check.optBoolean("passed")) "✓ " else "⚠ ") + check.optString("check") + ": " + check.optString("detail"), style = MaterialTheme.typography.bodySmall)
+                                val exportVerifiedOnDevice = check.optString("check") == "final_deliverable_export" && preparedFiles.containsKey(job.id)
+                                val passed = check.optBoolean("passed") || exportVerifiedOnDevice
+                                val detail = if (exportVerifiedOnDevice) "Verified on this Android device: ${preparedFiles[job.id]?.name}" else check.optString("detail")
+                                Text((if (passed) "✓ " else "⚠ ") + check.optString("check") + ": " + detail, style = MaterialTheme.typography.bodySmall)
                             }
                         }
                         if (job.status == "ready_for_review" && job.reviewDecision.isBlank()) {
