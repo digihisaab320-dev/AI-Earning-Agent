@@ -112,7 +112,10 @@ fun PassphraseGateScreen(onUnlocked: () -> Unit, onFirstTimeSetup: () -> Unit) {
                         api.selectProvider("gemini", null)
                         AgentSyncScheduler.ensureScheduled(context)
                         "Gemini key encrypted and verified. Workspace unlocked."
-                    }, onSuccess = onUnlocked)
+                    }, onSuccess = {
+                        apiKey = ""
+                        onUnlocked()
+                    })
                 }
             ) { Text(if (busy) "Saving securely…" else "Save and continue") }
         }
