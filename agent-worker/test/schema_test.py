@@ -9,14 +9,17 @@ db.executescript((root / "migrations/0002_user_scoped_data.sql").read_text())
 db.executescript((root / "migrations/0003_email_verification_password_recovery.sql").read_text())
 db.executescript((root / "migrations/0004_user_sales_ledger.sql").read_text())
 db.executescript((root / "migrations/0005_global_content_fingerprints.sql").read_text())
+db.executescript((root / "migrations/0006_passphrase_accounts.sql").read_text())
+db.executescript((root / "migrations/0007_shared_continuous_sequence.sql").read_text())
+db.executescript((root / "migrations/0008_user_publishing_integrations.sql").read_text())
 # Re-applying all additive migrations is safe for repeated deployments.
-for migration in ("0003_email_verification_password_recovery.sql", "0004_user_sales_ledger.sql", "0005_global_content_fingerprints.sql"):
+for migration in ("0003_email_verification_password_recovery.sql", "0004_user_sales_ledger.sql", "0005_global_content_fingerprints.sql", "0006_passphrase_accounts.sql", "0007_shared_continuous_sequence.sql", "0008_user_publishing_integrations.sql"):
     db.executescript((root / "migrations" / migration).read_text())
 
 tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
 required = {"users", "user_sessions", "provider_credentials", "user_agent_settings",
             "user_jobs", "user_scheduled_tasks", "user_daily_runs",
-            "user_daily_limits", "user_audit_log", "auth_rate_limits", "user_migration_state", "verified_emails", "email_action_tokens", "user_sales_entries", "global_content_fingerprints", "global_content_registry_state"}
+            "user_daily_limits", "user_audit_log", "auth_rate_limits", "user_migration_state", "verified_emails", "email_action_tokens", "user_sales_entries", "global_content_fingerprints", "global_content_registry_state", "shared_automation_state", "user_platform_connections", "user_oauth_states", "user_publish_jobs"}
 assert required <= tables, f"Missing tables: {required - tables}"
 
 for user_id, email in (("u1", "one@example.test"), ("u2", "two@example.test")):
@@ -173,3 +176,75 @@ db.execute(
     (owner_id, owner_id),
 )
 assert db.execute("SELECT automation_paused FROM user_agent_settings WHERE user_id=?", (owner_id,)).fetchone()[0] == 0
+
+
+# Publishing connections and publish authorization are strictly account-scoped.
+db.execute(
+    """INSERT INTO user_platform_connections
+       (id,user_id,platform,external_account_id,account_label,access_token_ciphertext,created_at,updated_at)
+       VALUES('yt-u1','u1','youtube','channel-u1','Owner channel','cipher-u1','now','now')"""
+)
+db.execute(
+    """INSERT INTO user_platform_connections
+       (id,user_id,platform,external_account_id,account_label,access_token_ciphertext,created_at,updated_at)
+       VALUES('yt-u2','u2','youtube','channel-u2','Friend channel','cipher-u2','now','now')"""
+)
+assert db.execute("SELECT access_token_ciphertext FROM user_platform_connections WHERE user_id='u1'").fetchone()[0] == "cipher-u1"
+assert db.execute("SELECT COUNT(*) FROM user_platform_connections WHERE user_id='u1' AND id='yt-u2'").fetchone()[0] == 0
+try:
+    db.execute(
+        """INSERT INTO user_platform_connections
+           (id,user_id,platform,created_at,updated_at)
+           VALUES('yt-u1-duplicate','u1','youtube','now','now')"""
+    )
+    raise AssertionError("A user must not have duplicate active platform connection rows")
+except sqlite3.IntegrityError:
+    pass
+
+db.execute(
+    """INSERT INTO user_oauth_states(id,user_id,platform,state_hash,redirect_uri,expires_at,created_at)
+       VALUES('oauth-u1','u1','youtube','state-hash-u1','https://agent.example/oauth/youtube/callback','later','now')"""
+)
+assert db.execute("SELECT user_id FROM user_oauth_states WHERE state_hash='state-hash-u1'").fetchone()[0] == "u1"
+try:
+    db.execute(
+        """INSERT INTO user_oauth_states(id,user_id,platform,state_hash,redirect_uri,expires_at,created_at)
+           VALUES('oauth-u1-replay','u2','youtube','state-hash-u1','https://agent.example/oauth/youtube/callback','later','now')"""
+    )
+    raise AssertionError("OAuth state hashes must be globally unique and non-replayable")
+except sqlite3.IntegrityError:
+    pass
+
+# Publishing requires an already-owned user job; a separate explicit
+# publish_confirmed_at timestamp is mandatory in addition to content approval.
+try:
+    db.execute(
+        """INSERT INTO user_publish_jobs
+           (id,user_id,source_job_id,platform,status,idempotency_key,content_approved_at,created_at,updated_at)
+           VALUES('pub-no-confirm','u1','j1','youtube','queued','key-no-confirm','now','now','now')"""
+    )
+    raise AssertionError("Publishing without a second explicit confirmation was accepted")
+except sqlite3.IntegrityError:
+    pass
+
+db.execute(
+    """UPDATE user_jobs SET review_decision='approved',reviewed_at='now' WHERE id='j1' AND user_id='u1'"""
+)
+db.execute(
+    """INSERT INTO user_publish_jobs
+       (id,user_id,source_job_id,platform,status,idempotency_key,content_approved_at,publish_confirmed_at,created_at,updated_at)
+       VALUES('pub-u1','u1','j1','youtube','queued','key-u1','now','now','now','now')"""
+)
+assert db.execute("SELECT COUNT(*) FROM user_publish_jobs WHERE user_id='u1' AND source_job_id='j1'").fetchone()[0] == 1
+assert db.execute("SELECT COUNT(*) FROM user_publish_jobs WHERE user_id='u2' AND id='pub-u1'").fetchone()[0] == 0
+try:
+    db.execute(
+        """INSERT INTO user_publish_jobs
+           (id,user_id,source_job_id,platform,status,idempotency_key,content_approved_at,publish_confirmed_at,created_at,updated_at)
+           VALUES('pub-u1-duplicate','u1','j1','youtube','queued','key-u1-duplicate','now','now','now','now')"""
+    )
+    raise AssertionError("Duplicate publish to the same platform was accepted")
+except sqlite3.IntegrityError:
+    pass
+
+print("Publishing integration tables, per-account isolation, OAuth state uniqueness, and explicit publish confirmation passed.")
