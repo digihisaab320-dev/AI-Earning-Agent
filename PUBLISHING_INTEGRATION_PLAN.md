@@ -58,3 +58,14 @@ Never put these values in Git, APK resources, app preferences, logs, or chat mes
 
 ## Current status
 This commit adds the additive database foundation and this implementation contract only. It does not connect any live platform, apply the migration to production, upload content, or authorize publishing. Production deployment remains manual.
+
+
+## Implementation status — 10 December 2026
+- Implemented in source: per-user YouTube OAuth start/callback, short-lived one-time hashed state bound to the authenticated account, Google upload-scope consent, offline access request, channel lookup, AES-GCM token encryption, account-scoped connection listing, and disconnect/revoke handling.
+- Implemented in Android source: YouTube connect/open-browser, connection status refresh, disconnect control, and OAuth return deep link.
+- Automated tests added for OAuth state/account binding, scope request, connection list isolation, and unauthenticated route rejection.
+- Not deployed: production D1 migration 0008 and Worker changes remain behind manual deployment approval.
+- Not yet implemented: access-token refresh on upload, YouTube resumable MP4 upload, publish-job execution/status UI, second Publish Now flow, and end-to-end platform verification.
+- Gumroad: current public API documentation does not support product file upload through the public API; app prepares files and hands off to Gumroad dashboard until an official supported API path is available.
+- Amazon KDP / Google Play Books: package preparation and manual platform hand-off only.
+- Required Cloudflare Worker secrets for YouTube: GOOGLE_OAUTH_CLIENT_ID, GOOGLE_OAUTH_CLIENT_SECRET, GOOGLE_OAUTH_REDIRECT_URI. The redirect URI must exactly match the Google Cloud OAuth client configuration and point to /v1/publishing/youtube/callback. Never commit these secrets.
