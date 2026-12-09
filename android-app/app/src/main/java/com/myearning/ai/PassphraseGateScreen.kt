@@ -75,18 +75,16 @@ fun PassphraseGateScreen(onUnlocked: () -> Unit, onFirstTimeSetup: () -> Unit) {
                 modifier = Modifier.fillMaxWidth(),
                 onClick = {
                     val submitted = passphrase
+                    var keyRequired = false
                     runTask({
                         val result = api.authenticatePassphrase(endpoint, submitted)
-                        passphrase = ""
-                        if (result.optBoolean("providerConfigured")) {
-                            AgentSyncScheduler.ensureScheduled(context)
-                            "Welcome back. Your workspace is unlocked."
-                        } else {
-                            needsKey = true
-                            "First-time setup: add your Gemini API key once."
-                        }
+                        keyRequired = !result.optBoolean("providerConfigured")
+                        AgentSyncScheduler.ensureScheduled(context)
+                        if (keyRequired) "First-time setup: add your Gemini API key once."
+                        else "Welcome back. Your workspace is unlocked."
                     }, onSuccess = {
-                        if (!needsKey) onUnlocked()
+                        passphrase = ""
+                        if (keyRequired) needsKey = true else onUnlocked()
                     })
                 }
             ) { Text(if (busy) "Please wait…" else "Next") }
@@ -112,7 +110,6 @@ fun PassphraseGateScreen(onUnlocked: () -> Unit, onFirstTimeSetup: () -> Unit) {
                         api.saveProvider("gemini", submitted)
                         api.testProvider("gemini")
                         api.selectProvider("gemini", null)
-                        apiKey = ""
                         AgentSyncScheduler.ensureScheduled(context)
                         "Gemini key encrypted and verified. Workspace unlocked."
                     }, onSuccess = onUnlocked)
