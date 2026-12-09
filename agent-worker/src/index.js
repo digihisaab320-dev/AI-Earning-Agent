@@ -503,6 +503,7 @@ async function processNextUserScheduledTask(env) {
   }
 }
 async function runUserAutomation(env) {
+  if (env.GEMINI_FREE_TIER_ONLY !== "true") return { status: "paused", reason: "FREE_TIER_NOT_CONFIRMED_ZERO_COST" };
   const day = localClock().date;
   const activeUsers = await env.DB.prepare(
     "SELECT settings.user_id FROM user_agent_settings settings " +
@@ -657,7 +658,7 @@ async function handleUserApi(request, env, url, user) {
     ]);
     const availableProviders = (credentials.results || []).map(row => row.provider);
     const selectedProvider = settings?.selected_provider || "gemini";
-    const providerConfigured = availableProviders.includes(selectedProvider);
+    const providerConfigured = selectedProvider === "gemini" && availableProviders.includes("gemini") && env.GEMINI_FREE_TIER_ONLY === "true";
     const automationPaused = !settings || Number(settings.automation_paused) !== 0 || Number(settings.emergency_stop) !== 0;
     const emergencyStop = !settings || Number(settings.emergency_stop) !== 0;
     const encryptionKeyValid = hasValidCredentialEncryptionKey(env);
@@ -665,6 +666,7 @@ async function handleUserApi(request, env, url, user) {
       ok: true,
       account: { email: user.email, emailVerified: true },
       backend: { databaseBound: Boolean(env.DB), encryptionKeyValid },
+      aiCostPolicy: { mode: "free_only", openaiApiEnabled: false, geminiFreeTierConfirmed: env.GEMINI_FREE_TIER_ONLY === "true" },
       provider: {
         selected: selectedProvider,
         fallback: settings?.fallback_provider || null,
@@ -901,7 +903,7 @@ export default {
 
     const activeUser = await env.DB.prepare(
       "SELECT settings.user_id FROM user_agent_settings settings JOIN provider_credentials credentials " +
-      "ON credentials.user_id=settings.user_id WHERE settings.automation_paused=0 AND settings.emergency_stop=0 LIMIT 1"
+      "ON credentials.user_id=settings.user_id AND credentials.provider='gemini' WHERE settings.selected_provider='gemini' AND settings.automation_paused=0 AND settings.emergency_stop=0 LIMIT 1"
     ).first();
     if (activeUser) {
       ctx.waitUntil(runUserAutomation(env).catch(() => undefined));
