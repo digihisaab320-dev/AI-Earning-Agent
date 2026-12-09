@@ -30,3 +30,9 @@ The adapter requests 500 five-minute candles and uses a 60-second edge cache hin
 
 ## Validation status
 Unit tests cover valid data, incomplete-candle exclusion, stale data, provider quota errors, network errors, and missing keys. A successful unit test does not prove the deployed Worker secret is configured or that Twelve Data is suitable as a broker execution feed.
+
+## Tokyo M5 research evaluator
+
+The backend includes a research-only evaluator for the agreed Tokyo setup: the 30 minutes before the Tokyo 09:00 JST open plus the first 30 minutes after it, followed by the first completed M5 close outside the range. The evaluator requires all 12 range candles, chooses the first breakout of the Tokyo session, uses the next M5 bar open for the historical entry, places the stop at the opposite range boundary, and calculates a 1:2 target.
+
+Important execution limitation: this adapter intentionally returns `signal: NO_TRADE` and `canNotify: false` even when it finds a historical candidate. With completed candles only, the next candle open is not available until that candle has already completed, so it cannot support a timely live entry. It also lacks verified Exness bid/ask and spread. The Android screen labels these values as historical research only. This is not a live signal engine and is not a substitute for broker-grade feed validation.
