@@ -104,7 +104,7 @@ class AgentSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
         val notification = NotificationCompat.Builder(context, "xau_signals")
             .setSmallIcon(android.R.drawable.stat_notify_more)
             .setContentTitle("XAUUSD $signal setup available")
-            .setContentText("Quality score $score/100 • Review entry, stop-loss and targets in Studio.")
+            .setContentText("Quality score ${candidate.setupScore}/100 • Review entry, stop-loss and targets in Studio.")
             .setStyle(NotificationCompat.BigTextStyle().bigText(
                 "A verified XAUUSD $signal setup passed the strategy, VWAP, news and risk filters. Open Studio and review it before deciding."
             ))
