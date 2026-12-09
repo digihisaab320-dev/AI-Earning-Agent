@@ -207,6 +207,13 @@ class AgentApiClient(private val store: AgentConnectionStore) {
     fun tradingMarket(): JSONObject = request("/v2/trading/market", "GET", null, true)
     fun personalTradingMarket(): JSONObject = request("/v2/trading/personal-market", "GET", null, true)
     fun salesLedger(): JSONObject = request("/v2/sales", "GET", null, true)
+    fun publishingConnections(): JSONObject = request("/v2/publishing/connections", "GET", null, true)
+    fun connectYouTube(): JSONObject = request("/v2/publishing/youtube/connect", "POST", JSONObject(), true)
+    fun disconnectPublishing(platform: String): JSONObject =
+        request("/v2/publishing/connections/$platform", "DELETE", null, true)
+    fun gumroadPublishingStatus(): JSONObject =
+        request("/v2/publishing/gumroad/connect", "POST", JSONObject(), true)
+
     fun recordSalesEntry(entryType: String, amountMinor: Long, currency: String, channel: String, occurredAt: String, note: String): JSONObject =
         request("/v2/sales", "POST", JSONObject()
             .put("entryType", entryType)
