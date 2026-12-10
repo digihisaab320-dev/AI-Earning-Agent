@@ -228,8 +228,8 @@ class AgentApiClient(private val store: AgentConnectionStore) {
             setRequestProperty("Authorization", "Bearer ${store.token()}")
             setRequestProperty("X-Source-Job-Id", jobId)
             setRequestProperty("X-Publish-Confirmed", "true")
-            setRequestProperty("X-Video-Title", title.take(100))
-            setRequestProperty("X-Video-Description", description.take(4500))
+            setRequestProperty("X-Video-Title", java.net.URLEncoder.encode(title.take(100), "UTF-8"))
+            setRequestProperty("X-Video-Description", java.net.URLEncoder.encode(description.take(4500), "UTF-8"))
             setRequestProperty("X-Video-Privacy", privacy)
         }
         try {
