@@ -2,6 +2,7 @@ import { routeUserAuth, authenticateUser, loadUserProviderCredential, encryptUse
 import { reserveUniqueContent } from "./duplicateGuard.js";
 import { routePublishing } from "./publishing.js";
 import { oauthConnectPage } from "./oauthConnectPage.js";
+import { passphraseSetupPage } from "./passphraseSetupPage.js";
 import { getXauMarketSnapshot } from "./xauMarket.js";
 import { getPersonalTwelveDataSnapshot } from "./xauTwelveData.js";
 const JSON_HEADERS = { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" };
@@ -937,6 +938,7 @@ function hasValidCredentialEncryptionKey(env) {
 async function handle(request, env) {
   const url = new URL(request.url);
   if (url.pathname === "/connect" && request.method === "GET") return oauthConnectPage();
+  if (url.pathname === "/setup-passphrases" && request.method === "GET") return passphraseSetupPage();
   const publicPublishingResponse = await routePublishing(request, env, url, null);
   if (publicPublishingResponse) return publicPublishingResponse;
   const accountResponse = await routeUserAuth(request, env, url);
