@@ -163,8 +163,12 @@ async function freshYouTubeAccessToken(env, userId) {
 async function publishYouTubeVideo(request, env, user) {
   if (request.headers.get("x-publish-confirmed") !== "true") return json({ error: "EXPLICIT_PUBLISH_CONFIRMATION_REQUIRED" }, 400);
   const jobId = safe(request.headers.get("x-source-job-id"), 80);
-  const title = safe(request.headers.get("x-video-title"), 100);
-  const description = safe(request.headers.get("x-video-description"), 4500);
+  const decodeHeader = value => {
+    try { return decodeURIComponent(String(value || "").replace(/\\+/g, " ")); }
+    catch { return ""; }
+  };
+  const title = safe(decodeHeader(request.headers.get("x-video-title")), 100);
+  const description = safe(decodeHeader(request.headers.get("x-video-description")), 4500);
   const privacy = safe(request.headers.get("x-video-privacy") || "private", 16);
   if (!jobId || !title || !description || !["private", "unlisted", "public"].includes(privacy)) return json({ error: "INVALID_PUBLISH_METADATA" }, 400);
   const contentType = request.headers.get("content-type") || "";
@@ -197,7 +201,7 @@ async function publishYouTubeVideo(request, env, user) {
     const accessToken = await freshYouTubeAccessToken(env, user.id);
     const metadata = {
       snippet: { title, description, categoryId: "27" },
-      status: { privacyStatus: privacy, selfDeclaredMadeForKids: false }
+      status: { privacyStatus: privacy }
     };
     const init = await fetch("https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status", {
       method: "POST",
@@ -210,7 +214,9 @@ async function publishYouTubeVideo(request, env, user) {
       body: JSON.stringify(metadata)
     });
     const uploadUrl = init.headers.get("location");
-    if (!init.ok || !uploadUrl || !uploadUrl.startsWith("https://")) throw new Error("YOUTUBE_UPLOAD_SESSION_FAILED");
+    let uploadHost = "";
+    try { uploadHost = new URL(uploadUrl || "").hostname; } catch {}
+    if (!init.ok || !uploadUrl || uploadHost !== "youtube.googleapis.com") throw new Error("YOUTUBE_UPLOAD_SESSION_FAILED");
     const uploaded = await fetch(uploadUrl, {
       method: "PUT",
       headers: { "content-type": "video/mp4", "content-length": String(video.byteLength) },
