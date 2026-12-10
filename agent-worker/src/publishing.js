@@ -214,8 +214,9 @@ async function gumroadApi(path, token, method, form) {
 }
 async function createGumroadDraft(request, env, user) {
   const jobId = safe(request.headers.get("x-source-job-id"), 80);
-  const productName = safe(decodeURIComponent(request.headers.get("x-product-name") || ""), 100);
-  const description = safe(decodeURIComponent(request.headers.get("x-product-description") || ""), 5000);
+  const decodeProductHeader = value => { try { return decodeURIComponent(String(value || "")); } catch { return ""; } };
+  const productName = safe(decodeProductHeader(request.headers.get("x-product-name")), 100);
+  const description = safe(decodeProductHeader(request.headers.get("x-product-description")), 5000);
   const priceMinor = Number(request.headers.get("x-product-price-minor"));
   if (!jobId || !productName || !description || !Number.isSafeInteger(priceMinor) || priceMinor < 1 || priceMinor > 100000000) {
     return json({ error: "INVALID_GUMROAD_PRODUCT_METADATA" }, 400);
@@ -297,7 +298,7 @@ async function publishGumroadDraft(request, env, user, draftId) {
       .bind(timestamp, timestamp, draftId, user.id).run();
     await env.DB.prepare(
       "INSERT INTO user_publish_jobs(id,user_id,source_job_id,platform,status,idempotency_key,content_approved_at,publish_confirmed_at,external_item_id,external_url,request_metadata_json,result_metadata_json,created_at,updated_at,completed_at) " +
-      "VALUES(?,?,?,'gumroad','published',?,?,?,?,?,?,?, ?,?, ?,?)"
+      "VALUES(?,?,?,'gumroad','published',?,?,?,?,?,?,?,?,?,?)"
     ).bind(crypto.randomUUID(), user.id, draft.source_job_id, user.id + ':' + draft.source_job_id + ':gumroad',
       draft.created_at, timestamp, draft.external_product_id, draft.external_url,
       JSON.stringify({ priceMinor: draft.price_minor, currency: draft.currency }),
