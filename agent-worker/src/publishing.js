@@ -235,8 +235,8 @@ async function createGumroadDraft(request, env, user) {
   try { token = await gumroadToken(env, user.id); }
   catch (error) { return json({ error: safe(error.message, 120) }, 409); }
   const connection = await env.DB.prepare("SELECT metadata_json FROM user_platform_connections WHERE user_id=? AND platform='gumroad'").bind(user.id).first();
-  let currency = "USD";
-  try { currency = safe(JSON.parse(connection?.metadata_json || "{}").currency || "USD", 8).toUpperCase(); } catch {}
+  let currency = "ACCOUNT_DEFAULT";
+  try { currency = safe(JSON.parse(connection?.metadata_json || "{}").currency || "ACCOUNT_DEFAULT", 8).toUpperCase(); } catch {}
   try {
     const presignForm = new URLSearchParams({ filename: "myearning-product.zip", file_size: String(bytes.byteLength) });
     const presign = await gumroadApi("/files/presign", token, "POST", presignForm);
