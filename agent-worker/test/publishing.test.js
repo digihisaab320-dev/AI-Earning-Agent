@@ -58,3 +58,35 @@ test("publishing routes reject unauthenticated connection management", async () 
     new URL("https://agent.example/v2/publishing/connections"), null);
   assert.equal(response.status, 401);
 });
+
+test("YouTube upload requires a separate explicit publish confirmation", async () => {
+  const response = await routePublishing(
+    new Request("https://agent.example/v2/publishing/youtube/publish", {
+      method: "POST", headers: { "content-type": "video/mp4", "x-source-job-id": "job-1" }, body: new Uint8Array([1,2,3])
+    }),
+    {}, new URL("https://agent.example/v2/publishing/youtube/publish"), { id: "user-A" }
+  );
+  assert.equal(response.status, 400);
+  assert.equal((await response.json()).error, "EXPLICIT_PUBLISH_CONFIRMATION_REQUIRED");
+});
+
+test("YouTube upload rejects content that has not been approved by its owner", async () => {
+  const env = { DB: { prepare(sql) {
+    assert.match(sql, /FROM user_jobs WHERE id=\? AND user_id=\?/);
+    return { bind(...args) {
+      assert.deepEqual(args, ["job-1", "user-A"]);
+      return { first: async () => ({ id: "job-1", title: "Draft", summary: "Summary", status: "ready_for_review", review_decision: "pending", reviewed_at: null }) };
+    } };
+  } } };
+  const response = await routePublishing(
+    new Request("https://agent.example/v2/publishing/youtube/publish", {
+      method: "POST",
+      headers: { "content-type": "video/mp4", "x-source-job-id": "job-1", "x-publish-confirmed": "true",
+        "x-video-title": "Draft", "x-video-description": "Summary", "x-video-privacy": "private" },
+      body: new Uint8Array([1,2,3])
+    }),
+    env, new URL("https://agent.example/v2/publishing/youtube/publish"), { id: "user-A" }
+  );
+  assert.equal(response.status, 409);
+  assert.equal((await response.json()).error, "CONTENT_APPROVAL_REQUIRED");
+});
