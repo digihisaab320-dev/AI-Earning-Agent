@@ -123,6 +123,70 @@ async function callbackYouTube(request, env, url) {
     return page("Connection could not be saved", "A secure connection error occurred. No token details were displayed. Please retry.");
   }
 }
+async function startGumroad(request, env, user) {
+  if (!env.GUMROAD_CLIENT_ID || !env.GUMROAD_OAUTH_REDIRECT_URI) return json({ error: "GUMROAD_OAUTH_NOT_CONFIGURED" }, 503);
+  if (!env.USER_CREDENTIALS_ENCRYPTION_KEY) return json({ error: "PUBLISHING_ENCRYPTION_NOT_CONFIGURED" }, 503);
+  const state = randomToken(32);
+  const created = new Date().toISOString();
+  const expires = new Date(Date.now() + 10 * 60 * 1000).toISOString();
+  await env.DB.prepare("INSERT INTO user_oauth_states(id,user_id,platform,state_hash,redirect_uri,expires_at,created_at) VALUES(?,?,?,?,?,?,?)")
+    .bind(crypto.randomUUID(), user.id, "gumroad", await hash(state), env.GUMROAD_OAUTH_REDIRECT_URI, expires, created).run();
+  const auth = new URL("https://gumroad.com/oauth/authorize");
+  auth.searchParams.set("client_id", env.GUMROAD_CLIENT_ID);
+  auth.searchParams.set("redirect_uri", env.GUMROAD_OAUTH_REDIRECT_URI);
+  auth.searchParams.set("response_type", "code");
+  auth.searchParams.set("scope", "edit_products");
+  auth.searchParams.set("state", state);
+  return json({ ok: true, authorizationUrl: auth.toString(), expiresAt: expires });
+}
+async function callbackGumroad(request, env, url) {
+  const state = url.searchParams.get("state") || "";
+  const code = url.searchParams.get("code") || "";
+  if (url.searchParams.get("error")) return page("Gumroad connection cancelled", "Gumroad authorization was not completed.");
+  if (!state || !code || state.length > 200) return page("Connection failed", "The authorization response was incomplete.");
+  const row = await env.DB.prepare(
+    "UPDATE user_oauth_states SET consumed_at=? WHERE state_hash=? AND platform='gumroad' AND consumed_at IS NULL AND expires_at>? RETURNING user_id,redirect_uri"
+  ).bind(new Date().toISOString(), await hash(state), new Date().toISOString()).first();
+  if (!row) return page("Connection expired", "Please return to MyEarning AI and start the connection again.");
+  if (!env.GUMROAD_CLIENT_ID || !env.GUMROAD_CLIENT_SECRET) return page("Setup required", "The Gumroad connection service is not fully configured.");
+  try {
+    const tokenResponse = await fetch("https://api.gumroad.com/oauth/token", {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        code, client_id: env.GUMROAD_CLIENT_ID, client_secret: env.GUMROAD_CLIENT_SECRET,
+        redirect_uri: row.redirect_uri, grant_type: "authorization_code"
+      })
+    });
+    if (!tokenResponse.ok) return page("Authorization failed", "Gumroad could not complete the account connection. Please retry.");
+    const token = await tokenResponse.json();
+    if (!token.access_token) return page("Authorization failed", "Gumroad did not return an access token.");
+    const profileResponse = await fetch("https://api.gumroad.com/v2/user?access_token=" + encodeURIComponent(token.access_token));
+    if (!profileResponse.ok) return page("Account lookup failed", "Gumroad authorized the account, but the seller profile could not be read.");
+    const profile = await profileResponse.json();
+    const seller = profile.user || profile;
+    if (profile.success === false) return page("Account lookup failed", "Gumroad did not confirm the seller account.");
+    const externalId = safe(seller.user_id || seller.id || seller.email, 180);
+    if (!externalId) return page("Account lookup failed", "Gumroad did not return a stable seller account identifier.");
+    const accessCipher = await encrypt(env, token.access_token);
+    const timestamp = new Date().toISOString();
+    await env.DB.prepare(
+      "INSERT INTO user_platform_connections(id,user_id,platform,external_account_id,account_label,access_token_ciphertext,refresh_token_ciphertext,token_expires_at,scopes_json,connection_status,metadata_json,created_at,updated_at) " +
+      "VALUES(?,?,'gumroad',?,?,?,NULL,?,?, 'active',?,?,?) ON CONFLICT(user_id,platform) DO UPDATE SET " +
+      "external_account_id=excluded.external_account_id,account_label=excluded.account_label,access_token_ciphertext=excluded.access_token_ciphertext," +
+      "token_expires_at=excluded.token_expires_at,scopes_json=excluded.scopes_json,connection_status='active',metadata_json=excluded.metadata_json,updated_at=excluded.updated_at"
+    ).bind(
+      crypto.randomUUID(), row.user_id, externalId, safe(seller.name || seller.username || seller.email || "Gumroad seller"),
+      accessCipher, token.expires_in ? new Date(Date.now() + Number(token.expires_in) * 1000).toISOString() : null,
+      JSON.stringify(["edit_products"]), JSON.stringify({ profileUrl: safe(seller.url || seller.profile_url || "") }), timestamp, timestamp
+    ).run();
+    await env.DB.prepare("INSERT INTO user_audit_log(user_id,event,detail_json,created_at) VALUES(?,?,?,?)")
+      .bind(row.user_id, "gumroad_account_connected", JSON.stringify({ sellerId: externalId }), timestamp).run();
+    return page("Gumroad connected", "Your Gumroad seller account is securely connected to this MyEarning AI account.", true);
+  } catch {
+    return page("Connection could not be saved", "A secure connection error occurred. No token details were displayed. Please retry.");
+  }
+}
 async function freshYouTubeAccessToken(env, userId) {
   const row = await env.DB.prepare(
     "SELECT access_token_ciphertext,refresh_token_ciphertext,token_expires_at,connection_status FROM user_platform_connections WHERE user_id=? AND platform='youtube'"
@@ -268,14 +332,13 @@ async function disconnectPlatform(env, user, platform) {
 }
 export async function routePublishing(request, env, url, user = null) {
   if (url.pathname === "/v1/publishing/youtube/callback" && request.method === "GET") return callbackYouTube(request, env, url);
+  if (url.pathname === "/v1/publishing/gumroad/callback" && request.method === "GET") return callbackGumroad(request, env, url);
   if (!url.pathname.startsWith("/v2/publishing/")) return null;
   if (!user) return json({ error: "UNAUTHORIZED" }, 401);
   if (url.pathname === "/v2/publishing/connections" && request.method === "GET") return json({ connections: await listConnections(env, user) });
   if (url.pathname === "/v2/publishing/youtube/connect" && request.method === "POST") return startYouTube(request, env, user);
+  if (url.pathname === "/v2/publishing/gumroad/connect" && request.method === "POST") return startGumroad(request, env, user);
   if (url.pathname === "/v2/publishing/youtube/publish" && request.method === "POST") return publishYouTubeVideo(request, env, user);
-  if (url.pathname === "/v2/publishing/gumroad/connect" && request.method === "POST") {
-    return json({ connected: false, mode: "manual", reason: "GUMROAD_PUBLIC_PRODUCT_FILE_UPLOAD_API_NOT_AVAILABLE", message: "Gumroad's documented API currently does not provide a supported product file upload flow for this app. Connect and publish through Gumroad manually; do not share your password or access token." }, 409);
-  }
   const match = url.pathname.match(/^\/v2\/publishing\/connections\/(youtube|gumroad|amazon_kdp|google_play_books)$/);
   if (match && request.method === "DELETE") return disconnectPlatform(env, user, match[1]);
   return json({ error: "NOT_FOUND" }, 404);
