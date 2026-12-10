@@ -59,6 +59,7 @@ jobs:
           npx --yes wrangler@4 d1 execute myearning-agent --remote --file=migrations/0007_shared_continuous_sequence.sql
           npx --yes wrangler@4 d1 execute myearning-agent --remote --file=migrations/0008_user_publishing_integrations.sql
           npx --yes wrangler@4 d1 execute myearning-agent --remote --file=migrations/0009_publish_authorization_guards.sql
+          npx --yes wrangler@4 d1 execute myearning-agent --remote --file=migrations/0010_user_gumroad_drafts.sql
 
           if [ -n "${TWELVE_DATA_API_KEY:-}" ] && [ -n "${XAU_PERSONAL_USER_ID:-}" ]; then
             printf '%s' "$TWELVE_DATA_API_KEY" | npx --yes wrangler@4 secret put TWELVE_DATA_API_KEY
