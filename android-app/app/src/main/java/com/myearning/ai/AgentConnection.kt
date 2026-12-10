@@ -214,6 +214,40 @@ class AgentApiClient(private val store: AgentConnectionStore) {
     fun gumroadPublishingStatus(): JSONObject =
         request("/v2/publishing/gumroad/connect", "POST", JSONObject(), true)
 
+    fun gumroadDrafts(): JSONObject = request("/v2/publishing/gumroad/drafts", "GET", null, true)
+
+    fun createGumroadDraft(jobId: String, file: java.io.File, title: String, description: String, priceMinor: Long): JSONObject {
+        require(file.isFile && file.length() in 1..(95L * 1024L * 1024L)) { "PRODUCT_FILE_SIZE_INVALID" }
+        require(priceMinor in 1..100000000L) { "PRODUCT_PRICE_INVALID" }
+        val connection = (URL(store.endpoint() + "/v2/publishing/gumroad/drafts").openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = 30000
+            readTimeout = 300000
+            doOutput = true
+            setFixedLengthStreamingMode(file.length())
+            setRequestProperty("Accept", "application/json")
+            setRequestProperty("Content-Type", "application/zip")
+            setRequestProperty("Authorization", "Bearer ${store.token()}")
+            setRequestProperty("X-Source-Job-Id", jobId)
+            setRequestProperty("X-Product-Name", java.net.URLEncoder.encode(title.take(100), "UTF-8"))
+            setRequestProperty("X-Product-Description", java.net.URLEncoder.encode(description.take(5000), "UTF-8"))
+            setRequestProperty("X-Product-Price-Minor", priceMinor.toString())
+        }
+        try {
+            connection.outputStream.use { output -> file.inputStream().use { input -> input.copyTo(output) } }
+            val code = connection.responseCode
+            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+            val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            val parsed = try { JSONObject(body) } catch (_: Exception) { JSONObject().put("error", "INVALID_SERVER_RESPONSE") }
+            if (code !in 200..299) throw IllegalStateException(parsed.optString("error", "Gumroad draft creation failed (HTTP $code)."))
+            return parsed
+        } finally { connection.disconnect() }
+    }
+
+    fun publishGumroadDraft(draftId: String): JSONObject =
+        request("/v2/publishing/gumroad/drafts/$draftId/publish", "POST", JSONObject(), true,
+            mapOf("X-Publish-Confirmed" to "true"))
+
     fun uploadYouTubeVideo(jobId: String, file: java.io.File, title: String, description: String, privacy: String = "private"): JSONObject {
         require(file.isFile && file.length() in 1..(80L * 1024L * 1024L)) { "VIDEO_FILE_SIZE_INVALID" }
         require(privacy in setOf("private", "unlisted", "public")) { "INVALID_PRIVACY_STATUS" }
