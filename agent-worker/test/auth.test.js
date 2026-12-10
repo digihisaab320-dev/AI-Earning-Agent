@@ -442,7 +442,7 @@ test("passphrase login creates a user-scoped session without requiring an email 
   assert.ok(statements.some(sql => sql.includes("INSERT INTO user_sessions")));
 });
 
-test("passphrase setup is owner-authenticated, token-protected and one-time", async () => {
+test("passphrase setup is owner-authenticated, keeps migration secret server-side and is one-time", async () => {
   const statements = [];
   const batches = [];
   const DB = { prepare(sql) {
@@ -473,7 +473,6 @@ test("passphrase setup is owner-authenticated, token-protected and one-time", as
     method: "POST",
     headers: {
       authorization: "Bearer valid-session-token",
-      "x-owner-migration-token": token,
       "content-type": "application/json"
     },
     body: JSON.stringify({ passphrases: phrases })
