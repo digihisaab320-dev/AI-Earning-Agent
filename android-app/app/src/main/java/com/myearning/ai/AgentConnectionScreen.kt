@@ -453,10 +453,28 @@ fun AgentConnectionScreen(back: () -> Unit) {
                     }
                 }
                 Card {
-                    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("Gumroad", fontWeight = FontWeight.Bold)
-                        Text(if (gumroadConnected) "Connected" else "Manual publishing workflow", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text("Official product-file upload support verify hone tak Gumroad par final listing/upload manually hoga. Password ya token app mein paste mat karein.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(if (gumroadConnected) "Seller account connected" else "Not connected", color = if (gumroadConnected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("Har user apna Gumroad seller account OAuth se connect karega. Product draft approval ke baad create hoga; public sale ke liye alag confirmation rahegi.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Button(enabled = !busy, onClick = { runTask {
+                            val response = api.gumroadPublishingStatus()
+                            val authUrl = response.optString("authorizationUrl")
+                            if (!authUrl.startsWith("https://gumroad.com/oauth/")) error("INVALID_GUMROAD_AUTH_URL")
+                            Handler(Looper.getMainLooper()).post {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(authUrl)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                            }
+                            "Gumroad sign-in opened. Apne seller account ko authorize karein, phir Refresh connections dabayein."
+                        } }, modifier = Modifier.fillMaxWidth()) { Text(if (gumroadConnected) "Reconnect Gumroad" else "Connect Gumroad") }
+                        if (gumroadConnected) OutlinedButton(enabled = !busy, onClick = { runTask {
+                            api.disconnectPublishing("gumroad")
+                            refreshPublishing()
+                            "Gumroad disconnected from this MyEarning AI account."
+                        } }, modifier = Modifier.fillMaxWidth()) { Text("Disconnect Gumroad") }
+                        OutlinedButton(enabled = !busy, onClick = { runTask {
+                            refreshPublishing()
+                            "Publishing connection status refreshed."
+                        } }, modifier = Modifier.fillMaxWidth()) { Text("Refresh connections") }
                     }
                 }
                 Card {
