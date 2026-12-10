@@ -271,8 +271,8 @@ async function createGumroadDraft(request, env, user) {
     const draftId = crypto.randomUUID();
     const productUrl = safe(external.short_url || external.url || "", 500);
     await env.DB.prepare(
-      "INSERT INTO user_gumroad_drafts(id,user_id,source_job_id,external_product_id,external_url,product_name,price_minor,currency,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?,'USD','draft',?,?)"
-    ).bind(draftId, user.id, jobId, externalId, productUrl, productName, priceMinor, timestamp, timestamp).run();
+      "INSERT INTO user_gumroad_drafts(id,user_id,source_job_id,external_product_id,external_url,product_name,price_minor,currency,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?, 'draft',?,?)"
+    ).bind(draftId, user.id, jobId, externalId, productUrl, productName, priceMinor, currency, timestamp, timestamp).run();
     await env.DB.prepare("INSERT INTO user_audit_log(user_id,job_id,event,detail_json,created_at) VALUES(?,?,?,?,?)")
       .bind(user.id, jobId, "gumroad_draft_created", JSON.stringify({ productId: externalId, priceMinor, currency }), timestamp).run();
     return json({ ok: true, draftId, productId: externalId, productUrl, status: "draft", priceMinor, currency });
