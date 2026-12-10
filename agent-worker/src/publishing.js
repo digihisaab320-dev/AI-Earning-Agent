@@ -187,6 +187,128 @@ async function callbackGumroad(request, env, url) {
     return page("Connection could not be saved", "A secure connection error occurred. No token details were displayed. Please retry.");
   }
 }
+async function gumroadToken(env, userId) {
+  const row = await env.DB.prepare(
+    "SELECT access_token_ciphertext,token_expires_at,connection_status FROM user_platform_connections WHERE user_id=? AND platform='gumroad'"
+  ).bind(userId).first();
+  if (!row || row.connection_status !== "active") throw new Error("GUMROAD_NOT_CONNECTED");
+  const expiresAt = Date.parse(row.token_expires_at || "");
+  if (row.token_expires_at && (!Number.isFinite(expiresAt) || expiresAt <= Date.now() + 60000)) {
+    await env.DB.prepare("UPDATE user_platform_connections SET connection_status='reauthorization_required',updated_at=? WHERE user_id=? AND platform='gumroad'")
+      .bind(new Date().toISOString(), userId).run();
+    throw new Error("GUMROAD_REAUTHORIZATION_REQUIRED");
+  }
+  return decrypt(env, row.access_token_ciphertext);
+}
+async function gumroadApi(path, token, method, form) {
+  const url = new URL("https://api.gumroad.com/v2" + path);
+  url.searchParams.set("access_token", token);
+  const response = await fetch(url, {
+    method,
+    headers: form ? { "content-type": "application/x-www-form-urlencoded" } : {},
+    body: form ? form.toString() : undefined
+  });
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok || body.success === false) throw new Error("GUMROAD_API_" + response.status);
+  return body;
+}
+async function createGumroadDraft(request, env, user) {
+  const jobId = safe(request.headers.get("x-source-job-id"), 80);
+  const productName = safe(decodeURIComponent(request.headers.get("x-product-name") || ""), 100);
+  const description = safe(decodeURIComponent(request.headers.get("x-product-description") || ""), 5000);
+  const priceMinor = Number(request.headers.get("x-product-price-minor"));
+  if (!jobId || !productName || !description || !Number.isSafeInteger(priceMinor) || priceMinor < 1 || priceMinor > 100000000) {
+    return json({ error: "INVALID_GUMROAD_PRODUCT_METADATA" }, 400);
+  }
+  if (!(request.headers.get("content-type") || "").toLowerCase().startsWith("application/zip")) return json({ error: "ZIP_PRODUCT_FILE_REQUIRED" }, 415);
+  const bytes = await request.arrayBuffer();
+  if (!bytes.byteLength || bytes.byteLength > 95 * 1024 * 1024) return json({ error: "PRODUCT_FILE_SIZE_OUT_OF_RANGE" }, 413);
+  const job = await env.DB.prepare("SELECT id,status,review_decision,reviewed_at FROM user_jobs WHERE id=? AND user_id=?")
+    .bind(jobId, user.id).first();
+  if (!job) return json({ error: "JOB_NOT_FOUND" }, 404);
+  if (job.status !== "ready_for_review" || job.review_decision !== "approved" || !job.reviewed_at) return json({ error: "CONTENT_APPROVAL_REQUIRED" }, 409);
+  const existing = await env.DB.prepare("SELECT id,external_product_id,external_url,status,product_name,price_minor FROM user_gumroad_drafts WHERE user_id=? AND source_job_id=?")
+    .bind(user.id, jobId).first();
+  if (existing) return json({ ok: true, alreadyCreated: true, draftId: existing.id, productId: existing.external_product_id, productUrl: existing.external_url, status: existing.status });
+  let token;
+  try { token = await gumroadToken(env, user.id); }
+  catch (error) { return json({ error: safe(error.message, 120) }, 409); }
+  try {
+    const presignForm = new URLSearchParams({ filename: "myearning-product.zip", file_size: String(bytes.byteLength) });
+    const presign = await gumroadApi("/files/presign", token, "POST", presignForm);
+    const part = presign.parts?.[0];
+    if (!presign.upload_id || !presign.key || !part?.presigned_url || presign.parts.length !== 1) throw new Error("GUMROAD_UPLOAD_SESSION_INVALID");
+    const uploadUrl = new URL(part.presigned_url);
+    if (uploadUrl.protocol !== "https:" || !(uploadUrl.hostname === "s3.amazonaws.com" || uploadUrl.hostname.endsWith(".amazonaws.com"))) {
+      throw new Error("GUMROAD_UPLOAD_HOST_INVALID");
+    }
+    const uploaded = await fetch(uploadUrl, { method: "PUT", headers: { "content-type": "application/zip" }, body: bytes });
+    const etag = uploaded.headers.get("etag");
+    if (!uploaded.ok || !etag) throw new Error("GUMROAD_FILE_UPLOAD_FAILED");
+    const completeForm = new URLSearchParams();
+    completeForm.set("upload_id", presign.upload_id);
+    completeForm.set("key", presign.key);
+    completeForm.set("parts[][part_number]", String(part.part_number || 1));
+    completeForm.set("parts[][etag]", etag);
+    const complete = await gumroadApi("/files/complete", token, "POST", completeForm);
+    if (!complete.file_url) throw new Error("GUMROAD_FILE_FINALIZATION_FAILED");
+    const productForm = new URLSearchParams();
+    productForm.set("name", productName);
+    productForm.set("price", String(priceMinor));
+    productForm.set("description", description);
+    productForm.set("published", "false");
+    productForm.set("files[][url]", complete.file_url);
+    productForm.set("files[][name]", "MyEarning product package.zip");
+    const product = await gumroadApi("/products", token, "POST", productForm);
+    const external = product.product || product;
+    const externalId = safe(external.id, 100);
+    if (!externalId) throw new Error("GUMROAD_PRODUCT_CREATE_FAILED");
+    const timestamp = new Date().toISOString();
+    const draftId = crypto.randomUUID();
+    const productUrl = safe(external.short_url || external.url || "", 500);
+    await env.DB.prepare(
+      "INSERT INTO user_gumroad_drafts(id,user_id,source_job_id,external_product_id,external_url,product_name,price_minor,currency,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?,'USD','draft',?,?)"
+    ).bind(draftId, user.id, jobId, externalId, productUrl, productName, priceMinor, timestamp, timestamp).run();
+    await env.DB.prepare("INSERT INTO user_audit_log(user_id,job_id,event,detail_json,created_at) VALUES(?,?,?,?,?)")
+      .bind(user.id, jobId, "gumroad_draft_created", JSON.stringify({ productId: externalId, priceMinor, currency: "USD" }), timestamp).run();
+    return json({ ok: true, draftId, productId: externalId, productUrl, status: "draft", priceMinor, currency: "USD" });
+  } catch (error) {
+    return json({ error: safe(error?.message || "GUMROAD_DRAFT_CREATE_FAILED", 120) }, 502);
+  }
+}
+async function listGumroadDrafts(env, user) {
+  const rows = await env.DB.prepare(
+    "SELECT id,source_job_id,external_product_id,external_url,product_name,price_minor,currency,status,publish_confirmed_at,created_at,updated_at FROM user_gumroad_drafts WHERE user_id=? ORDER BY created_at DESC"
+  ).bind(user.id).all();
+  return json({ drafts: rows.results || [] });
+}
+async function publishGumroadDraft(request, env, user, draftId) {
+  if (request.headers.get("x-publish-confirmed") !== "true") return json({ error: "EXPLICIT_PUBLISH_CONFIRMATION_REQUIRED" }, 400);
+  const draft = await env.DB.prepare("SELECT * FROM user_gumroad_drafts WHERE id=? AND user_id=?").bind(draftId, user.id).first();
+  if (!draft) return json({ error: "GUMROAD_DRAFT_NOT_FOUND" }, 404);
+  if (draft.status === "published") return json({ ok: true, alreadyPublished: true, productUrl: draft.external_url });
+  let token;
+  try { token = await gumroadToken(env, user.id); }
+  catch (error) { return json({ error: safe(error.message, 120) }, 409); }
+  try {
+    const enabled = await gumroadApi("/products/" + encodeURIComponent(draft.external_product_id) + "/enable", token, "PUT", null);
+    const timestamp = new Date().toISOString();
+    await env.DB.prepare("UPDATE user_gumroad_drafts SET status='published',publish_confirmed_at=?,updated_at=? WHERE id=? AND user_id=?")
+      .bind(timestamp, timestamp, draftId, user.id).run();
+    await env.DB.prepare(
+      "INSERT INTO user_publish_jobs(id,user_id,source_job_id,platform,status,idempotency_key,content_approved_at,publish_confirmed_at,external_item_id,external_url,request_metadata_json,result_metadata_json,created_at,updated_at,completed_at) " +
+      "VALUES(?,?,?,'gumroad','published',?,?,?,?,?,?,?, ?,?, ?,?)"
+    ).bind(crypto.randomUUID(), user.id, draft.source_job_id, user.id + ':' + draft.source_job_id + ':gumroad',
+      draft.created_at, timestamp, draft.external_product_id, draft.external_url,
+      JSON.stringify({ priceMinor: draft.price_minor, currency: draft.currency }),
+      JSON.stringify({ success: enabled.success !== false }), timestamp, timestamp, timestamp).run();
+    await env.DB.prepare("INSERT INTO user_audit_log(user_id,job_id,event,detail_json,created_at) VALUES(?,?,?,?,?)")
+      .bind(user.id, draft.source_job_id, "gumroad_product_published", JSON.stringify({ productId: draft.external_product_id }), timestamp).run();
+    return json({ ok: true, productUrl: draft.external_url, status: "published" });
+  } catch (error) {
+    return json({ error: safe(error?.message || "GUMROAD_PUBLISH_FAILED", 120) }, 502);
+  }
+}
 async function freshYouTubeAccessToken(env, userId) {
   const row = await env.DB.prepare(
     "SELECT access_token_ciphertext,refresh_token_ciphertext,token_expires_at,connection_status FROM user_platform_connections WHERE user_id=? AND platform='youtube'"
@@ -338,6 +460,10 @@ export async function routePublishing(request, env, url, user = null) {
   if (url.pathname === "/v2/publishing/connections" && request.method === "GET") return json({ connections: await listConnections(env, user) });
   if (url.pathname === "/v2/publishing/youtube/connect" && request.method === "POST") return startYouTube(request, env, user);
   if (url.pathname === "/v2/publishing/gumroad/connect" && request.method === "POST") return startGumroad(request, env, user);
+  if (url.pathname === "/v2/publishing/gumroad/drafts" && request.method === "GET") return listGumroadDrafts(env, user);
+  if (url.pathname === "/v2/publishing/gumroad/drafts" && request.method === "POST") return createGumroadDraft(request, env, user);
+  const gumroadPublishMatch = url.pathname.match(/^\\/v2\\/publishing\\/gumroad\\/drafts\\/([A-Za-z0-9-]+)\\/publish$/);
+  if (gumroadPublishMatch && request.method === "POST") return publishGumroadDraft(request, env, user, gumroadPublishMatch[1]);
   if (url.pathname === "/v2/publishing/youtube/publish" && request.method === "POST") return publishYouTubeVideo(request, env, user);
   const match = url.pathname.match(/^\/v2\/publishing\/connections\/(youtube|gumroad|amazon_kdp|google_play_books)$/);
   if (match && request.method === "DELETE") return disconnectPlatform(env, user, match[1]);
