@@ -463,7 +463,7 @@ export async function routePublishing(request, env, url, user = null) {
   if (url.pathname === "/v2/publishing/gumroad/connect" && request.method === "POST") return startGumroad(request, env, user);
   if (url.pathname === "/v2/publishing/gumroad/drafts" && request.method === "GET") return listGumroadDrafts(env, user);
   if (url.pathname === "/v2/publishing/gumroad/drafts" && request.method === "POST") return createGumroadDraft(request, env, user);
-  const gumroadPublishMatch = url.pathname.match(/^\\/v2\\/publishing\\/gumroad\\/drafts\\/([A-Za-z0-9-]+)\\/publish$/);
+  const gumroadPublishMatch = url.pathname.match(new RegExp("^/v2/publishing/gumroad/drafts/([A-Za-z0-9-]+)/publish$"));
   if (gumroadPublishMatch && request.method === "POST") return publishGumroadDraft(request, env, user, gumroadPublishMatch[1]);
   if (url.pathname === "/v2/publishing/youtube/publish" && request.method === "POST") return publishYouTubeVideo(request, env, user);
   const match = url.pathname.match(/^\/v2\/publishing\/connections\/(youtube|gumroad|amazon_kdp|google_play_books)$/);
