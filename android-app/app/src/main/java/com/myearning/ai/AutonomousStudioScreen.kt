@@ -35,6 +35,9 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
     var preparedFiles by remember { mutableStateOf<Map<String, File>>(emptyMap()) }
     var preparingIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var preparationMessages by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+    var youtubeConnected by remember { mutableStateOf(false) }
+    var confirmPublishJob by remember { mutableStateOf<AgentJob?>(null) }
+    var publishPrivacy by remember { mutableStateOf("private") }
 
     fun runAsync(action: () -> Unit) {
         busy = true
@@ -85,7 +88,13 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
         runAsync {
             val result = api.listJobs(studioKey)
             val schedule = api.scheduleStatus()
+            val connections = api.publishingConnections().optJSONArray("connections") ?: JSONArray()
+            val connectedToYoutube = (0 until connections.length()).any { index ->
+                val row = connections.optJSONObject(index)
+                row?.optString("platform") == "youtube" && row.optString("status") == "active"
+            }
             android.os.Handler(android.os.Looper.getMainLooper()).post {
+                youtubeConnected = connectedToYoutube
                 jobs = result
                 scheduleInfo = schedule
                 connected = true
@@ -169,6 +178,18 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
                                 Text((if (passed) "✓ " else "⚠ ") + check.optString("check") + ": " + detail, style = MaterialTheme.typography.bodySmall)
                             }
                         }
+                        if (studioKey == "shorts" && job.status == "ready_for_review" && job.reviewDecision == "approved") {
+                            if (!youtubeConnected) {
+                                Text("Draft approved. Connect your own YouTube channel before publishing.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                OutlinedButton(onClick = openConnection, modifier = Modifier.fillMaxWidth()) {
+                                    Icon(Icons.Default.Cloud, null); Text(" Connect YouTube")
+                                }
+                            } else if (preparedFiles[job.id] != null) {
+                                Button(enabled = !busy, onClick = { publishPrivacy = "private"; confirmPublishJob = job }, modifier = Modifier.fillMaxWidth()) {
+                                    Icon(Icons.Default.Publish, null); Text(" Publish to my YouTube channel")
+                                }
+                            }
+                        }
                         if (job.status == "ready_for_review" && job.reviewDecision.isBlank()) {
                             Text("Content approval does not authorize public upload, pricing or account changes.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -192,8 +213,48 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
                 }
             }
         }
-        item { Text("Publishing, uploads, price changes and payments are not implemented in this phase. A content approval never triggers them.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        item { Text("YouTube: content approval and a separate Publish Now confirmation are both required. Uploads default to Private. Gumroad and eBook storefront publishing remain manual hand-off until supported official APIs and account access are verified.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         item { TextButton(onClick = openApprovals) { Text("Open local Approval Center") } }
+    }
+    val selectedPublishJob = confirmPublishJob
+    if (selectedPublishJob != null) {
+        AlertDialog(
+            onDismissRequest = { if (!busy) confirmPublishJob = null },
+            title = { Text("Confirm YouTube upload") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("This is a separate publishing authorization. The approved 40-second Short will be uploaded to the YouTube channel connected to this MyEarning AI account.")
+                    Text("Visibility", fontWeight = FontWeight.SemiBold)
+                    listOf("private" to "Private (recommended)", "unlisted" to "Unlisted", "public" to "Public").forEach { (value, label) ->
+                        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                            RadioButton(selected = publishPrivacy == value, onClick = { publishPrivacy = value })
+                            Text(label)
+                        }
+                    }
+                    Text("The upload cannot be treated as private once you choose Public.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                }
+            },
+            confirmButton = {
+                Button(enabled = !busy && preparedFiles[selectedPublishJob.id] != null, onClick = {
+                    val file = preparedFiles[selectedPublishJob.id] ?: return@Button
+                    val privacy = publishPrivacy
+                    confirmPublishJob = null
+                    runAsync {
+                        val output = selectedPublishJob.artifact?.optJSONObject("output") ?: JSONObject()
+                        val description = output.optString("description").ifBlank { output.optString("summary") }
+                        val result = api.uploadYouTubeVideo(selectedPublishJob.id, file, selectedPublishJob.title, description, privacy)
+                        val url = result.optString("videoUrl")
+                        android.os.Handler(android.os.Looper.getMainLooper()).post {
+                            message = if (url.isNotBlank()) "Published successfully: $url" else "YouTube upload completed."
+                            busy = false
+                        }
+                    }
+                }) { Text("Publish Now") }
+            },
+            dismissButton = {
+                TextButton(enabled = !busy, onClick = { confirmPublishJob = null }) { Text("Cancel") }
+            }
+        )
     }
 }
 
