@@ -216,7 +216,7 @@ async function publishYouTubeVideo(request, env, user) {
     const uploadUrl = init.headers.get("location");
     let uploadHost = "";
     try { uploadHost = new URL(uploadUrl || "").hostname; } catch {}
-    if (!init.ok || !uploadUrl || uploadHost !== "youtube.googleapis.com") throw new Error("YOUTUBE_UPLOAD_SESSION_FAILED");
+    if (!init.ok || !uploadUrl || !["youtube.googleapis.com", "www.googleapis.com"].includes(uploadHost)) throw new Error("YOUTUBE_UPLOAD_SESSION_FAILED");
     const uploaded = await fetch(uploadUrl, {
       method: "PUT",
       headers: { "content-type": "video/mp4", "content-length": String(video.byteLength) },
