@@ -160,6 +160,7 @@ fun AgentConnectionScreen(back: () -> Unit) {
                 val available = saved.optJSONArray("availableProviders")
                 availableProviders = if (available == null) emptyList() else (0 until available.length()).map { available.getString(it) }
                 refreshReadiness()
+                refreshPublishing()
                 "Signed in. " + if (configured) "Your AI provider is configured." else "Add your Gemini free-tier API key."
             }
         }
@@ -221,6 +222,7 @@ fun AgentConnectionScreen(back: () -> Unit) {
                                 val available = saved.optJSONArray("availableProviders")
                                 availableProviders = if (available == null) emptyList() else (0 until available.length()).map { available.getString(it) }
                                 refreshReadiness()
+                                refreshPublishing()
                                 AgentSyncScheduler.ensureScheduled(context)
                                 "Signed in. " + if (configured) "Your AI provider is ready." else "Now add your Gemini free-tier API key."
                             }
