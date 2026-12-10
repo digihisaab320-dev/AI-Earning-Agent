@@ -90,3 +90,32 @@ test("YouTube upload rejects content that has not been approved by its owner", a
   assert.equal(response.status, 409);
   assert.equal((await response.json()).error, "CONTENT_APPROVAL_REQUIRED");
 });
+
+test("Gumroad OAuth start binds each seller authorization to the signed-in MyEarning account", async () => {
+  let inserted = null;
+  const env = {
+    GUMROAD_CLIENT_ID: "gumroad-client",
+    GUMROAD_OAUTH_REDIRECT_URI: "https://agent.example/v1/publishing/gumroad/callback",
+    USER_CREDENTIALS_ENCRYPTION_KEY: btoa(String.fromCharCode(...new Uint8Array(32))),
+    DB: { prepare(sql) {
+      assert.match(sql, /INSERT INTO user_oauth_states/);
+      return { bind(...values) { return { run: async () => { inserted = values; return { meta: { changes: 1 } }; } }; } };
+    } }
+  };
+  const response = await routePublishing(
+    new Request("https://agent.example/v2/publishing/gumroad/connect", { method: "POST" }),
+    env, new URL("https://agent.example/v2/publishing/gumroad/connect"), { id: "friend-B" }
+  );
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  const auth = new URL(body.authorizationUrl);
+  assert.equal(auth.origin, "https://gumroad.com");
+  assert.equal(auth.pathname, "/oauth/authorize");
+  assert.equal(auth.searchParams.get("client_id"), env.GUMROAD_CLIENT_ID);
+  assert.equal(auth.searchParams.get("redirect_uri"), env.GUMROAD_OAUTH_REDIRECT_URI);
+  assert.equal(auth.searchParams.get("scope"), "edit_products");
+  assert.equal(auth.searchParams.get("response_type"), "code");
+  assert.equal(inserted[1], "friend-B");
+  assert.equal(inserted[2], "gumroad");
+  assert.notEqual(inserted[3], auth.searchParams.get("state"));
+});
