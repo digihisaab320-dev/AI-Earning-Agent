@@ -26,7 +26,10 @@
 ### Gumroad digital products
 - Use Gumroad's official OAuth application flow with the edit_products scope; exchange the one-time code server-side.
 - Each of the three creators authorizes their own Gumroad account. Tokens are encrypted and never shared across users.
-- Verify the current official product/file endpoints and draft/publish semantics against Gumroad's API reference before enabling product creation. Start with unpublished/draft products if the API supports it; otherwise keep the integration disabled until an explicit safe publish flow is confirmed.
+- OAuth uses Gumroad's seller authorization and `edit_products` permission; each MyEarning account authorizes its own seller account.
+- The implementation uses the Gumroad v2 product and multipart file workflow: `/files/presign`, direct signed-part upload, `/files/complete`, `/products` with unpublished/draft metadata, then `/products/:id/enable` only after a separate Publish Now confirmation.
+- Product file uploads are currently restricted to one ZIP package under 95 MiB (one multipart part) to stay within the Worker memory/runtime budget. Larger/multi-part packages are rejected rather than silently truncated.
+- Product price is entered by the user in minor units; the app reads the seller account currency when available and stores it with the draft. The app never chooses a selling price or enables public sale automatically.
 - Do not use browser automation or undocumented endpoints as a substitute for a supported API.
 
 ### eBooks: Amazon KDP and Google Play Books
@@ -57,15 +60,16 @@ Never put these values in Git, APK resources, app preferences, logs, or chat mes
 8. Test account isolation with three users, cross-user access denial, OAuth state replay denial, token encryption, duplicate publish idempotency, failure/retry, and approval-gate bypass attempts.
 
 ## Current status
-This commit adds the additive database foundation and this implementation contract only. It does not connect any live platform, apply the migration to production, upload content, or authorize publishing. Production deployment remains manual.
+Source implementation is not a live connection. The production D1 migrations and Worker deployment remain manual and require the owner's explicit approval. No user's OAuth account has yet been connected or used for a live upload.
 
 
-## Implementation status — 10 December 2026
-- Implemented in source: per-user YouTube OAuth start/callback, short-lived one-time hashed state bound to the authenticated account, Google upload-scope consent, offline access request, channel lookup, AES-GCM token encryption, account-scoped connection listing, and disconnect/revoke handling.
-- Implemented in Android source: YouTube connect/open-browser, connection status refresh, disconnect control, and OAuth return deep link.
-- Automated tests added for OAuth state/account binding, scope request, connection list isolation, and unauthenticated route rejection.
-- Not deployed: production D1 migration 0008 and Worker changes remain behind manual deployment approval.
-- Not yet implemented: access-token refresh on upload, YouTube resumable MP4 upload, publish-job execution/status UI, second Publish Now flow, and end-to-end platform verification.
-- Gumroad: current public API documentation does not support product file upload through the public API; app prepares files and hands off to Gumroad dashboard until an official supported API path is available.
-- Amazon KDP / Google Play Books: package preparation and manual platform hand-off only.
-- Required Cloudflare Worker secrets for YouTube: GOOGLE_OAUTH_CLIENT_ID, GOOGLE_OAUTH_CLIENT_SECRET, GOOGLE_OAUTH_REDIRECT_URI. The redirect URI must exactly match the Google Cloud OAuth client configuration and point to /v1/publishing/youtube/callback. Never commit these secrets.
+## Implementation status — 11 December 2026
+- YouTube source: per-user OAuth start/callback, one-time hashed state, youtube.upload scope, offline access, channel lookup, AES-GCM token encryption, account-scoped status/disconnect, token refresh, resumable MP4 upload, separate Publish Now confirmation, private-by-default visibility, and Android confirmation UI.
+- Gumroad source: per-user OAuth start/callback with edit_products scope, encrypted seller token, account-scoped connection status, unpublished ZIP product draft creation through multipart upload, user-entered price, and a separate Publish Now action to enable the product.
+- D1 source: additive migrations 0008 (connections/jobs), 0009 (YouTube publish authorization guard), and 0010 (Gumroad draft and publish-confirmation guard). Schema tests verify account isolation and separate approval gates.
+- Android source: YouTube and Gumroad connect/disconnect controls; Gumroad product draft creation and a separate public-sale confirmation; YouTube upload and privacy confirmation.
+- Latest Worker CI before the newest Gumroad draft UI/source edits passed syntax, migration/schema, and Worker tests. Newest commits are running CI; Android CI must pass again before a device APK is shared.
+- Not deployed: production D1 migrations and Worker deployment remain manual-only. No real YouTube/Gumroad OAuth account has been connected and no live publishing has been verified.
+- Gumroad current implementation limitation: one ZIP package, under 95 MiB, one upload part; no automatic multi-part chunking or retry-resume yet.
+- Amazon KDP / Google Play Books: EPUB/PDF, cover and metadata preparation plus manual platform hand-off only; no official account publishing integration is active.
+- Required Cloudflare Worker secrets: GOOGLE_OAUTH_CLIENT_ID, GOOGLE_OAUTH_CLIENT_SECRET, GOOGLE_OAUTH_REDIRECT_URI, GUMROAD_CLIENT_ID, GUMROAD_CLIENT_SECRET, GUMROAD_OAUTH_REDIRECT_URI, and USER_CREDENTIALS_ENCRYPTION_KEY. Each redirect URI must exactly match its provider app configuration and point to its corresponding /v1/publishing/*/callback path. Never commit these secrets.
