@@ -36,6 +36,10 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
     var preparingIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var preparationMessages by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var youtubeConnected by remember { mutableStateOf(false) }
+    var gumroadConnected by remember { mutableStateOf(false) }
+    var gumroadDrafts by remember { mutableStateOf<Map<String, JSONObject>>(emptyMap()) }
+    var gumroadPriceMinor by remember { mutableStateOf("") }
+    var confirmGumroadDraft by remember { mutableStateOf<JSONObject?>(null) }
     var confirmPublishJob by remember { mutableStateOf<AgentJob?>(null) }
     var publishPrivacy by remember { mutableStateOf("private") }
 
@@ -93,8 +97,21 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
                 val row = connections.optJSONObject(index)
                 row?.optString("platform") == "youtube" && row.optString("status") == "active"
             }
+            val connectedToGumroad = (0 until connections.length()).any { index ->
+                val row = connections.optJSONObject(index)
+                row?.optString("platform") == "gumroad" && row.optString("status") == "active"
+            }
+            val draftMap = if (studioKey == "product") {
+                val drafts = api.gumroadDrafts().optJSONArray("drafts") ?: JSONArray()
+                (0 until drafts.length()).mapNotNull { i ->
+                    val draft = drafts.optJSONObject(i) ?: return@mapNotNull null
+                    draft.optString("source_job_id").takeIf { it.isNotBlank() }?.let { it to draft }
+                }.toMap()
+            } else emptyMap()
             android.os.Handler(android.os.Looper.getMainLooper()).post {
                 youtubeConnected = connectedToYoutube
+                gumroadConnected = connectedToGumroad
+                gumroadDrafts = draftMap
                 jobs = result
                 scheduleInfo = schedule
                 connected = true
@@ -178,6 +195,55 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
                                 Text((if (passed) "✓ " else "⚠ ") + check.optString("check") + ": " + detail, style = MaterialTheme.typography.bodySmall)
                             }
                         }
+                        if (studioKey == "product" && job.status == "ready_for_review" && job.reviewDecision == "approved" && preparedFiles[job.id] != null) {
+                            val existingDraft = gumroadDrafts[job.id]
+                            if (!gumroadConnected) {
+                                Text("Draft approved. Connect your own Gumroad seller account before creating a store draft.", style = MaterialTheme.typography.bodySmall)
+                                OutlinedButton(onClick = openConnection, modifier = Modifier.fillMaxWidth()) { Text("Connect Gumroad") }
+                            } else if (existingDraft == null) {
+                                OutlinedTextField(
+                                    value = gumroadPriceMinor,
+                                    onValueChange = { gumroadPriceMinor = it.filter(Char::isDigit).take(9) },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    label = { Text("Product price in minor units (e.g. 999 = 9.99)") },
+                                    singleLine = true
+                                )
+                                Text("Gumroad uses the seller account's configured currency. This creates an unpublished draft only.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Button(enabled = !busy && gumroadPriceMinor.toLongOrNull()?.let { it > 0 } == true, onClick = {
+                                    val price = gumroadPriceMinor.toLongOrNull() ?: return@Button
+                                    runAsync {
+                                        val output = job.artifact?.optJSONObject("output") ?: JSONObject()
+                                        val listing = output.optString("listingDescription").ifBlank { job.summary }
+                                        val result = api.createGumroadDraft(job.id, preparedFiles[job.id]!!, job.title, listing, price)
+                                        val draft = JSONObject()
+                                            .put("id", result.optString("draftId"))
+                                            .put("source_job_id", job.id)
+                                            .put("external_product_id", result.optString("productId"))
+                                            .put("external_url", result.optString("productUrl"))
+                                            .put("product_name", job.title)
+                                            .put("price_minor", price)
+                                            .put("status", result.optString("status", "draft"))
+                                        android.os.Handler(android.os.Looper.getMainLooper()).post {
+                                            gumroadDrafts = gumroadDrafts + (job.id to draft)
+                                            message = "Unpublished Gumroad draft created. Public sale is still disabled."
+                                            busy = false
+                                        }
+                                    }
+                                }, modifier = Modifier.fillMaxWidth()) { Text("Create unpublished Gumroad draft") }
+                            } else {
+                                val draftStatus = existingDraft.optString("status")
+                                Text("Gumroad draft: $draftStatus", fontWeight = FontWeight.SemiBold)
+                                val productUrl = existingDraft.optString("external_url")
+                                if (productUrl.isNotBlank()) Text(productUrl, style = MaterialTheme.typography.bodySmall)
+                                if (draftStatus == "draft") {
+                                    Button(enabled = !busy, onClick = { confirmGumroadDraft = existingDraft }, modifier = Modifier.fillMaxWidth()) {
+                                        Icon(Icons.Default.Publish, null); Text(" Publish Now on Gumroad")
+                                    }
+                                } else if (draftStatus == "published") {
+                                    Text("This product is live on Gumroad.", color = MaterialTheme.colorScheme.primary)
+                                }
+                            }
+                        }
                         if (studioKey == "shorts" && job.status == "ready_for_review" && job.reviewDecision == "approved") {
                             if (!youtubeConnected) {
                                 Text("Draft approved. Connect your own YouTube channel before publishing.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -213,8 +279,39 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
                 }
             }
         }
-        item { Text("YouTube: content approval and a separate Publish Now confirmation are both required. Uploads default to Private. Gumroad and eBook storefront publishing remain manual hand-off until supported official APIs and account access are verified.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        item { Text("YouTube and Gumroad require content approval plus a separate Publish Now confirmation. YouTube uploads default to Private. Gumroad draft creation never makes a product public; KDP and Google Play Books remain ready-to-upload hand-off.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         item { TextButton(onClick = openApprovals) { Text("Open local Approval Center") } }
+    }
+    val selectedGumroadDraft = confirmGumroadDraft
+    if (selectedGumroadDraft != null) {
+        AlertDialog(
+            onDismissRequest = { if (!busy) confirmGumroadDraft = null },
+            title = { Text("Publish Gumroad product?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("This will enable the already-created Gumroad draft for public sale. The product file, title, description and price have been uploaded to Gumroad.")
+                    Text("Product: " + selectedGumroadDraft.optString("product_name"), fontWeight = FontWeight.SemiBold)
+                    Text("Price: " + selectedGumroadDraft.optLong("price_minor") + " minor units in the seller account currency.")
+                    Text("Only continue if the price, rights and product files are correct.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                }
+            },
+            confirmButton = {
+                Button(enabled = !busy, onClick = {
+                    val draftId = selectedGumroadDraft.optString("id")
+                    confirmGumroadDraft = null
+                    runAsync {
+                        val result = api.publishGumroadDraft(draftId)
+                        val updated = JSONObject(selectedGumroadDraft.toString()).put("status", "published")
+                        android.os.Handler(android.os.Looper.getMainLooper()).post {
+                            gumroadDrafts = gumroadDrafts + (updated.optString("source_job_id") to updated)
+                            message = if (result.optString("productUrl").isNotBlank()) "Gumroad product published: " + result.optString("productUrl") else "Gumroad product published."
+                            busy = false
+                        }
+                    }
+                }) { Text("Publish Now") }
+            },
+            dismissButton = { TextButton(enabled = !busy, onClick = { confirmGumroadDraft = null }) { Text("Cancel") } }
+        )
     }
     val selectedPublishJob = confirmPublishJob
     if (selectedPublishJob != null) {
