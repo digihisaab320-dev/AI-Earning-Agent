@@ -44,7 +44,7 @@ function page(title, message, ok = false, platform = "youtube") {
   title = escapeHtml(title);
   message = escapeHtml(message);
   const color = ok ? "#137333" : "#b3261e";
-  const deepLink = ok ? \`<p><a href="myearningai://oauth/success?platform=\${encodeURIComponent(platform)}">Return to MyEarning AI</a></p>\` : "";
+  const deepLink = ok ? `<p><a href="myearningai://oauth/success?platform=${encodeURIComponent(platform)}">Return to MyEarning AI</a></p>` : "";
   return new Response(`<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title></head><body style="font:16px system-ui;max-width:560px;margin:12vh auto;padding:24px;color:#172033"><h2 style="color:${color}">${title}</h2><p>${message}</p>${deepLink}</body></html>`, {
     headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "referrer-policy": "no-referrer" }
   });
