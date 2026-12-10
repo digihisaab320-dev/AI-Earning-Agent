@@ -40,7 +40,7 @@ object ArtifactExporter {
                 val epubFile = File(dir, "${base}.epub")
                 writeEpub(epubFile, output, coverFile)
                 ZipFile(epubFile).use { epub ->
-                    val required = listOf("mimetype", "META-INF/container.xml", "OEBPS/content.opf", "OEBPS/nav.xhtml")
+                    val required = listOf("mimetype", "META-INF/container.xml", "OEBPS/content.opf", "OEBPS/nav.xhtml", "OEBPS/cover.xhtml", "OEBPS/images/cover.jpg")
                     required.forEach { name -> require(epub.getEntry(name) != null) { "EPUB is missing $name." } }
                     require(epub.getEntry("OEBPS/chapter1.xhtml") != null) { "EPUB has no readable chapter content." }
                     epub.entries().asSequence().forEach { entry ->
