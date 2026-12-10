@@ -215,13 +215,11 @@ async function authRoute(request, env, url) {
   if (url.pathname === "/v1/auth/passphrase/setup" && request.method === "POST") {
     const owner = await authenticateUser(request, env);
     if (!owner) return reply({ error: "UNAUTHORIZED" }, 401);
+    // Keep the migration secret exclusively inside the Worker. The existing
+    // owner session is the browser authorization; never ask the browser to send
+    // OWNER_MIGRATION_TOKEN or expose it to client-side code.
     const expected = String(env.OWNER_MIGRATION_TOKEN || "");
-    const supplied = String(request.headers.get("x-owner-migration-token") || "");
-    if (expected.length < 32 || supplied.length < 32) return reply({ error: "OWNER_SETUP_NOT_CONFIGURED" }, 503);
-    const [a, b] = await Promise.all([
-      digest(expected), digest(supplied)
-    ]);
-    if (!constantTimeEqual(a, b)) return reply({ error: "INVALID_OWNER_MIGRATION_TOKEN" }, 403);
+    if (expected.length < 32) return reply({ error: "OWNER_SETUP_NOT_CONFIGURED" }, 503);
     if (await isRateLimited(env, "passphrase-setup:" + requestIp(request), 3)) return reply({ error: "RATE_LIMITED_TRY_LATER" }, 429);
     const body = await readJson(request);
     const phrases = body?.passphrases;
