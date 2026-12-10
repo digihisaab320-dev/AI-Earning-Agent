@@ -37,7 +37,7 @@ async function decrypt(env, value) {
   return new TextDecoder().decode(plain);
 }
 function safe(value, max = 180) {
-  return String(value || "").replace(/[\\u0000-\\u001f\\u007f]/g, " ").trim().slice(0, max);
+  return String(value || "").replace(/[\x00-\x1F\x7F]/g, " ").trim().slice(0, max);
 }
 function escapeHtml(value) { return String(value).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;"); }
 function page(title, message, ok = false) {
