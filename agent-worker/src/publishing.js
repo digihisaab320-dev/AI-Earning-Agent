@@ -40,11 +40,11 @@ function safe(value, max = 180) {
   return String(value || "").replace(/[\x00-\x1F\x7F]/g, " ").trim().slice(0, max);
 }
 function escapeHtml(value) { return String(value).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;"); }
-function page(title, message, ok = false) {
+function page(title, message, ok = false, platform = "youtube") {
   title = escapeHtml(title);
   message = escapeHtml(message);
   const color = ok ? "#137333" : "#b3261e";
-  const deepLink = ok ? '<p><a href="myearningai://oauth/success?platform=youtube">Return to MyEarning AI</a></p>' : "";
+  const deepLink = ok ? \`<p><a href="myearningai://oauth/success?platform=\${encodeURIComponent(platform)}">Return to MyEarning AI</a></p>\` : "";
   return new Response(`<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title></head><body style="font:16px system-ui;max-width:560px;margin:12vh auto;padding:24px;color:#172033"><h2 style="color:${color}">${title}</h2><p>${message}</p>${deepLink}</body></html>`, {
     headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "referrer-policy": "no-referrer" }
   });
@@ -178,11 +178,11 @@ async function callbackGumroad(request, env, url) {
     ).bind(
       crypto.randomUUID(), row.user_id, externalId, safe(seller.name || seller.username || seller.email || "Gumroad seller"),
       accessCipher, token.expires_in ? new Date(Date.now() + Number(token.expires_in) * 1000).toISOString() : null,
-      JSON.stringify(["edit_products"]), JSON.stringify({ profileUrl: safe(seller.url || seller.profile_url || "") }), timestamp, timestamp
+      JSON.stringify(["edit_products"]), JSON.stringify({ profileUrl: safe(seller.url || seller.profile_url || ""), currency: safe(seller.currency || seller.default_currency || "") }), timestamp, timestamp
     ).run();
     await env.DB.prepare("INSERT INTO user_audit_log(user_id,event,detail_json,created_at) VALUES(?,?,?,?)")
       .bind(row.user_id, "gumroad_account_connected", JSON.stringify({ sellerId: externalId }), timestamp).run();
-    return page("Gumroad connected", "Your Gumroad seller account is securely connected to this MyEarning AI account.", true);
+    return page("Gumroad connected", "Your Gumroad seller account is securely connected to this MyEarning AI account.", true, "gumroad");
   } catch {
     return page("Connection could not be saved", "A secure connection error occurred. No token details were displayed. Please retry.");
   }
@@ -234,6 +234,9 @@ async function createGumroadDraft(request, env, user) {
   let token;
   try { token = await gumroadToken(env, user.id); }
   catch (error) { return json({ error: safe(error.message, 120) }, 409); }
+  const connection = await env.DB.prepare("SELECT metadata_json FROM user_platform_connections WHERE user_id=? AND platform='gumroad'").bind(user.id).first();
+  let currency = "USD";
+  try { currency = safe(JSON.parse(connection?.metadata_json || "{}").currency || "USD", 8).toUpperCase(); } catch {}
   try {
     const presignForm = new URLSearchParams({ filename: "myearning-product.zip", file_size: String(bytes.byteLength) });
     const presign = await gumroadApi("/files/presign", token, "POST", presignForm);
@@ -271,8 +274,8 @@ async function createGumroadDraft(request, env, user) {
       "INSERT INTO user_gumroad_drafts(id,user_id,source_job_id,external_product_id,external_url,product_name,price_minor,currency,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?,'USD','draft',?,?)"
     ).bind(draftId, user.id, jobId, externalId, productUrl, productName, priceMinor, timestamp, timestamp).run();
     await env.DB.prepare("INSERT INTO user_audit_log(user_id,job_id,event,detail_json,created_at) VALUES(?,?,?,?,?)")
-      .bind(user.id, jobId, "gumroad_draft_created", JSON.stringify({ productId: externalId, priceMinor, currency: "USD" }), timestamp).run();
-    return json({ ok: true, draftId, productId: externalId, productUrl, status: "draft", priceMinor, currency: "USD" });
+      .bind(user.id, jobId, "gumroad_draft_created", JSON.stringify({ productId: externalId, priceMinor, currency }), timestamp).run();
+    return json({ ok: true, draftId, productId: externalId, productUrl, status: "draft", priceMinor, currency });
   } catch (error) {
     return json({ error: safe(error?.message || "GUMROAD_DRAFT_CREATE_FAILED", 120) }, 502);
   }
