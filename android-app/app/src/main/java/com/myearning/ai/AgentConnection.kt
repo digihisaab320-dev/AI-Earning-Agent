@@ -214,6 +214,35 @@ class AgentApiClient(private val store: AgentConnectionStore) {
     fun gumroadPublishingStatus(): JSONObject =
         request("/v2/publishing/gumroad/connect", "POST", JSONObject(), true)
 
+    fun uploadYouTubeVideo(jobId: String, file: java.io.File, title: String, description: String, privacy: String = "private"): JSONObject {
+        require(file.isFile && file.length() in 1..(80L * 1024L * 1024L)) { "VIDEO_FILE_SIZE_INVALID" }
+        require(privacy in setOf("private", "unlisted", "public")) { "INVALID_PRIVACY_STATUS" }
+        val connection = (URL(store.endpoint() + "/v2/publishing/youtube/publish").openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = 30000
+            readTimeout = 300000
+            doOutput = true
+            setFixedLengthStreamingMode(file.length())
+            setRequestProperty("Accept", "application/json")
+            setRequestProperty("Content-Type", "video/mp4")
+            setRequestProperty("Authorization", "Bearer ${store.token()}")
+            setRequestProperty("X-Source-Job-Id", jobId)
+            setRequestProperty("X-Publish-Confirmed", "true")
+            setRequestProperty("X-Video-Title", title.take(100))
+            setRequestProperty("X-Video-Description", description.take(4500))
+            setRequestProperty("X-Video-Privacy", privacy)
+        }
+        try {
+            connection.outputStream.use { output -> file.inputStream().use { input -> input.copyTo(output) } }
+            val code = connection.responseCode
+            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+            val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            val parsed = try { JSONObject(body) } catch (_: Exception) { JSONObject().put("error", "INVALID_SERVER_RESPONSE") }
+            if (code !in 200..299) throw IllegalStateException(parsed.optString("error", "YouTube upload failed (HTTP $code)."))
+            return parsed
+        } finally { connection.disconnect() }
+    }
+
     fun recordSalesEntry(entryType: String, amountMinor: Long, currency: String, channel: String, occurredAt: String, note: String): JSONObject =
         request("/v2/sales", "POST", JSONObject()
             .put("entryType", entryType)
