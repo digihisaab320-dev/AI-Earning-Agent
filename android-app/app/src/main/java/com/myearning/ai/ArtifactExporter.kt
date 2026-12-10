@@ -4,6 +4,10 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Paint
 import android.graphics.Typeface
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.LinearGradient
+import android.graphics.Shader
 import android.graphics.pdf.PdfDocument
 import androidx.core.content.FileProvider
 import org.json.JSONObject
@@ -30,8 +34,11 @@ object ArtifactExporter {
                 val pdfFile = File(dir, "${base}.pdf")
                 writePdf(pdfFile, output)
                 require(pdfFile.length() > 500) { "PDF export did not pass basic validation." }
+                val coverFile = File(dir, "${base}_cover.jpg")
+                writeCoverJpeg(coverFile, output)
+                require(coverFile.length() > 10000) { "Book cover export did not pass basic validation." }
                 val epubFile = File(dir, "${base}.epub")
-                writeEpub(epubFile, output)
+                writeEpub(epubFile, output, coverFile)
                 ZipFile(epubFile).use { epub ->
                     val required = listOf("mimetype", "META-INF/container.xml", "OEBPS/content.opf", "OEBPS/nav.xhtml")
                     required.forEach { name -> require(epub.getEntry(name) != null) { "EPUB is missing $name." } }
@@ -45,6 +52,7 @@ object ArtifactExporter {
                 addFile(zip, mdFile, "book/${base}.md")
                 addFile(zip, pdfFile, "book/${base}.pdf")
                 addFile(zip, epubFile, "book/${base}.epub")
+                addFile(zip, coverFile, "book/${base}_cover.jpg")
             } else if (studio == "product") {
                 val files = output.optJSONArray("files") ?: error("Product files are missing.")
                 require(files.length() >= 2) { "Product package is incomplete." }
@@ -71,7 +79,7 @@ object ArtifactExporter {
                 packageZip.getInputStream(entry).use { run { val buffer = ByteArray(8192); while (it.read(buffer) != -1) { } } }
             }
             if (studio == "book") {
-                require(entries.any { it.name.endsWith(".md") } && entries.any { it.name.endsWith(".pdf") } && entries.any { it.name.endsWith(".epub") }) {
+                require(entries.any { it.name.endsWith(".md") } && entries.any { it.name.endsWith(".pdf") } && entries.any { it.name.endsWith(".epub") } && entries.any { it.name.endsWith("_cover.jpg") }) {
                     "Book package is missing one or more required formats."
                 }
             } else if (studio == "product") {
@@ -109,6 +117,62 @@ object ArtifactExporter {
         for (i in 0 until sources.length()) result.append("- ").append(sources.optString(i)).append("\n")
         result.append("\n## Publishing note\n\nReview facts, references, originality, rights and formatting before publication.\n")
         return result.toString()
+    }
+
+    private fun writeCoverJpeg(file: File, output: JSONObject) {
+        val width = 1600
+        val height = 2560
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        val background = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(0f, 0f, width.toFloat(), height.toFloat(),
+                intArrayOf(android.graphics.Color.rgb(18, 28, 66), android.graphics.Color.rgb(74, 45, 126), android.graphics.Color.rgb(18, 112, 130)),
+                null, Shader.TileMode.CLAMP)
+        }
+        canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), background)
+        val accent = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.argb(45, 255, 255, 255); style = Paint.Style.STROKE; strokeWidth = 5f }
+        canvas.drawCircle(1320f, 360f, 230f, accent)
+        canvas.drawCircle(1320f, 360f, 170f, accent)
+        canvas.drawCircle(250f, 2140f, 290f, accent)
+        val title = output.optString("title").ifBlank { "A Practical Guide" }
+        val subtitle = output.optString("subtitle")
+        val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = android.graphics.Color.WHITE; textSize = 112f
+            typeface = Typeface.create("sans-serif", Typeface.BOLD)
+        }
+        val subtitlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = android.graphics.Color.rgb(238, 232, 255); textSize = 58f
+            typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+        }
+        val smallPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = android.graphics.Color.rgb(250, 214, 130); textSize = 42f
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            letterSpacing = 0.08f
+        }
+        fun wrapped(text: String, paint: Paint, maxWidth: Float): List<String> {
+            val result = mutableListOf<String>()
+            var line = ""
+            text.split(Regex("\\s+")).forEach { word ->
+                val candidate = if (line.isBlank()) word else "$line $word"
+                if (paint.measureText(candidate) > maxWidth && line.isNotBlank()) {
+                    result.add(line); line = word
+                } else line = candidate
+            }
+            if (line.isNotBlank()) result.add(line)
+            return result
+        }
+        var y = 900f
+        wrapped(title, titlePaint, 1260f).take(5).forEach { line ->
+            canvas.drawText(line, 170f, y, titlePaint); y += 138f
+        }
+        y += 70f
+        wrapped(subtitle, subtitlePaint, 1240f).take(5).forEach { line ->
+            canvas.drawText(line, 175f, y, subtitlePaint); y += 82f
+        }
+        canvas.drawText("MYEARNING AI", 175f, 2290f, smallPaint)
+        canvas.drawText("PRACTICAL • ORIGINAL • ACTIONABLE", 175f, 2360f, smallPaint.apply { textSize = 27f })
+        FileOutputStream(file).use { bitmap.compress(Bitmap.CompressFormat.JPEG, 92, it) }
+        bitmap.recycle()
     }
 
     private fun writePdf(file: File, output: JSONObject) {
@@ -166,16 +230,18 @@ object ArtifactExporter {
         document.close()
     }
 
-    private fun writeEpub(file: File, output: JSONObject) {
+    private fun writeEpub(file: File, output: JSONObject, coverFile: File) {
         val chapters = output.optJSONArray("chapters") ?: error("Book chapters are missing.")
         ZipOutputStream(FileOutputStream(file)).use { zip ->
             val mime = "application/epub+zip".toByteArray(Charsets.US_ASCII)
             val entry = ZipEntry("mimetype").apply { method = ZipEntry.STORED; size = mime.size.toLong(); compressedSize = mime.size.toLong(); crc = CRC32().apply { update(mime) }.value }
             zip.putNextEntry(entry); zip.write(mime); zip.closeEntry()
             addBytes(zip, "META-INF/container.xml", """<?xml version="1.0" encoding="UTF-8"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>""".toByteArray())
-            val manifest = StringBuilder()
-            val spine = StringBuilder()
-            val nav = StringBuilder()
+            addFile(zip, coverFile, "OEBPS/images/cover.jpg")
+            addBytes(zip, "OEBPS/cover.xhtml", """<?xml version="1.0" encoding="UTF-8"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>Cover</title><meta charset="utf-8"/></head><body><div style="text-align:center"><img src="images/cover.jpg" alt="Book cover" style="height:100%;max-width:100%"/></div></body></html>""".toByteArray())
+            val manifest = StringBuilder("""<item id="cover-page" href="cover.xhtml" media-type="application/xhtml+xml"/><item id="cover-image" href="images/cover.jpg" media-type="image/jpeg" properties="cover-image"/>""")
+            val spine = StringBuilder("""<itemref idref="cover-page" linear="yes"/>""")
+            val nav = StringBuilder("""<li><a href="cover.xhtml">Cover</a></li>""")
             for (i in 0 until chapters.length()) {
                 val chapter = chapters.getJSONObject(i)
                 val name = "chapter${i + 1}.xhtml"
