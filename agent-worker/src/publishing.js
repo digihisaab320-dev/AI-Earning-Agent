@@ -123,6 +123,116 @@ async function callbackYouTube(request, env, url) {
     return page("Connection could not be saved", "A secure connection error occurred. No token details were displayed. Please retry.");
   }
 }
+async function freshYouTubeAccessToken(env, userId) {
+  const row = await env.DB.prepare(
+    "SELECT access_token_ciphertext,refresh_token_ciphertext,token_expires_at,connection_status FROM user_platform_connections WHERE user_id=? AND platform='youtube'"
+  ).bind(userId).first();
+  if (!row || row.connection_status !== "active") throw new Error("YOUTUBE_NOT_CONNECTED");
+  const expiresAt = Date.parse(row.token_expires_at || "");
+  if (row.access_token_ciphertext && Number.isFinite(expiresAt) && expiresAt > Date.now() + 120000) {
+    return await decrypt(env, row.access_token_ciphertext);
+  }
+  if (!row.refresh_token_ciphertext || !env.GOOGLE_OAUTH_CLIENT_ID || !env.GOOGLE_OAUTH_CLIENT_SECRET) {
+    await env.DB.prepare("UPDATE user_platform_connections SET connection_status='reauthorization_required',updated_at=? WHERE user_id=? AND platform='youtube'")
+      .bind(new Date().toISOString(), userId).run();
+    throw new Error("YOUTUBE_REAUTHORIZATION_REQUIRED");
+  }
+  const refreshToken = await decrypt(env, row.refresh_token_ciphertext);
+  const response = await fetch("https://oauth2.googleapis.com/token", {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      client_id: env.GOOGLE_OAUTH_CLIENT_ID,
+      client_secret: env.GOOGLE_OAUTH_CLIENT_SECRET,
+      refresh_token: refreshToken,
+      grant_type: "refresh_token"
+    })
+  });
+  if (!response.ok) {
+    await env.DB.prepare("UPDATE user_platform_connections SET connection_status='reauthorization_required',updated_at=? WHERE user_id=? AND platform='youtube'")
+      .bind(new Date().toISOString(), userId).run();
+    throw new Error("YOUTUBE_TOKEN_REFRESH_FAILED");
+  }
+  const token = await response.json();
+  if (!token.access_token) throw new Error("YOUTUBE_TOKEN_REFRESH_FAILED");
+  const timestamp = new Date().toISOString();
+  await env.DB.prepare("UPDATE user_platform_connections SET access_token_ciphertext=?,token_expires_at=?,updated_at=? WHERE user_id=? AND platform='youtube'")
+    .bind(await encrypt(env, token.access_token), new Date(Date.now() + Number(token.expires_in || 3600) * 1000).toISOString(), timestamp, userId).run();
+  return token.access_token;
+}
+async function publishYouTubeVideo(request, env, user) {
+  if (request.headers.get("x-publish-confirmed") !== "true") return json({ error: "EXPLICIT_PUBLISH_CONFIRMATION_REQUIRED" }, 400);
+  const jobId = safe(request.headers.get("x-source-job-id"), 80);
+  const title = safe(request.headers.get("x-video-title"), 100);
+  const description = safe(request.headers.get("x-video-description"), 4500);
+  const privacy = safe(request.headers.get("x-video-privacy") || "private", 16);
+  if (!jobId || !title || !description || !["private", "unlisted", "public"].includes(privacy)) return json({ error: "INVALID_PUBLISH_METADATA" }, 400);
+  const contentType = request.headers.get("content-type") || "";
+  if (!contentType.toLowerCase().startsWith("video/mp4")) return json({ error: "MP4_VIDEO_REQUIRED" }, 415);
+  const video = await request.arrayBuffer();
+  if (!video.byteLength || video.byteLength > 80 * 1024 * 1024) return json({ error: "VIDEO_SIZE_OUT_OF_RANGE" }, 413);
+  const job = await env.DB.prepare(
+    "SELECT id,title,summary,status,review_decision,reviewed_at,artifact_json FROM user_jobs WHERE id=? AND user_id=?"
+  ).bind(jobId, user.id).first();
+  if (!job) return json({ error: "JOB_NOT_FOUND" }, 404);
+  if (job.status !== "ready_for_review" || job.review_decision !== "approved" || !job.reviewed_at) {
+    return json({ error: "CONTENT_APPROVAL_REQUIRED" }, 409);
+  }
+  const existing = await env.DB.prepare("SELECT id,status,external_item_id,external_url FROM user_publish_jobs WHERE user_id=? AND source_job_id=? AND platform='youtube'")
+    .bind(user.id, jobId).first();
+  if (existing?.status === "published") return json({ ok: true, alreadyPublished: true, videoId: existing.external_item_id, videoUrl: existing.external_url });
+  if (existing && ["queued", "uploading"].includes(existing.status)) return json({ error: "PUBLISH_ALREADY_IN_PROGRESS" }, 409);
+  const timestamp = new Date().toISOString();
+  const publishId = existing?.id || crypto.randomUUID();
+  if (existing) {
+    await env.DB.prepare("UPDATE user_publish_jobs SET status='uploading',error_code=NULL,publish_confirmed_at=?,updated_at=? WHERE id=? AND user_id=?")
+      .bind(timestamp, timestamp, publishId, user.id).run();
+  } else {
+    await env.DB.prepare(
+      "INSERT INTO user_publish_jobs(id,user_id,source_job_id,platform,status,idempotency_key,content_approved_at,publish_confirmed_at,request_metadata_json,created_at,updated_at) VALUES(?,?,?,'youtube','uploading',?,?,?,?,?,?)"
+    ).bind(publishId, user.id, jobId, user.id + ':' + jobId + ':youtube', job.reviewed_at, timestamp,
+      JSON.stringify({ title, privacyStatus: privacy, contentType: "video/mp4", bytes: video.byteLength }), timestamp, timestamp).run();
+  }
+  try {
+    const accessToken = await freshYouTubeAccessToken(env, user.id);
+    const metadata = {
+      snippet: { title, description, categoryId: "27" },
+      status: { privacyStatus: privacy, selfDeclaredMadeForKids: false }
+    };
+    const init = await fetch("https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status", {
+      method: "POST",
+      headers: {
+        authorization: "Bearer " + accessToken,
+        "content-type": "application/json; charset=UTF-8",
+        "x-upload-content-type": "video/mp4",
+        "x-upload-content-length": String(video.byteLength)
+      },
+      body: JSON.stringify(metadata)
+    });
+    const uploadUrl = init.headers.get("location");
+    if (!init.ok || !uploadUrl || !uploadUrl.startsWith("https://")) throw new Error("YOUTUBE_UPLOAD_SESSION_FAILED");
+    const uploaded = await fetch(uploadUrl, {
+      method: "PUT",
+      headers: { "content-type": "video/mp4", "content-length": String(video.byteLength) },
+      body: video
+    });
+    if (!uploaded.ok) throw new Error("YOUTUBE_MEDIA_UPLOAD_FAILED_" + uploaded.status);
+    const result = await uploaded.json();
+    const videoId = safe(result.id, 80);
+    if (!videoId) throw new Error("YOUTUBE_UPLOAD_RESULT_INVALID");
+    const videoUrl = "https://www.youtube.com/watch?v=" + encodeURIComponent(videoId);
+    await env.DB.prepare("UPDATE user_publish_jobs SET status='published',external_item_id=?,external_url=?,result_metadata_json=?,completed_at=?,updated_at=? WHERE id=? AND user_id=?")
+      .bind(videoId, videoUrl, JSON.stringify({ privacyStatus: privacy }), new Date().toISOString(), new Date().toISOString(), publishId, user.id).run();
+    await env.DB.prepare("INSERT INTO user_audit_log(user_id,job_id,event,detail_json,created_at) VALUES(?,?,?,?,?)")
+      .bind(user.id, jobId, "youtube_video_published", JSON.stringify({ videoId, privacyStatus: privacy }), new Date().toISOString()).run();
+    return json({ ok: true, videoId, videoUrl, privacyStatus: privacy });
+  } catch (error) {
+    const code = safe(error?.message || "YOUTUBE_PUBLISH_FAILED", 120);
+    await env.DB.prepare("UPDATE user_publish_jobs SET status='failed',error_code=?,updated_at=? WHERE id=? AND user_id=?")
+      .bind(code, new Date().toISOString(), publishId, user.id).run();
+    return json({ error: code }, 502);
+  }
+}
 async function listConnections(env, user) {
   const rows = await env.DB.prepare(
     "SELECT platform,external_account_id,account_label,token_expires_at,scopes_json,connection_status,metadata_json,updated_at " +
@@ -156,6 +266,7 @@ export async function routePublishing(request, env, url, user = null) {
   if (!user) return json({ error: "UNAUTHORIZED" }, 401);
   if (url.pathname === "/v2/publishing/connections" && request.method === "GET") return json({ connections: await listConnections(env, user) });
   if (url.pathname === "/v2/publishing/youtube/connect" && request.method === "POST") return startYouTube(request, env, user);
+  if (url.pathname === "/v2/publishing/youtube/publish" && request.method === "POST") return publishYouTubeVideo(request, env, user);
   if (url.pathname === "/v2/publishing/gumroad/connect" && request.method === "POST") {
     return json({ connected: false, mode: "manual", reason: "GUMROAD_PUBLIC_PRODUCT_FILE_UPLOAD_API_NOT_AVAILABLE", message: "Gumroad's documented API currently does not provide a supported product file upload flow for this app. Connect and publish through Gumroad manually; do not share your password or access token." }, 409);
   }
