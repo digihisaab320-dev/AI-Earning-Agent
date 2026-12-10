@@ -119,3 +119,34 @@ test("Gumroad OAuth start binds each seller authorization to the signed-in MyEar
   assert.equal(inserted[2], "gumroad");
   assert.notEqual(inserted[3], auth.searchParams.get("state"));
 });
+
+test("Gumroad draft creation requires the owner's content approval", async () => {
+  const env = { DB: { prepare(sql) {
+    assert.match(sql, /FROM user_jobs WHERE id=\? AND user_id=\?/);
+    return { bind(...args) {
+      assert.deepEqual(args, ["job-product", "friend-B"]);
+      return { first: async () => ({ id: "job-product", status: "ready_for_review", review_decision: "pending", reviewed_at: null }) };
+    } };
+  } } };
+  const response = await routePublishing(
+    new Request("https://agent.example/v2/publishing/gumroad/drafts", {
+      method: "POST", headers: { "content-type": "application/zip", "x-source-job-id": "job-product",
+        "x-product-name": "Useful kit", "x-product-description": "A complete kit", "x-product-price-minor": "999" },
+      body: new Uint8Array([80,75,3,4])
+    }),
+    env, new URL("https://agent.example/v2/publishing/gumroad/drafts"), { id: "friend-B" }
+  );
+  assert.equal(response.status, 409);
+  assert.equal((await response.json()).error, "CONTENT_APPROVAL_REQUIRED");
+});
+
+test("Gumroad draft cannot be made public without a separate Publish Now confirmation", async () => {
+  const response = await routePublishing(
+    new Request("https://agent.example/v2/publishing/gumroad/drafts/draft-123/publish", {
+      method: "POST", headers: { "content-type": "application/json" }, body: "{}"
+    }),
+    {}, new URL("https://agent.example/v2/publishing/gumroad/drafts/draft-123/publish"), { id: "friend-B" }
+  );
+  assert.equal(response.status, 400);
+  assert.equal((await response.json()).error, "EXPLICIT_PUBLISH_CONFIRMATION_REQUIRED");
+});
