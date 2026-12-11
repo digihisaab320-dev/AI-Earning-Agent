@@ -219,64 +219,109 @@ async function authRoute(request, env, url) {
   // One-time bootstrap: register the user's three already-issued passphrases.
   // The bootstrap token is a Worker Secret, is never embedded in HTML, and is
   // compared in constant time. The endpoint permanently closes after setup.
-  if (url.pathname === "/v1/auth/passphrase/setup" && request.method === "POST") {
-    const expected = String(env.PASSPHRASE_BOOTSTRAP_TOKEN || "");
-    if (expected.length < 32) return reply({ error: "PASSPHRASE_BOOTSTRAP_NOT_CONFIGURED" }, 503);
-    if (await isRateLimited(env, "passphrase-setup:" + requestIp(request), 3)) return reply({ error: "RATE_LIMITED_TRY_LATER" }, 429);
-    const body = await readJson(request);
-    const supplied = typeof body?.bootstrapToken === "string" ? body.bootstrapToken : "";
-    const phrases = body?.passphrases;
-    if (!constantTimeEqual(encoder.encode(supplied), encoder.encode(expected))) {
-      return reply({ error: "INVALID_BOOTSTRAP_TOKEN" }, 401);
-    }
-    if (!Array.isArray(phrases) || phrases.length !== 3 ||
-        phrases.some(value => typeof value !== "string" || value.length < 24 || value.length > 128 || /[\r\n]/.test(value))) {
-      return reply({ error: "THREE_VALID_PASSPHRASES_REQUIRED" }, 400);
-    }
-    if (new Set(phrases).size !== 3) return reply({ error: "PASSPHRASES_MUST_BE_UNIQUE" }, 400);
-    const existingSetup = await env.DB.prepare("SELECT COUNT(*) AS total FROM user_passphrases").first();
-    if (Number(existingSetup?.total || 0) > 0) return reply({ error: "PASSPHRASE_SETUP_ALREADY_COMPLETED" }, 409);
-    const accountCount = await env.DB.prepare("SELECT COUNT(*) AS total FROM users").first();
-    const totalUsers = Number(accountCount?.total || 0);
-    if (totalUsers > 1) return reply({ error: "ACCOUNT_STATE_REQUIRES_MANUAL_REVIEW" }, 409);
-    const existingOwner = totalUsers === 1
-      ? await env.DB.prepare("SELECT id FROM users WHERE disabled_at IS NULL LIMIT 1").first()
-      : null;
-    if (totalUsers === 1 && !existingOwner?.id) return reply({ error: "ACCOUNT_STATE_REQUIRES_MANUAL_REVIEW" }, 409);
-    const createdAt = new Date().toISOString();
-    const statements = [];
-    const userIds = [];
-    for (let index = 0; index < 3; index++) {
-      const userId = index === 0 && existingOwner?.id ? existingOwner.id : crypto.randomUUID();
-      userIds.push(userId);
-      const salt = randomBytes(16);
-      const hash = await passwordHash(phrases[index], salt);
-      const syntheticEmail = "private-" + userId + "@accounts.myearning.invalid";
-      const placeholderSalt = randomBytes(16);
-      const placeholderHash = randomBytes(32);
-      if (index === 0 && existingOwner?.id) {
-        // Retire legacy email identity but preserve the user ID and its data.
-        statements.push(env.DB.prepare("UPDATE users SET email=?,password_hash=?,password_salt=? WHERE id=?")
-          .bind(syntheticEmail, toBase64(placeholderHash), toBase64(placeholderSalt), userId));
-      } else {
-        statements.push(env.DB.prepare(
-          "INSERT INTO users(id,email,password_hash,password_salt,created_at) VALUES(?,?,?,?,?)"
-        ).bind(userId, syntheticEmail, toBase64(placeholderHash), toBase64(placeholderSalt), createdAt));
-      }
-      statements.push(env.DB.prepare(
-        "INSERT OR IGNORE INTO user_agent_settings(user_id,automation_paused,emergency_stop,updated_at) VALUES(?,1,0,?)"
-      ).bind(userId, createdAt));
-      statements.push(env.DB.prepare(
-        "INSERT INTO user_passphrases(user_id,passphrase_hash,passphrase_salt,created_at) VALUES(?,?,?,?)"
-      ).bind(userId, toBase64(hash), toBase64(salt), createdAt));
-    }
+  if (url.pathname === "/v1/auth/passphrase/preflight" && request.method === "GET") {
+    const checks = {
+      databaseBound: Boolean(env.DB),
+      bootstrapSecretConfigured: String(env.PASSPHRASE_BOOTSTRAP_TOKEN || "").length >= 32,
+      d1BatchAvailable: Boolean(env.DB && typeof env.DB.batch === "function"),
+      requiredTablesPresent: false,
+      setupNotCompleted: false,
+      accountStateSafe: false
+    };
+    if (!env.DB) return reply({ ready: false, checks, error: "DATABASE_NOT_BOUND" }, 503);
     try {
-      await env.DB.batch(statements);
+      const required = ["auth_rate_limits", "user_passphrases", "users", "user_agent_settings"];
+      const found = await env.DB.prepare(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name IN (?,?,?,?)"
+      ).bind(...required).all();
+      const names = new Set((found.results || []).map(row => row.name));
+      checks.requiredTablesPresent = required.every(name => names.has(name));
+      if (!checks.requiredTablesPresent) {
+        return reply({ ready: false, checks, error: "REQUIRED_DATABASE_TABLE_MISSING" }, 503);
+      }
+      const setup = await env.DB.prepare("SELECT COUNT(*) AS total FROM user_passphrases").first();
+      const users = await env.DB.prepare("SELECT COUNT(*) AS total FROM users").first();
+      const setupCount = Number(setup?.total || 0);
+      const userCount = Number(users?.total || 0);
+      checks.setupNotCompleted = setupCount === 0;
+      checks.accountStateSafe = userCount <= 1;
+      const ready = checks.databaseBound && checks.bootstrapSecretConfigured &&
+        checks.d1BatchAvailable && checks.requiredTablesPresent &&
+        checks.setupNotCompleted && checks.accountStateSafe;
+      const error = !checks.bootstrapSecretConfigured ? "BOOTSTRAP_SECRET_NOT_CONFIGURED" :
+        !checks.d1BatchAvailable ? "D1_BATCH_UNAVAILABLE" :
+        !checks.setupNotCompleted ? "SETUP_ALREADY_COMPLETED" :
+        !checks.accountStateSafe ? "ACCOUNT_STATE_REQUIRES_MANUAL_REVIEW" : null;
+      return reply({ ready, checks, error });
     } catch (error) {
-      logAuthFailure("passphrase_setup", "commit_accounts", error);
-      return reply({ error: "PASSPHRASE_SETUP_FAILED" }, 500);
+      logAuthFailure("passphrase_preflight", "inspect_database", error);
+      return reply({ ready: false, checks, error: "PREFLIGHT_DATABASE_CHECK_FAILED", stage: "inspect_database" }, 503);
     }
-    return reply({ ok: true, accountsProvisioned: 3 });
+  }
+  if (url.pathname === "/v1/auth/passphrase/setup" && request.method === "POST") {
+    let stage = "check_bootstrap_secret";
+    try {
+      const expected = String(env.PASSPHRASE_BOOTSTRAP_TOKEN || "");
+      if (expected.length < 32) return reply({ error: "PASSPHRASE_BOOTSTRAP_NOT_CONFIGURED" }, 503);
+      stage = "rate_limit";
+      if (await isRateLimited(env, "passphrase-setup:" + requestIp(request), 3)) return reply({ error: "RATE_LIMITED_TRY_LATER" }, 429);
+      stage = "parse_request";
+      const body = await readJson(request);
+      const supplied = typeof body?.bootstrapToken === "string" ? body.bootstrapToken : "";
+      const phrases = body?.passphrases;
+      stage = "validate_bootstrap_token";
+      if (!constantTimeEqual(encoder.encode(supplied), encoder.encode(expected))) {
+        return reply({ error: "INVALID_BOOTSTRAP_TOKEN" }, 401);
+      }
+      stage = "validate_passphrases";
+      if (!Array.isArray(phrases) || phrases.length !== 3 ||
+          phrases.some(value => typeof value !== "string" || value.length < 24 || value.length > 128 || /[\\r\\n]/.test(value))) {
+        return reply({ error: "THREE_VALID_PASSPHRASES_REQUIRED" }, 400);
+      }
+      if (new Set(phrases).size !== 3) return reply({ error: "PASSPHRASES_MUST_BE_UNIQUE" }, 400);
+      stage = "check_existing_setup";
+      const existingSetup = await env.DB.prepare("SELECT COUNT(*) AS total FROM user_passphrases").first();
+      if (Number(existingSetup?.total || 0) > 0) return reply({ error: "PASSPHRASE_SETUP_ALREADY_COMPLETED" }, 409);
+      stage = "check_existing_accounts";
+      const accountCount = await env.DB.prepare("SELECT COUNT(*) AS total FROM users").first();
+      const totalUsers = Number(accountCount?.total || 0);
+      if (totalUsers > 1) return reply({ error: "ACCOUNT_STATE_REQUIRES_MANUAL_REVIEW" }, 409);
+      const existingOwner = totalUsers === 1
+        ? await env.DB.prepare("SELECT id FROM users WHERE disabled_at IS NULL LIMIT 1").first()
+        : null;
+      if (totalUsers === 1 && !existingOwner?.id) return reply({ error: "ACCOUNT_STATE_REQUIRES_MANUAL_REVIEW" }, 409);
+      const createdAt = new Date().toISOString();
+      const statements = [];
+      for (let index = 0; index < 3; index++) {
+        stage = "hash_passphrase_" + (index + 1);
+        const userId = index === 0 && existingOwner?.id ? existingOwner.id : crypto.randomUUID();
+        const salt = randomBytes(16);
+        const hash = await passwordHash(phrases[index], salt);
+        const syntheticEmail = "private-" + userId + "@accounts.myearning.invalid";
+        const placeholderSalt = randomBytes(16);
+        const placeholderHash = randomBytes(32);
+        if (index === 0 && existingOwner?.id) {
+          statements.push(env.DB.prepare("UPDATE users SET email=?,password_hash=?,password_salt=? WHERE id=?")
+            .bind(syntheticEmail, toBase64(placeholderHash), toBase64(placeholderSalt), userId));
+        } else {
+          statements.push(env.DB.prepare(
+            "INSERT INTO users(id,email,password_hash,password_salt,created_at) VALUES(?,?,?,?,?)"
+          ).bind(userId, syntheticEmail, toBase64(placeholderHash), toBase64(placeholderSalt), createdAt));
+        }
+        statements.push(env.DB.prepare(
+          "INSERT OR IGNORE INTO user_agent_settings(user_id,automation_paused,emergency_stop,updated_at) VALUES(?,1,0,?)"
+        ).bind(userId, createdAt));
+        statements.push(env.DB.prepare(
+          "INSERT INTO user_passphrases(user_id,passphrase_hash,passphrase_salt,created_at) VALUES(?,?,?,?)"
+        ).bind(userId, toBase64(hash), toBase64(salt), createdAt));
+      }
+      stage = "commit_accounts";
+      await env.DB.batch(statements);
+      return reply({ ok: true, accountsProvisioned: 3 });
+    } catch (error) {
+      logAuthFailure("passphrase_setup", stage, error);
+      return reply({ error: "PASSPHRASE_SETUP_FAILED", stage, diagnosticCode: String(error?.name || "Error").slice(0, 40) }, 500);
+    }
   }
   if (url.pathname === "/v1/auth/passphrase/login" && request.method === "POST") {
     const body = await readJson(request);
