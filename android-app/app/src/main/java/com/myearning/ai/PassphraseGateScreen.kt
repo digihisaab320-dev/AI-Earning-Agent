@@ -127,9 +127,11 @@ fun PassphraseGateScreen(onUnlocked: () -> Unit) {
                         api.saveProvider("gemini", submitted)
                         api.testProvider("gemini")
                         api.selectProvider("gemini", null)
+                        api.setAutomationPaused(false)
+                        accountPrefs(context).edit().putBoolean("paused", false).apply()
                         store.markDeviceTrusted()
                         AgentSyncScheduler.ensureScheduled(context)
-                        "Gemini key encrypted and verified. Workspace unlocked."
+                        "Gemini key encrypted and verified. Automation enabled. Workspace unlocked."
                     }, onSuccess = {
                         apiKey = ""
                         askNotificationPermission()
