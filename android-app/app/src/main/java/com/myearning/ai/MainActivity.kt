@@ -139,7 +139,6 @@ private fun MyEarningApp(openTradingFromNotification: Boolean = false, onTrading
     var page by rememberSaveable { mutableStateOf("Home") }
     val connectionStore = remember { AgentConnectionStore(context) }
     var unlocked by remember { mutableStateOf(connectionStore.isDeviceTrusted()) }
-    var showFirstTimeSetup by rememberSaveable { mutableStateOf(false) }
     var pendingTradingDestination by remember { mutableStateOf(openTradingFromNotification) }
     var ideas by remember { mutableStateOf(readIdeas(context)) }
     var paused by rememberSaveable { mutableStateOf(accountPrefs(context).getBoolean("paused", true)) }
@@ -157,18 +156,13 @@ private fun MyEarningApp(openTradingFromNotification: Boolean = false, onTrading
 
     MaterialTheme(colorScheme = lightColorScheme(primary = Purple, secondary = Blue, background = Page, surface = Color.White)) {
         if (!unlocked) {
-            if (showFirstTimeSetup) {
-                AgentConnectionScreen { showFirstTimeSetup = false }
-            } else {
-                PassphraseGateScreen(
-                    onUnlocked = {
-                        unlocked = true
-                        page = if (pendingTradingDestination) "Trading" else "Home"
-                        pendingTradingDestination = false
-                    },
-                    onFirstTimeSetup = { showFirstTimeSetup = true }
-                )
-            }
+            PassphraseGateScreen(
+                onUnlocked = {
+                    unlocked = true
+                    page = if (pendingTradingDestination) "Trading" else "Home"
+                    pendingTradingDestination = false
+                }
+            )
         } else {
         Scaffold(
             containerColor = Page,
