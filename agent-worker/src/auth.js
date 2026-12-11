@@ -230,7 +230,7 @@ async function authRoute(request, env, url) {
       return reply({ error: "INVALID_BOOTSTRAP_TOKEN" }, 401);
     }
     if (!Array.isArray(phrases) || phrases.length !== 3 ||
-        phrases.some(value => typeof value !== "string" || value.length < 24 || value.length > 128 || /[\\r\\n]/.test(value))) {
+        phrases.some(value => typeof value !== "string" || value.length < 24 || value.length > 128 || /[\r\n]/.test(value))) {
       return reply({ error: "THREE_VALID_PASSPHRASES_REQUIRED" }, 400);
     }
     if (new Set(phrases).size !== 3) return reply({ error: "PASSPHRASES_MUST_BE_UNIQUE" }, 400);
