@@ -158,7 +158,7 @@ test.skip("correct password is still rejected until email ownership is verified"
   const salt = Buffer.alloc(16, 9);
   const material = await crypto.subtle.importKey("raw", new TextEncoder().encode(password), "PBKDF2", false, ["deriveBits"]);
   const bits = await crypto.subtle.deriveBits(
-    { name: "PBKDF2", salt, iterations: 310000, hash: "SHA-256" }, material, 256
+    { name: "PBKDF2", salt, iterations: 100000, hash: "SHA-256" }, material, 256
   );
   const passwordHash = Buffer.from(bits).toString("base64");
   const db = { prepare(sql) {
@@ -395,7 +395,7 @@ test("passphrase login creates a user-scoped session without requiring an email 
   const salt = Buffer.alloc(16, 17);
   const material = await crypto.subtle.importKey("raw", new TextEncoder().encode(phrase), "PBKDF2", false, ["deriveBits"]);
   const bits = await crypto.subtle.deriveBits(
-    { name: "PBKDF2", salt, iterations: 310000, hash: "SHA-256" }, material, 256
+    { name: "PBKDF2", salt, iterations: 100000, hash: "SHA-256" }, material, 256
   );
   const storedHash = Buffer.from(bits).toString("base64");
   const statements = [];
