@@ -199,7 +199,7 @@ private fun MyEarningApp(openTradingFromNotification: Boolean = false, onTrading
                     "Product Studio" -> AutonomousStudioScreen("Digital Product Studio", { page = "Studios" }, { page = "Approvals" }, { page = "Agent Connection" })
                     "More" -> MoreScreen { page = it }
                     "Approvals" -> ApprovalCenterScreen()
-                    "Agent Connection" -> AgentConnectionScreen { page = "More" }
+                    "Agent Connection" -> AgentConnectionScreen({ page = "More" }, { unlocked = false })
                     "Finance" -> SalesFinanceScreen { page = "Agent Connection" }
                     "Trading" -> TradingAssistantScreen({ page = "Studios" }, { page = "Agent Connection" })
                     "Settings" -> SettingsScreen(paused, {
