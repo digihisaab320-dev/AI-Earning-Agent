@@ -8,7 +8,7 @@ on:
       source_ref:
         description: "Git branch to deploy (review the branch before running)"
         required: true
-        default: "feature/final-integration"
+        default: "main"
         type: string
 
 permissions:
