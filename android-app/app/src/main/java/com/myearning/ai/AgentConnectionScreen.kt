@@ -18,7 +18,7 @@ import android.os.Looper
 import java.util.concurrent.Executors
 
 @Composable
-fun AgentConnectionScreen(back: () -> Unit) {
+fun AgentConnectionScreen(back: () -> Unit, reconnect: () -> Unit = {}) {
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
     val store = remember { AgentConnectionStore(context) }
@@ -47,6 +47,7 @@ fun AgentConnectionScreen(back: () -> Unit) {
     var youtubeConnected by remember { mutableStateOf(false) }
     var youtubeLabel by remember { mutableStateOf("Not connected") }
     var gumroadConnected by remember { mutableStateOf(false) }
+    var sessionRejected by remember { mutableStateOf(false) }
 
     // Refresh server-derived status; never cache or display provider key material.
     fun refreshReadiness() {
@@ -99,7 +100,8 @@ fun AgentConnectionScreen(back: () -> Unit) {
             var sessionExpired = false
             val result = try { action() } catch (error: Exception) {
                 if (error.message == "UNAUTHORIZED") {
-                    store.clear()
+                    // Keep the encrypted device session and trusted-device marker.
+                    // A rejected server session must not silently erase local trust on app restart.
                     sessionExpired = true
                 }
                 val detail = when (error.message) {
@@ -130,12 +132,10 @@ fun AgentConnectionScreen(back: () -> Unit) {
             }
             Handler(Looper.getMainLooper()).post {
                 if (sessionExpired) {
-                    accountConnected = false
-                    configured = false
-                    availableProviders = emptyList()
-                    apiKey = ""
-                    message = "Your session expired. Sign in again to reconnect your private account."
+                    sessionRejected = true
+                    message = "The server rejected the saved session. Your device login is still saved; reconnect only if account features need it."
                 } else {
+                    sessionRejected = false
                     message = result
                 }
                 statusColor = !sessionExpired && !result.startsWith("Error:")
@@ -184,6 +184,17 @@ fun AgentConnectionScreen(back: () -> Unit) {
                 }
             }
         } else {
+            if (sessionRejected) {
+                item {
+                    Card {
+                        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Server session needs reconnection", fontWeight = FontWeight.Bold)
+                            Text("Your saved device login has not been erased. Re-enter your passphrase only if you want to reconnect this account now.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Button(onClick = reconnect, modifier = Modifier.fillMaxWidth()) { Text("Reconnect account") }
+                        }
+                    }
+                }
+            }
             item {
                 Card {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
