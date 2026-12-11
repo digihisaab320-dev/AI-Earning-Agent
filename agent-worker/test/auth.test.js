@@ -399,7 +399,7 @@ test("passphrase login creates a user-scoped session without requiring an email 
   );
   const storedHash = Buffer.from(bits).toString("base64");
   const statements = [];
-  const DB = { prepare(sql) {
+  const DB = { async batch() { throw new Error("Preflight must not write"); }, prepare(sql) {
     statements.push(sql);
     return {
       async all() {
@@ -448,4 +448,69 @@ test("legacy email and password endpoints are disabled", async () => {
     }), { DB: {} }, new URL("https://agent.example" + path));
     assert.equal(response.status, 404, path);
   }
+});
+
+
+test("passphrase preflight checks required tables and setup state without writes or secrets", async () => {
+  const statements = [];
+  const DB = { async batch() { throw new Error("Preflight must not write"); }, prepare(sql) {
+    statements.push(sql);
+    return {
+      async first() {
+        if (sql.includes("FROM user_passphrases")) return { total: 0 };
+        if (sql.includes("FROM users")) return { total: 0 };
+        throw new Error("Unexpected preflight SQL: " + sql);
+      },
+      bind(...values) {
+        if (sql.includes("sqlite_master")) return { all: async () => ({
+          results: values.map(name => ({ name }))
+        }) };
+        throw new Error("Unexpected bound preflight SQL: " + sql);
+      }
+    };
+  } };
+  const response = await routeUserAuthForTest(
+    new Request("https://agent.example/v1/auth/passphrase/preflight"),
+    { DB, PASSPHRASE_BOOTSTRAP_TOKEN: "bootstrap-secret-value-that-is-long-enough" },
+    new URL("https://agent.example/v1/auth/passphrase/preflight")
+  );
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.equal(body.ready, true);
+  assert.deepEqual(body.checks, {
+    databaseBound: true, bootstrapSecretConfigured: true, d1BatchAvailable: true,
+    requiredTablesPresent: true, setupNotCompleted: true, accountStateSafe: true
+  });
+  assert.equal("accounts" in body, false);
+  assert.equal(JSON.stringify(body).includes("bootstrap-secret"), false);
+  assert.ok(statements.every(sql => !/^\\s*(INSERT|UPDATE|DELETE)/i.test(sql)));
+});
+
+test("passphrase preflight fails closed when a required table is absent", async () => {
+  const DB = { prepare(sql) {
+    return { bind(...values) {
+      if (sql.includes("sqlite_master")) return { all: async () => ({
+        results: values.slice(0, 3).map(name => ({ name }))
+      }) };
+      throw new Error("Counts must not run when a table is missing");
+    } };
+  } };
+  const response = await routeUserAuthForTest(
+    new Request("https://agent.example/v1/auth/passphrase/preflight"),
+    { DB, PASSPHRASE_BOOTSTRAP_TOKEN: "bootstrap-secret-value-that-is-long-enough" },
+    new URL("https://agent.example/v1/auth/passphrase/preflight")
+  );
+  assert.equal(response.status, 503);
+  const body = await response.json();
+  assert.equal(body.ready, false);
+  assert.equal(body.error, "REQUIRED_DATABASE_TABLE_MISSING");
+});
+
+test("passphrase setup page requires a passing preflight before enabling registration", async () => {
+  const { passphraseSetupPage } = await import("../src/passphraseSetupPage.js");
+  const html = await (await passphraseSetupPage()).text();
+  assert.match(html, /v1\/auth\/passphrase\/preflight/);
+  assert.match(html, /b\.disabled=!ready/);
+  assert.match(html, /stage=/);
+  assert.match(html, /secret values are never displayed/i);
 });
