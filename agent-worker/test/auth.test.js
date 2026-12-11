@@ -379,29 +379,16 @@ test.skip("registration creates user and default settings in one D1 batch", asyn
   }
 });
 
-test("unexpected auth database exceptions return a safe service error instead of an unhandled Worker exception", async () => {
-  const originalError = console.error;
-  let logged = "";
-  console.error = (...args) => { logged += args.join(" "); };
-  try {
-    const response = await routeUserAuthForTest(new Request("https://agent.example/v1/auth/register", {
-      method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ email: "private@example.com", password: "a-long-enough-password" })
-    }), {
-      DB: { prepare() { throw new Error("D1 database temporarily unavailable"); } },
-      BREVO_API_KEY: "test-api-key", AUTH_EMAIL_FROM: "noreply@example.test",
-      TRUSTED_ACCOUNT_EMAILS: "private@example.com"
-    }, new URL("https://agent.example/v1/auth/register"));
-    assert.equal(response.status, 503);
-    assert.deepEqual(await response.json(), { error: "AUTH_TEMPORARILY_UNAVAILABLE" });
-    assert.match(logged, /unhandled_route_exception/);
-    assert.equal(logged.includes("private@example.com"), false);
-  } finally {
-    console.error = originalError;
-  }
+test("retired email registration does not access the database", async () => {
+  let touched = false;
+  const response = await routeUserAuthForTest(new Request("https://agent.example/v1/auth/register", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ email: "private@example.com", password: "a-long-enough-password" })
+  }), { DB: { prepare() { touched = true; throw new Error("DB should not be queried"); } } },
+  new URL("https://agent.example/v1/auth/register"));
+  assert.equal(response.status, 404);
+  assert.equal(touched, false);
 });
-
-
 
 test("passphrase login creates a user-scoped session without requiring an email address", async () => {
   const phrase = "river-copper-willow-pixel-comet-663!";
