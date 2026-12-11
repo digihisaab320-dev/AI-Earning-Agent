@@ -461,7 +461,7 @@ test("passphrase preflight checks required tables and setup state without writes
           results: values.map(name => ({ name }))
         }) };
         if (sql.includes("FROM user_passphrases")) return { first: async () => ({ total: 0 }) };
-        if (sql.includes("FROM users")) return { first: async () => ({ total: 1 }) };
+        if (sql.includes("FROM users")) return { first: async () => ({ total: 0 }) };
         throw new Error("Unexpected preflight SQL: " + sql);
       }
     };
