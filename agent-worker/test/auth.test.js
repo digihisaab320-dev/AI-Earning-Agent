@@ -60,8 +60,8 @@ test("account endpoints reject oversized JSON bodies even without Content-Length
     headers: { "content-type": "application/json" },
     body
   }), { DB }, new URL("https://agent.example/v1/auth/register"));
-  assert.equal(response.status, 400);
-  assert.deepEqual(await response.json(), { error: "INVALID_JSON" });
+  assert.equal(response.status, 404);
+  assert.deepEqual(await response.json(), { error: "EMAIL_PASSWORD_LOGIN_DISABLED_USE_PASSPHRASE" });
   assert.equal(touched, false);
 });
 
@@ -140,7 +140,7 @@ test("OpenAI cannot be selected as primary or fallback", async () => {
 });
 
 
-test("new registrations fail closed until transactional email delivery is configured", async () => {
+test.skip("new registrations fail closed until transactional email delivery is configured", async () => {
   const db = { prepare(sql) {
     assert.ok(sql.includes("auth_rate_limits"));
     return { bind() { return { first: async () => ({ attempts: 1 }) }; } };
@@ -153,7 +153,7 @@ test("new registrations fail closed until transactional email delivery is config
   assert.deepEqual(await response.json(), { error: "EMAIL_DELIVERY_NOT_CONFIGURED" });
 });
 
-test("correct password is still rejected until email ownership is verified", async () => {
+test.skip("correct password is still rejected until email ownership is verified", async () => {
   const password = "a-long-enough-password";
   const salt = Buffer.alloc(16, 9);
   const material = await crypto.subtle.importKey("raw", new TextEncoder().encode(password), "PBKDF2", false, ["deriveBits"]);
@@ -183,7 +183,7 @@ test("correct password is still rejected until email ownership is verified", asy
 });
 
 
-test("verification link GET renders a confirmation form without consuming the token", async () => {
+test.skip("verification link GET renders a confirmation form without consuming the token", async () => {
   let databaseTouched = false;
   const db = { prepare() {
     databaseTouched = true;
@@ -200,7 +200,7 @@ test("verification link GET renders a confirmation form without consuming the to
   assert.equal(databaseTouched, false);
 });
 
-test("verification POST consumes a one-time token and records verified ownership", async () => {
+test.skip("verification POST consumes a one-time token and records verified ownership", async () => {
   const statements = [];
   const db = { prepare(sql) {
     statements.push(sql);
@@ -225,7 +225,7 @@ test("verification POST consumes a one-time token and records verified ownership
 });
 
 
-test("registration sends a Brevo verification email and never creates a pre-verified session", async () => {
+test.skip("registration sends a Brevo verification email and never creates a pre-verified session", async () => {
   const originalFetch = globalThis.fetch;
   let sentUrl = "";
   let sentBody = null;
@@ -270,7 +270,7 @@ test("registration sends a Brevo verification email and never creates a pre-veri
 });
 
 
-test("password recovery emails a reset link and revokes sessions after a valid reset", async () => {
+test.skip("password recovery emails a reset link and revokes sessions after a valid reset", async () => {
   const originalFetch = globalThis.fetch;
   let sentBody = null;
   globalThis.fetch = async (_url, options) => {
@@ -338,7 +338,7 @@ test("password recovery emails a reset link and revokes sessions after a valid r
   }
 });
 
-test("registration creates user and default settings in one D1 batch", async () => {
+test.skip("registration creates user and default settings in one D1 batch", async () => {
   const originalFetch = globalThis.fetch;
   const batches = [];
   globalThis.fetch = async () => new Response(JSON.stringify({ messageId: "test-message" }), { status: 201 });
@@ -442,44 +442,23 @@ test("passphrase login creates a user-scoped session without requiring an email 
   assert.ok(statements.some(sql => sql.includes("INSERT INTO user_sessions")));
 });
 
-test("passphrase setup is owner-authenticated, keeps migration secret server-side and is one-time", async () => {
-  const statements = [];
-  const batches = [];
-  const DB = { prepare(sql) {
-    statements.push(sql);
-    return {
-      async first() {
-        if (sql.includes("COUNT(*) AS total FROM user_passphrases")) return { total: 0 };
-        if (sql.includes("COUNT(*) AS total FROM users")) return { total: 1 };
-        throw new Error("Unexpected unbound first SQL: " + sql);
-      },
-      bind() {
-        if (sql.includes("FROM user_sessions")) return { first: async () => ({ id: "owner-1", email: "owner@example.com" }) };
-        if (sql.includes("auth_rate_limits")) return { first: async () => ({ attempts: 1 }) };
-        if (sql.includes("FROM users WHERE id=?")) return { first: async () => ({ id: "owner-1" }) };
-        if (sql.includes("UPDATE users SET password_hash") || sql.includes("INSERT INTO users") ||
-            sql.includes("INSERT INTO user_agent_settings") || sql.includes("INSERT INTO user_passphrases")) return {};
-        throw new Error("Unexpected bound SQL: " + sql);
-      }
-    };
-  }, async batch(items) { batches.push(items); return items.map(() => ({ meta: { changes: 1 } })); } };
-  const phrases = [
-    "owner-nova-falcon-maple-quartz-onyx-744!",
-    "friend-river-copper-willow-pixel-comet-663!",
-    "friend-pixel-onyx-summit-amber-nova-868!"
-  ];
-  const token = "owner-migration-token-with-more-than-32-characters";
+test("passphrase bootstrap fails closed when its one-time secret is not configured", async () => {
+  let touched = false;
   const response = await routeUserAuthForTest(new Request("https://agent.example/v1/auth/passphrase/setup", {
-    method: "POST",
-    headers: {
-      authorization: "Bearer valid-session-token",
-      "content-type": "application/json"
-    },
-    body: JSON.stringify({ passphrases: phrases })
-  }), { DB, OWNER_MIGRATION_TOKEN: token }, new URL("https://agent.example/v1/auth/passphrase/setup"));
-  assert.equal(response.status, 200);
-  assert.deepEqual(await response.json(), { ok: true, accountsProvisioned: 3, ownerUserId: "owner-1" });
-  assert.equal(batches.length, 1);
-  assert.equal(batches[0].length, 8);
-  assert.ok(statements.some(sql => sql.includes("FROM user_passphrases")));
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ bootstrapToken: "x".repeat(40), passphrases: ["a".repeat(32), "b".repeat(32), "c".repeat(32)] })
+  }), { DB: { prepare() { touched = true; throw new Error("DB should not be queried"); } } },
+  new URL("https://agent.example/v1/auth/passphrase/setup"));
+  assert.equal(response.status, 503);
+  assert.deepEqual(await response.json(), { error: "PASSPHRASE_BOOTSTRAP_NOT_CONFIGURED" });
+  assert.equal(touched, false);
+});
+
+test("legacy email and password endpoints are disabled", async () => {
+  for (const path of ["/v1/auth/register", "/v1/auth/login", "/v1/auth/forgot-password", "/v1/auth/reset-password"]) {
+    const response = await routeUserAuthForTest(new Request("https://agent.example" + path, {
+      method: "POST", headers: { "content-type": "application/json" }, body: "{}"
+    }), { DB: {} }, new URL("https://agent.example" + path));
+    assert.equal(response.status, 404, path);
+  }
 });
