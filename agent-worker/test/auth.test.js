@@ -453,7 +453,7 @@ test("legacy email and password endpoints are disabled", async () => {
 
 test("passphrase preflight checks required tables and setup state without writes or secrets", async () => {
   const statements = [];
-  const DB = { prepare(sql) {
+  const DB = { async batch() { throw new Error("Preflight must not write"); }, prepare(sql) {
     statements.push(sql);
     return {
       bind(...values) {
