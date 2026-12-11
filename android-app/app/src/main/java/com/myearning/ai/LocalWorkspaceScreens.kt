@@ -8,6 +8,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import android.os.Handler
+import android.os.Looper
+import java.util.concurrent.Executors
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -68,17 +71,113 @@ fun WorkspaceEditorScreen(key: String, title: String, label: String, hint: Strin
 @Composable
 fun ApprovalCenterScreen() {
     val context = LocalContext.current
+    val store = remember { AgentConnectionStore(context) }
+    val api = remember { AgentApiClient(store) }
+    val executor = remember { Executors.newSingleThreadExecutor() }
+    val connected = remember { store.isConfigured() }
     var refresh by remember { mutableIntStateOf(0) }
-    val queue = remember(refresh) {
+    var serverJobs by remember { mutableStateOf<List<AgentJob>>(emptyList()) }
+    var serverLoading by remember { mutableStateOf(false) }
+    var serverMessage by remember { mutableStateOf(if (connected) "Loading generated content for review…" else "Connect your existing agent account to see generated content reviews here.") }
+    var reviewingId by remember { mutableStateOf<String?>(null) }
+
+    fun loadServerReviews() {
+        if (!store.isConfigured()) {
+            serverMessage = "Agent account is not connected on this device. Local planning drafts remain available below."
+            return
+        }
+        serverLoading = true
+        executor.execute {
+            try {
+                val studios = listOf("book", "product", "shorts")
+                val pending = studios.flatMap { api.listJobs(it) }
+                    .filter { it.status == "ready_for_review" && it.reviewDecision.isBlank() }
+                    .sortedByDescending { it.id }
+                Handler(Looper.getMainLooper()).post {
+                    serverJobs = pending
+                    serverMessage = if (pending.isEmpty()) "No generated content is waiting for review." else "${pending.size} generated draft(s) waiting for your review."
+                    serverLoading = false
+                }
+            } catch (error: Exception) {
+                Handler(Looper.getMainLooper()).post {
+                    serverMessage = error.message ?: "Could not load generated content reviews."
+                    serverLoading = false
+                }
+            }
+        }
+    }
+
+    fun reviewServerJob(job: AgentJob, approve: Boolean) {
+        reviewingId = job.id
+        executor.execute {
+            try {
+                api.review(job.id, approve)
+                val pending = listOf("book", "product", "shorts").flatMap { api.listJobs(it) }
+                    .filter { it.status == "ready_for_review" && it.reviewDecision.isBlank() }
+                    .sortedByDescending { it.id }
+                Handler(Looper.getMainLooper()).post {
+                    serverJobs = pending
+                    reviewingId = null
+                    serverMessage = if (approve) "Draft approved for the next step. Publishing still requires a separate confirmation." else "Draft rejected."
+                }
+            } catch (error: Exception) {
+                Handler(Looper.getMainLooper()).post {
+                    reviewingId = null
+                    serverMessage = error.message ?: "Review action failed."
+                }
+            }
+        }
+    }
+
+    val localQueue = remember(refresh) {
         try {
             val arr = JSONArray(prefs(context).getString("approval_queue", "[]") ?: "[]")
             (0 until arr.length()).map { arr.getJSONObject(it) }
         } catch (_: Exception) { emptyList() }
     }
+
+    LaunchedEffect(Unit) { loadServerReviews() }
+
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        item { Text("Approval Center", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold); Text("Local review queue. Approval here records your decision; it does not publish or spend money.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
-        if (queue.isEmpty()) item { Text("No drafts waiting for review.", modifier = Modifier.padding(16.dp)) }
-        items(queue) { item ->
+        item {
+            Text("Approval Center", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+            Text("Generated content reviews are loaded from your connected agent account. Approval only records your content decision; it does not publish or spend money.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        item {
+            Card {
+                Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Generated content • Book, Digital Product & Shorts", fontWeight = FontWeight.Bold)
+                    Text(serverMessage, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                    OutlinedButton(onClick = { loadServerReviews() }, enabled = connected && !serverLoading && reviewingId == null, modifier = Modifier.fillMaxWidth()) {
+                        Icon(Icons.Default.Refresh, null); Spacer(Modifier.width(8.dp)); Text(if (serverLoading) "Refreshing…" else "Refresh generated reviews")
+                    }
+                }
+            }
+        }
+        if (serverJobs.isEmpty() && !serverLoading) {
+            item { Text("No generated drafts are currently waiting for review.", modifier = Modifier.padding(horizontal = 4.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        }
+        items(serverJobs, key = { it.id }) { job ->
+            Card {
+                Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                    Text(job.title.ifBlank { "Untitled generated draft" }, fontWeight = FontWeight.Bold)
+                    Text(job.studio.replace('_', ' ').uppercase(), color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelSmall)
+                    if (job.summary.isNotBlank()) Text(job.summary, style = MaterialTheme.typography.bodySmall)
+                    Text("Status: Waiting for content review", fontWeight = FontWeight.SemiBold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = { reviewServerJob(job, true) }, enabled = reviewingId == null, modifier = Modifier.weight(1f)) { Text(if (reviewingId == job.id) "Saving…" else "Approve draft") }
+                        OutlinedButton(onClick = { reviewServerJob(job, false) }, enabled = reviewingId == null, modifier = Modifier.weight(1f)) { Text("Reject") }
+                    }
+                }
+            }
+        }
+        item {
+            Divider()
+            Text("Local planning drafts", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Text("These are notes saved manually on this phone. They are separate from generated agent jobs above.", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+        }
+        if (localQueue.isEmpty()) item { Text("No local planning drafts waiting for review.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        items(localQueue, key = { it.optString("id") }) { item ->
             val status = item.optString("status", "Pending")
             Card {
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
@@ -87,8 +186,8 @@ fun ApprovalCenterScreen() {
                     Text(item.optString("details"), style = MaterialTheme.typography.bodySmall)
                     Text("Status: $status", fontWeight = FontWeight.SemiBold)
                     if (status == "Pending") Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = { updateApproval(context, item.optString("id"), "Approved for next-step review"); refresh++ }) { Text("Approve draft") }
-                        OutlinedButton(onClick = { updateApproval(context, item.optString("id"), "Rejected"); refresh++ }) { Text("Reject") }
+                        Button(onClick = { updateApproval(context, item.optString("id"), "Approved for next-step review"); refresh++ }) { Text("Approve note") }
+                        OutlinedButton(onClick = { updateApproval(context, item.optString("id"), "Rejected"); refresh++ }) { Text("Reject note") }
                     }
                 }
             }
