@@ -209,58 +209,66 @@ function logAuthFailure(route, stage, error) {
 }
 
 async function authRoute(request, env, url) {
-  // One-time owner-authorized setup: preserve the existing owner user ID and attach three passphrases to the existing
-  // owner account and create two isolated private accounts. No passphrases are
-  // stored in plaintext; the setup is disabled after the first successful run.
+  // Email/password authentication is retired; interactive access is passphrase-only.
+  const retiredEmailRoutes = new Set([
+    "/v1/auth/register", "/v1/auth/login", "/v1/auth/resend-verification",
+    "/v1/auth/forgot-password", "/v1/auth/verify", "/v1/auth/reset",
+    "/v1/auth/reset-password"
+  ]);
+  if (retiredEmailRoutes.has(url.pathname)) return reply({ error: "EMAIL_PASSWORD_LOGIN_DISABLED_USE_PASSPHRASE" }, 404);
+  // One-time bootstrap: register the user's three already-issued passphrases.
+  // The bootstrap token is a Worker Secret, is never embedded in HTML, and is
+  // compared in constant time. The endpoint permanently closes after setup.
   if (url.pathname === "/v1/auth/passphrase/setup" && request.method === "POST") {
-    const owner = await authenticateUser(request, env);
-    if (!owner) return reply({ error: "UNAUTHORIZED" }, 401);
-    // Keep the migration secret exclusively inside the Worker. The existing
-    // owner session is the browser authorization; never ask the browser to send
-    // OWNER_MIGRATION_TOKEN or expose it to client-side code.
-    const expected = String(env.OWNER_MIGRATION_TOKEN || "");
-    if (expected.length < 32) return reply({ error: "OWNER_SETUP_NOT_CONFIGURED" }, 503);
+    const expected = String(env.PASSPHRASE_BOOTSTRAP_TOKEN || "");
+    if (expected.length < 32) return reply({ error: "PASSPHRASE_BOOTSTRAP_NOT_CONFIGURED" }, 503);
     if (await isRateLimited(env, "passphrase-setup:" + requestIp(request), 3)) return reply({ error: "RATE_LIMITED_TRY_LATER" }, 429);
     const body = await readJson(request);
+    const supplied = typeof body?.bootstrapToken === "string" ? body.bootstrapToken : "";
     const phrases = body?.passphrases;
+    if (!constantTimeEqual(encoder.encode(supplied), encoder.encode(expected))) {
+      return reply({ error: "INVALID_BOOTSTRAP_TOKEN" }, 401);
+    }
     if (!Array.isArray(phrases) || phrases.length !== 3 ||
-        phrases.some(value => typeof value !== "string" || value.length < 24 || value.length > 128)) {
+        phrases.some(value => typeof value !== "string" || value.length < 24 || value.length > 128 || /[\\r\\n]/.test(value))) {
       return reply({ error: "THREE_VALID_PASSPHRASES_REQUIRED" }, 400);
     }
     if (new Set(phrases).size !== 3) return reply({ error: "PASSPHRASES_MUST_BE_UNIQUE" }, 400);
     const existingSetup = await env.DB.prepare("SELECT COUNT(*) AS total FROM user_passphrases").first();
     if (Number(existingSetup?.total || 0) > 0) return reply({ error: "PASSPHRASE_SETUP_ALREADY_COMPLETED" }, 409);
     const accountCount = await env.DB.prepare("SELECT COUNT(*) AS total FROM users").first();
-    if (Number(accountCount?.total || 0) !== 1) return reply({ error: "OWNER_ACCOUNT_STATE_UNEXPECTED" }, 409);
-    const ownerRow = await env.DB.prepare("SELECT id FROM users WHERE id=? AND disabled_at IS NULL").bind(owner.id).first();
-    if (!ownerRow) return reply({ error: "OWNER_ACCOUNT_NOT_FOUND" }, 403);
+    const totalUsers = Number(accountCount?.total || 0);
+    if (totalUsers > 1) return reply({ error: "ACCOUNT_STATE_REQUIRES_MANUAL_REVIEW" }, 409);
+    const existingOwner = totalUsers === 1
+      ? await env.DB.prepare("SELECT id FROM users WHERE disabled_at IS NULL LIMIT 1").first()
+      : null;
+    if (totalUsers === 1 && !existingOwner?.id) return reply({ error: "ACCOUNT_STATE_REQUIRES_MANUAL_REVIEW" }, 409);
     const createdAt = new Date().toISOString();
-    const records = [];
-    for (let index = 0; index < phrases.length; index++) {
+    const statements = [];
+    const userIds = [];
+    for (let index = 0; index < 3; index++) {
+      const userId = index === 0 && existingOwner?.id ? existingOwner.id : crypto.randomUUID();
+      userIds.push(userId);
       const salt = randomBytes(16);
       const hash = await passwordHash(phrases[index], salt);
-      const userId = index === 0 ? owner.id : crypto.randomUUID();
-      records.push({ userId, salt: toBase64(salt), hash: toBase64(hash), index });
-    }
-    const statements = [];
-    for (const record of records) {
-      if (record.index > 0) {
-        const syntheticEmail = "private-" + record.userId + "@accounts.myearning.invalid";
-        const placeholderSalt = randomBytes(16);
-        const placeholderHash = randomBytes(32);
+      const syntheticEmail = "private-" + userId + "@accounts.myearning.invalid";
+      const placeholderSalt = randomBytes(16);
+      const placeholderHash = randomBytes(32);
+      if (index === 0 && existingOwner?.id) {
+        // Retire legacy email identity but preserve the user ID and its data.
+        statements.push(env.DB.prepare("UPDATE users SET email=?,password_hash=?,password_salt=? WHERE id=?")
+          .bind(syntheticEmail, toBase64(placeholderHash), toBase64(placeholderSalt), userId));
+      } else {
         statements.push(env.DB.prepare(
           "INSERT INTO users(id,email,password_hash,password_salt,created_at) VALUES(?,?,?,?,?)"
-        ).bind(record.userId, syntheticEmail, toBase64(placeholderHash), toBase64(placeholderSalt), createdAt));
-        statements.push(env.DB.prepare(
-          "INSERT INTO user_agent_settings(user_id,automation_paused,emergency_stop,updated_at) VALUES(?,1,0,?)"
-        ).bind(record.userId, createdAt));
-      } else {
-        statements.push(env.DB.prepare("UPDATE users SET password_hash=?,password_salt=? WHERE id=?")
-          .bind(record.hash, record.salt, record.userId));
+        ).bind(userId, syntheticEmail, toBase64(placeholderHash), toBase64(placeholderSalt), createdAt));
       }
       statements.push(env.DB.prepare(
+        "INSERT OR IGNORE INTO user_agent_settings(user_id,automation_paused,emergency_stop,updated_at) VALUES(?,1,0,?)"
+      ).bind(userId, createdAt));
+      statements.push(env.DB.prepare(
         "INSERT INTO user_passphrases(user_id,passphrase_hash,passphrase_salt,created_at) VALUES(?,?,?,?)"
-      ).bind(record.userId, record.hash, record.salt, createdAt));
+      ).bind(userId, toBase64(hash), toBase64(salt), createdAt));
     }
     try {
       await env.DB.batch(statements);
@@ -268,7 +276,7 @@ async function authRoute(request, env, url) {
       logAuthFailure("passphrase_setup", "commit_accounts", error);
       return reply({ error: "PASSPHRASE_SETUP_FAILED" }, 500);
     }
-    return reply({ ok: true, accountsProvisioned: 3, ownerUserId: owner.id });
+    return reply({ ok: true, accountsProvisioned: 3 });
   }
   if (url.pathname === "/v1/auth/passphrase/login" && request.method === "POST") {
     const body = await readJson(request);
