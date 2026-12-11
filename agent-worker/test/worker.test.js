@@ -562,77 +562,18 @@ test("shared content registry allows a genuinely new draft on an already-used to
   assert.equal(stored.length, 2);
 });
 
-test("registration supports owner-only launch and later expansion to three trusted accounts", async () => {
-  const request = email => new Request("https://agent.example/v1/auth/register", {
-    method: "POST", headers: { "content-type": "application/json", "cf-connecting-ip": "192.0.2.1" },
-    body: JSON.stringify({ email, password: "a-very-long-test-password" })
-  });
-  const baseDb = { prepare(sql) { return { first: async () => sql.includes("COUNT(*)") ? ({ total: 2 }) : null, bind() { return { first: async () => {
-    if (sql.includes("auth_rate_limits")) return { attempts: 1 };
-    if (sql.includes("COUNT(*)")) return { total: 2 };
-    throw new Error("Unexpected registration query: " + sql);
-  } }; } }; } };
-  const common = { DB: baseDb, BREVO_API_KEY: "configured-test-key", AUTH_EMAIL_FROM: "verified@example.com" };
-  const missing = await worker.fetch(request("friend@example.com"), common);
-  assert.equal(missing.status, 503);
-  assert.equal((await missing.json()).error, "PRIVATE_ACCOUNT_ALLOWLIST_NOT_CONFIGURED");
-
-  assert.deepEqual(trustedAccountEmails({ TRUSTED_ACCOUNT_EMAILS: "owner@example.com" }), ["owner@example.com"]);
-  assert.deepEqual(trustedAccountEmails({ TRUSTED_ACCOUNT_EMAILS: "owner@example.com,friend1@example.com,friend2@example.com" }),
-    ["owner@example.com", "friend1@example.com", "friend2@example.com"]);
-  assert.equal(trustedAccountEmails({ TRUSTED_ACCOUNT_EMAILS: "owner@example.com,not-an-email" }), null);
-  assert.equal(trustedAccountEmails({ TRUSTED_ACCOUNT_EMAILS: "owner@example.com,friend1@example.com,friend2@example.com,fourth@example.com" }), null);
-
-  const notInvited = await worker.fetch(request("friend1@example.com"), {
-    ...common, TRUSTED_ACCOUNT_EMAILS: "owner@example.com"
-  });
-  assert.equal(notInvited.status, 403);
-  assert.equal((await notInvited.json()).error, "INVITE_ONLY_ACCOUNT");
-
-  const allowedButFull = await worker.fetch(request("friend1@example.com"), {
-    ...common, TRUSTED_ACCOUNT_EMAILS: "owner@example.com,friend1@example.com,friend2@example.com",
-    DB: { prepare(sql) { return { first: async () => sql.includes("COUNT(*)") ? ({ total: 3 }) : null, bind() { return { first: async () => {
-      if (sql.includes("auth_rate_limits")) return { attempts: 1 };
-      if (sql.includes("COUNT(*)")) return { total: 3 };
-      throw new Error("Unexpected registration query: " + sql);
-    } }; } }; } }
-  });
-  assert.equal(allowedButFull.status, 403);
-  assert.equal((await allowedButFull.json()).error, "TRUSTED_ACCOUNT_LIMIT_REACHED");
+test("legacy email registration and login routes are retired in favor of passphrases", async () => {
+  for (const [path, body] of [
+    ["/v1/auth/register", { email: "friend@example.com", password: "a-very-long-test-password" }],
+    ["/v1/auth/login", { email: "owner@example.com", password: "a-very-long-test-password" }]
+  ]) {
+    const response = await worker.fetch(new Request("https://agent.example" + path, {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body)
+    }), { DB: {} });
+    assert.equal(response.status, 404);
+    assert.equal((await response.json()).error, "EMAIL_PASSWORD_LOGIN_DISABLED_USE_PASSPHRASE");
+  }
 });
-
-
-test("owner-first allowlist also blocks sign-in for non-invited accounts", async () => {
-  const request = email => new Request("https://agent.example/v1/auth/login", {
-    method: "POST", headers: { "content-type": "application/json", "cf-connecting-ip": "192.0.2.1" },
-    body: JSON.stringify({ email, password: "a-very-long-test-password" })
-  });
-  let userLookupCount = 0;
-  const db = { prepare(sql) { return { bind() { return { first: async () => {
-    if (sql.includes("auth_rate_limits")) return { attempts: 1 };
-    if (sql.includes("FROM users WHERE email")) { userLookupCount++; return null; }
-    throw new Error("Unexpected login query: " + sql);
-  } }; } }; } };
-  const common = { DB: db };
-  const missing = await worker.fetch(request("owner@example.com"), common);
-  assert.equal(missing.status, 503);
-  assert.equal((await missing.json()).error, "PRIVATE_ACCOUNT_ALLOWLIST_NOT_CONFIGURED");
-
-  const denied = await worker.fetch(request("friend@example.com"), {
-    ...common, TRUSTED_ACCOUNT_EMAILS: "owner@example.com"
-  });
-  assert.equal(denied.status, 403);
-  assert.equal((await denied.json()).error, "INVITE_ONLY_ACCOUNT");
-  assert.equal(userLookupCount, 0);
-
-  const owner = await worker.fetch(request("owner@example.com"), {
-    ...common, TRUSTED_ACCOUNT_EMAILS: "owner@example.com"
-  });
-  assert.equal(owner.status, 401);
-  assert.equal((await owner.json()).error, "INVALID_EMAIL_OR_PASSWORD");
-  assert.equal(userLookupCount, 1);
-});
-
 
 test("historical drafts are backfilled with content shingles before new generation", async () => {
   const stored = [];
