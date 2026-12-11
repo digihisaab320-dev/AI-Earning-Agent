@@ -12,5 +12,8 @@ test("one-time setup page accepts the three existing phrases and never asks for 
   assert.match(html, /\/v1\/auth\/passphrase\/setup/);
   assert.match(html, /bootstrapToken/);
   assert.match(html, /passphrases/);
+  assert.match(html, /check\.onclick=\(\)=>\{void runPreflight\(\);\}/);
+  assert.match(html, /setTimeout\(\(\)=>controller\.abort\(\),12000\)/);
+  assert.match(html, /Preflight check timed out after 12 seconds/);
   assert.doesNotMatch(html, /\/v1\/auth\/login|Owner email|Owner password|crypto\.getRandomValues|localStorage|sessionStorage/);
 });
