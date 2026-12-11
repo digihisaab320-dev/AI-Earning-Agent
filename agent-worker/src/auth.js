@@ -1,6 +1,8 @@
 const encoder = new TextEncoder();
 const SESSION_DAYS = 30;
-const PBKDF2_ITERATIONS = 310000;
+// Cloudflare Workers rejects PBKDF2 iteration counts above 100,000 with NotSupportedError.
+// Keep setup, login, and preflight on the same supported workerd limit.
+const PBKDF2_ITERATIONS = 100000;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 function reply(data, status = 200) {
