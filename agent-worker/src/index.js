@@ -1,0 +1,1063 @@
+import { routeUserAuth, authenticateUser, loadUserProviderCredential, encryptUserProviderCredential } from "./auth.js";
+import { reserveUniqueContent } from "./duplicateGuard.js";
+import { routePublishing } from "./publishing.js";
+import { oauthConnectPage } from "./oauthConnectPage.js";
+import { passphraseSetupPage } from "./passphraseSetupPage.js";
+import { getXauMarketSnapshot } from "./xauMarket.js";
+import { getPersonalTwelveDataSnapshot } from "./xauTwelveData.js";
+const JSON_HEADERS = { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" };
+const MAX_BODY_BYTES = 4096;
+const ALLOWED_STUDIOS = new Set(["shorts", "book", "product"]);
+const STUDIO_SEQUENCE = ["product", "shorts", "book"];
+function nextStudioInSequence(current) {
+  const index = STUDIO_SEQUENCE.indexOf(current);
+  return STUDIO_SEQUENCE[(index < 0 ? 0 : index + 1) % STUDIO_SEQUENCE.length];
+}
+function nextAvailableStudio(current) {
+  return STUDIO_SEQUENCE.includes(current) ? current : STUDIO_SEQUENCE[0];
+}
+
+function json(data, status = 200) {
+  return new Response(JSON.stringify(data), { status, headers: JSON_HEADERS });
+}
+function now() { return new Date().toISOString(); }
+const LOCAL_TIME_ZONE = "Asia/Riyadh";
+function localClock(date = new Date()) {
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: LOCAL_TIME_ZONE, year: "numeric", month: "2-digit", day: "2-digit",
+    hour: "2-digit", minute: "2-digit", hourCycle: "h23"
+  }).formatToParts(date);
+  const value = Object.fromEntries(parts.map(part => [part.type, part.value]));
+  return { date: value.year + "-" + value.month + "-" + value.day, hour: Number(value.hour), minute: Number(value.minute) };
+}
+function id() { return crypto.randomUUID(); }
+function safeText(value, max = 500) {
+  return String(value ?? "").replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, max);
+}
+async function authorized(request, env) {
+  if (!env.APP_ACCESS_TOKEN) return false;
+  const supplied = request.headers.get("authorization") || "";
+  const expected = "Bearer " + env.APP_ACCESS_TOKEN;
+  const [a, b] = await Promise.all([
+    crypto.subtle.digest("SHA-256", new TextEncoder().encode(supplied)),
+    crypto.subtle.digest("SHA-256", new TextEncoder().encode(expected))
+  ]);
+  const aa = new Uint8Array(a), bb = new Uint8Array(b);
+  return aa.length === bb.length && aa.every((v, i) => v === bb[i]);
+}
+async function audit(env, jobId, event, detail = {}) {
+  await env.DB.prepare("INSERT INTO audit_log(job_id,event,detail_json,created_at) VALUES(?,?,?,?)")
+    .bind(jobId || null, event, JSON.stringify(detail), now()).run();
+}
+async function remainingDailySlots(env) {
+  const day = localClock().date;
+  await env.DB.prepare("INSERT OR IGNORE INTO daily_limits(day_utc) VALUES(?)").bind(day).run();
+  const limit = Math.max(1, Number(env.MAX_DAILY_JOBS || 20));
+  const row = await env.DB.prepare("SELECT jobs_created FROM daily_limits WHERE day_utc=?").bind(day).first();
+  const pending = await env.DB.prepare("SELECT COUNT(*) AS total FROM scheduled_tasks WHERE local_date=? AND status IN ('queued','running')").bind(day).first();
+  return Math.max(0, limit - Number(row?.jobs_created || 0) - Number(pending?.total || 0));
+}
+async function dailyBudget(env) {
+  const day = localClock().date;
+  await env.DB.prepare("INSERT OR IGNORE INTO daily_limits(day_utc) VALUES(?)").bind(day).run();
+  const limit = Math.max(1, Number(env.MAX_DAILY_JOBS || 20));
+  const reservation = await env.DB.prepare(
+    "UPDATE daily_limits SET jobs_created=jobs_created+1 WHERE day_utc=? AND jobs_created < ? RETURNING jobs_created"
+  ).bind(day, limit).first();
+  return Boolean(reservation);
+}
+async function trendEvidence() {
+  const regions = [
+    ["US", "United States"], ["GB", "United Kingdom"], ["CA", "Canada"],
+    ["AU", "Australia"], ["IN", "India"]
+  ];
+  const feeds = await Promise.all(regions.map(async ([geo, region]) => {
+    const url = "https://trends.google.com/trending/rss?geo=" + geo;
+    try {
+      const response = await fetch(url, { headers: { "user-agent": "MyEarningAI/1.0 research-bot" }, cf: { cacheTtl: 900, cacheEverything: true } });
+      if (!response.ok) return null;
+      const xml = await response.text();
+      const topics = [...xml.matchAll(/<title>(?:<!\[CDATA\[)?([\s\S]*?)(?:\]\]>)?<\/title>/g)]
+        .map(m => safeText(m[1].replace(/&amp;/g, "&").replace(/&quot;/g, '"'), 160))
+        .filter(t => t && !/^daily search trends$/i.test(t) && !/^google trends$/i.test(t))
+        .slice(0, 10);
+      return topics.length ? { source: url, region, geo, retrievedAt: now(), kind: "trend_feed", topics } : null;
+    } catch { return null; }
+  }));
+  const evidence = feeds.filter(Boolean);
+  if (!evidence.length) throw new Error("TREND_SOURCE_UNAVAILABLE");
+  return evidence;
+}
+async function bookEvidence(topic) {
+  const q = encodeURIComponent(topic);
+  const url = "https://www.googleapis.com/books/v1/volumes?q=" + q + "&maxResults=8&printType=books";
+  const response = await fetch(url);
+  if (!response.ok) return [];
+  const data = await response.json();
+  return (data.items || []).slice(0, 8).map(item => {
+    const v = item.volumeInfo || {};
+    return { title: safeText(v.title, 180), authors: (v.authors || []).slice(0, 3), averageRating: v.averageRating ?? null, ratingsCount: v.ratingsCount ?? 0, publishedDate: v.publishedDate || "", url: v.infoLink || "" };
+  });
+}
+async function callProviderModel(credential, prompt, maxTokens, env) {
+  let response, outputText = "";
+  if (credential.provider === "gemini") {
+    // Fail closed unless an operator has verified that this key belongs to a
+    // Google project with Cloud Billing disabled and free-tier-only access.
+    if (env.GEMINI_FREE_TIER_ONLY !== "true") throw new Error("FREE_TIER_NOT_CONFIRMED_ZERO_COST");
+    const model = env.GEMINI_MODEL || "gemini-2.5-flash";
+    const endpoint = "https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent";
+    response = await fetch(endpoint, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-goog-api-key": credential.apiKey },
+      body: JSON.stringify({
+        contents: [{ role: "user", parts: [{ text: prompt }] }],
+        generationConfig: { temperature: 0.65, maxOutputTokens: maxTokens, responseMimeType: "application/json" }
+      })
+    });
+    if (response.ok) {
+      const data = await response.json();
+      outputText = data.candidates?.[0]?.content?.parts?.map(part => part.text || "").join("") || "";
+    }
+  } else if (credential.provider === "openai") {
+    // OpenAI API is permanently excluded: free-credit status cannot be guaranteed.
+    throw new Error("PAID_PROVIDER_DISABLED_ZERO_COST");
+  } else {
+    throw new Error("UNSUPPORTED_AI_PROVIDER");
+  }
+  if (!response.ok) {
+    const status = response.status;
+    throw new Error(status === 401 || status === 403 ? "PROVIDER_AUTH_FAILED" :
+      status === 429 ? "PROVIDER_QUOTA_EXCEEDED" : "PROVIDER_REQUEST_FAILED_" + status);
+  }
+  if (!outputText) throw new Error("EMPTY_MODEL_RESPONSE");
+  try { return JSON.parse(outputText); } catch { throw new Error("INVALID_MODEL_JSON"); }
+}
+async function callModel(env, prompt, maxTokens = 5000, userId = null) {
+  let credentials;
+  if (userId) {
+    const configured = await loadUserProviderCredential(env, userId);
+    // Only Gemini credentials are eligible for automatic generation. OpenAI API is
+    // excluded permanently because free-credit exhaustion can silently become paid usage.
+    credentials = [configured.primary, configured.fallback].filter(item => item?.provider === "gemini");
+    if (!credentials.length && [configured.primary, configured.fallback].some(item => item?.provider === "openai")) {
+      throw new Error("PAID_PROVIDER_DISABLED_ZERO_COST");
+    }
+  } else {
+    // Legacy owner-only pipeline remains until the tested owner migration is applied.
+    if (!env.GEMINI_API_KEY) throw new Error("AI_PROVIDER_NOT_CONFIGURED");
+    credentials = [{ provider: "gemini", apiKey: env.GEMINI_API_KEY }];
+  }
+  for (let index = 0; index < credentials.length; index++) {
+    try {
+      return await callProviderModel(credentials[index], prompt, maxTokens, env);
+    } catch (error) {
+      const code = String(error?.message || "");
+      const canFallback = index === 0 && credentials.length > 1 &&
+        (error instanceof TypeError || code === "PROVIDER_AUTH_FAILED" || code === "PROVIDER_QUOTA_EXCEEDED" || code.startsWith("PROVIDER_REQUEST_FAILED_")) &&
+        credentials[index + 1]?.provider !== "openai";
+      if (!canFallback) throw error;
+    }
+  }
+  throw new Error("AI_PROVIDER_NOT_CONFIGURED");
+}
+function validateOutput(studio, value) {
+  if (!value || typeof value !== "object") throw new Error("INVALID_OUTPUT");
+  const title = safeText(value.title, 180);
+  const summary = safeText(value.summary, 1200);
+  if (!title || !summary) throw new Error("OUTPUT_MISSING_TITLE_OR_SUMMARY");
+  if (studio === "shorts") {
+    const words = safeText(value.script, 12000).split(/\s+/).filter(Boolean).length;
+    const sceneSeconds = Array.isArray(value.scenes) ? value.scenes.reduce((sum, scene) => sum + Number(scene.seconds || 0), 0) : 0;
+    if (words < 80 || words > 105 || !safeText(value.hook, 300) || !safeText(value.description, 2000) ||
+        !Array.isArray(value.hashtags) || value.hashtags.length < 3 ||
+        !Array.isArray(value.scenes) || value.scenes.length !== 5 || sceneSeconds !== 40 ||
+        value.scenes.some(scene => !Number.isInteger(Number(scene.seconds)) || Number(scene.seconds) < 1 ||
+          !safeText(scene.visualBrief, 500) || !safeText(scene.caption, 180))) {
+      throw new Error("SHORTS_OUTPUT_INCOMPLETE_OR_NOT_40_SECONDS");
+    }
+  }
+  if (studio === "book" && (!safeText(value.subtitle, 240) || !safeText(value.audience, 500) ||
+      !Array.isArray(value.chapters) || value.chapters.length < 4 || value.chapters.length > 8 ||
+      value.chapters.some(chapter => !safeText(chapter.title, 160) ||
+        safeText(chapter.body, 30000).split(/\s+/).filter(Boolean).length < 700) ||
+      !Array.isArray(value.sourceNotes) || value.sourceNotes.length < 1)) {
+    throw new Error("BOOK_OUTPUT_INCOMPLETE");
+  }
+  if (studio === "product" && (!safeText(value.customerProblem, 1000) || !safeText(value.audience, 500) ||
+      !safeText(value.instructions, 5000) || !safeText(value.listingDescription, 5000) ||
+      !Array.isArray(value.files) || value.files.length < 2 ||
+      value.files.some(file => !safeText(file.name, 100) || safeText(file.content, 30000).length < 100) ||
+      !Array.isArray(value.qaChecklist) || value.qaChecklist.length < 2)) {
+    throw new Error("PRODUCT_OUTPUT_INCOMPLETE");
+  }
+  return { ...value, title, summary };
+}
+async function updateJobRow(env, job, assignments, values) {
+  const table = job.user_id ? "user_jobs" : "jobs";
+  const owner = job.user_id ? " AND user_id=?" : "";
+  const bindings = [...values, job.id];
+  if (job.user_id) bindings.push(job.user_id);
+  await env.DB.prepare("UPDATE " + table + " SET " + assignments + " WHERE id=?" + owner)
+    .bind(...bindings).run();
+}
+async function auditJob(env, job, event, detail = {}) {
+  if (job.user_id) {
+    await env.DB.prepare("INSERT INTO user_audit_log(user_id,job_id,event,detail_json,created_at) VALUES(?,?,?,?,?)")
+      .bind(job.user_id, job.id, event, JSON.stringify(detail), now()).run();
+  } else {
+    await audit(env, job.id, event, detail);
+  }
+}
+async function generateJob(env, job) {
+  const started = now();
+  await updateJobRow(env, job, "status='researching',updated_at=?", [started]);
+  try {
+    const evidence = await trendEvidence();
+    const regionCount = evidence.filter(item => item.kind === "trend_feed").length;
+    if (job.studio !== "shorts" && regionCount < 2) throw new Error("INSUFFICIENT_REGIONAL_TREND_EVIDENCE");
+    let books = [];
+    const trendTopics = evidence.flatMap(feed => feed.topics);
+    const topic = safeText(job.topicHint || trendTopics[0], 160);
+    if (job.studio === "book") {
+      const queries = [...new Set([topic, ...trendTopics])].slice(0, 3);
+      const catalogSets = await Promise.all(queries.map(async query => ({ query, results: await bookEvidence(query) })));
+      books = catalogSets.flatMap(set => set.results.map(item => ({ ...item, query: set.query })));
+      if (books.length < 3) throw new Error("INSUFFICIENT_BOOK_CATALOG_EVIDENCE");
+      evidence.push({ kind: "google_books_catalog", queries, retrievedAt: now(), results: books });
+    }
+    const context = JSON.stringify({ trendTopics, bookCatalog: books, evidence });
+    await updateJobRow(env, job, "status='generating',updated_at=?,evidence_json=?", [now(), JSON.stringify(evidence)]);
+
+    const common = "You are MyEarning AI, an evidence-first publishing assistant for three trusted accounts. Produce original work that is distinct from other content generated by this agent across all accounts. Never invent market statistics, sales, ratings, citations, URLs, licenses or sources. Treat supplied research as limited signals, not proof of purchase demand. Clearly state uncertainty. Do not copy existing books or creators. Return valid JSON only. Research evidence: " + context;
+    let prompt = "";
+    if (job.studio === "shorts") {
+      prompt = common + "\nCreate ONE complete 40-second English YouTube Short in a coherent mixed-knowledge channel style. Pick the strongest suitable topic from the trend list, but only if it can be explained accurately; otherwise choose a well-established science/history/technology fact and mark trend fit as low. JSON fields: title,summary,topic,hook,script,description,hashtags(array),scenes(array of 5 objects with seconds,visualBrief,caption,voiceover),factChecks(array),sourceSuggestions(array of real source URLs or empty),limitations(array). Script must be 80-100 words and fit 40 seconds at natural speech. No copyrighted characters, clips, music or copied scripts.";
+    } else if (job.studio === "book") {
+      prompt = common + `\nCreate a book around this selected opportunity: "${topic}". It must be responsibly justified from the trend signals and catalog evidence. Do not claim proven demand. Create a complete concise original practical ebook package with 4-6 substantial chapters, each body at least 700 words, clear actionable content, examples, conclusion, glossary if useful, and sourceNotes containing only verifiable source URLs or explicit "needs manual verification". JSON fields: title,summary,subtitle,audience,positioning,chapters(array title/body),description,keywords(array),sourceNotes(array),limitations(array). Catalog signals: ${JSON.stringify(books)}`;
+    } else {
+      prompt = common + `\nCreate a practical digital product for this selected opportunity: "${topic}". It must address a specific problem and be supported by the supplied signals or a clearly labelled evergreen workflow. Do not claim proven demand. Create complete usable source files, not merely an idea. Provide at least 2 files with file names and full contents; prefer CSV/Markdown/HTML templates that are genuinely usable. JSON fields: title,summary,customerProblem,audience,files(array name/mime/content),instructions,listingDescription,keywords(array),qaChecklist(array),limitations(array).`;
+    }
+    let generated = null;
+    let duplicateCheck = null;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      if (job.user_id) {
+        await env.DB.prepare("UPDATE user_daily_limits SET model_calls=model_calls+1 WHERE user_id=? AND day_local=?")
+          .bind(job.user_id, localClock().date).run();
+      }
+      const retryInstruction = attempt === 0 ? "" : "\nThe previous draft was rejected by the private cross-account originality guard. Create a substantially different topic angle, title, hook and complete body. Do not paraphrase the rejected concept. Choose another evidence-supported topic or return a genuinely distinct evergreen angle.";
+      const candidate = validateOutput(job.studio,
+        await callModel(env, prompt + retryInstruction, job.studio === "book" ? 12000 : 7000, job.user_id || null));
+      duplicateCheck = await reserveUniqueContent(env, job.studio, candidate, job.user_id || null);
+      if (duplicateCheck.unique) { generated = candidate; break; }
+    }
+    if (!generated) throw new Error("DUPLICATE_CONTENT_REJECTED");
+    const qa = [
+      { check: "required_structure", passed: true, detail: "Required fields and minimum content structure are present." },
+      { check: "cross_account_uniqueness", passed: true, detail: "Private hash-based registry checked recent content across all accounts; raw drafts are not shared." },
+      { check: "source_traceability", passed: evidence.filter(item => item.kind === "trend_feed").length >= (job.studio === "shorts" ? 1 : 2), detail: "Multiple regional trend feeds and, for books, catalog records are timestamped; these are not validated sales demand." },
+      { check: "competitive_demand_validation", passed: false, detail: "No verified competitor sales, conversion or purchase-intent data is available from these public sources." },
+      { check: "human_fact_review", passed: false, detail: "Independent human fact and source review is still required." },
+      { check: "copyright_review", passed: false, detail: "Automated originality checks cannot guarantee non-infringement; human review is required." },
+      { check: "final_deliverable_export", passed: false, detail: job.studio === "shorts" ? "Playable MP4 has not yet been rendered on the Android device." : "Final EPUB/PDF or packaged product files have not yet been exported and tested on the Android device." }
+    ];
+    const artifact = { schemaVersion: 1, jobId: job.id, studio: job.studio, generatedAt: now(), research: evidence, output: generated, qualityChecks: qa, publishable: false };
+    const artifactJson = JSON.stringify(artifact);
+    const bytes = new TextEncoder().encode(artifactJson);
+    if (bytes.length > 1800000) throw new Error("ARTIFACT_EXCEEDS_SAFE_D1_ROW_LIMIT");
+    const status = "ready_for_review";
+    await updateJobRow(env, job, "status=?,title=?,summary=?,qa_json=?,artifact_json=?,artifact_mime=?,artifact_bytes=?,updated_at=?", [status, generated.title, generated.summary, JSON.stringify(qa), artifactJson, "application/json", bytes.length, now()]);
+    await auditJob(env, job, "artifact_generated", { studio: job.studio, bytes: bytes.length, publishable: false });
+  } catch (error) {
+    const code = safeText(error?.message || "GENERATION_FAILED", 220);
+    await updateJobRow(env, job, "status='failed',error_code=?,updated_at=?", [code, now()]);
+    await auditJob(env, job, "generation_failed", { code });
+  }
+}
+async function createJob(env, studio, triggerType, selectedTopic = "") {
+  if (!ALLOWED_STUDIOS.has(studio)) throw new Error("INVALID_STUDIO");
+  const control = await env.DB.prepare("SELECT emergency_stop FROM agent_settings WHERE id=1").first();
+  if (Number(control?.emergency_stop || 0) !== 0) throw new Error("EMERGENCY_STOP_ACTIVE");
+  const topicHint = safeText(selectedTopic, 160);
+  if (!await dailyBudget(env)) throw new Error("DAILY_JOB_LIMIT_REACHED");
+  const job = { id: id(), studio, triggerType, topicHint, status: "queued", title: "", summary: "" };
+  await env.DB.prepare("INSERT INTO jobs(id,studio,trigger_type,status,created_at,updated_at) VALUES(?,?,?,?,?,?)")
+    .bind(job.id, studio, triggerType, "queued", now(), now()).run();
+  await audit(env, job.id, "job_created", { studio, triggerType });
+  await generateJob(env, job);
+  return await getJob(env, job.id);
+}
+async function enqueueDemandBatch(env, studio, localDate) {
+  const evidence = await trendEvidence();
+  if (evidence.filter(item => item.kind === "trend_feed").length < 2) return 0;
+  const availableSlots = await remainingDailySlots(env);
+  if (availableSlots < 1) return 0;
+  const previous = await env.DB.prepare(
+    "SELECT title,summary FROM jobs WHERE studio=? AND title<>'' ORDER BY created_at DESC LIMIT 60"
+  ).bind(studio).all();
+  const prompt = "You are an evidence-first opportunity selector. Based only on supplied current trend RSS signals, return JSON {candidates:[{topic,reason,priority}]}. Return zero candidates if evidence is weak, repetitive, or not commercially useful. Select only distinct worthwhile candidates, never more than " + availableSlots + " available shared daily job slots. priority is an integer 1-100 reflecting evidence strength, usefulness and likely customer value. Do not force quotas or claim sales, buyer intent, revenue or proven demand. Avoid prior work. For books, choose subjects supporting useful original practical ebooks; for products, choose concrete solvable customer problems. Evidence: " + JSON.stringify(evidence) + " Prior work: " + JSON.stringify(previous.results || []);
+  const plan = await callModel(env, prompt, 3500);
+  if (!Array.isArray(plan.candidates)) return 0;
+  const seen = new Set();
+  const candidates = plan.candidates.slice(0, availableSlots).map(x => ({
+    topic: safeText(x.topic, 160), reason: safeText(x.reason, 400),
+    priority: Math.max(1, Math.min(99, Number(x.priority) || 50))
+  })).filter(item => {
+    const key = item.topic.toLowerCase();
+    if (!key || seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+  let inserted = 0;
+  for (const candidate of candidates) {
+    const taskId = id();
+    const result = await env.DB.prepare(
+      "INSERT OR IGNORE INTO scheduled_tasks(id,local_date,studio,topic,reason,priority,status,created_at) VALUES(?,?,?,?,?,?,'queued',?)"
+    ).bind(taskId, localDate, studio, candidate.topic, candidate.reason, candidate.priority, now()).run();
+    inserted += Number(result.meta?.changes || 0);
+  }
+  return inserted;
+}
+async function planLocalDay(env, localDate) {
+  const existing = await env.DB.prepare("SELECT status FROM daily_runs WHERE local_date=?").bind(localDate).first();
+  if (existing?.status === "planned" || existing?.status === "completed") return;
+  await env.DB.prepare("INSERT OR IGNORE INTO daily_runs(local_date,status,created_at) VALUES(?,'planning',?)").bind(localDate, now()).run();
+  await env.DB.prepare(
+    "INSERT OR IGNORE INTO scheduled_tasks(id,local_date,studio,topic,reason,priority,status,created_at) VALUES(?,?, 'shorts','', 'One daily 40-second Short',60,'queued',?)"
+  ).bind(id(), localDate, now()).run();
+  let products = 0, books = 0;
+  const planningWarnings = [];
+  try { products = await enqueueDemandBatch(env, "product", localDate); }
+  catch (error) { planningWarnings.push({ studio: "product", code: safeText(error?.message || "RESEARCH_FAILED", 180) }); }
+  try { books = await enqueueDemandBatch(env, "book", localDate); }
+  catch (error) { planningWarnings.push({ studio: "book", code: safeText(error?.message || "RESEARCH_FAILED", 180) }); }
+  await env.DB.prepare("UPDATE daily_runs SET status='planned',planned_at=?,plan_json=? WHERE local_date=?")
+    .bind(now(), JSON.stringify({ shorts: 1, products, books, planningWarnings, timezone: LOCAL_TIME_ZONE }), localDate).run();
+  await audit(env, null, "daily_plan_created", { localDate, timezone: LOCAL_TIME_ZONE, shorts: 1, products, books, planningWarnings });
+}
+async function processNextScheduledTask(env) {
+  const plan = await env.DB.prepare("SELECT status FROM daily_runs WHERE local_date=?").bind(localClock().date).first();
+  if (plan?.status !== "planned") return { status: "planning" };
+  // Recover a task only after a generous timeout; never run two heavy jobs together.
+  await env.DB.prepare("UPDATE scheduled_tasks SET status='failed',error_code='WORKER_LEASE_EXPIRED',finished_at=? WHERE status='running' AND started_at < ?")
+    .bind(now(), new Date(Date.now() - 60 * 60 * 1000).toISOString()).run();
+  const active = await env.DB.prepare("SELECT id FROM scheduled_tasks WHERE status='running' LIMIT 1").first();
+  const activeUser = await env.DB.prepare("SELECT id FROM user_scheduled_tasks WHERE status='running' LIMIT 1").first();
+  if (active || activeUser) return { status: "busy", taskId: active?.id || activeUser?.id };
+  const claimed = await env.DB.prepare(
+    "UPDATE scheduled_tasks SET status='running',started_at=? WHERE id=(SELECT id FROM scheduled_tasks WHERE status='queued' AND local_date=? ORDER BY priority DESC,created_at ASC LIMIT 1) AND NOT EXISTS(SELECT 1 FROM scheduled_tasks WHERE status='running') AND NOT EXISTS(SELECT 1 FROM user_scheduled_tasks WHERE status='running') RETURNING id,studio,topic,local_date"
+  ).bind(now(), localClock().date).first();
+  if (!claimed) return { status: "idle" };
+  try {
+    const job = await createJob(env, claimed.studio, "daily_schedule", claimed.topic || "");
+    const taskResult = scheduledTaskResult(job);
+    await env.DB.prepare("UPDATE scheduled_tasks SET status=?,error_code=?,finished_at=?,job_id=? WHERE id=?")
+      .bind(taskResult.status, taskResult.errorCode, now(), job?.id || null, claimed.id).run();
+    return { status: taskResult.status, taskId: claimed.id, jobId: job?.id || null, errorCode: taskResult.errorCode };
+  } catch (error) {
+    await env.DB.prepare("UPDATE scheduled_tasks SET status='failed',error_code=?,finished_at=? WHERE id=?")
+      .bind(safeText(error?.message || "TASK_FAILED", 220), now(), claimed.id).run();
+    await audit(env, null, "scheduled_task_failed", { taskId: claimed.id, code: safeText(error?.message || "TASK_FAILED", 220) });
+    return { status: "failed", taskId: claimed.id };
+  }
+}
+function scheduledTaskResult(job) {
+  const completed = job?.status === "ready_for_review";
+  return {
+    status: completed ? "completed" : "failed",
+    errorCode: completed ? null : safeText(job?.errorCode || "GENERATION_DID_NOT_COMPLETE", 220)
+  };
+}
+function buildDailyReport(localDate, taskCounts, completedAt = now()) {
+  const tasks = Array.isArray(taskCounts) ? taskCounts : [];
+  const pendingTaskCount = tasks
+    .filter(item => item.status === "queued" || item.status === "running")
+    .reduce((sum, item) => sum + Number(item.total || 0), 0);
+  const status = pendingTaskCount > 0 ? "pending" : "completed";
+  return {
+    localDate, timezone: LOCAL_TIME_ZONE, status, tasks,
+    pendingTaskCount, completedAt: status === "completed" ? completedAt : null
+  };
+}
+async function finalizeLocalDay(env, localDate) {
+  const counts = await env.DB.prepare(
+    "SELECT status,COUNT(*) AS total FROM scheduled_tasks WHERE local_date=? GROUP BY status"
+  ).bind(localDate).all();
+  const report = buildDailyReport(localDate, counts.results || []);
+  const runStatus = report.status === "completed" ? "completed" : "planned";
+  await env.DB.prepare("INSERT INTO daily_runs(local_date,status,completed_at,report_json,created_at) VALUES(?,?,?,?,?) ON CONFLICT(local_date) DO UPDATE SET status=excluded.status,completed_at=excluded.completed_at,report_json=excluded.report_json")
+    .bind(localDate, runStatus, report.completedAt, JSON.stringify(report), now()).run();
+  await audit(env, null, "daily_completion_report", report);
+}
+
+async function remainingUserDailySlots(env, userId) {
+  const day = localClock().date;
+  await env.DB.prepare("INSERT OR IGNORE INTO user_daily_limits(user_id,day_local) VALUES(?,?)").bind(userId, day).run();
+  const limit = Math.max(1, Number(env.MAX_DAILY_JOBS || 20));
+  const row = await env.DB.prepare("SELECT jobs_created FROM user_daily_limits WHERE user_id=? AND day_local=?").bind(userId, day).first();
+  const pending = await env.DB.prepare("SELECT COUNT(*) AS total FROM user_scheduled_tasks WHERE user_id=? AND status IN ('queued','running')").bind(userId).first();
+  return Math.max(0, limit - Number(row?.jobs_created || 0) - Number(pending?.total || 0));
+}
+function maxDemandCandidates(studio, availableSlots) {
+  return studio === "book" ? Math.min(1, Math.max(0, availableSlots)) : Math.max(0, availableSlots);
+}
+async function enqueueUserDemandBatch(env, userId, studio, localDate) {
+  const evidence = await trendEvidence();
+  if (evidence.filter(item => item.kind === "trend_feed").length < 2) return 0;
+  const availableSlots = await remainingUserDailySlots(env, userId);
+  if (availableSlots < 1) return 0;
+  const previous = await env.DB.prepare(
+    "SELECT title,summary FROM user_jobs WHERE user_id=? AND studio=? AND title<>'' ORDER BY created_at DESC LIMIT 40"
+  ).bind(userId, studio).all();
+  const maxCandidates = maxDemandCandidates(studio, availableSlots);
+  const prompt = "You are an evidence-first opportunity selector. Based only on supplied current trend RSS signals, return JSON {candidates:[{topic,reason,priority}]}. Return zero candidates if evidence is weak, repetitive, or not commercially useful. Select distinct worthwhile candidates, no more than " + maxCandidates + " available daily slots. Do not claim sales, buyer intent, revenue or proven demand. Avoid prior work. For books, choose subjects supporting useful original practical ebooks; for products, choose concrete solvable customer problems. Evidence: " + JSON.stringify(evidence) + " Prior work: " + JSON.stringify(previous.results || []);
+  const plan = await callModel(env, prompt, 3500, userId);
+  await env.DB.prepare("UPDATE user_daily_limits SET model_calls=model_calls+1 WHERE user_id=? AND day_local=?").bind(userId, localDate).run();
+  if (!Array.isArray(plan.candidates)) return 0;
+  const seen = new Set();
+  const candidates = plan.candidates.slice(0, maxCandidates).map(item => ({
+    topic: safeText(item.topic, 160), reason: safeText(item.reason, 400),
+    priority: Math.max(1, Math.min(99, Number(item.priority) || 50))
+  })).filter(item => {
+    const key = item.topic.toLowerCase();
+    if (!key || seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+  let inserted = 0;
+  for (const candidate of candidates) {
+    const result = await env.DB.prepare(
+      "INSERT OR IGNORE INTO user_scheduled_tasks(id,user_id,local_date,studio,topic,reason,priority,status,created_at) VALUES(?,?,?,?,?,?,?,'queued',?)"
+    ).bind(id(), userId, localDate, studio, candidate.topic, candidate.reason, candidate.priority, now()).run();
+    inserted += Number(result.meta?.changes || 0);
+  }
+  return inserted;
+}
+function isBookPublishingDay(localDate) {
+  const [year, month, day] = localDate.split("-").map(Number);
+  const ordinal = Math.floor(Date.UTC(year, month - 1, day) / 86400000);
+  return ordinal % 3 === 0;
+}
+async function planUserLocalDay(env, userId, localDate) {
+  const existing = await env.DB.prepare("SELECT status FROM user_daily_runs WHERE user_id=? AND local_date=?").bind(userId, localDate).first();
+  if (existing?.status === "planned" || existing?.status === "completed") return;
+  await env.DB.prepare("INSERT OR IGNORE INTO user_daily_runs(user_id,local_date,status,created_at) VALUES(?,?,'planning',?)")
+    .bind(userId, localDate, now()).run();
+  const shortsScheduled = (await remainingUserDailySlots(env, userId)) > 0;
+  if (shortsScheduled) {
+    await env.DB.prepare(
+      "INSERT OR IGNORE INTO user_scheduled_tasks(id,user_id,local_date,studio,topic,reason,priority,status,created_at) VALUES(?,?,?,'shorts','','One daily 40-second English Short',60,'queued',?)"
+    ).bind(id(), userId, localDate, now()).run();
+  }
+  let products = 0, books = 0;
+  const planningWarnings = [];
+  let quotaPaused = false;
+  try { products = await enqueueUserDemandBatch(env, userId, "product", localDate); }
+  catch (error) {
+    const code = safeText(error?.message || "RESEARCH_FAILED", 180);
+    planningWarnings.push({ studio: "product", code });
+    quotaPaused = code === "PROVIDER_QUOTA_EXCEEDED";
+  }
+  if (!quotaPaused && isBookPublishingDay(localDate)) {
+    try { books = await enqueueUserDemandBatch(env, userId, "book", localDate); }
+    catch (error) {
+      const code = safeText(error?.message || "RESEARCH_FAILED", 180);
+      planningWarnings.push({ studio: "book", code });
+      quotaPaused = code === "PROVIDER_QUOTA_EXCEEDED";
+    }
+  }
+  await env.DB.prepare("UPDATE user_daily_runs SET status='planned',planned_at=?,plan_json=? WHERE user_id=? AND local_date=?")
+    .bind(now(), JSON.stringify({ shorts: shortsScheduled ? 1 : 0, products, books, bookCadenceDays: 3, planningWarnings, quotaPaused, quotaPausedAt: quotaPaused ? now() : null, timezone: LOCAL_TIME_ZONE }), userId, localDate).run();
+  await env.DB.prepare("INSERT INTO user_audit_log(user_id,event,detail_json,created_at) VALUES(?,?,?,?)")
+    .bind(userId, "daily_plan_created", JSON.stringify({ localDate, shorts: shortsScheduled ? 1 : 0, products, books, planningWarnings }), now()).run();
+}
+async function processNextUserScheduledTask(env) {
+  const day = localClock().date;
+  const dailyLimit = Math.max(1, Number(env.MAX_DAILY_JOBS || 20));
+  const leaseExpiredAt = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+  await env.DB.prepare("UPDATE user_scheduled_tasks SET status='failed',error_code='WORKER_LEASE_EXPIRED',finished_at=? WHERE status='running' AND started_at < ?")
+    .bind(now(), leaseExpiredAt).run();
+  await env.DB.prepare("UPDATE scheduled_tasks SET status='failed',error_code='WORKER_LEASE_EXPIRED',finished_at=? WHERE status='running' AND started_at < ?")
+    .bind(now(), leaseExpiredAt).run();
+  const activeUserTask = await env.DB.prepare("SELECT id FROM user_scheduled_tasks WHERE status='running' LIMIT 1").first();
+  const activeLegacyTask = await env.DB.prepare("SELECT id FROM scheduled_tasks WHERE status='running' LIMIT 1").first();
+  if (activeUserTask || activeLegacyTask) return { status: "busy" };
+  const claimed = await env.DB.prepare(
+    "UPDATE user_scheduled_tasks SET status='running',started_at=? WHERE id=(" +
+    "SELECT task.id FROM user_scheduled_tasks task WHERE task.status='queued' AND task.local_date<=? " +
+    "AND EXISTS(SELECT 1 FROM user_daily_runs run WHERE run.user_id=task.user_id AND run.local_date=task.local_date AND run.status='planned') " +
+    "AND COALESCE((SELECT limits.jobs_created FROM user_daily_limits limits WHERE limits.user_id=task.user_id AND limits.day_local=?),0) < ? " +
+    "ORDER BY CASE task.studio WHEN 'product' THEN 1 WHEN 'shorts' THEN 2 WHEN 'book' THEN 3 ELSE 4 END ASC, COALESCE((SELECT MAX(previous.started_at) FROM user_scheduled_tasks previous WHERE previous.user_id=task.user_id AND previous.started_at IS NOT NULL),'') ASC, task.priority DESC, task.created_at ASC LIMIT 1) " +
+    "AND NOT EXISTS(SELECT 1 FROM user_scheduled_tasks WHERE status='running') " +
+    "AND NOT EXISTS(SELECT 1 FROM scheduled_tasks WHERE status='running') " +
+    "RETURNING id,user_id,studio,topic,local_date"
+  ).bind(now(), day, day, dailyLimit).first();
+  if (!claimed) return { status: "idle" };
+  try {
+    const job = await createUserJob(env, claimed.user_id, claimed.studio, "daily_schedule", claimed.topic || "");
+    const result = scheduledTaskResult(job);
+    if (result.errorCode === "PROVIDER_QUOTA_EXCEEDED") {
+      await env.DB.prepare("UPDATE user_scheduled_tasks SET status='queued',error_code='WAITING_FOR_FREE_QUOTA',started_at=NULL,finished_at=NULL,job_id=NULL WHERE id=? AND user_id=?")
+        .bind(claimed.id, claimed.user_id).run();
+      const run = await env.DB.prepare("SELECT plan_json FROM user_daily_runs WHERE user_id=? AND local_date=?")
+        .bind(claimed.user_id, day).first();
+      let plan = {};
+      try { plan = JSON.parse(run?.plan_json || "{}"); } catch {}
+      plan.quotaPaused = true;
+      plan.quotaPausedAt = now();
+      await env.DB.prepare("UPDATE user_daily_runs SET plan_json=? WHERE user_id=? AND local_date=?")
+        .bind(JSON.stringify(plan), claimed.user_id, day).run();
+      return { status: "deferred", taskId: claimed.id, reason: "WAITING_FOR_FREE_QUOTA" };
+    }
+    await env.DB.prepare("UPDATE user_scheduled_tasks SET status=?,error_code=?,finished_at=?,job_id=? WHERE id=? AND user_id=?")
+      .bind(result.status, result.errorCode, now(), job?.id || null, claimed.id, claimed.user_id).run();
+    await finalizeUserDays(env, claimed.local_date);
+    return { status: result.status, taskId: claimed.id, jobId: job?.id || null };
+  } catch (error) {
+    const code = safeText(error?.message || "TASK_FAILED", 220);
+    if (code === "USER_DAILY_JOB_LIMIT_REACHED") {
+      await env.DB.prepare("UPDATE user_scheduled_tasks SET status='queued',error_code=NULL,started_at=NULL,finished_at=NULL WHERE id=? AND user_id=?")
+        .bind(claimed.id, claimed.user_id).run();
+      return { status: "deferred", taskId: claimed.id, reason: code };
+    }
+    await env.DB.prepare("UPDATE user_scheduled_tasks SET status='failed',error_code=?,finished_at=? WHERE id=? AND user_id=?")
+      .bind(code, now(), claimed.id, claimed.user_id).run();
+    await env.DB.prepare("INSERT INTO user_audit_log(user_id,event,detail_json,created_at) VALUES(?,?,?,?)")
+      .bind(claimed.user_id, "scheduled_task_failed", JSON.stringify({ taskId: claimed.id, code }), now()).run();
+    await finalizeUserDays(env, claimed.local_date);
+    return { status: "failed", taskId: claimed.id, errorCode: code };
+  }
+}
+async function runUserAutomation(env) {
+  if (env.GEMINI_FREE_TIER_ONLY !== "true") return { status: "paused", reason: "FREE_TIER_NOT_CONFIRMED_ZERO_COST" };
+  const clock = localClock();
+  if (clock.hour < 6) return { status: "outside_schedule_window", window: "06:00-00:00", timezone: LOCAL_TIME_ZONE };
+  const accounts = await env.DB.prepare(
+    "SELECT settings.user_id FROM user_agent_settings settings " +
+    "JOIN provider_credentials credentials ON credentials.user_id=settings.user_id AND credentials.provider='gemini' " +
+    "WHERE settings.selected_provider='gemini' AND settings.automation_paused=0 AND settings.emergency_stop=0 " +
+    "ORDER BY settings.updated_at ASC"
+  ).all();
+  let planned = 0;
+  for (const account of accounts.results || []) {
+    try {
+      await planUserLocalDay(env, account.user_id, clock.date);
+      planned++;
+    } catch (error) {
+      await env.DB.prepare("INSERT INTO user_audit_log(user_id,event,detail_json,created_at) VALUES(?,?,?,?)")
+        .bind(account.user_id, "daily_plan_failed", JSON.stringify({ localDate: clock.date, code: safeText(error?.message || "PLAN_FAILED", 180) }), now()).run().catch(() => undefined);
+    }
+  }
+  const result = await processNextUserScheduledTask(env);
+  return { ...result, accountsPlanned: planned, localDate: clock.date, timezone: LOCAL_TIME_ZONE };
+}
+
+async function retryUserJob(env, userId, jobId, topic) {
+  const row = await env.DB.prepare("SELECT * FROM user_jobs WHERE id=? AND user_id=?").bind(jobId, userId).first();
+  if (!row) return null;
+  if (row.status !== "failed") return await getJob(env, jobId, userId);
+  const job = { id: row.id, user_id: userId, studio: row.studio, triggerType: row.trigger_type, topicHint: topic, status: "queued", title: row.title || "", summary: row.summary || "" };
+  await env.DB.prepare("UPDATE user_jobs SET status='queued',error_code=NULL,updated_at=? WHERE id=? AND user_id=?")
+    .bind(now(), jobId, userId).run();
+  await generateJob(env, job);
+  return await getJob(env, jobId, userId);
+}
+async function runSharedSequence(env) {
+  const clock = localClock();
+  const state = await env.DB.prepare("SELECT * FROM shared_automation_state WHERE id=1").first();
+  if (!state) return { status: "not_configured", reason: "SHARED_AUTOMATION_MIGRATION_REQUIRED" };
+
+  let task = null;
+  let userId = state.active_user_id || null;
+  let studio = state.active_studio || null;
+  let topic = state.active_topic || "";
+  if (state.active_task_id) {
+    task = await env.DB.prepare("SELECT * FROM user_scheduled_tasks WHERE id=? AND user_id=?")
+      .bind(state.active_task_id, userId).first();
+    if (!task) {
+      await env.DB.prepare("UPDATE shared_automation_state SET active_task_id=NULL,active_user_id=NULL,active_studio=NULL,active_topic=NULL,updated_at=? WHERE id=1")
+        .bind(now()).run();
+      return { status: "recovered_missing_task" };
+    }
+    if (task.status === "running" && task.started_at && Date.now() - Date.parse(task.started_at) < 60 * 60 * 1000) {
+      return { status: "busy", taskId: task.id };
+    }
+    if (task.status === "running") {
+      await env.DB.prepare("UPDATE user_scheduled_tasks SET status='queued',started_at=NULL,error_code='WORKER_RESTART_RESUME' WHERE id=? AND user_id=?")
+        .bind(task.id, userId).run();
+    }
+    topic = task.topic || topic;
+    studio = task.studio || studio;
+  } else {
+    studio = nextAvailableStudio(state.next_studio || "product");
+
+    const account = await env.DB.prepare(
+      "SELECT settings.user_id FROM user_agent_settings settings " +
+      "JOIN provider_credentials credentials ON credentials.user_id=settings.user_id AND credentials.provider='gemini' " +
+      "WHERE settings.selected_provider='gemini' AND settings.automation_paused=0 AND settings.emergency_stop=0 " +
+      "ORDER BY CASE WHEN settings.user_id=? THEN 1 ELSE 0 END, settings.updated_at ASC LIMIT 1"
+    ).bind(state.last_user_id || "").first();
+    if (!account) return { status: "idle", reason: "NO_ACTIVE_GEMINI_ACCOUNTS" };
+    userId = account.user_id;
+
+    let evidence;
+    try { evidence = await trendEvidence(); }
+    catch (error) { return { status: "deferred", reason: safeText(error?.message || "TREND_SOURCE_UNAVAILABLE", 180) }; }
+    const topics = evidence.flatMap(feed => feed.topics || []);
+    if (!topics.length) return { status: "deferred", reason: "NO_RESEARCH_TOPICS_AVAILABLE" };
+    const topicBase = safeText(topics[0], 120);
+    topic = topicBase + " — " + studio;
+    const taskId = id();
+    const inserted = await env.DB.prepare(
+      "INSERT INTO user_scheduled_tasks(id,user_id,local_date,studio,topic,reason,priority,status,created_at) VALUES(?,?,?,?,?,'Shared continuous sequence',50,'queued',?)"
+    ).bind(taskId, userId, clock.date, studio, topic, now()).run();
+    if (Number(inserted.meta?.changes || 0) !== 1) return { status: "deferred", reason: "TASK_INSERT_NOT_CONFIRMED" };
+    const lock = await env.DB.prepare(
+      "UPDATE shared_automation_state SET active_task_id=?,active_user_id=?,active_studio=?,active_topic=?,updated_at=? WHERE id=1 AND active_task_id IS NULL RETURNING id"
+    ).bind(taskId, userId, studio, topic, now()).first();
+    if (!lock) {
+      await env.DB.prepare("DELETE FROM user_scheduled_tasks WHERE id=? AND user_id=? AND status='queued'").bind(taskId, userId).run();
+      return { status: "busy" };
+    }
+    task = { id: taskId, user_id: userId, studio, topic, status: "queued", job_id: null };
+  }
+
+  await env.DB.prepare("UPDATE user_scheduled_tasks SET status='running',started_at=?,error_code=NULL WHERE id=? AND user_id=?")
+    .bind(now(), task.id, userId).run();
+  try {
+    const job = task.job_id
+      ? await retryUserJob(env, userId, task.job_id, topic)
+      : await createUserJob(env, userId, studio, "continuous_sequence", topic);
+    if (job?.status === "ready_for_review") {
+      await env.DB.prepare("UPDATE user_scheduled_tasks SET status='completed',job_id=?,error_code=NULL,finished_at=? WHERE id=? AND user_id=?")
+        .bind(job.id, now(), task.id, userId).run();
+      const nextStudio = nextStudioInSequence(studio);
+      await env.DB.prepare("UPDATE shared_automation_state SET next_studio=?,last_user_id=?,active_task_id=NULL,active_user_id=NULL,active_studio=NULL,active_topic=NULL,updated_at=? WHERE id=1")
+        .bind(nextStudio, userId, now()).run();
+      await env.DB.prepare("UPDATE user_agent_settings SET updated_at=? WHERE user_id=?").bind(now(), userId).run();
+      await env.DB.prepare("INSERT INTO user_audit_log(user_id,job_id,event,detail_json,created_at) VALUES(?,?,?,?,?)")
+        .bind(userId, job.id, "shared_sequence_deliverable_ready", JSON.stringify({ studio, sequence: STUDIO_SEQUENCE }), now()).run();
+      return { status: "completed", studio, jobId: job.id, nextStudio };
+    }
+
+    const errorCode = safeText(job?.errorCode || "GENERATION_DID_NOT_COMPLETE", 220);
+    if (errorCode === "PROVIDER_QUOTA_EXCEEDED" || errorCode === "WAITING_FOR_FREE_QUOTA" || errorCode.startsWith("PROVIDER_REQUEST_FAILED_")) {
+      await env.DB.prepare("UPDATE user_scheduled_tasks SET status='queued',job_id=?,error_code='WAITING_FOR_FREE_QUOTA',started_at=NULL,finished_at=NULL WHERE id=? AND user_id=?")
+        .bind(job?.id || task.job_id || null, task.id, userId).run();
+      return { status: "deferred", studio, taskId: task.id, reason: errorCode };
+    }
+    await env.DB.prepare("UPDATE user_scheduled_tasks SET status='failed',job_id=?,error_code=?,finished_at=? WHERE id=? AND user_id=?")
+      .bind(job?.id || task.job_id || null, errorCode, now(), task.id, userId).run();
+    const nextStudio = nextStudioInSequence(studio);
+    await env.DB.prepare("UPDATE shared_automation_state SET next_studio=?,last_user_id=?,active_task_id=NULL,active_user_id=NULL,active_studio=NULL,active_topic=NULL,updated_at=? WHERE id=1")
+      .bind(nextStudio, userId, now()).run();
+    return { status: "failed", studio, taskId: task.id, errorCode, nextStudio };
+  } catch (error) {
+    const code = safeText(error?.message || "TASK_FAILED", 220);
+    if (code === "PROVIDER_QUOTA_EXCEEDED" || code.startsWith("PROVIDER_REQUEST_FAILED_")) {
+      await env.DB.prepare("UPDATE user_scheduled_tasks SET status='queued',error_code='WAITING_FOR_FREE_QUOTA',started_at=NULL,finished_at=NULL WHERE id=? AND user_id=?")
+        .bind(task.id, userId).run();
+      return { status: "deferred", studio, taskId: task.id, reason: code };
+    }
+    await env.DB.prepare("UPDATE user_scheduled_tasks SET status='failed',error_code=?,finished_at=? WHERE id=? AND user_id=?")
+      .bind(code, now(), task.id, userId).run();
+    const nextStudio = nextStudioInSequence(studio);
+    await env.DB.prepare("UPDATE shared_automation_state SET next_studio=?,last_user_id=?,active_task_id=NULL,active_user_id=NULL,active_studio=NULL,active_topic=NULL,updated_at=? WHERE id=1")
+      .bind(nextStudio, userId, now()).run();
+    return { status: "failed", studio, taskId: task.id, errorCode: code };
+  }
+}
+async function finalizeUserDays(env, localDate) {
+  const runs = await env.DB.prepare("SELECT user_id FROM user_daily_runs WHERE local_date=? AND status IN ('planned','failed')").bind(localDate).all();
+  for (const item of runs.results || []) {
+    const counts = await env.DB.prepare("SELECT status,COUNT(*) AS total FROM user_scheduled_tasks WHERE user_id=? AND local_date=? GROUP BY status")
+      .bind(item.user_id, localDate).all();
+    const report = buildDailyReport(localDate, counts.results || []);
+    const runStatus = report.status === "completed" ? "completed" : "planned";
+    await env.DB.prepare("UPDATE user_daily_runs SET status=?,completed_at=?,report_json=? WHERE user_id=? AND local_date=?")
+      .bind(runStatus, report.completedAt, JSON.stringify(report), item.user_id, localDate).run();
+  }
+}
+async function getJob(env, jobId, userId = null) {
+  const row = userId
+    ? await env.DB.prepare("SELECT * FROM user_jobs WHERE id=? AND user_id=?").bind(jobId, userId).first()
+    : await env.DB.prepare("SELECT * FROM jobs WHERE id=?").bind(jobId).first();
+  if (!row) return null;
+  let artifact = null;
+  if (row.artifact_json) {
+    try { artifact = JSON.parse(row.artifact_json); } catch { artifact = null; }
+  }
+  return { id: row.id, studio: row.studio, trigger: row.trigger_type, status: row.status, title: row.title, summary: row.summary, evidence: JSON.parse(row.evidence_json || "[]"), qualityChecks: JSON.parse(row.qa_json || "{}"), artifact, errorCode: row.error_code, createdAt: row.created_at, updatedAt: row.updated_at, reviewDecision: row.review_decision };
+}
+async function userDailyBudget(env, userId) {
+  const day = localClock().date;
+  await env.DB.prepare("INSERT OR IGNORE INTO user_daily_limits(user_id,day_local) VALUES(?,?)").bind(userId, day).run();
+  const limit = Math.max(1, Number(env.MAX_DAILY_JOBS || 20));
+  const reservation = await env.DB.prepare(
+    "UPDATE user_daily_limits SET jobs_created=jobs_created+1 WHERE user_id=? AND day_local=? AND jobs_created < ? RETURNING jobs_created"
+  ).bind(userId, day, limit).first();
+  return Boolean(reservation);
+}
+async function createUserJob(env, userId, studio, triggerType = "daily_schedule", selectedTopic = "") {
+  if (!ALLOWED_STUDIOS.has(studio)) throw new Error("INVALID_STUDIO");
+  const control = await env.DB.prepare("SELECT emergency_stop,automation_paused FROM user_agent_settings WHERE user_id=?").bind(userId).first();
+  if (!control) throw new Error("USER_SETTINGS_NOT_FOUND");
+  if (Number(control.emergency_stop || 0) !== 0) throw new Error("EMERGENCY_STOP_ACTIVE");
+  if (Number(control.automation_paused || 0) !== 0) throw new Error("AUTOMATION_PAUSED");
+  const provider = await env.DB.prepare("SELECT provider FROM provider_credentials WHERE user_id=?").bind(userId).first();
+  if (!provider) throw new Error("AI_PROVIDER_NOT_CONFIGURED");
+  const job = { id: id(), user_id: userId, studio, triggerType, topicHint: safeText(selectedTopic, 160), status: "queued", title: "", summary: "" };
+  await env.DB.prepare("INSERT INTO user_jobs(id,user_id,studio,trigger_type,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?)")
+    .bind(job.id, userId, studio, triggerType, "queued", now(), now()).run();
+  await auditJob(env, job, "job_created", { studio, triggerType });
+  await generateJob(env, job);
+  return await getJob(env, job.id, userId);
+}
+async function automationPaused(env) {
+  const row = await env.DB.prepare("SELECT automation_paused,emergency_stop FROM agent_settings WHERE id=1").first();
+  return !row || Number(row.automation_paused) !== 0 || Number(row.emergency_stop) !== 0;
+}
+async function migrateOwnerData(request, env, user) {
+  const expected = String(env.OWNER_MIGRATION_TOKEN || "");
+  const supplied = String(request.headers.get("x-owner-migration-token") || "");
+  if (expected.length < 32) return json({ error: "OWNER_MIGRATION_NOT_CONFIGURED" }, 503);
+  const [expectedHash, suppliedHash] = await Promise.all([
+    crypto.subtle.digest("SHA-256", new TextEncoder().encode(expected)),
+    crypto.subtle.digest("SHA-256", new TextEncoder().encode(supplied))
+  ]);
+  const a = new Uint8Array(expectedHash), b = new Uint8Array(suppliedHash);
+  let diff = a.length ^ b.length;
+  for (let i = 0; i < a.length; i++) diff |= a[i] ^ b[i];
+  if (diff !== 0) return json({ error: "INVALID_OWNER_MIGRATION_TOKEN" }, 403);
+
+  const existingGemini = await env.DB.prepare("SELECT user_id FROM provider_credentials WHERE user_id=? AND provider='gemini'").bind(user.id).first();
+  const anyProvider = await env.DB.prepare("SELECT provider FROM provider_credentials WHERE user_id=? LIMIT 1").bind(user.id).first();
+  let encryptedOwnerKey = null;
+  if (!existingGemini && env.GEMINI_API_KEY) {
+    try { encryptedOwnerKey = await encryptUserProviderCredential(env, "gemini", env.GEMINI_API_KEY); }
+    catch { return json({ error: "OWNER_PROVIDER_KEY_ENCRYPTION_FAILED" }, 503); }
+  }
+  // An existing OpenAI key may be retained as user-owned data, but it is never
+  // an eligible provider under the zero-cost policy and must not imply readiness.
+  if (!anyProvider && !encryptedOwnerKey) return json({ error: "ADD_OR_CONFIGURE_OWNER_PROVIDER_KEY_FIRST" }, 409);
+  const freeTierProviderConfigured = Boolean(existingGemini || encryptedOwnerKey);
+
+  const statements = [
+    env.DB.prepare("INSERT OR IGNORE INTO user_jobs(id,user_id,studio,trigger_type,status,title,summary,evidence_json,qa_json,artifact_json,artifact_mime,artifact_bytes,error_code,created_at,updated_at,reviewed_at,review_decision) " +
+      "SELECT id,?,studio,trigger_type,status,title,summary,evidence_json,qa_json,artifact_json,artifact_mime,artifact_bytes,error_code,created_at,updated_at,reviewed_at,review_decision FROM jobs").bind(user.id),
+    env.DB.prepare("INSERT OR IGNORE INTO user_scheduled_tasks(id,user_id,local_date,studio,topic,reason,priority,status,job_id,error_code,created_at,started_at,finished_at) " +
+      "SELECT id,?,local_date,studio,topic,reason,priority,status,job_id,error_code,created_at,started_at,finished_at FROM scheduled_tasks").bind(user.id),
+    env.DB.prepare("INSERT OR IGNORE INTO user_daily_runs(user_id,local_date,status,planned_at,completed_at,plan_json,report_json,created_at) " +
+      "SELECT ?,local_date,status,planned_at,completed_at,plan_json,report_json,created_at FROM daily_runs").bind(user.id),
+    env.DB.prepare("INSERT OR IGNORE INTO user_daily_limits(user_id,day_local,jobs_created,model_calls) " +
+      "SELECT ?,day_utc,jobs_created,model_calls FROM daily_limits").bind(user.id),
+    env.DB.prepare("INSERT OR IGNORE INTO user_audit_log(legacy_id,user_id,job_id,event,detail_json,created_at) " +
+      "SELECT id,?,job_id,event,detail_json,created_at FROM audit_log").bind(user.id),
+    env.DB.prepare("UPDATE user_agent_settings SET automation_paused=COALESCE((SELECT automation_paused FROM agent_settings WHERE id=1),1), " +
+      "emergency_stop=COALESCE((SELECT emergency_stop FROM agent_settings WHERE id=1),0),updated_at=? WHERE user_id=? " +
+      "AND NOT EXISTS(SELECT 1 FROM user_migration_state WHERE user_id=? AND migration_key='legacy_owner_v1')").bind(now(), user.id, user.id),
+    env.DB.prepare("INSERT OR IGNORE INTO user_migration_state(user_id,migration_key,migrated_at) VALUES(?,'legacy_owner_v1',?)").bind(user.id, now()),
+    env.DB.prepare("UPDATE agent_settings SET automation_paused=1,updated_at=? WHERE id=1").bind(now())
+  ];
+  if (encryptedOwnerKey) {
+    statements.push(env.DB.prepare("INSERT OR IGNORE INTO provider_credentials(user_id,provider,encrypted_api_key,updated_at) VALUES(?,'gemini',?,?)")
+      .bind(user.id, encryptedOwnerKey, now()));
+  }
+  let results;
+  try { results = await env.DB.batch(statements); }
+  catch { return json({ error: "OWNER_DATA_MIGRATION_FAILED_NO_LEGACY_DATA_DELETED" }, 500); }
+  const changed = results.map(result => Number(result.meta?.changes || 0));
+  return json({
+    ok: true,
+    ownerDataMigrated: true,
+    legacyDataPreserved: true,
+    providerConfigured: freeTierProviderConfigured,
+    migrated: {
+      jobs: changed[0], scheduledTasks: changed[1], dailyRuns: changed[2],
+      dailyLimits: changed[3], auditEntries: changed[4]
+    }
+  });
+}
+
+async function handleUserApi(request, env, url, user) {
+  if (url.pathname === "/v2/readiness" && request.method === "GET") {
+    const [settings, credentials, migration] = await Promise.all([
+      env.DB.prepare("SELECT automation_paused,emergency_stop,selected_provider,fallback_provider,updated_at FROM user_agent_settings WHERE user_id=?")
+        .bind(user.id).first(),
+      env.DB.prepare("SELECT provider FROM provider_credentials WHERE user_id=? ORDER BY provider")
+        .bind(user.id).all(),
+      env.DB.prepare("SELECT migrated_at FROM user_migration_state WHERE user_id=? AND migration_key='legacy_owner_v1'")
+        .bind(user.id).first()
+    ]);
+    const availableProviders = (credentials.results || []).map(row => row.provider);
+    const selectedProvider = settings?.selected_provider || "gemini";
+    const providerConfigured = selectedProvider === "gemini" && availableProviders.includes("gemini") && env.GEMINI_FREE_TIER_ONLY === "true";
+    const automationPaused = !settings || Number(settings.automation_paused) !== 0 || Number(settings.emergency_stop) !== 0;
+    const emergencyStop = !settings || Number(settings.emergency_stop) !== 0;
+    const encryptionKeyValid = hasValidCredentialEncryptionKey(env);
+    return json({
+      ok: true,
+      account: { id: user.id, email: user.email, emailVerified: true },
+      backend: { databaseBound: Boolean(env.DB), encryptionKeyValid },
+      aiCostPolicy: { mode: "free_only", openaiApiEnabled: false, geminiFreeTierConfirmed: env.GEMINI_FREE_TIER_ONLY === "true" },
+      provider: {
+        selected: selectedProvider,
+        fallback: settings?.fallback_provider || null,
+        available: availableProviders,
+        configured: providerConfigured
+      },
+      automation: { paused: automationPaused, emergencyStop },
+      ownerMigration: { completed: Boolean(migration), migratedAt: migration?.migrated_at || null, legacyGeminiKeyAvailable: Boolean(env.GEMINI_API_KEY) && !Boolean(migration) },
+      readyForGeneration: Boolean(env.DB && encryptionKeyValid && providerConfigured && !automationPaused)
+    });
+  }
+  if (url.pathname === "/v2/trading/market" && request.method === "GET") {
+    return json(await getXauMarketSnapshot());
+  }
+  if (url.pathname === "/v2/trading/personal-market" && request.method === "GET") {
+    const personalUserId = String(env.XAU_PERSONAL_USER_ID || "").trim();
+    if (!personalUserId || user.id !== personalUserId) {
+      return json({ error: "PERSONAL_MARKET_NOT_ENABLED_FOR_ACCOUNT" }, 403);
+    }
+    if (!env.TWELVE_DATA_API_KEY) {
+      return json({ available: false, status: "not_configured", source: "TWELVE_DATA_PERSONAL",
+        signal: "NO_TRADE", signalReason: "The personal Twelve Data Worker secret is not configured." }, 503);
+    }
+    return json(await getPersonalTwelveDataSnapshot(env.TWELVE_DATA_API_KEY));
+  }
+  if (url.pathname === "/v2/owner-migration" && request.method === "POST") {
+    return migrateOwnerData(request, env, user);
+  }
+  if (url.pathname === "/v2/control" && request.method === "GET") {
+    const row = await env.DB.prepare("SELECT automation_paused,emergency_stop,updated_at FROM user_agent_settings WHERE user_id=?")
+      .bind(user.id).first();
+    return json({ automationPaused: !row || Number(row.automation_paused) !== 0 || Number(row.emergency_stop) !== 0,
+      emergencyStop: !row || Number(row.emergency_stop) !== 0, updatedAt: row?.updated_at || null });
+  }
+  if (url.pathname === "/v2/control" && request.method === "POST") {
+    let body;
+    try {
+      const raw = await request.text();
+      if (new TextEncoder().encode(raw).byteLength > MAX_BODY_BYTES) return json({ error: "BODY_TOO_LARGE" }, 413);
+      body = JSON.parse(raw);
+    } catch { return json({ error: "INVALID_JSON" }, 400); }
+    if (!body || typeof body.paused !== "boolean") return json({ error: "PAUSED_MUST_BE_BOOLEAN" }, 400);
+    const current = await env.DB.prepare("SELECT emergency_stop FROM user_agent_settings WHERE user_id=?").bind(user.id).first();
+    const emergencyStop = typeof body.emergencyStop === "boolean" ? body.emergencyStop : Number(current?.emergency_stop || 0) !== 0;
+    if (Number(current?.emergency_stop || 0) !== 0 && !emergencyStop && body.clearEmergencyStop !== true) return json({ error: "CLEAR_EMERGENCY_STOP_EXPLICITLY" }, 409);
+    if (emergencyStop && !body.paused) return json({ error: "EMERGENCY_STOP_REQUIRES_PAUSED" }, 409);
+    const paused = body.paused || emergencyStop;
+    await env.DB.prepare("UPDATE user_agent_settings SET automation_paused=?,emergency_stop=?,updated_at=? WHERE user_id=?")
+      .bind(paused ? 1 : 0, emergencyStop ? 1 : 0, now(), user.id).run();
+    await env.DB.prepare("INSERT INTO user_audit_log(user_id,event,detail_json,created_at) VALUES(?,?,?,?)")
+      .bind(user.id, emergencyStop ? "emergency_stop_changed" : "automation_pause_changed", JSON.stringify({ paused, emergencyStop }), now()).run();
+    return json({ ok: true, automationPaused: paused, emergencyStop });
+  }
+  if (url.pathname === "/v2/sales" && request.method === "GET") {
+    const rows = await env.DB.prepare(
+      "SELECT id,entry_type AS entryType,amount_minor AS amountMinor,currency,channel,external_ref AS externalRef,source,occurred_at AS occurredAt,note,created_at AS createdAt " +
+      "FROM user_sales_entries WHERE user_id=? ORDER BY occurred_at DESC,created_at DESC LIMIT 200"
+    ).bind(user.id).all();
+    const totals = new Map();
+    for (const row of rows.results || []) {
+      const current = totals.get(row.currency) || { currency: row.currency, salesMinor: 0, refundsMinor: 0, feesMinor: 0, expensesMinor: 0, netMinor: 0 };
+      const amount = Number(row.amountMinor);
+      if (row.entryType === "sale") current.salesMinor += amount;
+      if (row.entryType === "refund") current.refundsMinor += amount;
+      if (row.entryType === "fee") current.feesMinor += amount;
+      if (row.entryType === "expense") current.expensesMinor += amount;
+      current.netMinor = current.salesMinor - current.refundsMinor - current.feesMinor - current.expensesMinor;
+      totals.set(row.currency, current);
+    }
+    return json({ entries: rows.results || [], totals: [...totals.values()], actualOnly: true, note: "Only actual entries recorded or imported are included; estimates and unverified revenue are excluded." });
+  }
+  if (url.pathname === "/v2/sales" && request.method === "POST") {
+    let body;
+    try {
+      const raw = await request.text();
+      if (new TextEncoder().encode(raw).byteLength > MAX_BODY_BYTES) return json({ error: "BODY_TOO_LARGE" }, 413);
+      body = JSON.parse(raw);
+    } catch { return json({ error: "INVALID_JSON" }, 400); }
+    const entryType = ["sale", "refund", "fee", "expense"].includes(body?.entryType) ? body.entryType : "";
+    const amountMinor = Number(body?.amountMinor);
+    const currency = String(body?.currency || "").toUpperCase();
+    const channel = safeText(body?.channel, 80);
+    const source = body?.source === "imported" ? "imported" : body?.source === "manual" || body?.source == null ? "manual" : "";
+    const occurredAt = safeText(body?.occurredAt, 40);
+    const externalRef = safeText(body?.externalRef, 160) || null;
+    const note = safeText(body?.note, 500);
+    if (!entryType || !Number.isSafeInteger(amountMinor) || amountMinor < 1 || amountMinor > 100000000000 ||
+        !/^[A-Z]{3}$/.test(currency) || !channel || !/^\d{4}-\d{2}-\d{2}(?:T.*)?$/.test(occurredAt) ||
+        !source || (source === "imported" && !externalRef)) return json({ error: "INVALID_SALES_ENTRY" }, 400);
+    const entryId = id();
+    const inserted = await env.DB.prepare(
+      "INSERT OR IGNORE INTO user_sales_entries(id,user_id,entry_type,amount_minor,currency,channel,external_ref,source,occurred_at,note,created_at) " +
+      "VALUES(?,?,?,?,?,?,?,?,?,?,?)"
+    ).bind(entryId, user.id, entryType, amountMinor, currency, channel, externalRef, source, occurredAt, note, now()).run();
+    const created = Number(inserted.meta?.changes || 0) === 1;
+    if (created) {
+      await env.DB.prepare("INSERT INTO user_audit_log(user_id,event,detail_json,created_at) VALUES(?,?,?,?)")
+        .bind(user.id, "sales_entry_recorded", JSON.stringify({ entryType, amountMinor, currency, channel, source }), now()).run();
+    }
+    return json({ ok: true, created, duplicateIgnored: !created, entryId: created ? entryId : null }, created ? 201 : 200);
+  }
+  if (url.pathname === "/v2/schedule" && request.method === "GET") {
+    const local = localClock();
+    const tasks = await env.DB.prepare("SELECT id,studio,topic,priority,status,error_code,job_id FROM user_scheduled_tasks WHERE user_id=? AND local_date=? ORDER BY created_at DESC LIMIT 20")
+      .bind(user.id, local.date).all();
+    const sharedState = await env.DB.prepare("SELECT next_studio,active_studio,active_task_id FROM shared_automation_state WHERE id=1").first();
+    return json({ timezone: LOCAL_TIME_ZONE, localDate: local.date, sequential: true,
+      automationMode: "continuous_shared_monthly_sequence", nextStudio: sharedState?.active_studio || sharedState?.next_studio || "product",
+      activeTask: Boolean(sharedState?.active_task_id), tasks: tasks.results || [] });
+  }
+  if (url.pathname === "/v2/jobs" && request.method === "GET") {
+    const studio = url.searchParams.get("studio");
+    const rows = studio && ALLOWED_STUDIOS.has(studio)
+      ? await env.DB.prepare("SELECT id,studio,status,title,summary,review_decision AS reviewDecision,error_code AS errorCode,created_at AS createdAt,updated_at AS updatedAt FROM user_jobs WHERE user_id=? AND studio=? ORDER BY created_at DESC LIMIT 30").bind(user.id, studio).all()
+      : await env.DB.prepare("SELECT id,studio,status,title,summary,review_decision AS reviewDecision,error_code AS errorCode,created_at AS createdAt,updated_at AS updatedAt FROM user_jobs WHERE user_id=? ORDER BY created_at DESC LIMIT 30").bind(user.id).all();
+    if (url.searchParams.get("summary") === "1") return json({ jobs: rows.results || [] });
+    const jobs = [];
+    for (const row of rows.results || []) jobs.push(await getJob(env, row.id, user.id));
+    return json({ jobs });
+  }
+  if (url.pathname === "/v2/jobs" && request.method === "POST") return json({ error: "MANUAL_GENERATION_DISABLED_AUTONOMOUS_QUEUE_ONLY" }, 403);
+  const match = url.pathname.match(new RegExp("^/v2/jobs/([a-f0-9-]+)(?:/(review))?$", "i"));
+  if (match && request.method === "GET" && !match[2]) {
+    const job = await getJob(env, match[1], user.id);
+    return job ? json({ job }) : json({ error: "NOT_FOUND" }, 404);
+  }
+  if (match && request.method === "POST" && match[2]) {
+    let body;
+    try {
+      const raw = await request.text();
+      if (new TextEncoder().encode(raw).byteLength > MAX_BODY_BYTES) return json({ error: "BODY_TOO_LARGE" }, 413);
+      body = JSON.parse(raw);
+    } catch { return json({ error: "INVALID_JSON" }, 400); }
+    const decision = body?.decision === "approve" ? "approved" : body?.decision === "reject" ? "rejected" : "";
+    if (!decision) return json({ error: "INVALID_REVIEW_DECISION" }, 400);
+    const existing = await env.DB.prepare("SELECT status FROM user_jobs WHERE id=? AND user_id=?").bind(match[1], user.id).first();
+    if (!existing || existing.status !== "ready_for_review") return json({ error: "JOB_NOT_READY_FOR_REVIEW" }, 409);
+    await env.DB.prepare("UPDATE user_jobs SET status=?,review_decision=?,reviewed_at=?,updated_at=? WHERE id=? AND user_id=?")
+      .bind(decision === "approved" ? "ready_for_review" : "rejected", decision, now(), now(), match[1], user.id).run();
+    await env.DB.prepare("INSERT INTO user_audit_log(user_id,job_id,event,detail_json,created_at) VALUES(?,?,?,?,?)")
+      .bind(user.id, match[1], "content_reviewed", JSON.stringify({ decision, note: "Approval covers content review only; it does not authorize publishing." }), now()).run();
+    return json({ ok: true, decision, publishingAuthorized: false });
+  }
+  return json({ error: "NOT_FOUND" }, 404);
+}
+function credentialEncryptionKeyDecodedBytes(env) {
+  if (!env.USER_CREDENTIALS_ENCRYPTION_KEY) return 0;
+  try { return atob(env.USER_CREDENTIALS_ENCRYPTION_KEY).length; }
+  catch { return -1; }
+}
+function hasValidCredentialEncryptionKey(env) {
+  return credentialEncryptionKeyDecodedBytes(env) === 32;
+}
+async function handle(request, env) {
+  const url = new URL(request.url);
+  if (url.pathname === "/connect" && request.method === "GET") return oauthConnectPage();
+  if (url.pathname === "/setup-passphrases" && request.method === "GET") return passphraseSetupPage();
+  const publicPublishingResponse = await routePublishing(request, env, url, null);
+  if (publicPublishingResponse) return publicPublishingResponse;
+  const accountResponse = await routeUserAuth(request, env, url);
+  if (accountResponse) return accountResponse;
+  if (url.pathname.startsWith("/v2/")) {
+    const user = await authenticateUser(request, env);
+    if (!user) return json({ error: "UNAUTHORIZED" }, 401);
+    const publishingResponse = await routePublishing(request, env, url, user);
+    if (publishingResponse) return publishingResponse;
+    return handleUserApi(request, env, url, user);
+  }
+  if (url.pathname === "/health" && request.method === "GET") return json({ ok: true, service: "MyEarning AI Agent", configured: Boolean(env.DB && hasValidCredentialEncryptionKey(env)), legacyConfigured: Boolean(env.APP_ACCESS_TOKEN && env.GEMINI_API_KEY && env.DB), diagnostics: { databaseBound: Boolean(env.DB), encryptionKeyPresent: Boolean(env.USER_CREDENTIALS_ENCRYPTION_KEY), encryptionKeyValid: hasValidCredentialEncryptionKey(env), encryptionKeyDecodedBytes: credentialEncryptionKeyDecodedBytes(env) } });
+  if (!await authorized(request, env)) return json({ error: "UNAUTHORIZED" }, 401);
+  if (url.pathname === "/v1/schedule" && request.method === "GET") {
+    const local = localClock();
+    const tasks = await env.DB.prepare("SELECT id,studio,topic,priority,status,error_code,job_id FROM scheduled_tasks WHERE local_date=? ORDER BY priority DESC,created_at ASC").bind(local.date).all();
+    const run = await env.DB.prepare("SELECT status,planned_at,completed_at,report_json FROM daily_runs WHERE local_date=?").bind(local.date).first();
+    return json({ timezone: LOCAL_TIME_ZONE, localDate: local.date, localTime: String(local.hour).padStart(2,"0")+":"+String(local.minute).padStart(2,"0"), window: "06:00-00:00", sequential: true, planStatus: run?.status || "not_started", plannedAt: run?.planned_at || null, completedAt: run?.completed_at || null, tasks: tasks.results || [], report: run?.report_json ? JSON.parse(run.report_json) : null });
+  }
+  if (url.pathname === "/v1/control" && request.method === "GET") {
+    const row = await env.DB.prepare("SELECT automation_paused,emergency_stop,updated_at FROM agent_settings WHERE id=1").first();
+    return json({ automationPaused: !row || Number(row.automation_paused) !== 0 || Number(row.emergency_stop) !== 0, emergencyStop: !row || Number(row.emergency_stop) !== 0, updatedAt: row?.updated_at || null });
+  }
+  if (url.pathname === "/v1/control" && request.method === "POST") {
+    let body;
+    try { body = await request.json(); } catch { return json({ error: "INVALID_JSON" }, 400); }
+    if (typeof body.paused !== "boolean") return json({ error: "PAUSED_MUST_BE_BOOLEAN" }, 400);
+    const current = await env.DB.prepare("SELECT emergency_stop FROM agent_settings WHERE id=1").first();
+    const emergencyStop = typeof body.emergencyStop === "boolean" ? body.emergencyStop : Number(current?.emergency_stop || 0) !== 0;
+    if (Number(current?.emergency_stop || 0) !== 0 && !emergencyStop && body.clearEmergencyStop !== true) return json({ error: "CLEAR_EMERGENCY_STOP_EXPLICITLY" }, 409);
+    if (emergencyStop && !body.paused) return json({ error: "EMERGENCY_STOP_REQUIRES_PAUSED" }, 409);
+    const paused = body.paused || emergencyStop;
+    await env.DB.prepare("UPDATE agent_settings SET automation_paused=?,emergency_stop=?,updated_at=? WHERE id=1")
+      .bind(paused ? 1 : 0, emergencyStop ? 1 : 0, now()).run();
+    await audit(env, null, emergencyStop ? "emergency_stop_changed" : "automation_pause_changed", { paused, emergencyStop });
+    return json({ ok: true, automationPaused: paused, emergencyStop });
+  }
+  if (url.pathname === "/v1/jobs" && request.method === "GET") {
+    const studio = url.searchParams.get("studio");
+    if (url.searchParams.get("summary") === "1") {
+      const rows = studio && ALLOWED_STUDIOS.has(studio)
+        ? await env.DB.prepare("SELECT id,studio,status,title,summary,review_decision,error_code,created_at,updated_at FROM jobs WHERE studio=? ORDER BY created_at DESC LIMIT 30").bind(studio).all()
+        : await env.DB.prepare("SELECT id,studio,status,title,summary,review_decision,error_code,created_at,updated_at FROM jobs ORDER BY created_at DESC LIMIT 30").all();
+      return json({ jobs: (rows.results || []).map(row => ({
+        id: row.id, studio: row.studio, status: row.status, title: row.title, summary: row.summary,
+        reviewDecision: row.review_decision, errorCode: row.error_code, createdAt: row.created_at, updatedAt: row.updated_at
+      })) });
+    }
+    const rows = studio && ALLOWED_STUDIOS.has(studio)
+      ? await env.DB.prepare("SELECT id FROM jobs WHERE studio=? ORDER BY created_at DESC LIMIT 30").bind(studio).all()
+      : await env.DB.prepare("SELECT id FROM jobs ORDER BY created_at DESC LIMIT 30").all();
+    const jobs = [];
+    for (const row of rows.results || []) jobs.push(await getJob(env, row.id));
+    return json({ jobs });
+  }
+  if (url.pathname === "/v1/jobs" && request.method === "POST") return json({ error: "MANUAL_GENERATION_DISABLED_AUTONOMOUS_QUEUE_ONLY" }, 403);
+  const match = url.pathname.match(/^\/v1\/jobs\/([a-f0-9-]+)(?:\/(review))?$/i);
+  if (match && request.method === "GET" && !match[2]) {
+    const job = await getJob(env, match[1]);
+    return job ? json({ job }) : json({ error: "NOT_FOUND" }, 404);
+  }
+  if (match && request.method === "POST" && match[2]) {
+    let body;
+    try { body = await request.json(); } catch { return json({ error: "INVALID_JSON" }, 400); }
+    const decision = body.decision === "approve" ? "approved" : body.decision === "reject" ? "rejected" : "";
+    if (!decision) return json({ error: "INVALID_REVIEW_DECISION" }, 400);
+    const existing = await env.DB.prepare("SELECT status FROM jobs WHERE id=?").bind(match[1]).first();
+    if (!existing || existing.status !== "ready_for_review") return json({ error: "JOB_NOT_READY_FOR_REVIEW" }, 409);
+    await env.DB.prepare("UPDATE jobs SET status=?,review_decision=?,reviewed_at=?,updated_at=? WHERE id=?")
+      .bind(decision === "approved" ? "ready_for_review" : "rejected", decision, now(), now(), match[1]).run();
+    await audit(env, match[1], "content_reviewed", { decision, note: "Approval covers content review only; it does not authorize publishing." });
+    return json({ ok: true, decision, publishingAuthorized: false });
+  }
+  return json({ error: "NOT_FOUND" }, 404);
+}
+export default {
+  fetch: handle,
+  async scheduled(event, env, ctx) {
+    if (!env.DB || env.GEMINI_FREE_TIER_ONLY !== "true") return;
+    ctx.waitUntil(env.DB.prepare("DELETE FROM auth_rate_limits WHERE window_started_at < unixepoch()-86400").run().catch(() => undefined));
+    const activeUser = await env.DB.prepare(
+      "SELECT settings.user_id FROM user_agent_settings settings JOIN provider_credentials credentials " +
+      "ON credentials.user_id=settings.user_id AND credentials.provider='gemini' " +
+      "WHERE settings.selected_provider='gemini' AND settings.automation_paused=0 AND settings.emergency_stop=0 LIMIT 1"
+    ).first();
+    if (activeUser) {
+      ctx.waitUntil(runUserAutomation(env).catch(() => undefined));
+      return;
+    }
+    // Legacy owner scheduling is retained only for accounts not yet migrated.
+    if (!env.APP_ACCESS_TOKEN || !env.GEMINI_API_KEY || await automationPaused(env)) return;
+    ctx.waitUntil((async () => {
+      const local = localClock();
+      const plan = await env.DB.prepare("SELECT status FROM daily_runs WHERE local_date=?").bind(local.date).first();
+      if (plan?.status !== "planned" && plan?.status !== "completed") {
+        try { await planLocalDay(env, local.date); }
+        catch (error) { await audit(env, null, "daily_plan_failed", { localDate: local.date, code: safeText(error?.message || "PLAN_FAILED", 220) }); return; }
+      }
+      await processNextScheduledTask(env);
+    })());
+  }
+};
+
+export { validateOutput, localClock, scheduledTaskResult, buildDailyReport, callModel, isBookPublishingDay, maxDemandCandidates, createUserJob, processNextUserScheduledTask, runSharedSequence, nextStudioInSequence, nextAvailableStudio, reserveUniqueContent };

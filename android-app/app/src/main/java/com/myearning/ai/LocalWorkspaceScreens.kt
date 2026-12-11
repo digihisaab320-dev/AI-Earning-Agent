@@ -1,0 +1,164 @@
+package com.myearning.ai
+
+import android.content.Context
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import org.json.JSONArray
+import org.json.JSONObject
+
+private fun prefs(context: Context) = accountPrefs(context)
+
+@Composable
+fun WorkspaceEditorScreen(key: String, title: String, label: String, hint: String, back: () -> Unit) {
+    val context = LocalContext.current
+    val raw = remember(key) { prefs(context).getString("workspace_$key", null) }
+    val saved = remember(raw) { try { raw?.let { JSONObject(it) } } catch (_: Exception) { null } }
+    var name by remember(key) { mutableStateOf(saved?.optString("name").orEmpty()) }
+    var audience by remember(key) { mutableStateOf(saved?.optString("audience").orEmpty()) }
+    var plan by remember(key) { mutableStateOf(saved?.optString("plan").orEmpty()) }
+    var notes by remember(key) { mutableStateOf(saved?.optString("notes").orEmpty()) }
+    var status by remember(key) { mutableStateOf(saved?.optString("status", "Not started") ?: "Not started") }
+    var message by remember { mutableStateOf("") }
+
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item {
+            TextButton(onClick = back) { Icon(Icons.Default.ArrowBack, null); Text("  All studios") }
+            Text(title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+            Text("Local workspace • Saved on this device", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        item {
+            Card {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Current status: $status", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
+                    OutlinedTextField(value = name, onValueChange = { name = it }, modifier = Modifier.fillMaxWidth(), label = { Text(label) }, singleLine = true)
+                    OutlinedTextField(value = audience, onValueChange = { audience = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Target reader / customer") }, minLines = 2)
+                    OutlinedTextField(value = plan, onValueChange = { plan = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Research, outline and deliverables") }, placeholder = { Text(hint) }, minLines = 5)
+                    OutlinedTextField(value = notes, onValueChange = { notes = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Sources, validation and quality notes") }, minLines = 3)
+                    Button(onClick = {
+                        val obj = JSONObject().put("name", name).put("audience", audience).put("plan", plan).put("notes", notes).put("status", "Draft saved")
+                        prefs(context).edit().putString("workspace_$key", obj.toString()).apply()
+                        status = "Draft saved"; message = "Draft saved on this device."
+                    }, enabled = name.isNotBlank(), modifier = Modifier.fillMaxWidth()) { Icon(Icons.Default.Save, null); Spacer(Modifier.width(8.dp)); Text("Save draft") }
+                    OutlinedButton(onClick = {
+                        val obj = JSONObject().put("name", name).put("audience", audience).put("plan", plan).put("notes", notes).put("status", "Awaiting review")
+                        prefs(context).edit().putString("workspace_$key", obj.toString()).apply()
+                        val queue = JSONArray(prefs(context).getString("approval_queue", "[]") ?: "[]")
+                        val id = "${key}_${System.currentTimeMillis()}"
+                        queue.put(JSONObject().put("id", id).put("type", key).put("title", name).put("details", "Review this draft before any external publishing or release.").put("status", "Pending"))
+                        prefs(context).edit().putString("approval_queue", queue.toString()).apply()
+                        status = "Awaiting review"; message = "Added to the local Approval Center."
+                    }, enabled = name.isNotBlank() && plan.isNotBlank(), modifier = Modifier.fillMaxWidth()) { Icon(Icons.Default.Send, null); Spacer(Modifier.width(8.dp)); Text("Send draft to Approval Center") }
+                    if (message.isNotBlank()) Text(message, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+        item { Text("This workspace saves editable planning content locally. It does not generate a finished book/product/app or publish anything.", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall) }
+    }
+}
+
+@Composable
+fun ApprovalCenterScreen() {
+    val context = LocalContext.current
+    var refresh by remember { mutableIntStateOf(0) }
+    val queue = remember(refresh) {
+        try {
+            val arr = JSONArray(prefs(context).getString("approval_queue", "[]") ?: "[]")
+            (0 until arr.length()).map { arr.getJSONObject(it) }
+        } catch (_: Exception) { emptyList() }
+    }
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        item { Text("Approval Center", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold); Text("Local review queue. Approval here records your decision; it does not publish or spend money.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        if (queue.isEmpty()) item { Text("No drafts waiting for review.", modifier = Modifier.padding(16.dp)) }
+        items(queue) { item ->
+            val status = item.optString("status", "Pending")
+            Card {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                    Text(item.optString("title"), fontWeight = FontWeight.Bold)
+                    Text(item.optString("type").replace('_', ' ').uppercase(), color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelSmall)
+                    Text(item.optString("details"), style = MaterialTheme.typography.bodySmall)
+                    Text("Status: $status", fontWeight = FontWeight.SemiBold)
+                    if (status == "Pending") Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = { updateApproval(context, item.optString("id"), "Approved for next-step review"); refresh++ }) { Text("Approve draft") }
+                        OutlinedButton(onClick = { updateApproval(context, item.optString("id"), "Rejected"); refresh++ }) { Text("Reject") }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun updateApproval(context: Context, id: String, status: String) {
+    val old = JSONArray(prefs(context).getString("approval_queue", "[]") ?: "[]")
+    val next = JSONArray()
+    for (i in 0 until old.length()) {
+        val obj = old.getJSONObject(i)
+        if (obj.optString("id") == id) obj.put("status", status)
+        next.put(obj)
+    }
+    prefs(context).edit().putString("approval_queue", next.toString()).apply()
+}
+
+private data class LedgerEntry(val id: String, val kind: String, val amount: Double, val note: String)
+
+@Composable
+fun FinanceScreen() {
+    val context = LocalContext.current
+    var refresh by remember { mutableIntStateOf(0) }
+    var amount by remember { mutableStateOf("") }
+    var note by remember { mutableStateOf("") }
+    val entries = remember(refresh) {
+        try {
+            val arr = JSONArray(prefs(context).getString("finance_ledger", "[]") ?: "[]")
+            (0 until arr.length()).map { i ->
+                val o = arr.getJSONObject(i)
+                LedgerEntry(o.optString("id"), o.optString("kind"), o.optDouble("amount"), o.optString("note"))
+            }
+        } catch (_: Exception) { emptyList() }
+    }
+    val income = entries.filter { it.kind == "Sale" }.sumOf { it.amount }
+    val outflow = entries.filter { it.kind != "Sale" }.sumOf { it.amount }
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        item { Text("Sales & Finance", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold); Text("Manually entered records only — no estimated or fabricated earnings.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        item {
+            Card { Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("Recorded sales: %.2f".format(income), fontWeight = FontWeight.Bold)
+                Text("Recorded fees / refunds / expenses: %.2f".format(outflow))
+                Text("Net recorded amount: %.2f".format(income - outflow), color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+            } }
+        }
+        item {
+            Card { Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Add actual transaction", fontWeight = FontWeight.Bold)
+                OutlinedTextField(amount, { amount = it }, Modifier.fillMaxWidth(), label = { Text("Amount (positive number)") }, singleLine = true)
+                OutlinedTextField(note, { note = it }, Modifier.fillMaxWidth(), label = { Text("Order, platform or transaction note") }, minLines = 2)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = { addLedger(context, "Sale", amount, note); amount = ""; note = ""; refresh++ }, enabled = amount.toDoubleOrNull()?.let { it > 0 } == true) { Text("Record sale") }
+                    OutlinedButton(onClick = { addLedger(context, "Expense / fee / refund", amount, note); amount = ""; note = ""; refresh++ }, enabled = amount.toDoubleOrNull()?.let { it > 0 } == true) { Text("Record outflow") }
+                }
+            } }
+        }
+        item { Text("Transaction history", fontWeight = FontWeight.Bold) }
+        if (entries.isEmpty()) item { Text("No transactions recorded. Add only amounts confirmed in your actual platform statements.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        items(entries.reversed()) { entry ->
+            Card { Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                Column(Modifier.weight(1f)) { Text(entry.kind, fontWeight = FontWeight.SemiBold); Text(entry.note.ifBlank { "No note" }, style = MaterialTheme.typography.bodySmall) }
+                Text("%.2f".format(entry.amount), fontWeight = FontWeight.Bold)
+            } }
+        }
+    }
+}
+
+private fun addLedger(context: Context, kind: String, amount: String, note: String) {
+    val arr = JSONArray(prefs(context).getString("finance_ledger", "[]") ?: "[]")
+    arr.put(JSONObject().put("id", System.currentTimeMillis().toString()).put("kind", kind).put("amount", amount.toDouble()).put("note", note.trim()))
+    prefs(context).edit().putString("finance_ledger", arr.toString()).apply()
+}
