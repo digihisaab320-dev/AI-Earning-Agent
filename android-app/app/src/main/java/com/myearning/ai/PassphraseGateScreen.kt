@@ -22,7 +22,7 @@ import androidx.core.content.ContextCompat
 import java.util.concurrent.Executors
 
 @Composable
-fun PassphraseGateScreen(onUnlocked: () -> Unit, onFirstTimeSetup: () -> Unit) {
+fun PassphraseGateScreen(onUnlocked: () -> Unit) {
     val context = LocalContext.current
     val store = remember { AgentConnectionStore(context) }
     val api = remember { AgentApiClient(store) }
@@ -106,7 +106,6 @@ fun PassphraseGateScreen(onUnlocked: () -> Unit, onFirstTimeSetup: () -> Unit) {
                     })
                 }
             ) { Text(if (busy) "Please wait…" else "Next") }
-            TextButton(enabled = !busy, onClick = onFirstTimeSetup) { Text("First-time owner setup") }
         } else {
             Text("Connect Google Gemini", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
             Text("API key ek baar save hogi. Agli baar sirf passphrase chahiye.", color = MaterialTheme.colorScheme.onSurfaceVariant)
