@@ -399,7 +399,7 @@ test("passphrase login creates a user-scoped session without requiring an email 
   );
   const storedHash = Buffer.from(bits).toString("base64");
   const statements = [];
-  const DB = { prepare(sql) {
+  const DB = { async batch() { throw new Error("Preflight must not write"); }, prepare(sql) {
     statements.push(sql);
     return {
       async all() {
@@ -475,7 +475,7 @@ test("passphrase preflight checks required tables and setup state without writes
   const body = await response.json();
   assert.equal(body.ready, true);
   assert.deepEqual(body.checks, {
-    databaseBound: true, bootstrapSecretConfigured: true, d1BatchAvailable: false,
+    databaseBound: true, bootstrapSecretConfigured: true, d1BatchAvailable: true,
     requiredTablesPresent: true, setupNotCompleted: true, accountStateSafe: true
   });
   assert.equal("accounts" in body, false);
