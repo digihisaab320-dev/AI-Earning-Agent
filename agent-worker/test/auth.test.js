@@ -479,7 +479,7 @@ test("passphrase preflight checks required tables and setup state without writes
   assert.equal(body.ready, true);
   assert.deepEqual(body.checks, {
     databaseBound: true, bootstrapSecretConfigured: true, d1BatchAvailable: true,
-    requiredTablesPresent: true, setupNotCompleted: true, accountStateSafe: true
+    pbkdf2SelfTest: true, requiredTablesPresent: true, setupNotCompleted: true, accountStateSafe: true
   });
   assert.equal("accounts" in body, false);
   assert.equal(JSON.stringify(body).includes("bootstrap-secret"), false);
