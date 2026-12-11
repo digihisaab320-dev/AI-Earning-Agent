@@ -41,6 +41,12 @@ async function passwordHash(password, salt, onStage) {
   );
   return new Uint8Array(bits);
 }
+
+export async function passphraseCryptoSelfTest() {
+  const salt = randomBytes(16);
+  const result = await passwordHash("MyEarning-AI-PBKDF2-preflight-self-test", salt);
+  return result.byteLength === 32;
+}
 async function credentialsKey(env) {
   if (!env.USER_CREDENTIALS_ENCRYPTION_KEY) throw new Error("CREDENTIAL_ENCRYPTION_NOT_CONFIGURED");
   const raw = fromBase64(env.USER_CREDENTIALS_ENCRYPTION_KEY);
@@ -226,10 +232,16 @@ async function authRoute(request, env, url) {
       databaseBound: Boolean(env.DB),
       bootstrapSecretConfigured: String(env.PASSPHRASE_BOOTSTRAP_TOKEN || "").length >= 32,
       d1BatchAvailable: Boolean(env.DB && typeof env.DB.batch === "function"),
+      pbkdf2SelfTest: false,
       requiredTablesPresent: false,
       setupNotCompleted: false,
       accountStateSafe: false
     };
+    try {
+      checks.pbkdf2SelfTest = await passphraseCryptoSelfTest();
+    } catch (error) {
+      logAuthFailure("passphrase_preflight", "pbkdf2_self_test", error);
+    }
     if (!env.DB) return reply({ ready: false, checks, error: "DATABASE_NOT_BOUND" }, 503);
     try {
       const required = ["auth_rate_limits", "user_passphrases", "users", "user_agent_settings"];
@@ -251,9 +263,10 @@ async function authRoute(request, env, url) {
       checks.setupNotCompleted = setupCount === 0;
       checks.accountStateSafe = userCount === 0 || (userCount === 1 && Boolean(activeOwner?.id));
       const ready = checks.databaseBound && checks.bootstrapSecretConfigured &&
-        checks.d1BatchAvailable && checks.requiredTablesPresent &&
+        checks.d1BatchAvailable && checks.pbkdf2SelfTest && checks.requiredTablesPresent &&
         checks.setupNotCompleted && checks.accountStateSafe;
-      const error = !checks.bootstrapSecretConfigured ? "BOOTSTRAP_SECRET_NOT_CONFIGURED" :
+      const error = !checks.pbkdf2SelfTest ? "PBKDF2_RUNTIME_SELF_TEST_FAILED" :
+        !checks.bootstrapSecretConfigured ? "BOOTSTRAP_SECRET_NOT_CONFIGURED" :
         !checks.d1BatchAvailable ? "D1_BATCH_UNAVAILABLE" :
         !checks.setupNotCompleted ? "SETUP_ALREADY_COMPLETED" :
         !checks.accountStateSafe ? "ACCOUNT_STATE_REQUIRES_MANUAL_REVIEW" : null;
