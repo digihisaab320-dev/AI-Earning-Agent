@@ -209,6 +209,13 @@ function logAuthFailure(route, stage, error) {
 }
 
 async function authRoute(request, env, url) {
+  // Email/password authentication is retired; interactive access is passphrase-only.
+  const retiredEmailRoutes = new Set([
+    "/v1/auth/register", "/v1/auth/login", "/v1/auth/resend-verification",
+    "/v1/auth/forgot-password", "/v1/auth/verify", "/v1/auth/reset",
+    "/v1/auth/reset-password"
+  ]);
+  if (retiredEmailRoutes.has(url.pathname)) return reply({ error: "EMAIL_PASSWORD_LOGIN_DISABLED_USE_PASSPHRASE" }, 404);
   // One-time bootstrap: register the user's three already-issued passphrases.
   // The bootstrap token is a Worker Secret, is never embedded in HTML, and is
   // compared in constant time. The endpoint permanently closes after setup.
@@ -244,10 +251,14 @@ async function authRoute(request, env, url) {
       userIds.push(userId);
       const salt = randomBytes(16);
       const hash = await passwordHash(phrases[index], salt);
-      if (!(index === 0 && existingOwner?.id)) {
-        const syntheticEmail = "private-" + userId + "@accounts.myearning.invalid";
-        const placeholderSalt = randomBytes(16);
-        const placeholderHash = randomBytes(32);
+      const syntheticEmail = "private-" + userId + "@accounts.myearning.invalid";
+      const placeholderSalt = randomBytes(16);
+      const placeholderHash = randomBytes(32);
+      if (index === 0 && existingOwner?.id) {
+        // Retire legacy email identity but preserve the user ID and its data.
+        statements.push(env.DB.prepare("UPDATE users SET email=?,password_hash=?,password_salt=? WHERE id=?")
+          .bind(syntheticEmail, toBase64(placeholderHash), toBase64(placeholderSalt), userId));
+      } else {
         statements.push(env.DB.prepare(
           "INSERT INTO users(id,email,password_hash,password_salt,created_at) VALUES(?,?,?,?,?)"
         ).bind(userId, syntheticEmail, toBase64(placeholderHash), toBase64(placeholderSalt), createdAt));
