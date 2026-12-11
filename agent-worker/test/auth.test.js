@@ -456,13 +456,16 @@ test("passphrase preflight checks required tables and setup state without writes
   const DB = { async batch() { throw new Error("Preflight must not write"); }, prepare(sql) {
     statements.push(sql);
     return {
+      async first() {
+        if (sql.includes("FROM user_passphrases")) return { total: 0 };
+        if (sql.includes("FROM users")) return { total: 0 };
+        throw new Error("Unexpected preflight SQL: " + sql);
+      },
       bind(...values) {
         if (sql.includes("sqlite_master")) return { all: async () => ({
           results: values.map(name => ({ name }))
         }) };
-        if (sql.includes("FROM user_passphrases")) return { first: async () => ({ total: 0 }) };
-        if (sql.includes("FROM users")) return { first: async () => ({ total: 0 }) };
-        throw new Error("Unexpected preflight SQL: " + sql);
+        throw new Error("Unexpected bound preflight SQL: " + sql);
       }
     };
   } };
