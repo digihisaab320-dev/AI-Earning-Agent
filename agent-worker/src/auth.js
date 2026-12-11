@@ -243,8 +243,11 @@ async function authRoute(request, env, url) {
       const users = await env.DB.prepare("SELECT COUNT(*) AS total FROM users").first();
       const setupCount = Number(setup?.total || 0);
       const userCount = Number(users?.total || 0);
+      const activeOwner = userCount === 1
+        ? await env.DB.prepare("SELECT id FROM users WHERE disabled_at IS NULL LIMIT 1").first()
+        : null;
       checks.setupNotCompleted = setupCount === 0;
-      checks.accountStateSafe = userCount <= 1;
+      checks.accountStateSafe = userCount === 0 || (userCount === 1 && Boolean(activeOwner?.id));
       const ready = checks.databaseBound && checks.bootstrapSecretConfigured &&
         checks.d1BatchAvailable && checks.requiredTablesPresent &&
         checks.setupNotCompleted && checks.accountStateSafe;
