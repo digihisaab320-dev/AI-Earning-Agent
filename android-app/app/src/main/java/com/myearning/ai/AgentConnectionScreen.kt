@@ -178,78 +178,12 @@ fun AgentConnectionScreen(back: () -> Unit) {
         }
         if (!accountConnected) {
             item {
-                OutlinedTextField(
-                    value = endpoint, onValueChange = { endpoint = it },
-                    modifier = Modifier.fillMaxWidth(), label = { Text("HTTPS Worker URL") }, singleLine = true
-                )
-                OutlinedTextField(
-                    value = email, onValueChange = { email = it },
-                    modifier = Modifier.fillMaxWidth(), label = { Text("Email address") }, singleLine = true
-                )
-                OutlinedTextField(
-                    value = password, onValueChange = { password = it },
-                    modifier = Modifier.fillMaxWidth(), label = { Text("Password (12–128 characters)") },
-                    singleLine = true, visualTransformation = PasswordVisualTransformation()
-                )
-                Text(
-                    "Create an account with an email address you control. Verify the email before signing in. Password reset links expire after one hour.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TextButton(onClick = { registerMode = false }) { Text(if (!registerMode) "✓ Sign in" else "Sign in") }
-                    TextButton(onClick = { registerMode = true }) { Text(if (registerMode) "✓ Create account" else "Create account") }
-                }
-                Button(
-                    enabled = !busy && endpoint.startsWith("https://") && email.contains("@") && password.length >= 12,
-                    onClick = {
-                        runTask {
-                            val result = api.authenticate(endpoint, email, password, registerMode)
-                            password = ""
-                            if (registerMode && result.optBoolean("verificationRequired")) {
-                                pendingVerification = true
-                                "Account created. Check your inbox and open the verification link before signing in."
-                            } else {
-                                pendingVerification = false
-                                accountConnected = true
-                                val health = api.health()
-                                if (!health.optBoolean("ok")) throw IllegalStateException("The agent service did not respond.")
-                                backendReady = health.optBoolean("configured")
-                                val saved = api.providerStatus()
-                                provider = saved.optString("provider", "gemini").ifBlank { "gemini" }
-                                configured = saved.optBoolean("configured")
-                                fallbackProvider = saved.optString("fallbackProvider", "none").ifBlank { "none" }
-                                val available = saved.optJSONArray("availableProviders")
-                                availableProviders = if (available == null) emptyList() else (0 until available.length()).map { available.getString(it) }
-                                refreshReadiness()
-                                refreshPublishing()
-                                AgentSyncScheduler.ensureScheduled(context)
-                                "Signed in. " + if (configured) "Your AI provider is ready." else "Now add your Gemini free-tier API key."
-                            }
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                ) { Text(if (busy) "Please wait…" else if (registerMode) "Create account" else "Sign in") }
-                if (!registerMode || pendingVerification) {
-                    TextButton(
-                        enabled = !busy && endpoint.startsWith("https://") && email.contains("@"),
-                        onClick = { runTask {
-                            store.setEndpoint(endpoint)
-                            api.resendVerification(email)
-                            pendingVerification = true
-                            "If this account still needs verification, a fresh email has been sent."
-                        } }
-                    ) { Text("Resend verification email") }
-                }
-                if (!registerMode) {
-                    TextButton(
-                        enabled = !busy && endpoint.startsWith("https://") && email.contains("@"),
-                        onClick = { runTask {
-                            store.setEndpoint(endpoint)
-                            api.requestPasswordReset(email)
-                            "If a verified account exists, a password reset email has been sent."
-                        } }
-                    ) { Text("Forgot password?") }
+                Card {
+                    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Passphrase sign-in required", fontWeight = FontWeight.Bold)
+                        Text("Your session has expired. Close and reopen MyEarning AI, then enter your private passphrase to reconnect this account.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        OutlinedButton(onClick = back, modifier = Modifier.fillMaxWidth()) { Text("Back") }
+                    }
                 }
             }
         } else {
