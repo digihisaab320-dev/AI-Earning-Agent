@@ -486,13 +486,12 @@ async function processNextUserScheduledTask(env) {
     "UPDATE user_scheduled_tasks SET status='running',started_at=? WHERE id=(" +
     "SELECT task.id FROM user_scheduled_tasks task WHERE task.status='queued' AND task.local_date<=? " +
     "AND EXISTS(SELECT 1 FROM user_daily_runs run WHERE run.user_id=task.user_id AND run.local_date=task.local_date AND run.status='planned') " +
-    "AND NOT EXISTS(SELECT 1 FROM user_daily_runs paused WHERE paused.user_id=task.user_id AND paused.local_date=? AND paused.status='planned' AND COALESCE(json_extract(paused.plan_json,'$.quotaPaused'),0)=1) " +
     "AND COALESCE((SELECT limits.jobs_created FROM user_daily_limits limits WHERE limits.user_id=task.user_id AND limits.day_local=?),0) < ? " +
     "ORDER BY CASE task.studio WHEN 'product' THEN 1 WHEN 'shorts' THEN 2 WHEN 'book' THEN 3 ELSE 4 END ASC, COALESCE((SELECT MAX(previous.started_at) FROM user_scheduled_tasks previous WHERE previous.user_id=task.user_id AND previous.started_at IS NOT NULL),'') ASC, task.priority DESC, task.created_at ASC LIMIT 1) " +
     "AND NOT EXISTS(SELECT 1 FROM user_scheduled_tasks WHERE status='running') " +
     "AND NOT EXISTS(SELECT 1 FROM scheduled_tasks WHERE status='running') " +
     "RETURNING id,user_id,studio,topic,local_date"
-  ).bind(now(), day, day, day, dailyLimit).first();
+  ).bind(now(), day, day, dailyLimit).first();
   if (!claimed) return { status: "idle" };
   try {
     const job = await createUserJob(env, claimed.user_id, claimed.studio, "daily_schedule", claimed.topic || "");
@@ -531,7 +530,26 @@ async function processNextUserScheduledTask(env) {
 }
 async function runUserAutomation(env) {
   if (env.GEMINI_FREE_TIER_ONLY !== "true") return { status: "paused", reason: "FREE_TIER_NOT_CONFIRMED_ZERO_COST" };
-  return await runSharedSequence(env);
+  const clock = localClock();
+  if (clock.hour < 6) return { status: "outside_schedule_window", window: "06:00-00:00", timezone: LOCAL_TIME_ZONE };
+  const accounts = await env.DB.prepare(
+    "SELECT settings.user_id FROM user_agent_settings settings " +
+    "JOIN provider_credentials credentials ON credentials.user_id=settings.user_id AND credentials.provider='gemini' " +
+    "WHERE settings.selected_provider='gemini' AND settings.automation_paused=0 AND settings.emergency_stop=0 " +
+    "ORDER BY settings.updated_at ASC"
+  ).all();
+  let planned = 0;
+  for (const account of accounts.results || []) {
+    try {
+      await planUserLocalDay(env, account.user_id, clock.date);
+      planned++;
+    } catch (error) {
+      await env.DB.prepare("INSERT INTO user_audit_log(user_id,event,detail_json,created_at) VALUES(?,?,?,?)")
+        .bind(account.user_id, "daily_plan_failed", JSON.stringify({ localDate: clock.date, code: safeText(error?.message || "PLAN_FAILED", 180) }), now()).run().catch(() => undefined);
+    }
+  }
+  const result = await processNextUserScheduledTask(env);
+  return { ...result, accountsPlanned: planned, localDate: clock.date, timezone: LOCAL_TIME_ZONE };
 }
 
 async function retryUserJob(env, userId, jobId, topic) {
