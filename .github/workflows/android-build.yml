@@ -2,11 +2,6 @@ name: Build MyEarning AI signed APK
 
 on:
   workflow_dispatch:
-  push:
-    branches: ["feature/final-integration"]
-    paths:
-      - "android-app/**"
-      - ".github/workflows/android-build.yml"
 
 permissions:
   contents: read
