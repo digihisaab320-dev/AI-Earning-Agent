@@ -8,7 +8,7 @@ on:
       source_ref:
         description: "Git branch to deploy (review the branch before running)"
         required: true
-        default: "feature/xauusd-trading-assistant"
+        default: "feature/final-integration"
         type: string
 
 permissions:
@@ -17,11 +17,12 @@ permissions:
 jobs:
   deploy:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.source_ref }}
+
       - name: Check deployment secrets
         id: credentials
         env:
@@ -35,20 +36,36 @@ jobs:
           else
             echo "ready=true" >> "$GITHUB_OUTPUT"
           fi
-      - name: Deploy Worker and apply idempotent D1 schema
+
+      - name: Apply D1 schema, configure optional XAUUSD secrets, and deploy Worker
         if: steps.credentials.outputs.ready == 'true'
-        uses: cloudflare/wrangler-action@v4
-        with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          wranglerVersion: "4"
-          workingDirectory: agent-worker
-          preCommands: |
-            python3 -c 'import os,pathlib; p=pathlib.Path("wrangler.toml"); p.write_text(p.read_text().replace("SET_AFTER_CREATE_D1_DATABASE", os.environ["CLOUDFLARE_D1_DATABASE_ID"]))'
-          command: |
-            d1 execute myearning-agent --remote --file=schema.sql
-            d1 execute myearning-agent --remote --file=migrations/0002_user_scoped_data.sql
-            d1 execute myearning-agent --remote --file=migrations/0003_email_verification_password_recovery.sql
-            deploy
+        working-directory: agent-worker
         env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_D1_DATABASE_ID: ${{ secrets.CLOUDFLARE_D1_DATABASE_ID }}
+          TWELVE_DATA_API_KEY: ${{ secrets.TWELVE_DATA_API_KEY }}
+          XAU_PERSONAL_USER_ID: ${{ secrets.XAU_PERSONAL_USER_ID }}
+        run: |
+          set -euo pipefail
+          python3 -c 'import os,pathlib; p=pathlib.Path("wrangler.toml"); p.write_text(p.read_text().replace("SET_AFTER_CREATE_D1_DATABASE", os.environ["CLOUDFLARE_D1_DATABASE_ID"]))'
+
+          npx --yes wrangler@4 d1 execute myearning-agent --remote --file=schema.sql
+          npx --yes wrangler@4 d1 execute myearning-agent --remote --file=migrations/0002_user_scoped_data.sql
+          npx --yes wrangler@4 d1 execute myearning-agent --remote --file=migrations/0003_email_verification_password_recovery.sql
+          npx --yes wrangler@4 d1 execute myearning-agent --remote --file=migrations/0004_user_sales_ledger.sql
+          npx --yes wrangler@4 d1 execute myearning-agent --remote --file=migrations/0005_global_content_fingerprints.sql
+          npx --yes wrangler@4 d1 execute myearning-agent --remote --file=migrations/0006_passphrase_accounts.sql
+          npx --yes wrangler@4 d1 execute myearning-agent --remote --file=migrations/0007_shared_continuous_sequence.sql
+          npx --yes wrangler@4 d1 execute myearning-agent --remote --file=migrations/0008_user_publishing_integrations.sql
+          npx --yes wrangler@4 d1 execute myearning-agent --remote --file=migrations/0009_publish_authorization_guards.sql
+          npx --yes wrangler@4 d1 execute myearning-agent --remote --file=migrations/0010_user_gumroad_drafts.sql
+
+          if [ -n "${TWELVE_DATA_API_KEY:-}" ] && [ -n "${XAU_PERSONAL_USER_ID:-}" ]; then
+            printf '%s' "$TWELVE_DATA_API_KEY" | npx --yes wrangler@4 secret put TWELVE_DATA_API_KEY
+            printf '%s' "$XAU_PERSONAL_USER_ID" | npx --yes wrangler@4 secret put XAU_PERSONAL_USER_ID
+          else
+            echo "Personal XAUUSD feed secrets are incomplete; owner-only Twelve Data endpoint remains disabled."
+          fi
+
+          npx --yes wrangler@4 deploy --keep-vars

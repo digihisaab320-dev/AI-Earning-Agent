@@ -1,0 +1,608 @@
+package com.myearning.ai
+
+import android.Manifest
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import org.json.JSONArray
+import org.json.JSONObject
+
+private val Purple = Color(0xFF6654D9)
+private val Blue = Color(0xFF2876D2)
+private val Muted = Color(0xFF687386)
+private val Page = Color(0xFFF6F7FC)
+
+class MainActivity : ComponentActivity() {
+    private var openTradingFromNotification by mutableStateOf(false)
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        openTradingFromNotification = intent?.getBooleanExtra("open_trading", false) == true
+        AgentSyncScheduler.ensureScheduled(this)
+        setContent {
+            MyEarningApp(openTradingFromNotification) { openTradingFromNotification = false }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.getBooleanExtra("open_trading", false)) openTradingFromNotification = true
+    }
+}
+
+private data class Idea(val title: String, val category: String, val demand: String, val competition: String, val source: String)
+
+private data class ShortDraft(
+    val date: String,
+    val topic: String,
+    val hook: String,
+    val script: String,
+    val title: String,
+    val description: String,
+    val status: String
+)
+
+private fun readShortDraft(context: Context): ShortDraft? {
+    val raw = accountPrefs(context).getString("short_draft", null) ?: return null
+    return try {
+        val o = JSONObject(raw)
+        ShortDraft(
+            o.optString("date"), o.optString("topic"), o.optString("hook"),
+            o.optString("script"), o.optString("title"), o.optString("description"),
+            o.optString("status", "Draft saved")
+        )
+    } catch (_: Exception) { null }
+}
+
+private fun writeShortDraft(context: Context, draft: ShortDraft) {
+    val value = JSONObject().apply {
+        put("date", draft.date); put("topic", draft.topic); put("hook", draft.hook)
+        put("script", draft.script); put("title", draft.title)
+        put("description", draft.description); put("status", draft.status)
+    }
+    val prefs = accountPrefs(context)
+    prefs.edit().putString("short_draft", value.toString()).apply()
+
+    // Keep one review-queue item per calendar day; updating today's candidate updates the same item.
+    val queue = try { JSONArray(prefs.getString("approval_queue", "[]") ?: "[]") } catch (_: Exception) { JSONArray() }
+    val id = "short_${draft.date}"
+    val updated = JSONArray()
+    var found = false
+    for (i in 0 until queue.length()) {
+        val item = queue.getJSONObject(i)
+        if (item.optString("id") == id) {
+            item.put("title", draft.title.ifBlank { draft.topic })
+            item.put("details", "Review today's 40-second Short draft, facts, sources and copyright before production.")
+            if (item.optString("status") == "Pending") item.put("status", "Pending")
+            found = true
+        }
+        updated.put(item)
+    }
+    if (!found) updated.put(JSONObject().put("id", id).put("type", "youtube_short")
+        .put("title", draft.title.ifBlank { draft.topic })
+        .put("details", "Review today's 40-second Short draft, facts, sources and copyright before production.")
+        .put("status", "Pending"))
+    prefs.edit().putString("approval_queue", updated.toString()).apply()
+}
+
+private fun readIdeas(context: Context): List<Idea> {
+    val raw = accountPrefs(context).getString("ideas", "[]") ?: "[]"
+    return try {
+        val array = JSONArray(raw)
+        (0 until array.length()).map { i ->
+            val o = array.getJSONObject(i)
+            Idea(o.optString("title"), o.optString("category"), o.optString("demand"), o.optString("competition"), o.optString("source"))
+        }
+    } catch (_: Exception) { emptyList() }
+}
+
+private fun writeIdeas(context: Context, ideas: List<Idea>) {
+    val array = JSONArray()
+    ideas.forEach { idea ->
+        array.put(JSONObject().apply {
+            put("title", idea.title); put("category", idea.category); put("demand", idea.demand)
+            put("competition", idea.competition); put("source", idea.source)
+        })
+    }
+    accountPrefs(context).edit().putString("ideas", array.toString()).apply()
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun MyEarningApp(openTradingFromNotification: Boolean = false, onTradingDestinationConsumed: () -> Unit = {}) {
+    val context = LocalContext.current
+    var page by rememberSaveable { mutableStateOf("Home") }
+    val connectionStore = remember { AgentConnectionStore(context) }
+    var unlocked by remember { mutableStateOf(connectionStore.isDeviceTrusted()) }
+    var pendingTradingDestination by remember { mutableStateOf(openTradingFromNotification) }
+    var ideas by remember { mutableStateOf(readIdeas(context)) }
+    var paused by rememberSaveable { mutableStateOf(accountPrefs(context).getBoolean("paused", true)) }
+
+    LaunchedEffect(openTradingFromNotification) {
+        if (openTradingFromNotification) {
+            pendingTradingDestination = !unlocked
+            if (unlocked) page = "Trading"
+            onTradingDestinationConsumed()
+        }
+    }
+
+    val nav = listOf("Home", "Research", "Studios", "More")
+    val navIcons = listOf(Icons.Default.Home, Icons.Default.Search, Icons.Default.MenuBook, Icons.Default.MoreHoriz)
+
+    MaterialTheme(colorScheme = lightColorScheme(primary = Purple, secondary = Blue, background = Page, surface = Color.White)) {
+        if (!unlocked) {
+            PassphraseGateScreen(
+                onUnlocked = {
+                    unlocked = true
+                    page = if (pendingTradingDestination) "Trading" else "Home"
+                    pendingTradingDestination = false
+                }
+            )
+        } else {
+        Scaffold(
+            containerColor = Page,
+            topBar = {
+                CenterAlignedTopAppBar(
+                    title = { Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("MyEarning AI", fontWeight = FontWeight.Bold)
+                        Text("Your digital business assistant", style = MaterialTheme.typography.labelSmall, color = Muted)
+                    } },
+                    actions = { IconButton(onClick = { page = "Settings" }) { Icon(Icons.Default.Settings, "Settings") } },
+                    colors = TopAppBarDefaults.centerAlignedTopAppBarColors(containerColor = Color.White)
+                )
+            },
+            bottomBar = {
+                NavigationBar(containerColor = Color.White) {
+                    nav.forEachIndexed { i, label ->
+                        NavigationBarItem(
+                            selected = page == label || (label == "Studios" && page in listOf("Book Studio", "Product Studio", "Shorts Studio")),
+                            onClick = { page = label },
+                            icon = { Icon(navIcons[i], null) },
+                            label = { Text(label) }
+                        )
+                    }
+                }
+            }
+        ) { padding ->
+            Box(Modifier.fillMaxSize().padding(padding)) {
+                when (page) {
+                    "Home" -> HomeScreen(ideas.size, paused, { page = "Research" }, { page = "Studios" }, { page = "Approvals" })
+                    "Research" -> ResearchScreen(ideas)
+                    "Studios" -> StudiosScreen({ page = "Book Studio" }, { page = "Product Studio" }, { page = "Shorts Studio" }, { page = "Trading" })
+                    "Shorts Studio" -> AutonomousStudioScreen("YouTube Shorts Studio", { page = "Studios" }, { page = "Approvals" }, { page = "Agent Connection" })
+                    "Book Studio" -> AutonomousStudioScreen("Book Publishing Studio", { page = "Studios" }, { page = "Approvals" }, { page = "Agent Connection" })
+                    "Product Studio" -> AutonomousStudioScreen("Digital Product Studio", { page = "Studios" }, { page = "Approvals" }, { page = "Agent Connection" })
+                    "More" -> MoreScreen { page = it }
+                    "Approvals" -> ApprovalCenterScreen()
+                    "Agent Connection" -> AgentConnectionScreen { page = "More" }
+                    "Finance" -> SalesFinanceScreen { page = "Agent Connection" }
+                    "Trading" -> TradingAssistantScreen({ page = "Studios" }, { page = "Agent Connection" })
+                    "Settings" -> SettingsScreen(paused, {
+                        paused = it
+                        accountPrefs(context).edit().putBoolean("paused", it).apply()
+                    })
+                }
+            }
+        }
+        }
+    }
+
+}
+
+@Composable
+private fun HomeScreen(count: Int, paused: Boolean, research: () -> Unit, studios: () -> Unit, approvals: () -> Unit) {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        item {
+            Text("Build your publishing business", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+            Text("Research opportunities, create useful products and manage your workflow in one place.", color = Muted)
+        }
+        item { Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Metric("Books published", "0", Icons.Default.MenuBook, Modifier.weight(1f))
+            Metric("Products published", "0", Icons.Default.Inventory2, Modifier.weight(1f))
+        } }
+        item { Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Metric("Recorded sales", "0", Icons.Default.Payments, Modifier.weight(1f))
+            Metric("Research ideas", count.toString(), Icons.Default.Lightbulb, Modifier.weight(1f))
+        } }
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(if (paused) Icons.Default.PauseCircle else Icons.Default.PlayCircle, null, tint = Purple)
+                        Spacer(Modifier.width(8.dp))
+                        Text(if (paused) "Automation is paused" else "Automation is enabled", fontWeight = FontWeight.SemiBold)
+                    }
+                    Text("Unlock with your private passphrase. Each account has its own Gemini key and workspace. The owner can migrate existing data once from Account & AI Provider. Automation stays paused until you explicitly enable it.", color = Muted)
+                    Text("Publishing and financial actions always require your confirmation.", color = Muted, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+        item { Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Button(onClick = research, modifier = Modifier.weight(1f)) { Icon(Icons.Default.Search, null); Spacer(Modifier.width(6.dp)); Text("Research") }
+            OutlinedButton(onClick = studios, modifier = Modifier.weight(1f)) { Icon(Icons.Default.MenuBook, null); Spacer(Modifier.width(6.dp)); Text("Studios") }
+        } }
+        item {
+            Card(Modifier.fillMaxWidth().clickable(onClick = approvals), colors = CardDefaults.cardColors(containerColor = Color.White)) {
+                Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.VerifiedUser, null, tint = Purple); Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("Approval Center", fontWeight = FontWeight.SemiBold)
+                        Text("No public action can run without your approval.", color = Muted, style = MaterialTheme.typography.bodySmall)
+                    }
+                    Icon(Icons.Default.ChevronRight, null)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Metric(title: String, value: String, icon: ImageVector, modifier: Modifier) {
+    Card(modifier, colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(18.dp)) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+            Icon(icon, null, tint = Purple)
+            Text(value, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+            Text(title, style = MaterialTheme.typography.bodySmall, color = Muted)
+        }
+    }
+}
+
+@Composable
+private fun ResearchScreen(ideas: List<Idea>) {
+    Column(Modifier.fillMaxSize().padding(16.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Opportunity Research", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                Text("Save ideas and compare evidence before creating.", color = Muted)
+            }
+        }
+        Spacer(Modifier.height(14.dp))
+        if (ideas.isEmpty()) {
+            EmptyScreen(Icons.Default.Search, "Agent research will appear here", "No manual idea entry is needed. Demand research will appear after the secure agent backend is deployed and enabled.")
+        } else {
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                items(ideas) { idea ->
+                    Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
+                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Text(idea.title, fontWeight = FontWeight.Bold)
+                            Text(idea.category, color = Purple, style = MaterialTheme.typography.labelMedium)
+                            Text("Demand: ${idea.demand.ifBlank { "Not researched" }}", color = Muted, style = MaterialTheme.typography.bodySmall)
+                            Text("Competition: ${idea.competition.ifBlank { "Not researched" }}", color = Muted, style = MaterialTheme.typography.bodySmall)
+                            if (idea.source.isNotBlank()) Text("Source: ${idea.source}", color = Blue, style = MaterialTheme.typography.bodySmall)
+                            Text("Research draft • Not validated", color = Color(0xFF9A6700), style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StudiosScreen(books: () -> Unit, products: () -> Unit, shorts: () -> Unit, trading: () -> Unit) {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        item { Text("Creation Studios", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold); Text("Choose what you want to create. Nothing is published automatically.", color = Muted) }
+        item { StudioCard("Book Publishing Studio", "Demand-led English books with no fixed quantity cap. The agent creates only distinct, quality-checked opportunities within free capacity.", Icons.Default.MenuBook, books) }
+        item { StudioCard("Digital Product Studio", "Demand-led templates, printables, educational kits and other useful downloads. No fixed per-studio quantity cap.", Icons.Default.Inventory2, products) }
+        item { StudioCard("YouTube Shorts Studio", "One 40-second English Short candidate per day, with preview and manual approval safeguards.", Icons.Default.SmartDisplay, shorts) }
+    }
+}
+
+
+@Composable
+private fun ShortsStudioScreen(openApprovals: () -> Unit) {
+    val context = LocalContext.current
+    val today = java.time.LocalDate.now().toString()
+    val saved = remember { readShortDraft(context) }
+    val isToday = saved?.date == today
+    var topic by rememberSaveable { mutableStateOf(if (isToday) saved?.topic.orEmpty() else "") }
+    var hook by rememberSaveable { mutableStateOf(if (isToday) saved?.hook.orEmpty() else "") }
+    var script by rememberSaveable { mutableStateOf(if (isToday) saved?.script.orEmpty() else "") }
+    var title by rememberSaveable { mutableStateOf(if (isToday) saved?.title.orEmpty() else "") }
+    var description by rememberSaveable { mutableStateOf(if (isToday) saved?.description.orEmpty() else "") }
+    var status by rememberSaveable { mutableStateOf(if (isToday) saved?.status ?: "Not started" else "Not started") }
+    var savedForToday by rememberSaveable { mutableStateOf(isToday && saved != null) }
+    val wordCount = script.trim().split(Regex("\\s+")).filter { it.isNotBlank() }.size
+    val hasSavedToday = savedForToday
+
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item {
+            Text("YouTube Shorts Studio", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+            Text("Daily creator workspace • English • 40-second target", color = Muted)
+        }
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = Color(0xFFEAF2FF))) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Daily limit: 1 candidate", fontWeight = FontWeight.Bold, color = Blue)
+                    Text("This local studio lets you prepare and save one candidate for today. It does not fetch trends, generate AI content, render a video or upload to YouTube yet.", color = Color(0xFF31577F), style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+        item {
+            OutlinedTextField(topic, { topic = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Topic / category") }, placeholder = { Text("Science, AI & tech, history, mysteries, useful life hacks…") }, minLines = 1)
+        }
+        item {
+            OutlinedTextField(hook, { hook = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Opening hook") }, placeholder = { Text("The first 2–3 seconds should make viewers curious.") }, minLines = 2)
+        }
+        item {
+            OutlinedTextField(script, { script = it }, modifier = Modifier.fillMaxWidth(), label = { Text("English voiceover script") }, placeholder = { Text("Write the narration here…") }, minLines = 5)
+            Text("$wordCount words • Aim roughly 80–100 words for a 40-second narration; actual timing depends on speaking pace.", color = Muted, style = MaterialTheme.typography.bodySmall)
+        }
+        item {
+            OutlinedTextField(title, { title = it }, modifier = Modifier.fillMaxWidth(), label = { Text("YouTube title") }, singleLine = true)
+        }
+        item {
+            OutlinedTextField(description, { description = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Description and hashtags") }, minLines = 3)
+        }
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Preview checklist", fontWeight = FontWeight.Bold)
+                    Text("• One clear idea and original script")
+                    Text("• Fact-check claims and source notes before production")
+                    Text("• Check copyright, safety and misleading-content risks")
+                    Text("• Add visuals, narration, captions and thumbnail before approval")
+                    Text("• Public upload remains disabled until you approve the final video")
+                }
+            }
+        }
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Today's draft status", fontWeight = FontWeight.Bold)
+                    Text(status, color = Purple, fontWeight = FontWeight.SemiBold)
+                    Text(if (hasSavedToday) "One candidate is already saved for $today. You can update this same candidate; a second one cannot be created today." else "No candidate saved for $today yet.", color = Muted, style = MaterialTheme.typography.bodySmall)
+                    Button(
+                        onClick = {
+                            val updated = ShortDraft(today, topic.trim(), hook.trim(), script.trim(), title.trim(), description.trim(), "Draft saved locally")
+                            writeShortDraft(context, updated)
+                            status = updated.status
+                            savedForToday = true
+                        },
+                        enabled = topic.isNotBlank() && hook.isNotBlank() && script.isNotBlank() && title.isNotBlank(),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Default.Save, null); Spacer(Modifier.width(8.dp))
+                        Text(if (hasSavedToday) "Update today's candidate" else "Save today's candidate")
+                    }
+                }
+            }
+        }
+        item {
+            Text("Saved inside this app on this phone. Saving also adds today's candidate to the local Approval Center. Trend research, AI video rendering and YouTube upload are not connected yet.", color = Muted, style = MaterialTheme.typography.bodySmall)
+            OutlinedButton(onClick = openApprovals, modifier = Modifier.fillMaxWidth()) { Text("Open Approval Center") }
+        }
+    }
+}
+
+@Composable
+private fun AppOpportunityScreen(back: () -> Unit, openConnection: () -> Unit) {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item {
+            TextButton(onClick = back) { Icon(Icons.Default.ArrowBack, null); Text("  All studios") }
+            Text("Android App Opportunity Studio", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+            Text("Monthly global opportunity research", color = Muted)
+        }
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Not active yet", fontWeight = FontWeight.Bold, color = Color(0xFF9A6700))
+                    Text("The monthly opportunity research and app-build workflow has not been connected to the backend. No idea is being researched or built automatically yet.", color = Muted)
+                    Text("The agent will only recommend an opportunity when evidence is strong enough. App creation, Play Console changes and public release will always require your separate approval.", color = Muted, style = MaterialTheme.typography.bodySmall)
+                    OutlinedButton(onClick = openConnection, modifier = Modifier.fillMaxWidth()) { Icon(Icons.Default.Cloud, null); Spacer(Modifier.width(8.dp)); Text("Agent connection setup") }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StudioCard(title: String, description: String, icon: ImageVector, click: () -> Unit) {
+    Card(Modifier.fillMaxWidth().clickable(onClick = click), colors = CardDefaults.cardColors(containerColor = Color.White)) {
+        Row(Modifier.padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(icon, null, tint = Purple, modifier = Modifier.size(34.dp)); Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) { Text(title, fontWeight = FontWeight.Bold); Text(description, color = Muted, style = MaterialTheme.typography.bodySmall) }
+            Icon(Icons.Default.ChevronRight, null)
+        }
+    }
+}
+
+@Composable
+private fun StudioScreen(title: String, subtitle: String, steps: List<String>, back: () -> Unit) {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        item { TextButton(onClick = back) { Icon(Icons.Default.ArrowBack, null); Text("  All studios") }; Text(title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold); Text(subtitle, color = Muted) }
+        items(steps) { step ->
+            Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
+                Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Default.RadioButtonUnchecked, null, tint = Purple); Spacer(Modifier.width(10.dp)); Text(step) }
+            }
+        }
+        item { Text("Generation and export workflows are being integrated. Marketplace publishing and payment imports are not connected; review every output before use.", color = Muted, style = MaterialTheme.typography.bodySmall) }
+    }
+}
+
+@Composable
+private fun MoreScreen(navigate: (String) -> Unit) {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        item { Text("Business Management", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold); Text("Manage approvals, records and agent preferences.", color = Muted) }
+        
+        item { MenuItem("YouTube Shorts Studio", "One 40-second English Short candidate per day", Icons.Default.SmartDisplay) { navigate("Shorts Studio") } }
+        item { MenuItem("Account & AI Provider", "Sign in and securely connect your Gemini free-tier key", Icons.Default.Cloud) { navigate("Agent Connection") } }
+        item { MenuItem("Approval Center", "Review actions requiring your permission", Icons.Default.VerifiedUser) { navigate("Approvals") } }
+        item { MenuItem("Sales & Finance", "Track actual sales, fees and refunds", Icons.Default.AccountBalanceWallet) { navigate("Finance") } }
+        item { MenuItem("Settings", "Automation pause, budget and privacy", Icons.Default.Settings) { navigate("Settings") } }
+    }
+}
+
+@Composable
+private fun MenuItem(title: String, subtitle: String, icon: ImageVector, click: () -> Unit) {
+    Card(Modifier.fillMaxWidth().clickable(onClick = click), colors = CardDefaults.cardColors(containerColor = Color.White)) {
+        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(icon, null, tint = Purple); Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) { Text(title, fontWeight = FontWeight.SemiBold); Text(subtitle, color = Muted, style = MaterialTheme.typography.bodySmall) }
+            Icon(Icons.Default.ChevronRight, null)
+        }
+    }
+}
+
+
+@Composable
+private fun SettingsScreen(paused: Boolean, changePaused: (Boolean) -> Unit) {
+    val context = LocalContext.current
+    val agentStore = remember { AgentConnectionStore(context) }
+    val executor = remember { java.util.concurrent.Executors.newSingleThreadExecutor() }
+    var notificationsAllowed by remember {
+        mutableStateOf(
+            Build.VERSION.SDK_INT < 33 ||
+                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        )
+    }
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted -> notificationsAllowed = granted }
+    var remoteStatus by remember { mutableStateOf(if (agentStore.isConfigured()) "Account session is saved on this device. Server status is checked when you change a control." else "Sign in under More → Account & AI Provider to control server-side automation.") }
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item { Text("Settings & Safety", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold); Text("Starting budget: \$0. No paid action is enabled.", color = Muted) }
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
+                Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) { Text("Pause automation", fontWeight = FontWeight.SemiBold); Text("Future scheduled jobs remain paused until configured.", color = Muted, style = MaterialTheme.typography.bodySmall) }
+                    Switch(checked = paused, onCheckedChange = { value ->
+                        changePaused(value)
+                        if (agentStore.isConfigured()) {
+                            remoteStatus = "Updating server pause control…"
+                            executor.execute {
+                                try {
+                                    AgentApiClient(agentStore).setAutomationPaused(value)
+                                    android.os.Handler(android.os.Looper.getMainLooper()).post { remoteStatus = if (value) "Server automation paused." else "Server automation enabled." }
+                                } catch (e: Exception) {
+                                    android.os.Handler(android.os.Looper.getMainLooper()).post { remoteStatus = "Server update failed: ${e.message}" }
+                                }
+                            }
+                        } else remoteStatus = "Local setting saved. Connect the backend later to control scheduled jobs."
+                    })
+                }
+            }
+        }
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(enabled = agentStore.isConfigured(), onClick = {
+                    changePaused(true)
+                    remoteStatus = "Activating emergency stop…"
+                    executor.execute {
+                        try {
+                            AgentApiClient(agentStore).emergencyStop()
+                            android.os.Handler(android.os.Looper.getMainLooper()).post { remoteStatus = "Emergency stop active. Manual and scheduled generation are blocked." }
+                        } catch (e: Exception) {
+                            android.os.Handler(android.os.Looper.getMainLooper()).post { remoteStatus = "Emergency stop failed: ${e.message}" }
+                        }
+                    }
+                }, modifier = Modifier.weight(1f)) { Text("Emergency stop") }
+                OutlinedButton(enabled = agentStore.isConfigured(), onClick = {
+                    remoteStatus = "Clearing emergency stop; automation will remain paused…"
+                    executor.execute {
+                        try {
+                            AgentApiClient(agentStore).clearEmergencyStop()
+                            android.os.Handler(android.os.Looper.getMainLooper()).post { remoteStatus = "Emergency stop cleared. Automation remains paused until you unpause it." }
+                        } catch (e: Exception) {
+                            android.os.Handler(android.os.Looper.getMainLooper()).post { remoteStatus = "Could not clear emergency stop: ${e.message}" }
+                        }
+                    }
+                }, modifier = Modifier.weight(1f)) { Text("Clear stop") }
+            }
+        }
+        item { Text(remoteStatus, color = Muted, style = MaterialTheme.typography.bodySmall) }
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
+                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Agent result notifications", fontWeight = FontWeight.SemiBold)
+                    Text(
+                        if (notificationsAllowed) "Notifications are enabled. Android can alert you when a draft or a verified XAUUSD setup is ready for review."
+                        else "Allow notifications for review-ready drafts and verified XAUUSD setups.",
+                        color = Muted,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    OutlinedButton(
+                        enabled = !notificationsAllowed && Build.VERSION.SDK_INT >= 33,
+                        onClick = { notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text(if (notificationsAllowed) "Notifications enabled" else "Enable app notifications") }
+                }
+            }
+        }
+        item { InfoCard("Budget cap", "\$0", "No paid API, hosting, advertising or marketplace expenses without permission.") }
+        item { InfoCard("Publishing protection", "Approval required", "Public publishing, paid promotion, refunds, withdrawals and legal declarations stay under your control.") }
+        item { InfoCard("Account connection", if (agentStore.isConfigured()) "Session saved" else "Not signed in", "Your account session is encrypted with Android Keystore. Provider API keys remain encrypted on the server and are not stored in the APK.") }
+        item { InfoCard("Backend", "Cloudflare Worker deployed", "Sign in and check Account & AI Provider readiness. Automation remains paused until you explicitly enable it.") }
+    }
+}
+
+@Composable
+private fun InfoCard(title: String, value: String, description: String) {
+    Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            Text(title, color = Muted, style = MaterialTheme.typography.labelMedium)
+            Text(value, fontWeight = FontWeight.Bold)
+            Text(description, color = Muted, style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}
+
+@Composable
+private fun EmptyScreen(icon: ImageVector, title: String, description: String) {
+    Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Icon(icon, null, tint = Purple, modifier = Modifier.size(42.dp))
+            Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            Text(description, color = Muted, style = MaterialTheme.typography.bodyMedium)
+        }
+    }
+}
+
+@Composable
+private fun AddIdeaDialog(onClose: () -> Unit, onSave: (Idea) -> Unit) {
+    var title by remember { mutableStateOf("") }
+    var category by remember { mutableStateOf("Book idea") }
+    var demand by remember { mutableStateOf("") }
+    var competition by remember { mutableStateOf("") }
+    var source by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("Add research idea") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                OutlinedTextField(title, { title = it }, label = { Text("Idea title *") }, singleLine = true)
+                OutlinedTextField(category, { category = it }, label = { Text("Category") }, singleLine = true)
+                OutlinedTextField(demand, { demand = it }, label = { Text("Demand evidence (optional)") })
+                OutlinedTextField(competition, { competition = it }, label = { Text("Competition notes (optional)") })
+                OutlinedTextField(source, { source = it }, label = { Text("Source URL (optional)") }, singleLine = true)
+            }
+        },
+        confirmButton = { Button(enabled = title.isNotBlank(), onClick = { onSave(Idea(title.trim(), category.trim(), demand.trim(), competition.trim(), source.trim())) }) { Text("Save idea") } },
+        dismissButton = { TextButton(onClick = onClose) { Text("Cancel") } }
+    )
+}
