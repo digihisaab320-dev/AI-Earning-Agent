@@ -32,8 +32,10 @@ function constantTimeEqual(a, b) {
   for (let i = 0; i < a.length; i++) difference |= a[i] ^ b[i];
   return difference === 0;
 }
-async function passwordHash(password, salt) {
+async function passwordHash(password, salt, onStage) {
+  onStage?.("import_key");
   const material = await crypto.subtle.importKey("raw", encoder.encode(password), "PBKDF2", false, ["deriveBits"]);
+  onStage?.("derive_bits");
   const bits = await crypto.subtle.deriveBits(
     { name: "PBKDF2", salt, iterations: PBKDF2_ITERATIONS, hash: "SHA-256" }, material, 256
   );
@@ -296,10 +298,13 @@ async function authRoute(request, env, url) {
       const createdAt = new Date().toISOString();
       const statements = [];
       for (let index = 0; index < 3; index++) {
-        stage = "hash_passphrase_" + (index + 1);
+        const userNumber = index + 1;
+        stage = "hash_passphrase_" + userNumber + "_prepare";
         const userId = index === 0 && existingOwner?.id ? existingOwner.id : crypto.randomUUID();
         const salt = randomBytes(16);
-        const hash = await passwordHash(phrases[index], salt);
+        const hash = await passwordHash(phrases[index], salt, step => {
+          stage = "hash_passphrase_" + userNumber + "_" + step;
+        });
         const syntheticEmail = "private-" + userId + "@accounts.myearning.invalid";
         const placeholderSalt = randomBytes(16);
         const placeholderHash = randomBytes(32);
