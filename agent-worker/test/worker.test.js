@@ -187,26 +187,15 @@ test("new account endpoints fail closed without a valid session", async () => {
   assert.deepEqual(await providers.json(), { error: "UNAUTHORIZED" });
 });
 
-test("registration validates email and password before touching account tables", async () => {
-  const rateLimitDb = { prepare(sql) {
-    assert.ok(sql.includes("auth_rate_limits"));
-    return { bind() { return { first: async () => ({ attempts: 1 }) }; } };
-  } };
-  const invalidEmail = await worker.fetch(new Request("https://agent.example/v1/auth/register", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ email: "not-an-email", password: "a-very-long-password" })
-  }), { DB: rateLimitDb });
-  assert.equal(invalidEmail.status, 400);
-  assert.equal((await invalidEmail.json()).error, "INVALID_EMAIL");
-
-  const weakPassword = await worker.fetch(new Request("https://agent.example/v1/auth/register", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ email: "user@example.com", password: "short" })
-  }), { DB: rateLimitDb });
-  assert.equal(weakPassword.status, 400);
-  assert.equal((await weakPassword.json()).error, "PASSWORD_MUST_BE_12_TO_128_CHARACTERS");
+test("legacy email registration validation is disabled", async () => {
+  let touched = false;
+  const response = await worker.fetch(new Request("https://agent.example/v1/auth/register", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ email: "not-an-email", password: "short" })
+  }), { DB: { prepare() { touched = true; throw new Error("DB should not be queried"); } } });
+  assert.equal(response.status, 404);
+  assert.equal((await response.json()).error, "EMAIL_PASSWORD_LOGIN_DISABLED_USE_PASSPHRASE");
+  assert.equal(touched, false);
 });
 
 test("provider key routes do not accept unauthenticated writes", async () => {
@@ -353,23 +342,17 @@ test("owner migration requires its private token and copies legacy data additive
 });
 
 
-test("registration, login and provider tests are rate limited", async () => {
+test("passphrase login and provider tests are rate limited", async () => {
   const rateLimitDb = { prepare(sql) {
     if (sql.includes("FROM user_sessions")) return { bind() {
-      return { first: async () => ({ id: "user-1", email: "user@example.com" }) };
+      return { first: async () => ({ id: "user-1", email: "internal@accounts.myearning.invalid" }) };
     } };
     assert.ok(sql.includes("auth_rate_limits"));
     return { bind() { return { first: async () => ({ attempts: 99 }) }; } };
   } };
-  const register = await worker.fetch(new Request("https://agent.example/v1/auth/register", {
+  const login = await worker.fetch(new Request("https://agent.example/v1/auth/passphrase/login", {
     method: "POST", headers: { "content-type": "application/json" },
-    body: JSON.stringify({ email: "new@example.com", password: "a-long-enough-password" })
-  }), { DB: rateLimitDb });
-  assert.equal(register.status, 429);
-
-  const login = await worker.fetch(new Request("https://agent.example/v1/auth/login", {
-    method: "POST", headers: { "content-type": "application/json" },
-    body: JSON.stringify({ email: "user@example.com", password: "a-long-enough-password" })
+    body: JSON.stringify({ passphrase: "p".repeat(32) })
   }), { DB: rateLimitDb });
   assert.equal(login.status, 429);
 
