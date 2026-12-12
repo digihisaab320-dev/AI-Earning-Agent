@@ -957,8 +957,11 @@ async function handle(request, env) {
   const url = new URL(request.url);
   if (url.pathname === "/connect" && request.method === "GET") return oauthConnectPage();
   if (url.pathname === "/setup-passphrases" && request.method === "GET") return passphraseSetupPage();
-  const publicPublishingResponse = await routePublishing(request, env, url, null);
-  if (publicPublishingResponse) return publicPublishingResponse;
+  // Resolve account-auth routes first. All /v2 routes, including publishing
+  // connect/status endpoints, must pass through the same authenticated-user
+  // gate before routePublishing sees them. Calling routePublishing with a null
+  // user first caused it to return a generic UNAUTHORIZED response and bypass
+  // the safe session diagnostic below.
   const accountResponse = await routeUserAuth(request, env, url);
   if (accountResponse) return accountResponse;
   if (url.pathname.startsWith("/v2/")) {
@@ -968,6 +971,10 @@ async function handle(request, env) {
     if (publishingResponse) return publishingResponse;
     return handleUserApi(request, env, url, user);
   }
+  // OAuth callbacks and other public publishing routes are intentionally
+  // handled without a signed-in app session; /v2 endpoints never reach here.
+  const publicPublishingResponse = await routePublishing(request, env, url, null);
+  if (publicPublishingResponse) return publicPublishingResponse;
   if (url.pathname === "/health" && request.method === "GET") return json({ ok: true, service: "MyEarning AI Agent", configured: Boolean(env.DB && hasValidCredentialEncryptionKey(env)), legacyConfigured: Boolean(env.APP_ACCESS_TOKEN && env.GEMINI_API_KEY && env.DB), diagnostics: { databaseBound: Boolean(env.DB), encryptionKeyPresent: Boolean(env.USER_CREDENTIALS_ENCRYPTION_KEY), encryptionKeyValid: hasValidCredentialEncryptionKey(env), encryptionKeyDecodedBytes: credentialEncryptionKeyDecodedBytes(env) } });
   if (!await authorized(request, env)) return json({ error: "UNAUTHORIZED" }, 401);
   if (url.pathname === "/v1/schedule" && request.method === "GET") {
