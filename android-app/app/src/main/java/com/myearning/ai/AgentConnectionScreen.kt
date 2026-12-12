@@ -16,6 +16,7 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 
 @Composable
 fun AgentConnectionScreen(back: () -> Unit, reconnect: () -> Unit = {}) {
@@ -42,6 +43,9 @@ fun AgentConnectionScreen(back: () -> Unit, reconnect: () -> Unit = {}) {
     var ownerMigrationStatus by remember { mutableStateOf("Not checked") }
     var legacyGeminiKeyAvailable by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
+    // A synchronous guard prevents two adjacent publishing buttons from queuing
+    // separate OAuth requests before Compose has recomposed the disabled state.
+    val taskRunning = remember { AtomicBoolean(false) }
     var message by remember { mutableStateOf("Sign in or create your MyEarning AI account.") }
     var statusColor by remember { mutableStateOf(false) }
     var youtubeConnected by remember { mutableStateOf(false) }
@@ -95,6 +99,7 @@ fun AgentConnectionScreen(back: () -> Unit, reconnect: () -> Unit = {}) {
     }
 
     fun runTask(action: () -> String) {
+        if (!taskRunning.compareAndSet(false, true)) return
         busy = true
         executor.execute {
             var sessionExpired = false
@@ -145,6 +150,7 @@ fun AgentConnectionScreen(back: () -> Unit, reconnect: () -> Unit = {}) {
                 }
                 statusColor = !sessionExpired && !result.startsWith("Error:")
                 busy = false
+                taskRunning.set(false)
             }
         }
     }
