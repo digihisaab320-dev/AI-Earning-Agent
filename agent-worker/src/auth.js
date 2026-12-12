@@ -645,16 +645,24 @@ async function providerRoute(request, env, url, user) {
     let key;
     try { key = await decryptSecret(env, row.encrypted_api_key); }
     catch { return reply({ error: "CREDENTIAL_DECRYPTION_FAILED" }, 503); }
+    const model = String(env.GEMINI_MODEL || "gemini-2.5-flash").trim();
+    if (!/^[A-Za-z0-9._-]{1,100}$/.test(model)) return reply({ ok: false, error: "GEMINI_MODEL_INVALID" }, 503);
     let response;
-    if (row.provider === "gemini") {
-      response = await fetch("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent", {
+    try {
+      response = await fetch("https://generativelanguage.googleapis.com/v1beta/models/" + encodeURIComponent(model) + ":generateContent", {
         method: "POST",
         headers: { "content-type": "application/json", "x-goog-api-key": key },
         body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: "Reply with OK only." }] }], generationConfig: { maxOutputTokens: 8 } })
       });
+    } catch {
+      return reply({ ok: false, error: "PROVIDER_NETWORK_ERROR", provider: row.provider, model }, 502);
     }
-    if (!response.ok) return reply({ ok: false, error: response.status === 401 || response.status === 403 ? "PROVIDER_AUTH_FAILED" : response.status === 429 ? "PROVIDER_QUOTA_EXCEEDED" : "PROVIDER_REQUEST_FAILED", provider: row.provider, upstreamStatus: response.status }, 502);
-    return reply({ ok: true, provider: row.provider, message: "Provider connection verified." });
+    if (!response.ok) return reply({
+      ok: false,
+      error: response.status === 401 || response.status === 403 ? "PROVIDER_AUTH_FAILED" : response.status === 429 ? "PROVIDER_QUOTA_EXCEEDED" : "PROVIDER_REQUEST_FAILED",
+      provider: row.provider, model, upstreamStatus: response.status
+    }, 502);
+    return reply({ ok: true, provider: row.provider, model, message: "Provider connection verified." });
   }
   return null;
 }
