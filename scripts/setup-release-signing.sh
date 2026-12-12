@@ -28,7 +28,7 @@ if [ "${#STORE_PASSWORD}" -lt 12 ] || [ "${#KEY_PASSWORD}" -lt 12 ]; then
   exit 1
 fi
 
-keytool -genkeypair -v \
+keytool -genkeypair -v -noprompt \
   -keystore "$KEYSTORE_FILE" \
   -storetype JKS \
   -storepass "$STORE_PASSWORD" \
