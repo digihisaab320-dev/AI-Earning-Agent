@@ -39,6 +39,7 @@ private val Page = Color(0xFFF6F7FC)
 class MainActivity : ComponentActivity() {
     private var openTradingFromNotification by mutableStateOf(false)
     private var openPublishingFromOAuth by mutableStateOf(false)
+    private var publishingOAuthReturnCount by mutableStateOf(0)
 
     private fun isPublishingOAuthReturn(intent: Intent?): Boolean {
         val uri = intent?.data ?: return false
@@ -50,11 +51,13 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         openTradingFromNotification = intent?.getBooleanExtra("open_trading", false) == true
         openPublishingFromOAuth = isPublishingOAuthReturn(intent)
+        if (openPublishingFromOAuth) publishingOAuthReturnCount = 1
         AgentSyncScheduler.ensureScheduled(this)
         setContent {
             MyEarningApp(
                 openTradingFromNotification = openTradingFromNotification,
                 openPublishingFromOAuth = openPublishingFromOAuth,
+                publishingOAuthReturnCount = publishingOAuthReturnCount,
                 onTradingDestinationConsumed = { openTradingFromNotification = false },
                 onPublishingDestinationConsumed = { openPublishingFromOAuth = false }
             )
@@ -65,7 +68,10 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         if (intent.getBooleanExtra("open_trading", false)) openTradingFromNotification = true
-        if (isPublishingOAuthReturn(intent)) openPublishingFromOAuth = true
+        if (isPublishingOAuthReturn(intent)) {
+            openPublishingFromOAuth = true
+            publishingOAuthReturnCount += 1
+        }
     }
 }
 
@@ -151,6 +157,7 @@ private fun writeIdeas(context: Context, ideas: List<Idea>) {
 private fun MyEarningApp(
     openTradingFromNotification: Boolean = false,
     openPublishingFromOAuth: Boolean = false,
+    publishingOAuthReturnCount: Int = 0,
     onTradingDestinationConsumed: () -> Unit = {},
     onPublishingDestinationConsumed: () -> Unit = {}
 ) {
@@ -232,7 +239,7 @@ private fun MyEarningApp(
                     "Product Studio" -> AutonomousStudioScreen("Digital Product Studio", { page = "Studios" }, { page = "Approvals" }, { page = "Agent Connection" })
                     "More" -> MoreScreen { page = it }
                     "Approvals" -> ApprovalCenterScreen()
-                    "Agent Connection" -> AgentConnectionScreen({ page = "More" }, { unlocked = false })
+                    "Agent Connection" -> AgentConnectionScreen({ page = "More" }, { unlocked = false }, publishingOAuthReturnCount)
                     "Finance" -> SalesFinanceScreen { page = "Agent Connection" }
                     "Trading" -> TradingAssistantScreen({ page = "Studios" }, { page = "Agent Connection" })
                     "Settings" -> SettingsScreen(paused, {
