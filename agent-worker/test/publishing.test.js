@@ -33,6 +33,16 @@ test("YouTube OAuth start binds one-time state to the signed-in user and asks on
   assert.ok(body.expiresAt);
 });
 
+test("YouTube OAuth start reports only missing Worker configuration names", async () => {
+  const response = await routePublishing(
+    new Request("https://agent.example/v2/publishing/youtube/connect", { method: "POST" }),
+    { USER_CREDENTIALS_ENCRYPTION_KEY: btoa(String.fromCharCode(...new Uint8Array(32))) },
+    new URL("https://agent.example/v2/publishing/youtube/connect"), { id: "user-A" }
+  );
+  assert.equal(response.status, 503);
+  assert.deepEqual((await response.json()).missingConfiguration, ["GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET", "GOOGLE_OAUTH_REDIRECT_URI"]);
+});
+
 test("publishing connection listing is strictly scoped to the authenticated user", async () => {
   let boundUser = null;
   const env = { DB: { prepare(sql) {
@@ -118,6 +128,16 @@ test("Gumroad OAuth start binds each seller authorization to the signed-in MyEar
   assert.equal(inserted[1], "friend-B");
   assert.equal(inserted[2], "gumroad");
   assert.notEqual(inserted[3], auth.searchParams.get("state"));
+});
+
+test("Gumroad OAuth start reports only missing Worker configuration names", async () => {
+  const response = await routePublishing(
+    new Request("https://agent.example/v2/publishing/gumroad/connect", { method: "POST" }),
+    { USER_CREDENTIALS_ENCRYPTION_KEY: btoa(String.fromCharCode(...new Uint8Array(32))) },
+    new URL("https://agent.example/v2/publishing/gumroad/connect"), { id: "friend-B" }
+  );
+  assert.equal(response.status, 503);
+  assert.deepEqual((await response.json()).missingConfiguration, ["GUMROAD_CLIENT_ID", "GUMROAD_CLIENT_SECRET", "GUMROAD_OAUTH_REDIRECT_URI"]);
 });
 
 test("Gumroad draft creation requires the owner's content approval", async () => {
