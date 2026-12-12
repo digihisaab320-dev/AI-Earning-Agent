@@ -664,7 +664,7 @@ export async function routeUserAuth(request, env, url) {
     if (auth) return auth;
     if (url.pathname.startsWith("/v1/providers")) {
       const user = await authenticateUser(request, env);
-      if (!user) return reply({ error: "UNAUTHORIZED:" + await sessionRejectionCode(request, env) }, 401);
+      if (!user) return reply({ error: "UNAUTHORIZED", diagnostic: await sessionRejectionCode(request, env) }, 401);
       const provider = await providerRoute(request, env, url, user);
       if (provider) return provider;
     }
