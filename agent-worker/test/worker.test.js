@@ -267,7 +267,7 @@ test("v2 job detail cannot read another user's job", async () => {
 test("v2 APIs reject requests without an account session", async () => {
   const response = await worker.fetch(new Request("https://agent.example/v2/control"), {});
   assert.equal(response.status, 401);
-  assert.deepEqual(await response.json(), { error: "UNAUTHORIZED" });
+  assert.deepEqual(await response.json(), { error: "UNAUTHORIZED", diagnostic: "MISSING_BEARER_TOKEN" });
 });
 
 
