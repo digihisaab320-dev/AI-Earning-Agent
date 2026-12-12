@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { callModel } from "../src/index.js";
+import { routeUserAuth } from "../src/auth.js";
 
 const encoder = new TextEncoder();
 function b64(bytes) {
@@ -145,6 +146,92 @@ test("Gemini quota exhaustion does not fall back to potentially billable OpenAI"
     );
     assert.equal(calls.length, 1);
     assert.match(calls[0].url, /generativelanguage/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+
+async function providerTestFixture() {
+  const apiKey = "AIza-user-private-test-key-1234567890";
+  const encrypted = await encryptedKey(apiKey);
+  const token = "test-session-token-private";
+  const tokenHash = b64(new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(token))));
+  const DB = {
+    prepare(sql) {
+      if (sql.includes("SELECT u.id,u.email FROM user_sessions")) {
+        return { bind(hash) {
+          assert.equal(hash, tokenHash);
+          return { first: async () => ({ id: "user-private-123", email: "private@example.test" }) };
+        } };
+      }
+      if (sql.includes("INSERT INTO auth_rate_limits")) {
+        return { bind() { return { first: async () => ({ attempts: 1 }) }; } };
+      }
+      if (sql.includes("SELECT selected_provider FROM user_agent_settings")) {
+        return { bind(userId) {
+          assert.equal(userId, "user-private-123");
+          return { first: async () => ({ selected_provider: "gemini" }) };
+        } };
+      }
+      if (sql.includes("SELECT provider,encrypted_api_key FROM provider_credentials")) {
+        return { bind(userId, provider) {
+          assert.equal(userId, "user-private-123");
+          assert.equal(provider, "gemini");
+          return { first: async () => ({ provider: "gemini", encrypted_api_key: encrypted.stored }) };
+        } };
+      }
+      throw new Error("Unexpected provider-test SQL: " + sql);
+    }
+  };
+  return {
+    apiKey, token,
+    env: { DB, USER_CREDENTIALS_ENCRYPTION_KEY: encrypted.secret, GEMINI_FREE_TIER_ONLY: "true" }
+  };
+}
+
+test("provider connection test uses the configured Gemini model", async () => {
+  const fixture = await providerTestFixture();
+  fixture.env.GEMINI_MODEL = "gemini-3.1-flash";
+  const originalFetch = globalThis.fetch;
+  let requestedUrl = "";
+  globalThis.fetch = async (url, options) => {
+    requestedUrl = String(url);
+    assert.equal(options.headers["x-goog-api-key"], fixture.apiKey);
+    return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: "OK" }] } }] }), { status: 200 });
+  };
+  try {
+    const request = new Request("https://worker.example/v1/providers/test", {
+      method: "POST",
+      headers: { authorization: "Bearer " + fixture.token, "content-type": "application/json" },
+      body: "{}"
+    });
+    const response = await routeUserAuth(request, fixture.env, new URL(request.url));
+    const body = await response.json();
+    assert.equal(response.status, 200);
+    assert.equal(body.ok, true);
+    assert.equal(body.model, "gemini-3.1-flash");
+    assert.match(requestedUrl, /models\/gemini-3\.1-flash:generateContent/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("provider connection test returns a safe network diagnostic without exposing the key", async () => {
+  const fixture = await providerTestFixture();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => { throw new TypeError("network unavailable"); };
+  try {
+    const request = new Request("https://worker.example/v1/providers/test", {
+      method: "POST",
+      headers: { authorization: "Bearer " + fixture.token, "content-type": "application/json" },
+      body: "{}"
+    });
+    const response = await routeUserAuth(request, fixture.env, new URL(request.url));
+    const body = await response.json();
+    assert.equal(response.status, 502);
+    assert.equal(body.error, "PROVIDER_NETWORK_ERROR");
+    assert.equal(JSON.stringify(body).includes(fixture.apiKey), false);
   } finally {
     globalThis.fetch = originalFetch;
   }
