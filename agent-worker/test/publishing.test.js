@@ -6,6 +6,7 @@ test("YouTube OAuth start binds one-time state to the signed-in user and asks on
   let inserted = null;
   const env = {
     GOOGLE_OAUTH_CLIENT_ID: "test-client.apps.googleusercontent.com",
+    GOOGLE_OAUTH_CLIENT_SECRET: "test-client-secret",
     GOOGLE_OAUTH_REDIRECT_URI: "https://agent.example/v1/publishing/youtube/callback",
     USER_CREDENTIALS_ENCRYPTION_KEY: btoa(String.fromCharCode(...new Uint8Array(32))),
     DB: { prepare(sql) {
@@ -105,6 +106,7 @@ test("Gumroad OAuth start binds each seller authorization to the signed-in MyEar
   let inserted = null;
   const env = {
     GUMROAD_CLIENT_ID: "gumroad-client",
+    GUMROAD_CLIENT_SECRET: "gumroad-client-secret",
     GUMROAD_OAUTH_REDIRECT_URI: "https://agent.example/v1/publishing/gumroad/callback",
     USER_CREDENTIALS_ENCRYPTION_KEY: btoa(String.fromCharCode(...new Uint8Array(32))),
     DB: { prepare(sql) {
