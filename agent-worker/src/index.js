@@ -486,12 +486,13 @@ async function processNextUserScheduledTask(env) {
     "UPDATE user_scheduled_tasks SET status='running',started_at=? WHERE id=(" +
     "SELECT task.id FROM user_scheduled_tasks task WHERE task.status='queued' AND task.local_date<=? " +
     "AND EXISTS(SELECT 1 FROM user_daily_runs run WHERE run.user_id=task.user_id AND run.local_date=task.local_date AND run.status='planned') " +
+    "AND NOT EXISTS(SELECT 1 FROM user_daily_runs paused WHERE paused.user_id=task.user_id AND paused.local_date=task.local_date AND task.local_date=? AND json_extract(paused.plan_json,'$.quotaPaused')=1) " +
     "AND COALESCE((SELECT limits.jobs_created FROM user_daily_limits limits WHERE limits.user_id=task.user_id AND limits.day_local=?),0) < ? " +
     "ORDER BY CASE task.studio WHEN 'product' THEN 1 WHEN 'shorts' THEN 2 WHEN 'book' THEN 3 ELSE 4 END ASC, COALESCE((SELECT MAX(previous.started_at) FROM user_scheduled_tasks previous WHERE previous.user_id=task.user_id AND previous.started_at IS NOT NULL),'') ASC, task.priority DESC, task.created_at ASC LIMIT 1) " +
     "AND NOT EXISTS(SELECT 1 FROM user_scheduled_tasks WHERE status='running') " +
     "AND NOT EXISTS(SELECT 1 FROM scheduled_tasks WHERE status='running') " +
     "RETURNING id,user_id,studio,topic,local_date"
-  ).bind(now(), day, day, dailyLimit).first();
+  ).bind(now(), day, day, day, dailyLimit).first();
   if (!claimed) return { status: "idle" };
   try {
     const job = await createUserJob(env, claimed.user_id, claimed.studio, "daily_schedule", claimed.topic || "");
