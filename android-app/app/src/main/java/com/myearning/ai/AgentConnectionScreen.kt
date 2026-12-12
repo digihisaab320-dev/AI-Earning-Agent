@@ -117,7 +117,8 @@ fun AgentConnectionScreen(back: () -> Unit, reconnect: () -> Unit = {}) {
                     "OWNER_SETUP_NOT_CONFIGURED" -> "Owner setup token Worker par configured nahi hai."
                     "INVALID_OWNER_MIGRATION_TOKEN" -> "Owner setup token match nahi hua."
                     "OWNER_ACCOUNT_STATE_UNEXPECTED" -> "Existing accounts expected state mein nahi hain; safety ke liye koi data change nahi kiya."
-                    "PASSPHRASE_SETUP_ALREADY_COMPLETED" -> "Three-account setup pehle hi complete ho chuka hai."                    "PASSPHRASES_MUST_BE_UNIQUE" -> "Teenon passphrases alag honi chahiye."
+                    "PASSPHRASE_SETUP_ALREADY_COMPLETED" -> "Three-account setup pehle hi complete ho chuka hai."
+                    "PASSPHRASES_MUST_BE_UNIQUE" -> "Teenon passphrases alag honi chahiye."
                     "THREE_VALID_PASSPHRASES_REQUIRED" -> "Har passphrase kam se kam 24 characters ki honi chahiye."
                     "PASSPHRASE_SETUP_FAILED" -> "Setup complete nahi hua. Koi account active assume na karein; dobara status check karein."
                     "AUTH_TEMPORARILY_UNAVAILABLE" -> "Backend update ya database temporarily unavailable hai. Thodi der baad try karein."
@@ -132,7 +133,7 @@ fun AgentConnectionScreen(back: () -> Unit, reconnect: () -> Unit = {}) {
             Handler(Looper.getMainLooper()).post {
                 if (sessionExpired) {
                     sessionRejected = true
-                    val diagnostic = result.substringAfter("Error: UNAUTHORIZED:", "").substringBefore("\\n")
+                    val diagnostic = result.substringAfter("Error: UNAUTHORIZED:", "").substringBefore("\n")
                     message = if (diagnostic.isNotBlank()) {
                         "Server rejected saved session. Diagnostic: $diagnostic. Device login remains saved."
                     } else {
@@ -241,7 +242,8 @@ fun AgentConnectionScreen(back: () -> Unit, reconnect: () -> Unit = {}) {
                     onClick = { runTask {
                         provider = "gemini"
                         fallbackProvider = "none"
-                        api.selectProvider("gemini", null)                        "Gemini is selected. OpenAI automatic usage remains disabled."
+                        api.selectProvider("gemini", null)
+                        "Gemini is selected. OpenAI automatic usage remains disabled."
                     } },
                     modifier = Modifier.fillMaxWidth()
                 ) { Text("Use Gemini only") }
@@ -361,3 +363,43 @@ fun AgentConnectionScreen(back: () -> Unit, reconnect: () -> Unit = {}) {
                         Text(if (gumroadConnected) "Seller account connected" else "Not connected", color = if (gumroadConnected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
                         Text("Har user apna Gumroad seller account OAuth se connect karega. Product draft approval ke baad create hoga; public sale ke liye alag confirmation rahegi.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Button(enabled = !busy, onClick = { runTask {
+                            val response = api.gumroadPublishingStatus()
+                            val authUrl = response.optString("authorizationUrl")
+                            if (!authUrl.startsWith("https://gumroad.com/oauth/")) error("INVALID_GUMROAD_AUTH_URL")
+                            Handler(Looper.getMainLooper()).post {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(authUrl)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                            }
+                            "Gumroad sign-in opened. Apne seller account ko authorize karein, phir Refresh connections dabayein."
+                        } }, modifier = Modifier.fillMaxWidth()) { Text(if (gumroadConnected) "Reconnect Gumroad" else "Connect Gumroad") }
+                        if (gumroadConnected) OutlinedButton(enabled = !busy, onClick = { runTask {
+                            api.disconnectPublishing("gumroad")
+                            refreshPublishing()
+                            "Gumroad disconnected from this MyEarning AI account."
+                        } }, modifier = Modifier.fillMaxWidth()) { Text("Disconnect Gumroad") }
+                        OutlinedButton(enabled = !busy, onClick = { runTask {
+                            refreshPublishing()
+                            "Publishing connection status refreshed."
+                        } }, modifier = Modifier.fillMaxWidth()) { Text("Refresh connections") }
+                    }
+                }
+                Card {
+                    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Amazon KDP / Google Play Books", fontWeight = FontWeight.Bold)
+                        Text("Ready-to-upload book files, cover and listing metadata prepare honge. Account publishing filhaal platform ke official dashboard se manually complete hoga.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+        }
+        item {
+            Text(
+                message,
+                color = if (statusColor) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+            )
+            Text(
+                "Security: API keys are encrypted on the server and never returned to the app. Each user's jobs and settings are accessed with that user's session only. Gemini generation is blocked unless the backend confirms free-tier-only mode. Never enable Google Cloud Billing for this key; if the free quota runs out, generation pauses.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
