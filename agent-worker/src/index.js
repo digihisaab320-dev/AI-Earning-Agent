@@ -390,12 +390,12 @@ async function finalizeLocalDay(env, localDate) {
   await audit(env, null, "daily_completion_report", report);
 }
 
-async function remainingUserDailySlots(env, userId) {
+export async function remainingUserDailySlots(env, userId) {
   const day = localClock().date;
   await env.DB.prepare("INSERT OR IGNORE INTO user_daily_limits(user_id,day_local) VALUES(?,?)").bind(userId, day).run();
   const limit = Math.max(1, Number(env.MAX_DAILY_JOBS || 20));
   const row = await env.DB.prepare("SELECT jobs_created FROM user_daily_limits WHERE user_id=? AND day_local=?").bind(userId, day).first();
-  const pending = await env.DB.prepare("SELECT COUNT(*) AS total FROM user_scheduled_tasks WHERE user_id=? AND status IN ('queued','running')").bind(userId).first();
+  const pending = await env.DB.prepare("SELECT COUNT(*) AS total FROM user_scheduled_tasks WHERE user_id=? AND local_date=? AND status IN ('queued','running')").bind(userId, day).first();
   return Math.max(0, limit - Number(row?.jobs_created || 0) - Number(pending?.total || 0));
 }
 function maxDemandCandidates(studio, availableSlots) {
@@ -488,11 +488,11 @@ async function processNextUserScheduledTask(env) {
     "AND EXISTS(SELECT 1 FROM user_daily_runs run WHERE run.user_id=task.user_id AND run.local_date=task.local_date AND run.status='planned') " +
     "AND NOT EXISTS(SELECT 1 FROM user_daily_runs paused WHERE paused.user_id=task.user_id AND paused.local_date=task.local_date AND task.local_date=? AND json_extract(paused.plan_json,'$.quotaPaused')=1) " +
     "AND COALESCE((SELECT limits.jobs_created FROM user_daily_limits limits WHERE limits.user_id=task.user_id AND limits.day_local=?),0) < ? " +
-    "ORDER BY CASE task.studio WHEN 'product' THEN 1 WHEN 'shorts' THEN 2 WHEN 'book' THEN 3 ELSE 4 END ASC, COALESCE((SELECT MAX(previous.started_at) FROM user_scheduled_tasks previous WHERE previous.user_id=task.user_id AND previous.started_at IS NOT NULL),'') ASC, task.priority DESC, task.created_at ASC LIMIT 1) " +
+    "ORDER BY CASE WHEN task.local_date=? AND task.studio='shorts' THEN 0 ELSE 1 END ASC, CASE task.studio WHEN 'product' THEN 1 WHEN 'shorts' THEN 2 WHEN 'book' THEN 3 ELSE 4 END ASC, COALESCE((SELECT MAX(previous.started_at) FROM user_scheduled_tasks previous WHERE previous.user_id=task.user_id AND previous.started_at IS NOT NULL),'') ASC, task.priority DESC, task.created_at ASC LIMIT 1) " +
     "AND NOT EXISTS(SELECT 1 FROM user_scheduled_tasks WHERE status='running') " +
     "AND NOT EXISTS(SELECT 1 FROM scheduled_tasks WHERE status='running') " +
     "RETURNING id,user_id,studio,topic,local_date"
-  ).bind(now(), day, day, day, dailyLimit).first();
+  ).bind(now(), day, day, day, dailyLimit, day).first();
   if (!claimed) return { status: "idle" };
   try {
     const job = await createUserJob(env, claimed.user_id, claimed.studio, "daily_schedule", claimed.topic || "");

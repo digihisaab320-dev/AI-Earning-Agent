@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import worker, { validateOutput, localClock, scheduledTaskResult, buildDailyReport, isBookPublishingDay, maxDemandCandidates, processNextUserScheduledTask, nextStudioInSequence, nextAvailableStudio } from "../src/index.js";
+import worker, { validateOutput, localClock, scheduledTaskResult, buildDailyReport, isBookPublishingDay, maxDemandCandidates, processNextUserScheduledTask, remainingUserDailySlots, nextStudioInSequence, nextAvailableStudio } from "../src/index.js";
 import { reserveUniqueContent } from "../src/duplicateGuard.js";
 import { trustedAccountEmails } from "../src/auth.js";
 
@@ -277,6 +277,27 @@ test("book opportunities are scheduled on a three-day cadence", () => {
   assert.equal(isBookPublishingDay("2026-12-12"), true);
 });
 
+test("remaining daily capacity counts only tasks created for the current local day", async () => {
+  const sqlStatements = [];
+  const env = { DB: {
+    prepare(sql) {
+      sqlStatements.push(sql);
+      return {
+        bind() {
+          return {
+            run: async () => ({ meta: { changes: 0 } }),
+            first: async () => sql.includes("jobs_created") ? ({ jobs_created: 2 }) : ({ total: 3 })
+          };
+        }
+      };
+    }
+  } };
+  const slots = await remainingUserDailySlots(env, "user-1");
+  assert.equal(slots, Math.max(0, 20 - 2 - 3));
+  const pending = sqlStatements.find(sql => sql.includes("COUNT(*) AS total"));
+  assert.ok(pending.includes("local_date=?"));
+});
+
 test("user scheduler uses one global queue and rotates by least recently started account", async () => {
   const sqlStatements = [];
   const env = { DB: {
@@ -295,6 +316,7 @@ test("user scheduler uses one global queue and rotates by least recently started
   assert.deepEqual(result, { status: "idle" });
   const claim = sqlStatements.find(sql => sql.includes("RETURNING id,user_id,studio,topic"));
   assert.ok(claim.includes("MAX(previous.started_at)"));
+  assert.ok(claim.includes("CASE WHEN task.local_date=? AND task.studio='shorts' THEN 0 ELSE 1 END"));
   assert.ok(claim.includes("CASE task.studio WHEN 'product' THEN 1 WHEN 'shorts' THEN 2 WHEN 'book' THEN 3"));
   assert.ok(claim.includes("json_extract(paused.plan_json,'$.quotaPaused')=1"));
   assert.ok(claim.includes("task.local_date=? AND json_extract(paused.plan_json,'$.quotaPaused')=1"));
