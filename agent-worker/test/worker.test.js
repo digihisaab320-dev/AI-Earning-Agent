@@ -70,7 +70,7 @@ test("authenticated readiness endpoint reports per-account setup without exposin
 test("private jobs endpoint rejects requests without bearer token", async () => {
   const response = await worker.fetch(new Request("https://agent.example/v1/jobs"), {});
   assert.equal(response.status, 401);
-  assert.deepEqual(await response.json(), { error: "UNAUTHORIZED" });
+  assert.deepEqual(await response.json(), { error: "UNAUTHORIZED", diagnostic: "MISSING_BEARER_TOKEN" });
 });
 
 test("job creation endpoint rejects unauthenticated writes", async () => {
