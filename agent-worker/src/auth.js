@@ -145,7 +145,7 @@ export async function authenticateUser(request, env) {
 }
 
 // Diagnose a rejected saved session without exposing its token, hash, or account data.
-async function sessionRejectionCode(request, env) {
+export async function sessionRejectionCode(request, env) {
   const authorization = request.headers.get("authorization") || "";
   const match = authorization.match(/^Bearer\s+([A-Za-z0-9_-]+)$/);
   if (!match) return authorization ? "INVALID_BEARER_FORMAT" : "MISSING_BEARER_TOKEN";
