@@ -653,7 +653,7 @@ async function providerRoute(request, env, url, user) {
         body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: "Reply with OK only." }] }], generationConfig: { maxOutputTokens: 8 } })
       });
     }
-    if (!response.ok) return reply({ ok: false, error: response.status === 401 || response.status === 403 ? "PROVIDER_AUTH_FAILED" : response.status === 429 ? "PROVIDER_QUOTA_EXCEEDED" : "PROVIDER_REQUEST_FAILED", provider: row.provider }, 502);
+    if (!response.ok) return reply({ ok: false, error: response.status === 401 || response.status === 403 ? "PROVIDER_AUTH_FAILED" : response.status === 429 ? "PROVIDER_QUOTA_EXCEEDED" : "PROVIDER_REQUEST_FAILED", provider: row.provider, upstreamStatus: response.status }, 502);
     return reply({ ok: true, provider: row.provider, message: "Provider connection verified." });
   }
   return null;

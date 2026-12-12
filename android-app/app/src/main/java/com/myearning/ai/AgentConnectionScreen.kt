@@ -339,6 +339,8 @@ fun AgentConnectionScreen(back: () -> Unit, reconnect: () -> Unit = {}) {
             item {
                 Text("Publishing accounts", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                 Text("Har MyEarning AI account ka apna YouTube/Gumroad connection hota hai. Aapke dost apne Google account se connect karenge; aapka OAuth secret unhe nahi dikhega.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            item {
                 Card {
                     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("YouTube", fontWeight = FontWeight.Bold)
@@ -363,6 +365,8 @@ fun AgentConnectionScreen(back: () -> Unit, reconnect: () -> Unit = {}) {
                         } }, modifier = Modifier.fillMaxWidth()) { Text("Refresh connections") }
                     }
                 }
+            }
+            item {
                 Card {
                     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("Gumroad", fontWeight = FontWeight.Bold)
@@ -388,6 +392,8 @@ fun AgentConnectionScreen(back: () -> Unit, reconnect: () -> Unit = {}) {
                         } }, modifier = Modifier.fillMaxWidth()) { Text("Refresh connections") }
                     }
                 }
+            }
+            item {
                 Card {
                     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text("Amazon KDP / Google Play Books", fontWeight = FontWeight.Bold)

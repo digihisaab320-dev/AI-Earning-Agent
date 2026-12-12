@@ -51,7 +51,8 @@ function page(title, message, ok = false, platform = "youtube") {
   });
 }
 async function startYouTube(request, env, user) {
-  if (!env.GOOGLE_OAUTH_CLIENT_ID || !env.GOOGLE_OAUTH_REDIRECT_URI) return json({ error: "YOUTUBE_OAUTH_NOT_CONFIGURED" }, 503);
+  const missingConfig = ["GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET", "GOOGLE_OAUTH_REDIRECT_URI"].filter(name => !env[name]);
+  if (missingConfig.length) return json({ error: "YOUTUBE_OAUTH_NOT_CONFIGURED", missingConfiguration: missingConfig }, 503);
   if (!env.USER_CREDENTIALS_ENCRYPTION_KEY) return json({ error: "PUBLISHING_ENCRYPTION_NOT_CONFIGURED" }, 503);
   const state = randomToken(32);
   const created = new Date().toISOString();
@@ -125,7 +126,8 @@ async function callbackYouTube(request, env, url) {
   }
 }
 async function startGumroad(request, env, user) {
-  if (!env.GUMROAD_CLIENT_ID || !env.GUMROAD_OAUTH_REDIRECT_URI) return json({ error: "GUMROAD_OAUTH_NOT_CONFIGURED" }, 503);
+  const missingConfig = ["GUMROAD_CLIENT_ID", "GUMROAD_CLIENT_SECRET", "GUMROAD_OAUTH_REDIRECT_URI"].filter(name => !env[name]);
+  if (missingConfig.length) return json({ error: "GUMROAD_OAUTH_NOT_CONFIGURED", missingConfiguration: missingConfig }, 503);
   if (!env.USER_CREDENTIALS_ENCRYPTION_KEY) return json({ error: "PUBLISHING_ENCRYPTION_NOT_CONFIGURED" }, 503);
   const state = randomToken(32);
   const created = new Date().toISOString();

@@ -309,7 +309,15 @@ class AgentApiClient(private val store: AgentConnectionStore) {
             if (code !in 200..299) {
                 val error = parsed.optString("error", "Agent request failed (HTTP $code).")
                 val diagnostic = parsed.optString("diagnostic")
-                throw IllegalStateException(if (diagnostic.isNotBlank()) "$error:$diagnostic" else error)
+                val missingConfiguration = parsed.optJSONArray("missingConfiguration")
+                val missingNames = if (missingConfiguration == null) emptyList() else (0 until missingConfiguration.length()).map { missingConfiguration.optString(it) }
+                val upstreamStatus = parsed.optInt("upstreamStatus", 0)
+                val details = listOfNotNull(
+                    diagnostic.takeIf { it.isNotBlank() },
+                    missingNames.takeIf { it.isNotEmpty() }?.joinToString(prefix = "Missing Worker config: ", separator = ", "),
+                    upstreamStatus.takeIf { it > 0 }?.let { "Provider HTTP $it" }
+                )
+                throw IllegalStateException(if (details.isNotEmpty()) "$error:${details.joinToString("; ")}" else error)
             }
             return parsed
         } finally { connection.disconnect() }
