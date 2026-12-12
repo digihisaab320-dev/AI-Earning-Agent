@@ -130,6 +130,10 @@ fun AgentConnectionScreen(back: () -> Unit, reconnect: () -> Unit = {}) {
                     "PASSWORD_MUST_BE_12_TO_128_CHARACTERS" -> "Use a password between 12 and 128 characters."
                     "INVALID_EMAIL" -> "Enter a valid email address."
                     "INVALID_EMAIL_OR_PASSWORD" -> "Email or password is incorrect."
+                    "PROVIDER_AUTH_FAILED" -> "Gemini ne API key reject kar di. API key aur Google AI Studio project access check karein."
+                    "PROVIDER_QUOTA_EXCEEDED" -> "Gemini free-tier quota abhi exhaust hai. Quota reset hone tak generation pause rahegi."
+                    "PROVIDER_NETWORK_ERROR" -> "Backend Gemini API tak connect nahi kar paaya. Thodi der baad dobara test karein."
+                    "GEMINI_MODEL_INVALID" -> "Backend mein Gemini model setting invalid hai; administrator ko model name check karna hoga."
                     "UNAUTHORIZED" -> "Your session expired. Please sign in again."
                     else -> error.message ?: "Request failed."
                 }
