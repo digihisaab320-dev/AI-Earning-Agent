@@ -59,7 +59,7 @@ class ShortVideoRenderer(context: Context) {
                     retriever.setDataSource(videoFile.absolutePath)
                     retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
                 } finally { retriever.release() }
-                if (duration in 39000L..41000L) {
+                if (duration in 39900L..40100L) {
                     callback(videoFile, "Previously rendered 40-second MP4 is ready.")
                     return
                 }
@@ -132,7 +132,15 @@ class ShortVideoRenderer(context: Context) {
                 EditedMediaItem.Builder(item).setFrameRate(30).build()
             }
             val videoSequence = EditedMediaItemSequence.withVideoFrom(videoItems)
-            val audioItem = EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(audio))).build()
+            val audioMediaItem = MediaItem.Builder()
+                .setUri(Uri.fromFile(audio))
+                .setClippingConfiguration(
+                    MediaItem.ClippingConfiguration.Builder()
+                        .setEndPositionMs(40_000L)
+                        .build()
+                )
+                .build()
+            val audioItem = EditedMediaItem.Builder(audioMediaItem).build()
             val audioSequence = EditedMediaItemSequence.withAudioFrom(listOf(audioItem))
             val composition = Composition.Builder(listOf(videoSequence, audioSequence)).build()
             val transformer = Transformer.Builder(app)
@@ -149,7 +157,7 @@ class ShortVideoRenderer(context: Context) {
                             if (!output.exists() || output.length() < 100_000L) {
                                 output.delete()
                                 callback(null, "Rendered MP4 is unexpectedly small or empty.")
-                            } else if (duration !in 39000L..41000L) {
+                            } else if (duration !in 39900L..40100L) {
                                 output.delete()
                                 callback(null, "Rendered video duration was ${duration}ms, not the required 40 seconds.")
                             } else if (!hasAudio) {
