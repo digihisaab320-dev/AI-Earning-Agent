@@ -12,15 +12,9 @@ KEYSTORE_FILE="$KEY_DIR/myearning-upload.jks"
 mkdir -p "$KEY_DIR"
 chmod 700 "$KEY_DIR"
 
-if [ -e "$KEYSTORE_FILE" ]; then
-  echo "A keystore already exists at: $KEYSTORE_FILE"
-  echo "Refusing to overwrite it. Reuse this exact file or move it aside first."
-  exit 1
-fi
-
-read -r -s -p "Choose a strong keystore password (12+ characters): " STORE_PASSWORD
+read -r -s -p "Enter the keystore password (12+ characters): " STORE_PASSWORD
 echo
-read -r -s -p "Choose the private-key password (may be the same): " KEY_PASSWORD
+read -r -s -p "Enter the private-key password (may be the same): " KEY_PASSWORD
 echo
 
 if [ "${#STORE_PASSWORD}" -lt 12 ] || [ "${#KEY_PASSWORD}" -lt 12 ]; then
@@ -28,14 +22,19 @@ if [ "${#STORE_PASSWORD}" -lt 12 ] || [ "${#KEY_PASSWORD}" -lt 12 ]; then
   exit 1
 fi
 
-keytool -genkeypair -v -noprompt \
-  -keystore "$KEYSTORE_FILE" \
-  -storetype JKS \
-  -storepass "$STORE_PASSWORD" \
-  -keypass "$KEY_PASSWORD" \
-  -alias "$KEY_ALIAS" \
-  -keyalg RSA -keysize 4096 -validity 10000 \
-  -dname "CN=MyEarning AI, OU=Android, O=DigiHisaab"
+if [ -e "$KEYSTORE_FILE" ]; then
+  echo "Reusing existing permanent keystore at $KEYSTORE_FILE."
+  keytool -list -keystore "$KEYSTORE_FILE" -storepass "$STORE_PASSWORD" -alias "$KEY_ALIAS" >/dev/null
+else
+  keytool -genkeypair -v -noprompt \
+    -keystore "$KEYSTORE_FILE" \
+    -storetype JKS \
+    -storepass "$STORE_PASSWORD" \
+    -keypass "$KEY_PASSWORD" \
+    -alias "$KEY_ALIAS" \
+    -keyalg RSA -keysize 4096 -validity 10000 \
+    -dname "CN=MyEarning AI, OU=Android, O=DigiHisaab"
+fi
 
 chmod 600 "$KEYSTORE_FILE"
 
