@@ -86,12 +86,18 @@ object ArtifactExporter {
                 packageZip.getInputStream(entry).use { run { val buffer = ByteArray(8192); while (it.read(buffer) != -1) { } } }
             }
             if (studio == "book") {
-                require(entries.any { it.name.endsWith(".md") } && entries.any { it.name.endsWith(".pdf") } && entries.any { it.name.endsWith(".epub") } && entries.any { it.name.endsWith("_cover.jpg") }) {
-                    "Book package is missing one or more required formats."
+                require(entries.any { it.name.endsWith(".md") } &&
+                    entries.any { it.name == "book/publishing_metadata.md" } &&
+                    entries.any { it.name.endsWith(".pdf") } &&
+                    entries.any { it.name.endsWith(".epub") } &&
+                    entries.any { it.name.endsWith("_cover.jpg") }) {
+                    "Book package is missing its manuscript, listing metadata or required formats."
                 }
             } else if (studio == "product") {
-                require(entries.any { it.name == "README.md" } && entries.count { it.name.startsWith("product/") } >= 2) {
-                    "Digital product ZIP is missing its instructions or source files."
+                require(entries.any { it.name == "README.md" } &&
+                    entries.any { it.name == "product/cover.jpg" } &&
+                    entries.count { it.name.startsWith("product/") && it.name != "product/cover.jpg" } >= 2) {
+                    "Digital product ZIP is missing its cover, instructions or source files."
                 }
             }
         }
