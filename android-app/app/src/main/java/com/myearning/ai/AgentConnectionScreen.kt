@@ -109,7 +109,8 @@ fun AgentConnectionScreen(back: () -> Unit, reconnect: () -> Unit = {}, refreshP
                     // A rejected server session must not silently erase local trust on app restart.
                     sessionExpired = true
                 }
-                val detail = when (error.message) {
+                val errorCode = error.message?.substringBefore(':')
+                val detail = when (errorCode) {
                     "EMAIL_NOT_VERIFIED" -> "Please verify your email using the link sent to your inbox, then sign in."
                     "EMAIL_DELIVERY_NOT_CONFIGURED" -> "Email delivery is not configured by the service administrator yet."
                     "EMAIL_DELIVERY_FAILED" -> "The email could not be sent. Please try again later."
@@ -134,6 +135,7 @@ fun AgentConnectionScreen(back: () -> Unit, reconnect: () -> Unit = {}, refreshP
                     "PROVIDER_QUOTA_EXCEEDED" -> "Gemini free-tier quota abhi exhaust hai. Quota reset hone tak generation pause rahegi."
                     "PROVIDER_NETWORK_ERROR" -> "Backend Gemini API tak connect nahi kar paaya. Thodi der baad dobara test karein."
                     "GEMINI_MODEL_INVALID" -> "Backend mein Gemini model setting invalid hai; administrator ko model name check karna hoga."
+                    "PROVIDER_REQUEST_FAILED" -> "Gemini request fail hui (${error.message?.substringAfter(':') ?: "unknown status"}). Model setting aur API access check karein."
                     "UNAUTHORIZED" -> "Your session expired. Please sign in again."
                     else -> error.message ?: "Request failed."
                 }
