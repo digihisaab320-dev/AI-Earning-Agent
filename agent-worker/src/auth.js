@@ -117,7 +117,8 @@ async function isRateLimited(env, bucket, limit) {
     "INSERT INTO auth_rate_limits(bucket_key,window_started_at,attempts) VALUES(?,unixepoch(),1) " +
     "ON CONFLICT(bucket_key) DO UPDATE SET " +
     "attempts=CASE WHEN window_started_at<=unixepoch()-600 THEN 1 ELSE attempts+1 END," +
-    "window_started_at=CASE WHEN window_started_at<=unixepoch()-600 THEN unixepoch() ELSE window_started_at END " +    "RETURNING attempts"
+    "window_started_at=CASE WHEN window_started_at<=unixepoch()-600 THEN unixepoch() ELSE window_started_at END " +
+    "RETURNING attempts"
   ).bind(bucketKey).first();
   return Number(row?.attempts || 0) > limit;
 }
@@ -143,8 +144,7 @@ export async function authenticateUser(request, env) {
   return row || null;
 }
 
-// Return a bounded reason code for the authenticated device only. Never log or
-// return the bearer token, its hash, account identifiers, or database contents.
+// Diagnose a rejected saved session without exposing its token, hash, or account data.
 async function sessionRejectionCode(request, env) {
   const authorization = request.headers.get("authorization") || "";
   const match = authorization.match(/^Bearer\\s+([A-Za-z0-9_\\-]+)$/);
@@ -253,7 +253,8 @@ async function authRoute(request, env, url) {
       pbkdf2SelfTest: false,
       requiredTablesPresent: false,
       setupNotCompleted: false,
-      accountStateSafe: false    };
+      accountStateSafe: false
+    };
     try {
       checks.pbkdf2SelfTest = await passphraseCryptoSelfTest();
     } catch (error) {
@@ -372,7 +373,8 @@ async function authRoute(request, env, url) {
     if (!(accounts.results || []).length) return reply({ error: "PASSPHRASE_SETUP_NOT_COMPLETED" }, 409);
     let matched = null;
     for (const account of accounts.results || []) {
-      const candidate = await passwordHash(phrase, fromBase64(account.passphrase_salt));      const expectedHash = fromBase64(account.passphrase_hash);
+      const candidate = await passwordHash(phrase, fromBase64(account.passphrase_salt));
+      const expectedHash = fromBase64(account.passphrase_hash);
       if (!account.disabled_at && constantTimeEqual(candidate, expectedHash)) matched = account;
     }
     if (!matched) return reply({ error: "INVALID_PASSPHRASE" }, 401);
@@ -491,7 +493,8 @@ async function authRoute(request, env, url) {
   }
   if (url.pathname === "/v1/auth/verify" && request.method === "GET") {
     const token = url.searchParams.get("token") || "";
-    if (!/^[A-Za-z0-9_-]{40,60}$/.test(token)) return htmlPage("Invalid verification link", "Request a new verification email in the app.");    const safeToken = token.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
+    if (!/^[A-Za-z0-9_-]{40,60}$/.test(token)) return htmlPage("Invalid verification link", "Request a new verification email in the app.");
+    const safeToken = token.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
     return new Response(`<!doctype html><html lang="en"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Verify email</title><body style="font:16px system-ui;max-width:560px;margin:8vh auto;padding:24px;color:#172033"><h1>Verify MyEarning AI email</h1><p>Confirm that you own this email address.</p><form method="post" action="/v1/auth/verify"><input type="hidden" name="token" value="${safeToken}"><button style="padding:12px 20px">Verify email address</button></form></body></html>`, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
   }
   if (url.pathname === "/v1/auth/verify" && request.method === "POST") {
@@ -539,7 +542,7 @@ async function authRoute(request, env, url) {
   }
   if (url.pathname === "/v1/auth/logout" && request.method === "POST") {
     const user = await authenticateUser(request, env);
-    if (!user) return reply({ error: "UNAUTHORIZED:" + await sessionRejectionCode(request, env) }, 401);
+    if (!user) return reply({ error: "UNAUTHORIZED" }, 401);
     const token = (request.headers.get("authorization") || "").slice(7);
     await env.DB.prepare("UPDATE user_sessions SET revoked_at=? WHERE token_hash=? AND user_id=?")
       .bind(new Date().toISOString(), toBase64(await digest(token)), user.id).run();
@@ -610,7 +613,8 @@ async function providerRoute(request, env, url, user) {
       .bind(provider, fallbackProvider, new Date().toISOString(), user.id).run();
     return reply({ ok: true, provider, fallbackProvider });
   }
-  if (url.pathname === "/v1/providers" && request.method === "DELETE") {    const provider = url.searchParams.get("provider");
+  if (url.pathname === "/v1/providers" && request.method === "DELETE") {
+    const provider = url.searchParams.get("provider");
     if (provider && !["gemini", "openai"].includes(provider)) return reply({ error: "UNSUPPORTED_PROVIDER" }, 400);
     if (provider) {
       await env.DB.prepare("DELETE FROM provider_credentials WHERE user_id=? AND provider=?").bind(user.id, provider).run();
@@ -660,7 +664,7 @@ export async function routeUserAuth(request, env, url) {
     if (auth) return auth;
     if (url.pathname.startsWith("/v1/providers")) {
       const user = await authenticateUser(request, env);
-      if (!user) return reply({ error: "UNAUTHORIZED" }, 401);
+      if (!user) return reply({ error: "UNAUTHORIZED:" + await sessionRejectionCode(request, env) }, 401);
       const provider = await providerRoute(request, env, url, user);
       if (provider) return provider;
     }
