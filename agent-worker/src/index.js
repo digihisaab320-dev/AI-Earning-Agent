@@ -1,4 +1,4 @@
-import { routeUserAuth, authenticateUser, loadUserProviderCredential, encryptUserProviderCredential } from "./auth.js";
+import { routeUserAuth, authenticateUser, sessionRejectionCode, loadUserProviderCredential, encryptUserProviderCredential } from "./auth.js";
 import { reserveUniqueContent } from "./duplicateGuard.js";
 import { routePublishing } from "./publishing.js";
 import { oauthConnectPage } from "./oauthConnectPage.js";
@@ -963,7 +963,7 @@ async function handle(request, env) {
   if (accountResponse) return accountResponse;
   if (url.pathname.startsWith("/v2/")) {
     const user = await authenticateUser(request, env);
-    if (!user) return json({ error: "UNAUTHORIZED" }, 401);
+    if (!user) return json({ error: "UNAUTHORIZED", diagnostic: await sessionRejectionCode(request, env) }, 401);
     const publishingResponse = await routePublishing(request, env, url, user);
     if (publishingResponse) return publishingResponse;
     return handleUserApi(request, env, url, user);
