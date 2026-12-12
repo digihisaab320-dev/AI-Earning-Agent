@@ -30,7 +30,7 @@ fi
 
 keytool -genkeypair -v \
   -keystore "$KEYSTORE_FILE" \
-  -storetype PKCS12 \
+  -storetype JKS \
   -storepass "$STORE_PASSWORD" \
   -keypass "$KEY_PASSWORD" \
   -alias "$KEY_ALIAS" \
@@ -45,13 +45,14 @@ printf '%s' "$STORE_PASSWORD" | gh secret set MYEAR_KEYSTORE_PASSWORD
 printf '%s' "$KEY_ALIAS" | gh secret set MYEAR_KEY_ALIAS
 printf '%s' "$KEY_PASSWORD" | gh secret set MYEAR_KEY_PASSWORD
 
+FINGERPRINT="$(keytool -list -v -keystore "$KEYSTORE_FILE" -storepass "$STORE_PASSWORD" -alias "$KEY_ALIAS" | sed -n 's/^.*SHA256: /SHA256: /p')"
 unset KEYSTORE_BASE64 STORE_PASSWORD KEY_PASSWORD
 
 echo
 echo "Permanent release signing key created and GitHub Actions secrets configured."
 echo "Securely back up this file; it is required for every future app update:"
 echo "$KEYSTORE_FILE"
-keytool -list -v -keystore "$KEYSTORE_FILE" -alias "$KEY_ALIAS" | grep -E "SHA256:"
+echo "$FINGERPRINT"
 echo
 echo "IMPORTANT: This new key differs from the old temporary debug certificate."
 echo "The first APK signed with it cannot update the old debug-signed installation in place."
