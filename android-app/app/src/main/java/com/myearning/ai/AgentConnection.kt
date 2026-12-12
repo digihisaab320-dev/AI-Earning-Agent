@@ -306,7 +306,11 @@ class AgentApiClient(private val store: AgentConnectionStore) {
             val stream = if (code in 200..299) connection.inputStream else connection.errorStream
             val text = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
             val parsed = try { JSONObject(text) } catch (_: Exception) { JSONObject().put("error", "INVALID_SERVER_RESPONSE") }
-            if (code !in 200..299) throw IllegalStateException(parsed.optString("error", "Agent request failed (HTTP $code)."))
+            if (code !in 200..299) {
+                val error = parsed.optString("error", "Agent request failed (HTTP $code).")
+                val diagnostic = parsed.optString("diagnostic")
+                throw IllegalStateException(if (diagnostic.isNotBlank()) "$error:$diagnostic" else error)
+            }
             return parsed
         } finally { connection.disconnect() }
     }

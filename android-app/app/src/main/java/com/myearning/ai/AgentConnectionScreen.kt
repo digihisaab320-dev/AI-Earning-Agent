@@ -99,7 +99,7 @@ fun AgentConnectionScreen(back: () -> Unit, reconnect: () -> Unit = {}) {
         executor.execute {
             var sessionExpired = false
             val result = try { action() } catch (error: Exception) {
-                if (error.message == "UNAUTHORIZED") {
+                if (error.message?.startsWith("UNAUTHORIZED:") == true || error.message == "UNAUTHORIZED") {
                     // Keep the encrypted device session and trusted-device marker.
                     // A rejected server session must not silently erase local trust on app restart.
                     sessionExpired = true
@@ -133,7 +133,12 @@ fun AgentConnectionScreen(back: () -> Unit, reconnect: () -> Unit = {}) {
             Handler(Looper.getMainLooper()).post {
                 if (sessionExpired) {
                     sessionRejected = true
-                    message = "The server rejected the saved session. Your device login is still saved; reconnect only if account features need it."
+                    val diagnostic = result.substringAfter("Error: UNAUTHORIZED:", "").substringBefore("\n")
+                    message = if (diagnostic.isNotBlank()) {
+                        "Server rejected saved session. Diagnostic: $diagnostic. Device login remains saved."
+                    } else {
+                        "The server rejected the saved session. Your device login is still saved; reconnect only if account features need it."
+                    }
                 } else {
                     sessionRejected = false
                     message = result

@@ -144,6 +144,22 @@ export async function authenticateUser(request, env) {
   return row || null;
 }
 
+// Diagnose a rejected saved session without exposing its token, hash, or account data.
+async function sessionRejectionCode(request, env) {
+  const authorization = request.headers.get("authorization") || "";
+  const match = authorization.match(/^Bearer\s+([A-Za-z0-9_-]+)$/);
+  if (!match) return authorization ? "INVALID_BEARER_FORMAT" : "MISSING_BEARER_TOKEN";
+  const tokenHash = toBase64(await digest(match[1]));
+  const row = await env.DB.prepare(
+    "SELECT s.revoked_at,s.expires_at,u.id AS user_id,u.disabled_at FROM user_sessions s LEFT JOIN users u ON u.id=s.user_id WHERE s.token_hash=? LIMIT 1"
+  ).bind(tokenHash).first();
+  if (!row) return "SESSION_RECORD_NOT_FOUND";
+  if (row.revoked_at) return "SESSION_REVOKED";
+  if (!row.user_id || row.disabled_at) return "ACCOUNT_DISABLED_OR_MISSING";
+  if (!row.expires_at || row.expires_at <= new Date().toISOString()) return "SESSION_EXPIRED";
+  return "SESSION_LOOKUP_INCONSISTENT";
+}
+
 function authEmailConfigured(env) {
   return Boolean(env.BREVO_API_KEY && env.AUTH_EMAIL_FROM);
 }
@@ -648,7 +664,7 @@ export async function routeUserAuth(request, env, url) {
     if (auth) return auth;
     if (url.pathname.startsWith("/v1/providers")) {
       const user = await authenticateUser(request, env);
-      if (!user) return reply({ error: "UNAUTHORIZED" }, 401);
+      if (!user) return reply({ error: "UNAUTHORIZED", diagnostic: await sessionRejectionCode(request, env) }, 401);
       const provider = await providerRoute(request, env, url, user);
       if (provider) return provider;
     }

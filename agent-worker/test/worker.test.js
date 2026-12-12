@@ -184,7 +184,7 @@ test("new account endpoints fail closed without a valid session", async () => {
 
   const providers = await worker.fetch(new Request("https://agent.example/v1/providers"), {});
   assert.equal(providers.status, 401);
-  assert.deepEqual(await providers.json(), { error: "UNAUTHORIZED" });
+  assert.deepEqual(await providers.json(), { error: "UNAUTHORIZED", diagnostic: "MISSING_BEARER_TOKEN" });
 });
 
 test("legacy email registration validation is disabled", async () => {
