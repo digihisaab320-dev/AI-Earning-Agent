@@ -280,7 +280,7 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
             }
         }
         item { Text("YouTube and Gumroad require content approval plus a separate Publish Now confirmation. YouTube uploads default to Private. Gumroad draft creation never makes a product public; KDP and Google Play Books remain ready-to-upload hand-off.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-        item { TextButton(onClick = openApprovals) { Text("Open local Approval Center") } }
+        item { TextButton(onClick = openApprovals) { Text("Open Approval Center") } }
     }
     val selectedGumroadDraft = confirmGumroadDraft
     if (selectedGumroadDraft != null) {
