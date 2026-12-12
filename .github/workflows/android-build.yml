@@ -24,12 +24,26 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.9"
-      - name: Restore permanent upload key
+      - name: Validate and restore permanent upload key
         env:
           MYEAR_KEYSTORE_BASE64: ${{ secrets.MYEAR_KEYSTORE_BASE64 }}
+          MYEAR_KEYSTORE_PASSWORD: ${{ secrets.MYEAR_KEYSTORE_PASSWORD }}
+          MYEAR_KEY_ALIAS: ${{ secrets.MYEAR_KEY_ALIAS }}
+          MYEAR_KEY_PASSWORD: ${{ secrets.MYEAR_KEY_PASSWORD }}
         run: |
-          test -n "$MYEAR_KEYSTORE_BASE64" || (echo "Missing MYEAR_KEYSTORE_BASE64 secret" && exit 1)
-          echo "$MYEAR_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/myearning-upload.jks"
+          set -euo pipefail
+          missing=()
+          [ -n "$MYEAR_KEYSTORE_BASE64" ] || missing+=("MYEAR_KEYSTORE_BASE64")
+          [ -n "$MYEAR_KEYSTORE_PASSWORD" ] || missing+=("MYEAR_KEYSTORE_PASSWORD")
+          [ -n "$MYEAR_KEY_ALIAS" ] || missing+=("MYEAR_KEY_ALIAS")
+          [ -n "$MYEAR_KEY_PASSWORD" ] || missing+=("MYEAR_KEY_PASSWORD")
+          if [ "${#missing[@]}" -gt 0 ]; then
+            printf 'Missing required GitHub Actions secret(s): %s\n' "${missing[*]}"
+            exit 1
+          fi
+          printf '%s' "$MYEAR_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/myearning-upload.jks"
+          keytool -list -keystore "$RUNNER_TEMP/myearning-upload.jks" -storepass "$MYEAR_KEYSTORE_PASSWORD" -alias "$MYEAR_KEY_ALIAS" >/dev/null
+          echo "Permanent upload keystore is present and its alias is valid."
       - name: Run unit tests
         run: gradle --no-daemon -p android-app testDebugUnitTest
       - name: Build signed release APK
@@ -44,6 +58,12 @@ jobs:
           export MYEARNING_KEY_ALIAS="$MYEARNING_KEY_ALIAS"
           export MYEARNING_KEY_PASSWORD="$MYEARNING_KEY_PASSWORD"
           gradle --no-daemon -p android-app assembleRelease
+      - name: Verify signed APK
+        run: |
+          set -euo pipefail
+          apksigner="$(find "$ANDROID_HOME/build-tools" -maxdepth 2 -type f -name apksigner | sort -V | tail -n 1)"
+          test -n "$apksigner" || (echo "Android apksigner tool is unavailable" && exit 1)
+          "$apksigner" verify --verbose android-app/app/build/outputs/apk/release/app-release.apk
       - uses: actions/upload-artifact@v4
         with:
           name: MyEarning-AI-Permanent-Signed-APK
