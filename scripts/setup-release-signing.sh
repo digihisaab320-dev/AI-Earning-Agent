@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+command -v keytool >/dev/null || { echo "keytool is required (install a JDK 17+)."; exit 1; }
+command -v gh >/dev/null || { echo "GitHub CLI (gh) is required."; exit 1; }
+gh auth status >/dev/null
+gh repo view >/dev/null
+
+KEY_ALIAS="myearning-upload"
+KEY_DIR="$HOME/.myearning"
+KEYSTORE_FILE="$KEY_DIR/myearning-upload.jks"
+mkdir -p "$KEY_DIR"
+chmod 700 "$KEY_DIR"
+
+if [ -e "$KEYSTORE_FILE" ]; then
+  echo "A keystore already exists at: $KEYSTORE_FILE"
+  echo "Refusing to overwrite it. Reuse this exact file or move it aside first."
+  exit 1
+fi
+
+read -r -s -p "Choose a strong keystore password (12+ characters): " STORE_PASSWORD
+echo
+read -r -s -p "Choose the private-key password (may be the same): " KEY_PASSWORD
+echo
+
+if [ "${#STORE_PASSWORD}" -lt 12 ] || [ "${#KEY_PASSWORD}" -lt 12 ]; then
+  echo "Both passwords must be at least 12 characters."
+  exit 1
+fi
+
+keytool -genkeypair -v \
+  -keystore "$KEYSTORE_FILE" \
+  -storetype PKCS12 \
+  -storepass "$STORE_PASSWORD" \
+  -keypass "$KEY_PASSWORD" \
+  -alias "$KEY_ALIAS" \
+  -keyalg RSA -keysize 4096 -validity 10000 \
+  -dname "CN=MyEarning AI, OU=Android, O=DigiHisaab"
+
+chmod 600 "$KEYSTORE_FILE"
+
+KEYSTORE_BASE64="$(base64 -w 0 "$KEYSTORE_FILE")"
+printf '%s' "$KEYSTORE_BASE64" | gh secret set MYEAR_KEYSTORE_BASE64
+printf '%s' "$STORE_PASSWORD" | gh secret set MYEAR_KEYSTORE_PASSWORD
+printf '%s' "$KEY_ALIAS" | gh secret set MYEAR_KEY_ALIAS
+printf '%s' "$KEY_PASSWORD" | gh secret set MYEAR_KEY_PASSWORD
+
+unset KEYSTORE_BASE64 STORE_PASSWORD KEY_PASSWORD
+
+echo
+echo "Permanent release signing key created and GitHub Actions secrets configured."
+echo "Securely back up this file; it is required for every future app update:"
+echo "$KEYSTORE_FILE"
+keytool -list -v -keystore "$KEYSTORE_FILE" -alias "$KEY_ALIAS" | grep -E "SHA256:"
+echo
+echo "IMPORTANT: This new key differs from the old temporary debug certificate."
+echo "The first APK signed with it cannot update the old debug-signed installation in place."
+echo "Do not uninstall the existing app until cloud/local-data migration has been reviewed."
