@@ -1,0 +1,9 @@
+{
+  "name": "myearning-agent-worker",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "check": "node --check src/index.js && node --check src/oauthConnectPage.js && node --check src/passphraseSetupPage.js && node --check src/auth.js && node --check src/publishing.js && node --check src/duplicateGuard.js && node --check src/xauMarket.js && node --check src/xauTwelveData.js && node --check src/xauTokyoStrategy.js && node --check src/xauStrategy.js"
+  }
+}

@@ -63,6 +63,18 @@ Build an Android-first personal earning-workflow agent that researches opportuni
 - Approval is one-time and action-specific; no blanket consent for future transactions.
 - Provide cancel, pause, and emergency stop.
 
+
+### 8. XAUUSD Trading Assistant (owner-approved)
+- User trades XAUUSD through Exness MT5 on Android and wants one evidence-backed candidate setup per day at most.
+- TradingView Basic/Free is the preferred charting companion. Its current plan table lists 3 active price alerts but no active technical alerts or webhook notifications; do not promise automatic TradingView-to-agent ingestion on this plan.
+- Add a read-only, provider-agnostic market-data adapter only when the source terms permit automated use and quote freshness/coverage are adequate. Do not scrape TradingView charts or assume free spot-gold APIs are real-time.
+- Analyse H4/H1 context and M15/M5 confirmation; account for source differences, spread, volatility, sessions, high-impact news, and stale data.
+- Output BUY / SELL / NO TRADE with timestamp/source, entry zone, invalidation/SL, targets, risk/reward, rationale, and data-quality warnings. At most one candidate setup daily; NO TRADE is acceptable.
+- Validate with realistic backtests including spread, slippage, commissions, sample size, drawdown, expectancy, and out-of-sample results. Never claim a guaranteed or high win rate without statistically defensible evidence.
+- Android notifications only after a reliable data source and scheduled worker are implemented. Mobile background execution alone is not continuous monitoring.
+- No MT5 order execution, account login, trade modification/closure, withdrawal, or financial transaction. User independently executes trades and checks broker quote, spread, margin, contract size, and order parameters.
+- Start in paper/research mode; store no broker passwords, OTPs, master/investor passwords, or trading API secrets in source control.
+
 ## Recommended architecture
 - Android client: Kotlin + Jetpack Compose, local encrypted database for drafts/preferences, offline-first UI.
 - Backend/scheduler: add only after the Android foundation is stable; use a free-tier-compatible, replaceable service or self-hosted runner with explicit quota/cost monitoring.
@@ -92,4 +104,6 @@ Build an Android-first personal earning-workflow agent that researches opportuni
 8. Prepare release signing, privacy/data disclosures, AdMob production configuration, Play listing, closed testing, and production submission.
 
 ## Current implementation truth
-The Android Phase 1 branch is a local UI foundation. It does not yet perform live AI research, scheduled jobs, file generation, marketplace uploads, AdMob integration, or revenue tracking from connected accounts. The current CI build must pass and the APK must be installed and tested before the foundation is considered verified.
+The Android Phase 1 branch is a local UI foundation. The YouTube Shorts Studio now supports one locally saved candidate per local calendar day, with fields for topic, hook, English voiceover script, title and description plus a basic quality checklist. This is draft storage only: trend research, AI generation, video rendering, source verification automation, approval-queue integration, YouTube OAuth and public upload are not connected. The user must approve the final video before any future public upload.
+The XAUUSD screen remains a not-connected UI foundation; it has no live feed, verified strategy, scheduled monitoring or broker connection. No MT5 order execution is implemented.
+The app does not yet perform live AI research, scheduled jobs, marketplace uploads, AdMob integration, or revenue tracking from connected accounts. CI must pass for the latest code and the new APK must be installed and tested before this increment is considered verified.

@@ -1,0 +1,324 @@
+package com.myearning.ai
+
+import android.content.Context
+import android.content.SharedPreferences
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+
+data class AgentJob(
+    val id: String,
+    val studio: String,
+    val status: String,
+    val title: String,
+    val summary: String,
+    val artifact: JSONObject?,
+    val reviewDecision: String,
+    val errorCode: String
+)
+
+class AgentConnectionStore(private val context: Context) {
+    private val prefs = context.getSharedPreferences("agent_connection", Context.MODE_PRIVATE)
+    private val alias = "myearning_agent_access_v1"
+
+    fun endpoint(): String = prefs.getString("endpoint", "") ?: ""
+    fun isConfigured(): Boolean = endpoint().startsWith("https://") && prefs.contains("token_enc")
+
+    // A device remains trusted until app data is removed/reinstalled or another account is signed in.
+    fun isDeviceTrusted(): Boolean =
+        isConfigured() && prefs.getString("trusted_user_id", null) == userId()
+
+    fun markDeviceTrusted() {
+        check(isConfigured()) { "Agent connection is not configured." }
+        prefs.edit().putString("trusted_user_id", userId()).apply()
+    }
+
+    fun setEndpoint(endpointInput: String) {
+        val endpoint = endpointInput.trim().trimEnd('/')
+        require(endpoint.startsWith("https://")) { "Worker URL must use HTTPS." }
+        prefs.edit().putString("endpoint", endpoint).apply()
+    }
+
+    fun save(endpointInput: String, tokenInput: String, userId: String) {
+        val endpoint = endpointInput.trim().trimEnd('/')
+        val token = tokenInput.trim()
+        val accountId = userId.trim()
+        val previousAccountId = prefs.getString("user_id", null)
+        if (!previousAccountId.isNullOrBlank() && previousAccountId != accountId) {
+            prefs.edit().remove("trusted_user_id").apply()
+        }
+        require(endpoint.startsWith("https://")) { "Worker URL must use HTTPS." }
+        require(token.length >= 32) { "Session token appears too short." }
+        require(accountId.isNotBlank()) { "Account ID is missing." }
+
+        // Claim existing on-device workspace data once for the first account.
+        // Later accounts always receive a separate preference namespace.
+        if (prefs.getString("user_id", null).isNullOrBlank()) {
+            val legacy = contextPrefs()
+            val account = context.getSharedPreferences("myearning_account_" + accountId, Context.MODE_PRIVATE)
+            if (legacy.all.isNotEmpty()) {
+                val editor = account.edit()
+                val existingKeys = account.all.keys
+                legacy.all.forEach { (key, value) ->
+                    if (key !in existingKeys) {
+                        when (value) {
+                            is String -> editor.putString(key, value)
+                            is Boolean -> editor.putBoolean(key, value)
+                            is Int -> editor.putInt(key, value)
+                            is Long -> editor.putLong(key, value)
+                            is Float -> editor.putFloat(key, value)
+                            is Set<*> -> editor.putStringSet(key, value.filterIsInstance<String>().toSet())
+                        }
+                    }
+                }
+                editor.apply()
+                legacy.edit().clear().apply()
+            }
+        }
+
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, secretKey())
+        val encrypted = cipher.doFinal(token.toByteArray(Charsets.UTF_8))
+        val combined = cipher.iv + encrypted
+        prefs.edit()
+            .putString("endpoint", endpoint)
+            .putString("user_id", accountId)
+            .putString("token_enc", Base64.encodeToString(combined, Base64.NO_WRAP))
+            .apply()
+    }
+
+    fun userId(): String = prefs.getString("user_id", "") ?: ""
+
+    private fun contextPrefs(): SharedPreferences =
+        context.getSharedPreferences("myearning", Context.MODE_PRIVATE)
+
+    fun clear() { prefs.edit().clear().apply() }
+
+    fun token(): String {
+        val encoded = prefs.getString("token_enc", null) ?: error("Agent connection is not configured.")
+        val bytes = Base64.decode(encoded, Base64.NO_WRAP)
+        val iv = bytes.copyOfRange(0, 12)
+        val ciphertext = bytes.copyOfRange(12, bytes.size)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, secretKey(), GCMParameterSpec(128, iv))
+        return String(cipher.doFinal(ciphertext), Charsets.UTF_8)
+    }
+
+    private fun secretKey(): SecretKey {
+        val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        (store.getKey(alias, null) as? SecretKey)?.let { return it }
+        val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+        generator.init(
+            KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setRandomizedEncryptionRequired(true)
+                .build()
+        )
+        return generator.generateKey()
+    }
+}
+
+fun accountPrefs(context: Context): SharedPreferences {
+    val accountId = AgentConnectionStore(context).userId()
+    val name = if (accountId.isBlank()) "myearning" else "myearning_account_" + accountId
+    return context.getSharedPreferences(name, Context.MODE_PRIVATE)
+}
+
+class AgentApiClient(private val store: AgentConnectionStore) {
+    fun authenticate(endpoint: String, email: String, password: String, register: Boolean): JSONObject {
+        store.setEndpoint(endpoint)
+        val path = if (register) "/v1/auth/register" else "/v1/auth/login"
+        val result = request(path, "POST", JSONObject().put("email", email).put("password", password), false)
+        if (register && result.optBoolean("verificationRequired")) return result
+        val sessionToken = result.getJSONObject("session").getString("token")
+        val userId = result.getJSONObject("user").getString("id")
+        store.save(endpoint, sessionToken, userId)
+        return result
+    }
+
+    fun authenticatePassphrase(endpoint: String, passphrase: String): JSONObject {
+        store.setEndpoint(endpoint)
+        val result = request("/v1/auth/passphrase/login", "POST", JSONObject().put("passphrase", passphrase), false)
+        val sessionToken = result.getJSONObject("session").getString("token")
+        val userId = result.getJSONObject("user").getString("id")
+        store.save(endpoint, sessionToken, userId)
+        return result
+    }
+
+    fun resendVerification(email: String): JSONObject =
+        request("/v1/auth/resend-verification", "POST", JSONObject().put("email", email), false)
+    fun requestPasswordReset(email: String): JSONObject =
+        request("/v1/auth/forgot-password", "POST", JSONObject().put("email", email), false)
+    fun providerStatus(): JSONObject = request("/v1/providers", "GET", null, true)
+    fun readiness(): JSONObject = request("/v2/readiness", "GET", null, true)
+    fun saveProvider(provider: String, apiKey: String): JSONObject =
+        request("/v1/providers", "PUT", JSONObject().put("provider", provider).put("apiKey", apiKey), true)
+    fun selectProvider(provider: String, fallbackProvider: String?): JSONObject {
+        val body = JSONObject().put("provider", provider)
+        if (fallbackProvider != null) body.put("fallbackProvider", fallbackProvider)
+        return request("/v1/providers/selection", "PUT", body, true)
+    }
+    fun testProvider(provider: String? = null): JSONObject {
+        val body = JSONObject()
+        if (provider != null) body.put("provider", provider)
+        return request("/v1/providers/test", "POST", body, true)
+    }
+    fun deleteProvider(provider: String): JSONObject =
+        request("/v1/providers?provider=$provider", "DELETE", null, true)
+    fun migrateOwnerData(token: String): JSONObject =
+        request("/v2/owner-migration", "POST", JSONObject(), true, mapOf("X-Owner-Migration-Token" to token))
+    fun logout() {
+        try {
+            if (store.isConfigured()) request("/v1/auth/logout", "POST", JSONObject(), true)
+        } finally {
+            store.clear()
+        }
+    }
+    fun health(): JSONObject = request("/health", "GET", null, false)
+    fun scheduleStatus(): String {
+        val status = request("/v2/schedule", "GET", null, true)
+        val sequential = if (status.optBoolean("sequential", true)) "ON" else "OFF"
+        return "Automatic schedule: " + status.optString("window", "06:00-00:00") + " Saudi local time • " +
+            status.optString("localTime", "--:--") + " now • sequential queue: " + sequential
+    }
+    fun automationPaused(): Boolean = request("/v2/control", "GET", null, true).optBoolean("automationPaused", true)
+    fun setAutomationPaused(paused: Boolean): JSONObject = request("/v2/control", "POST", JSONObject().put("paused", paused), true)
+    fun emergencyStop(): JSONObject = request("/v2/control", "POST", JSONObject().put("paused", true).put("emergencyStop", true), true)
+    fun clearEmergencyStop(): JSONObject = request("/v2/control", "POST", JSONObject().put("paused", true).put("emergencyStop", false).put("clearEmergencyStop", true), true)
+    fun tradingMarket(): JSONObject = request("/v2/trading/market", "GET", null, true)
+    fun personalTradingMarket(): JSONObject = request("/v2/trading/personal-market", "GET", null, true)
+    fun salesLedger(): JSONObject = request("/v2/sales", "GET", null, true)
+    fun publishingConnections(): JSONObject = request("/v2/publishing/connections", "GET", null, true)
+    fun connectYouTube(): JSONObject = request("/v2/publishing/youtube/connect", "POST", JSONObject(), true)
+    fun disconnectPublishing(platform: String): JSONObject =
+        request("/v2/publishing/connections/$platform", "DELETE", null, true)
+    fun gumroadPublishingStatus(): JSONObject =
+        request("/v2/publishing/gumroad/connect", "POST", JSONObject(), true)
+
+    fun gumroadDrafts(): JSONObject = request("/v2/publishing/gumroad/drafts", "GET", null, true)
+
+    fun createGumroadDraft(jobId: String, file: java.io.File, title: String, description: String, priceMinor: Long): JSONObject {
+        require(file.isFile && file.length() in 1..(95L * 1024L * 1024L)) { "PRODUCT_FILE_SIZE_INVALID" }
+        require(priceMinor in 1..100000000L) { "PRODUCT_PRICE_INVALID" }
+        val connection = (URL(store.endpoint() + "/v2/publishing/gumroad/drafts").openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = 30000
+            readTimeout = 300000
+            doOutput = true
+            setFixedLengthStreamingMode(file.length())
+            setRequestProperty("Accept", "application/json")
+            setRequestProperty("Content-Type", "application/zip")
+            setRequestProperty("Authorization", "Bearer ${store.token()}")
+            setRequestProperty("X-Source-Job-Id", jobId)
+            setRequestProperty("X-Product-Name", java.net.URLEncoder.encode(title.take(100), "UTF-8"))
+            setRequestProperty("X-Product-Description", java.net.URLEncoder.encode(description.take(5000), "UTF-8"))
+            setRequestProperty("X-Product-Price-Minor", priceMinor.toString())
+        }
+        try {
+            connection.outputStream.use { output -> file.inputStream().use { input -> input.copyTo(output) } }
+            val code = connection.responseCode
+            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+            val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            val parsed = try { JSONObject(body) } catch (_: Exception) { JSONObject().put("error", "INVALID_SERVER_RESPONSE") }
+            if (code !in 200..299) throw IllegalStateException(parsed.optString("error", "Gumroad draft creation failed (HTTP $code)."))
+            return parsed
+        } finally { connection.disconnect() }
+    }
+
+    fun publishGumroadDraft(draftId: String): JSONObject =
+        request("/v2/publishing/gumroad/drafts/$draftId/publish", "POST", JSONObject(), true,
+            mapOf("X-Publish-Confirmed" to "true"))
+
+    fun uploadYouTubeVideo(jobId: String, file: java.io.File, title: String, description: String, privacy: String = "private"): JSONObject {
+        require(file.isFile && file.length() in 1..(80L * 1024L * 1024L)) { "VIDEO_FILE_SIZE_INVALID" }
+        require(privacy in setOf("private", "unlisted", "public")) { "INVALID_PRIVACY_STATUS" }
+        val connection = (URL(store.endpoint() + "/v2/publishing/youtube/publish").openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = 30000
+            readTimeout = 300000
+            doOutput = true
+            setFixedLengthStreamingMode(file.length())
+            setRequestProperty("Accept", "application/json")
+            setRequestProperty("Content-Type", "video/mp4")
+            setRequestProperty("Authorization", "Bearer ${store.token()}")
+            setRequestProperty("X-Source-Job-Id", jobId)
+            setRequestProperty("X-Publish-Confirmed", "true")
+            setRequestProperty("X-Video-Title", java.net.URLEncoder.encode(title.take(100), "UTF-8"))
+            setRequestProperty("X-Video-Description", java.net.URLEncoder.encode(description.take(4500), "UTF-8"))
+            setRequestProperty("X-Video-Privacy", privacy)
+        }
+        try {
+            connection.outputStream.use { output -> file.inputStream().use { input -> input.copyTo(output) } }
+            val code = connection.responseCode
+            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+            val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            val parsed = try { JSONObject(body) } catch (_: Exception) { JSONObject().put("error", "INVALID_SERVER_RESPONSE") }
+            if (code !in 200..299) throw IllegalStateException(parsed.optString("error", "YouTube upload failed (HTTP $code)."))
+            return parsed
+        } finally { connection.disconnect() }
+    }
+
+    fun recordSalesEntry(entryType: String, amountMinor: Long, currency: String, channel: String, occurredAt: String, note: String): JSONObject =
+        request("/v2/sales", "POST", JSONObject()
+            .put("entryType", entryType)
+            .put("amountMinor", amountMinor)
+            .put("currency", currency.uppercase())
+            .put("channel", channel)
+            .put("source", "manual")
+            .put("occurredAt", occurredAt)
+            .put("note", note), true)
+    fun listJobSummaries(studio: String): List<AgentJob> = parseJobs(request("/v2/jobs?studio=$studio&summary=1", "GET", null, true))
+    fun listJobs(studio: String): List<AgentJob> = parseJobs(request("/v2/jobs?studio=$studio", "GET", null, true))
+    private fun parseJobs(response: JSONObject): List<AgentJob> {
+        val array = response.optJSONArray("jobs") ?: JSONArray()
+        return (0 until array.length()).map { parseJob(array.getJSONObject(it)) }
+    }
+    fun review(jobId: String, approve: Boolean): JSONObject =
+        request("/v2/jobs/$jobId/review", "POST", JSONObject().put("decision", if (approve) "approve" else "reject"), true)
+
+    private fun request(path: String, method: String, body: JSONObject?, auth: Boolean, extraHeaders: Map<String, String> = emptyMap()): JSONObject {
+        check(store.isConfigured() || (!auth && store.endpoint().isNotBlank())) { "Agent connection is not configured." }
+        val connection = (URL(store.endpoint() + path).openConnection() as HttpURLConnection).apply {
+            requestMethod = method
+            connectTimeout = 15000
+            readTimeout = 300000
+            setRequestProperty("Accept", "application/json")
+            if (auth) setRequestProperty("Authorization", "Bearer ${store.token()}")
+            extraHeaders.forEach { (name, value) -> setRequestProperty(name, value) }
+            if (body != null) {
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json")
+            }
+        }
+        try {
+            if (body != null) connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+            val code = connection.responseCode
+            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+            val text = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            val parsed = try { JSONObject(text) } catch (_: Exception) { JSONObject().put("error", "INVALID_SERVER_RESPONSE") }
+            if (code !in 200..299) throw IllegalStateException(parsed.optString("error", "Agent request failed (HTTP $code)."))
+            return parsed
+        } finally { connection.disconnect() }
+    }
+
+    private fun parseJob(value: JSONObject): AgentJob = AgentJob(
+        id = value.optString("id"),
+        studio = value.optString("studio"),
+        status = value.optString("status"),
+        title = value.optString("title"),
+        summary = value.optString("summary"),
+        artifact = value.optJSONObject("artifact"),
+        reviewDecision = value.optString("reviewDecision"),
+        errorCode = value.optString("errorCode")
+    )
+}

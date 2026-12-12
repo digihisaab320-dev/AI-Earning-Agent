@@ -1,0 +1,476 @@
+const JSON_HEADERS = { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" };
+const YOUTUBE_SCOPE = "https://www.googleapis.com/auth/youtube.upload";
+const enc = new TextEncoder();
+function json(data, status = 200) {
+  return new Response(JSON.stringify(data), { status, headers: JSON_HEADERS });
+}
+function b64(bytes) {
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary);
+}
+function unb64(value) {
+  return Uint8Array.from(atob(value), char => char.charCodeAt(0));
+}
+async function hash(value) {
+  return b64(new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode(value))));
+}
+function randomToken(size = 32) {
+  const bytes = crypto.getRandomValues(new Uint8Array(size));
+  return b64(bytes).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
+}
+async function encryptionKey(env) {
+  if (!env.USER_CREDENTIALS_ENCRYPTION_KEY) throw new Error("PUBLISHING_ENCRYPTION_NOT_CONFIGURED");
+  const raw = unb64(env.USER_CREDENTIALS_ENCRYPTION_KEY);
+  if (raw.length !== 32) throw new Error("PUBLISHING_ENCRYPTION_NOT_CONFIGURED");
+  return crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["encrypt", "decrypt"]);
+}
+async function encrypt(env, value) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const cipher = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, await encryptionKey(env), enc.encode(value));
+  return b64(iv) + "." + b64(new Uint8Array(cipher));
+}
+async function decrypt(env, value) {
+  const [iv, cipher] = String(value || "").split(".");
+  if (!iv || !cipher) throw new Error("TOKEN_CIPHERTEXT_INVALID");
+  const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: unb64(iv) }, await encryptionKey(env), unb64(cipher));
+  return new TextDecoder().decode(plain);
+}
+function safe(value, max = 180) {
+  return String(value || "").replace(/[\x00-\x1F\x7F]/g, " ").trim().slice(0, max);
+}
+function escapeHtml(value) { return String(value).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;"); }
+function page(title, message, ok = false, platform = "youtube") {
+  title = escapeHtml(title);
+  message = escapeHtml(message);
+  const color = ok ? "#137333" : "#b3261e";
+  const deepLink = ok ? `<p><a href="myearningai://oauth/success?platform=${encodeURIComponent(platform)}">Return to MyEarning AI</a></p>` : "";
+  const browserLink = ok ? `<p><a href="/connect">Return to account connections</a></p>` : "";
+  return new Response(`<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title></head><body style="font:16px system-ui;max-width:560px;margin:12vh auto;padding:24px;color:#172033"><h2 style="color:${color}">${title}</h2><p>${message}</p>${deepLink}${browserLink}</body></html>`, {
+    headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "referrer-policy": "no-referrer" }
+  });
+}
+async function startYouTube(request, env, user) {
+  if (!env.GOOGLE_OAUTH_CLIENT_ID || !env.GOOGLE_OAUTH_REDIRECT_URI) return json({ error: "YOUTUBE_OAUTH_NOT_CONFIGURED" }, 503);
+  if (!env.USER_CREDENTIALS_ENCRYPTION_KEY) return json({ error: "PUBLISHING_ENCRYPTION_NOT_CONFIGURED" }, 503);
+  const state = randomToken(32);
+  const created = new Date().toISOString();
+  const expires = new Date(Date.now() + 10 * 60 * 1000).toISOString();
+  await env.DB.prepare("INSERT INTO user_oauth_states(id,user_id,platform,state_hash,redirect_uri,expires_at,created_at) VALUES(?,?,?,?,?,?,?)")
+    .bind(crypto.randomUUID(), user.id, "youtube", await hash(state), env.GOOGLE_OAUTH_REDIRECT_URI, expires, created).run();
+  const auth = new URL("https://accounts.google.com/o/oauth2/v2/auth");
+  auth.searchParams.set("client_id", env.GOOGLE_OAUTH_CLIENT_ID);
+  auth.searchParams.set("redirect_uri", env.GOOGLE_OAUTH_REDIRECT_URI);
+  auth.searchParams.set("response_type", "code");
+  auth.searchParams.set("scope", YOUTUBE_SCOPE + " https://www.googleapis.com/auth/userinfo.profile");
+  auth.searchParams.set("access_type", "offline");
+  auth.searchParams.set("prompt", "consent");
+  auth.searchParams.set("include_granted_scopes", "true");
+  auth.searchParams.set("state", state);
+  return json({ ok: true, authorizationUrl: auth.toString(), expiresAt: expires });
+}
+async function callbackYouTube(request, env, url) {
+  const state = url.searchParams.get("state") || "";
+  const code = url.searchParams.get("code") || "";
+  const providerError = url.searchParams.get("error");
+  if (providerError) return page("YouTube connection cancelled", "Google authorization was not completed.");
+  if (!state || !code || state.length > 200) return page("Connection failed", "The authorization response was incomplete.");
+  const row = await env.DB.prepare(
+    "UPDATE user_oauth_states SET consumed_at=? WHERE state_hash=? AND platform='youtube' AND consumed_at IS NULL AND expires_at>? RETURNING user_id,redirect_uri"
+  ).bind(new Date().toISOString(), await hash(state), new Date().toISOString()).first();
+  if (!row) return page("Connection expired", "Please return to MyEarning AI and start the connection again.");
+  if (!env.GOOGLE_OAUTH_CLIENT_ID || !env.GOOGLE_OAUTH_CLIENT_SECRET) return page("Setup required", "The YouTube connection service is not fully configured.");
+  try {
+    const tokenResponse = await fetch("https://oauth2.googleapis.com/token", {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        code, client_id: env.GOOGLE_OAUTH_CLIENT_ID, client_secret: env.GOOGLE_OAUTH_CLIENT_SECRET,
+        redirect_uri: row.redirect_uri, grant_type: "authorization_code"
+      })
+    });
+    if (!tokenResponse.ok) return page("Authorization failed", "Google could not complete the account connection. Please retry.");
+    const token = await tokenResponse.json();
+    if (!token.access_token) return page("Authorization failed", "Google did not return an access token.");
+    const channelResponse = await fetch("https://youtube.googleapis.com/youtube/v3/channels?part=snippet&mine=true", {
+      headers: { authorization: "Bearer " + token.access_token }
+    });
+    if (!channelResponse.ok) return page("Channel lookup failed", "Google authorized the account, but YouTube did not return a channel. Check that a channel exists and retry.");
+    const grantedScopes = String(token.scope || "").split(" ").filter(Boolean);
+    if (!grantedScopes.includes(YOUTUBE_SCOPE)) return page("Permission not granted", "MyEarning AI needs YouTube upload permission. Please reconnect and approve the requested scope.");
+    const channelData = await channelResponse.json();
+    const channel = channelData.items?.[0];
+    if (!channel?.id) return page("YouTube channel not found", "Create a YouTube channel for this Google account, then connect again.");
+    const accessCipher = await encrypt(env, token.access_token);
+    const refreshCipher = token.refresh_token ? await encrypt(env, token.refresh_token) : null;
+    const timestamp = new Date().toISOString();
+    await env.DB.prepare(
+      "INSERT INTO user_platform_connections(id,user_id,platform,external_account_id,account_label,access_token_ciphertext,refresh_token_ciphertext,token_expires_at,scopes_json,connection_status,metadata_json,created_at,updated_at) " +
+      "VALUES(?,?,'youtube',?,?,?,?,?,?,'active',?,?,?) ON CONFLICT(user_id,platform) DO UPDATE SET " +
+      "external_account_id=excluded.external_account_id,account_label=excluded.account_label,access_token_ciphertext=excluded.access_token_ciphertext," +
+      "refresh_token_ciphertext=COALESCE(excluded.refresh_token_ciphertext,user_platform_connections.refresh_token_ciphertext)," +
+      "token_expires_at=excluded.token_expires_at,scopes_json=excluded.scopes_json,connection_status='active',metadata_json=excluded.metadata_json,updated_at=excluded.updated_at"
+    ).bind(
+      crypto.randomUUID(), row.user_id, channel.id, safe(channel.snippet?.title), accessCipher, refreshCipher,
+      new Date(Date.now() + Number(token.expires_in || 3600) * 1000).toISOString(),
+      JSON.stringify(String(token.scope || YOUTUBE_SCOPE).split(" ")),
+      JSON.stringify({ channelTitle: safe(channel.snippet?.title), channelUrl: "https://www.youtube.com/channel/" + channel.id }),
+      timestamp, timestamp
+    ).run();
+    await env.DB.prepare("INSERT INTO user_audit_log(user_id,event,detail_json,created_at) VALUES(?,?,?,?)")
+      .bind(row.user_id, "youtube_account_connected", JSON.stringify({ channelId: channel.id }), timestamp).run();
+    return page("YouTube connected", "Your YouTube channel " + safe(channel.snippet?.title) + " is now securely connected to this MyEarning AI account.", true);
+  } catch {
+    return page("Connection could not be saved", "A secure connection error occurred. No token details were displayed. Please retry.");
+  }
+}
+async function startGumroad(request, env, user) {
+  if (!env.GUMROAD_CLIENT_ID || !env.GUMROAD_OAUTH_REDIRECT_URI) return json({ error: "GUMROAD_OAUTH_NOT_CONFIGURED" }, 503);
+  if (!env.USER_CREDENTIALS_ENCRYPTION_KEY) return json({ error: "PUBLISHING_ENCRYPTION_NOT_CONFIGURED" }, 503);
+  const state = randomToken(32);
+  const created = new Date().toISOString();
+  const expires = new Date(Date.now() + 10 * 60 * 1000).toISOString();
+  await env.DB.prepare("INSERT INTO user_oauth_states(id,user_id,platform,state_hash,redirect_uri,expires_at,created_at) VALUES(?,?,?,?,?,?,?)")
+    .bind(crypto.randomUUID(), user.id, "gumroad", await hash(state), env.GUMROAD_OAUTH_REDIRECT_URI, expires, created).run();
+  const auth = new URL("https://gumroad.com/oauth/authorize");
+  auth.searchParams.set("client_id", env.GUMROAD_CLIENT_ID);
+  auth.searchParams.set("redirect_uri", env.GUMROAD_OAUTH_REDIRECT_URI);
+  auth.searchParams.set("response_type", "code");
+  auth.searchParams.set("scope", "edit_products");
+  auth.searchParams.set("state", state);
+  return json({ ok: true, authorizationUrl: auth.toString(), expiresAt: expires });
+}
+async function callbackGumroad(request, env, url) {
+  const state = url.searchParams.get("state") || "";
+  const code = url.searchParams.get("code") || "";
+  if (url.searchParams.get("error")) return page("Gumroad connection cancelled", "Gumroad authorization was not completed.");
+  if (!state || !code || state.length > 200) return page("Connection failed", "The authorization response was incomplete.");
+  const row = await env.DB.prepare(
+    "UPDATE user_oauth_states SET consumed_at=? WHERE state_hash=? AND platform='gumroad' AND consumed_at IS NULL AND expires_at>? RETURNING user_id,redirect_uri"
+  ).bind(new Date().toISOString(), await hash(state), new Date().toISOString()).first();
+  if (!row) return page("Connection expired", "Please return to MyEarning AI and start the connection again.");
+  if (!env.GUMROAD_CLIENT_ID || !env.GUMROAD_CLIENT_SECRET) return page("Setup required", "The Gumroad connection service is not fully configured.");
+  try {
+    const tokenResponse = await fetch("https://api.gumroad.com/oauth/token", {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        code, client_id: env.GUMROAD_CLIENT_ID, client_secret: env.GUMROAD_CLIENT_SECRET,
+        redirect_uri: row.redirect_uri, grant_type: "authorization_code"
+      })
+    });
+    if (!tokenResponse.ok) return page("Authorization failed", "Gumroad could not complete the account connection. Please retry.");
+    const token = await tokenResponse.json();
+    if (!token.access_token) return page("Authorization failed", "Gumroad did not return an access token.");
+    const profileResponse = await fetch("https://api.gumroad.com/v2/user?access_token=" + encodeURIComponent(token.access_token));
+    if (!profileResponse.ok) return page("Account lookup failed", "Gumroad authorized the account, but the seller profile could not be read.");
+    const profile = await profileResponse.json();
+    const seller = profile.user || profile;
+    if (profile.success === false) return page("Account lookup failed", "Gumroad did not confirm the seller account.");
+    const externalId = safe(seller.user_id || seller.id || seller.email, 180);
+    if (!externalId) return page("Account lookup failed", "Gumroad did not return a stable seller account identifier.");
+    const accessCipher = await encrypt(env, token.access_token);
+    const timestamp = new Date().toISOString();
+    await env.DB.prepare(
+      "INSERT INTO user_platform_connections(id,user_id,platform,external_account_id,account_label,access_token_ciphertext,refresh_token_ciphertext,token_expires_at,scopes_json,connection_status,metadata_json,created_at,updated_at) " +
+      "VALUES(?,?,'gumroad',?,?,?,NULL,?,?, 'active',?,?,?) ON CONFLICT(user_id,platform) DO UPDATE SET " +
+      "external_account_id=excluded.external_account_id,account_label=excluded.account_label,access_token_ciphertext=excluded.access_token_ciphertext," +
+      "token_expires_at=excluded.token_expires_at,scopes_json=excluded.scopes_json,connection_status='active',metadata_json=excluded.metadata_json,updated_at=excluded.updated_at"
+    ).bind(
+      crypto.randomUUID(), row.user_id, externalId, safe(seller.name || seller.username || seller.email || "Gumroad seller"),
+      accessCipher, token.expires_in ? new Date(Date.now() + Number(token.expires_in) * 1000).toISOString() : null,
+      JSON.stringify(["edit_products"]), JSON.stringify({ profileUrl: safe(seller.url || seller.profile_url || ""), currency: safe(seller.currency || seller.default_currency || "") }), timestamp, timestamp
+    ).run();
+    await env.DB.prepare("INSERT INTO user_audit_log(user_id,event,detail_json,created_at) VALUES(?,?,?,?)")
+      .bind(row.user_id, "gumroad_account_connected", JSON.stringify({ sellerId: externalId }), timestamp).run();
+    return page("Gumroad connected", "Your Gumroad seller account is securely connected to this MyEarning AI account.", true, "gumroad");
+  } catch {
+    return page("Connection could not be saved", "A secure connection error occurred. No token details were displayed. Please retry.");
+  }
+}
+async function gumroadToken(env, userId) {
+  const row = await env.DB.prepare(
+    "SELECT access_token_ciphertext,token_expires_at,connection_status FROM user_platform_connections WHERE user_id=? AND platform='gumroad'"
+  ).bind(userId).first();
+  if (!row || row.connection_status !== "active") throw new Error("GUMROAD_NOT_CONNECTED");
+  const expiresAt = Date.parse(row.token_expires_at || "");
+  if (row.token_expires_at && (!Number.isFinite(expiresAt) || expiresAt <= Date.now() + 60000)) {
+    await env.DB.prepare("UPDATE user_platform_connections SET connection_status='reauthorization_required',updated_at=? WHERE user_id=? AND platform='gumroad'")
+      .bind(new Date().toISOString(), userId).run();
+    throw new Error("GUMROAD_REAUTHORIZATION_REQUIRED");
+  }
+  return decrypt(env, row.access_token_ciphertext);
+}
+async function gumroadApi(path, token, method, form) {
+  const url = new URL("https://api.gumroad.com/v2" + path);
+  url.searchParams.set("access_token", token);
+  const response = await fetch(url, {
+    method,
+    headers: form ? { "content-type": "application/x-www-form-urlencoded" } : {},
+    body: form ? form.toString() : undefined
+  });
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok || body.success === false) throw new Error("GUMROAD_API_" + response.status);
+  return body;
+}
+async function createGumroadDraft(request, env, user) {
+  const jobId = safe(request.headers.get("x-source-job-id"), 80);
+  const decodeProductHeader = value => { try { return decodeURIComponent(String(value || "")); } catch { return ""; } };
+  const productName = safe(decodeProductHeader(request.headers.get("x-product-name")), 100);
+  const description = safe(decodeProductHeader(request.headers.get("x-product-description")), 5000);
+  const priceMinor = Number(request.headers.get("x-product-price-minor"));
+  if (!jobId || !productName || !description || !Number.isSafeInteger(priceMinor) || priceMinor < 1 || priceMinor > 100000000) {
+    return json({ error: "INVALID_GUMROAD_PRODUCT_METADATA" }, 400);
+  }
+  if (!(request.headers.get("content-type") || "").toLowerCase().startsWith("application/zip")) return json({ error: "ZIP_PRODUCT_FILE_REQUIRED" }, 415);
+  const bytes = await request.arrayBuffer();
+  if (!bytes.byteLength || bytes.byteLength > 95 * 1024 * 1024) return json({ error: "PRODUCT_FILE_SIZE_OUT_OF_RANGE" }, 413);
+  const job = await env.DB.prepare("SELECT id,status,review_decision,reviewed_at FROM user_jobs WHERE id=? AND user_id=?")
+    .bind(jobId, user.id).first();
+  if (!job) return json({ error: "JOB_NOT_FOUND" }, 404);
+  if (job.status !== "ready_for_review" || job.review_decision !== "approved" || !job.reviewed_at) return json({ error: "CONTENT_APPROVAL_REQUIRED" }, 409);
+  const existing = await env.DB.prepare("SELECT id,external_product_id,external_url,status,product_name,price_minor FROM user_gumroad_drafts WHERE user_id=? AND source_job_id=?")
+    .bind(user.id, jobId).first();
+  if (existing) return json({ ok: true, alreadyCreated: true, draftId: existing.id, productId: existing.external_product_id, productUrl: existing.external_url, status: existing.status });
+  let token;
+  try { token = await gumroadToken(env, user.id); }
+  catch (error) { return json({ error: safe(error.message, 120) }, 409); }
+  const connection = await env.DB.prepare("SELECT metadata_json FROM user_platform_connections WHERE user_id=? AND platform='gumroad'").bind(user.id).first();
+  let currency = "ACCOUNT_DEFAULT";
+  try { currency = safe(JSON.parse(connection?.metadata_json || "{}").currency || "ACCOUNT_DEFAULT", 8).toUpperCase(); } catch {}
+  try {
+    const presignForm = new URLSearchParams({ filename: "myearning-product.zip", file_size: String(bytes.byteLength) });
+    const presign = await gumroadApi("/files/presign", token, "POST", presignForm);
+    const part = presign.parts?.[0];
+    if (!presign.upload_id || !presign.key || !part?.presigned_url || presign.parts.length !== 1) throw new Error("GUMROAD_UPLOAD_SESSION_INVALID");
+    const uploadUrl = new URL(part.presigned_url);
+    if (uploadUrl.protocol !== "https:" || !(uploadUrl.hostname === "s3.amazonaws.com" || uploadUrl.hostname.endsWith(".amazonaws.com"))) {
+      throw new Error("GUMROAD_UPLOAD_HOST_INVALID");
+    }
+    const uploaded = await fetch(uploadUrl, { method: "PUT", headers: { "content-type": "application/zip" }, body: bytes });
+    const etag = uploaded.headers.get("etag");
+    if (!uploaded.ok || !etag) throw new Error("GUMROAD_FILE_UPLOAD_FAILED");
+    const completeForm = new URLSearchParams();
+    completeForm.set("upload_id", presign.upload_id);
+    completeForm.set("key", presign.key);
+    completeForm.set("parts[][part_number]", String(part.part_number || 1));
+    completeForm.set("parts[][etag]", etag);
+    const complete = await gumroadApi("/files/complete", token, "POST", completeForm);
+    if (!complete.file_url) throw new Error("GUMROAD_FILE_FINALIZATION_FAILED");
+    const productForm = new URLSearchParams();
+    productForm.set("name", productName);
+    productForm.set("price", String(priceMinor));
+    productForm.set("description", description);
+    productForm.set("published", "false");
+    productForm.set("files[][url]", complete.file_url);
+    productForm.set("files[][name]", "MyEarning product package.zip");
+    const product = await gumroadApi("/products", token, "POST", productForm);
+    const external = product.product || product;
+    const externalId = safe(external.id, 100);
+    if (!externalId) throw new Error("GUMROAD_PRODUCT_CREATE_FAILED");
+    const timestamp = new Date().toISOString();
+    const draftId = crypto.randomUUID();
+    const productUrl = safe(external.short_url || external.url || "", 500);
+    await env.DB.prepare(
+      "INSERT INTO user_gumroad_drafts(id,user_id,source_job_id,external_product_id,external_url,product_name,price_minor,currency,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?, 'draft',?,?)"
+    ).bind(draftId, user.id, jobId, externalId, productUrl, productName, priceMinor, currency, timestamp, timestamp).run();
+    await env.DB.prepare("INSERT INTO user_audit_log(user_id,job_id,event,detail_json,created_at) VALUES(?,?,?,?,?)")
+      .bind(user.id, jobId, "gumroad_draft_created", JSON.stringify({ productId: externalId, priceMinor, currency }), timestamp).run();
+    return json({ ok: true, draftId, productId: externalId, productUrl, status: "draft", priceMinor, currency });
+  } catch (error) {
+    return json({ error: safe(error?.message || "GUMROAD_DRAFT_CREATE_FAILED", 120) }, 502);
+  }
+}
+async function listGumroadDrafts(env, user) {
+  const rows = await env.DB.prepare(
+    "SELECT id,source_job_id,external_product_id,external_url,product_name,price_minor,currency,status,publish_confirmed_at,created_at,updated_at FROM user_gumroad_drafts WHERE user_id=? ORDER BY created_at DESC"
+  ).bind(user.id).all();
+  return json({ drafts: rows.results || [] });
+}
+async function publishGumroadDraft(request, env, user, draftId) {
+  if (request.headers.get("x-publish-confirmed") !== "true") return json({ error: "EXPLICIT_PUBLISH_CONFIRMATION_REQUIRED" }, 400);
+  const draft = await env.DB.prepare("SELECT * FROM user_gumroad_drafts WHERE id=? AND user_id=?").bind(draftId, user.id).first();
+  if (!draft) return json({ error: "GUMROAD_DRAFT_NOT_FOUND" }, 404);
+  if (draft.status === "published") return json({ ok: true, alreadyPublished: true, productUrl: draft.external_url });
+  let token;
+  try { token = await gumroadToken(env, user.id); }
+  catch (error) { return json({ error: safe(error.message, 120) }, 409); }
+  try {
+    const enabled = await gumroadApi("/products/" + encodeURIComponent(draft.external_product_id) + "/enable", token, "PUT", null);
+    const timestamp = new Date().toISOString();
+    await env.DB.prepare("UPDATE user_gumroad_drafts SET status='published',publish_confirmed_at=?,updated_at=? WHERE id=? AND user_id=?")
+      .bind(timestamp, timestamp, draftId, user.id).run();
+    await env.DB.prepare(
+      "INSERT INTO user_publish_jobs(id,user_id,source_job_id,platform,status,idempotency_key,content_approved_at,publish_confirmed_at,external_item_id,external_url,request_metadata_json,result_metadata_json,created_at,updated_at,completed_at) " +
+      "VALUES(?,?,?,'gumroad','published',?,?,?,?,?,?,?,?,?,?)"
+    ).bind(crypto.randomUUID(), user.id, draft.source_job_id, user.id + ':' + draft.source_job_id + ':gumroad',
+      draft.created_at, timestamp, draft.external_product_id, draft.external_url,
+      JSON.stringify({ priceMinor: draft.price_minor, currency: draft.currency }),
+      JSON.stringify({ success: enabled.success !== false }), timestamp, timestamp, timestamp).run();
+    await env.DB.prepare("INSERT INTO user_audit_log(user_id,job_id,event,detail_json,created_at) VALUES(?,?,?,?,?)")
+      .bind(user.id, draft.source_job_id, "gumroad_product_published", JSON.stringify({ productId: draft.external_product_id }), timestamp).run();
+    return json({ ok: true, productUrl: draft.external_url, status: "published" });
+  } catch (error) {
+    return json({ error: safe(error?.message || "GUMROAD_PUBLISH_FAILED", 120) }, 502);
+  }
+}
+async function freshYouTubeAccessToken(env, userId) {
+  const row = await env.DB.prepare(
+    "SELECT access_token_ciphertext,refresh_token_ciphertext,token_expires_at,connection_status FROM user_platform_connections WHERE user_id=? AND platform='youtube'"
+  ).bind(userId).first();
+  if (!row || row.connection_status !== "active") throw new Error("YOUTUBE_NOT_CONNECTED");
+  const expiresAt = Date.parse(row.token_expires_at || "");
+  if (row.access_token_ciphertext && Number.isFinite(expiresAt) && expiresAt > Date.now() + 120000) {
+    return await decrypt(env, row.access_token_ciphertext);
+  }
+  if (!row.refresh_token_ciphertext || !env.GOOGLE_OAUTH_CLIENT_ID || !env.GOOGLE_OAUTH_CLIENT_SECRET) {
+    await env.DB.prepare("UPDATE user_platform_connections SET connection_status='reauthorization_required',updated_at=? WHERE user_id=? AND platform='youtube'")
+      .bind(new Date().toISOString(), userId).run();
+    throw new Error("YOUTUBE_REAUTHORIZATION_REQUIRED");
+  }
+  const refreshToken = await decrypt(env, row.refresh_token_ciphertext);
+  const response = await fetch("https://oauth2.googleapis.com/token", {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      client_id: env.GOOGLE_OAUTH_CLIENT_ID,
+      client_secret: env.GOOGLE_OAUTH_CLIENT_SECRET,
+      refresh_token: refreshToken,
+      grant_type: "refresh_token"
+    })
+  });
+  if (!response.ok) {
+    await env.DB.prepare("UPDATE user_platform_connections SET connection_status='reauthorization_required',updated_at=? WHERE user_id=? AND platform='youtube'")
+      .bind(new Date().toISOString(), userId).run();
+    throw new Error("YOUTUBE_TOKEN_REFRESH_FAILED");
+  }
+  const token = await response.json();
+  if (!token.access_token) throw new Error("YOUTUBE_TOKEN_REFRESH_FAILED");
+  const timestamp = new Date().toISOString();
+  await env.DB.prepare("UPDATE user_platform_connections SET access_token_ciphertext=?,token_expires_at=?,updated_at=? WHERE user_id=? AND platform='youtube'")
+    .bind(await encrypt(env, token.access_token), new Date(Date.now() + Number(token.expires_in || 3600) * 1000).toISOString(), timestamp, userId).run();
+  return token.access_token;
+}
+async function publishYouTubeVideo(request, env, user) {
+  if (request.headers.get("x-publish-confirmed") !== "true") return json({ error: "EXPLICIT_PUBLISH_CONFIRMATION_REQUIRED" }, 400);
+  const jobId = safe(request.headers.get("x-source-job-id"), 80);
+  const decodeHeader = value => {
+    try { return decodeURIComponent(String(value || "").replace(/\\+/g, " ")); }
+    catch { return ""; }
+  };
+  const title = safe(decodeHeader(request.headers.get("x-video-title")), 100);
+  const description = safe(decodeHeader(request.headers.get("x-video-description")), 4500);
+  const privacy = safe(request.headers.get("x-video-privacy") || "private", 16);
+  if (!jobId || !title || !description || !["private", "unlisted", "public"].includes(privacy)) return json({ error: "INVALID_PUBLISH_METADATA" }, 400);
+  const contentType = request.headers.get("content-type") || "";
+  if (!contentType.toLowerCase().startsWith("video/mp4")) return json({ error: "MP4_VIDEO_REQUIRED" }, 415);
+  const video = await request.arrayBuffer();
+  if (!video.byteLength || video.byteLength > 80 * 1024 * 1024) return json({ error: "VIDEO_SIZE_OUT_OF_RANGE" }, 413);
+  const job = await env.DB.prepare(
+    "SELECT id,title,summary,status,review_decision,reviewed_at,artifact_json FROM user_jobs WHERE id=? AND user_id=?"
+  ).bind(jobId, user.id).first();
+  if (!job) return json({ error: "JOB_NOT_FOUND" }, 404);
+  if (job.status !== "ready_for_review" || job.review_decision !== "approved" || !job.reviewed_at) {
+    return json({ error: "CONTENT_APPROVAL_REQUIRED" }, 409);
+  }
+  const existing = await env.DB.prepare("SELECT id,status,external_item_id,external_url FROM user_publish_jobs WHERE user_id=? AND source_job_id=? AND platform='youtube'")
+    .bind(user.id, jobId).first();
+  if (existing?.status === "published") return json({ ok: true, alreadyPublished: true, videoId: existing.external_item_id, videoUrl: existing.external_url });
+  if (existing && ["queued", "uploading"].includes(existing.status)) return json({ error: "PUBLISH_ALREADY_IN_PROGRESS" }, 409);
+  const timestamp = new Date().toISOString();
+  const publishId = existing?.id || crypto.randomUUID();
+  if (existing) {
+    await env.DB.prepare("UPDATE user_publish_jobs SET status='uploading',error_code=NULL,publish_confirmed_at=?,updated_at=? WHERE id=? AND user_id=?")
+      .bind(timestamp, timestamp, publishId, user.id).run();
+  } else {
+    await env.DB.prepare(
+      "INSERT INTO user_publish_jobs(id,user_id,source_job_id,platform,status,idempotency_key,content_approved_at,publish_confirmed_at,request_metadata_json,created_at,updated_at) VALUES(?,?,?,'youtube','uploading',?,?,?,?,?,?)"
+    ).bind(publishId, user.id, jobId, user.id + ':' + jobId + ':youtube', job.reviewed_at, timestamp,
+      JSON.stringify({ title, privacyStatus: privacy, contentType: "video/mp4", bytes: video.byteLength }), timestamp, timestamp).run();
+  }
+  try {
+    const accessToken = await freshYouTubeAccessToken(env, user.id);
+    const metadata = {
+      snippet: { title, description, categoryId: "27" },
+      status: { privacyStatus: privacy }
+    };
+    const init = await fetch("https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status", {
+      method: "POST",
+      headers: {
+        authorization: "Bearer " + accessToken,
+        "content-type": "application/json; charset=UTF-8",
+        "x-upload-content-type": "video/mp4",
+        "x-upload-content-length": String(video.byteLength)
+      },
+      body: JSON.stringify(metadata)
+    });
+    const uploadUrl = init.headers.get("location");
+    let uploadHost = "";
+    try { uploadHost = new URL(uploadUrl || "").hostname; } catch {}
+    if (!init.ok || !uploadUrl || !["youtube.googleapis.com", "www.googleapis.com"].includes(uploadHost)) throw new Error("YOUTUBE_UPLOAD_SESSION_FAILED");
+    const uploaded = await fetch(uploadUrl, {
+      method: "PUT",
+      headers: { "content-type": "video/mp4", "content-length": String(video.byteLength) },
+      body: video
+    });
+    if (!uploaded.ok) throw new Error("YOUTUBE_MEDIA_UPLOAD_FAILED_" + uploaded.status);
+    const result = await uploaded.json();
+    const videoId = safe(result.id, 80);
+    if (!videoId) throw new Error("YOUTUBE_UPLOAD_RESULT_INVALID");
+    const videoUrl = "https://www.youtube.com/watch?v=" + encodeURIComponent(videoId);
+    await env.DB.prepare("UPDATE user_publish_jobs SET status='published',external_item_id=?,external_url=?,result_metadata_json=?,completed_at=?,updated_at=? WHERE id=? AND user_id=?")
+      .bind(videoId, videoUrl, JSON.stringify({ privacyStatus: privacy }), new Date().toISOString(), new Date().toISOString(), publishId, user.id).run();
+    await env.DB.prepare("INSERT INTO user_audit_log(user_id,job_id,event,detail_json,created_at) VALUES(?,?,?,?,?)")
+      .bind(user.id, jobId, "youtube_video_published", JSON.stringify({ videoId, privacyStatus: privacy }), new Date().toISOString()).run();
+    return json({ ok: true, videoId, videoUrl, privacyStatus: privacy });
+  } catch (error) {
+    const code = safe(error?.message || "YOUTUBE_PUBLISH_FAILED", 120);
+    await env.DB.prepare("UPDATE user_publish_jobs SET status='failed',error_code=?,updated_at=? WHERE id=? AND user_id=?")
+      .bind(code, new Date().toISOString(), publishId, user.id).run();
+    return json({ error: code }, 502);
+  }
+}
+async function listConnections(env, user) {
+  const rows = await env.DB.prepare(
+    "SELECT platform,external_account_id,account_label,token_expires_at,scopes_json,connection_status,metadata_json,updated_at " +
+    "FROM user_platform_connections WHERE user_id=? ORDER BY platform"
+  ).bind(user.id).all();
+  return (rows.results || []).map(row => ({
+    platform: row.platform, accountId: row.external_account_id, label: row.account_label,
+    expiresAt: row.token_expires_at, scopes: JSON.parse(row.scopes_json || "[]"),
+    status: row.connection_status, metadata: JSON.parse(row.metadata_json || "{}"), updatedAt: row.updated_at
+  }));
+}
+async function disconnectPlatform(env, user, platform) {
+  const row = await env.DB.prepare("SELECT access_token_ciphertext,refresh_token_ciphertext FROM user_platform_connections WHERE user_id=? AND platform=?")
+    .bind(user.id, platform).first();
+  if (!row) return json({ ok: true, disconnected: false });
+  if (platform === "youtube") {
+    try {
+      const token = row.refresh_token_ciphertext ? await decrypt(env, row.refresh_token_ciphertext) :
+        row.access_token_ciphertext ? await decrypt(env, row.access_token_ciphertext) : "";
+      if (token) await fetch("https://oauth2.googleapis.com/revoke?token=" + encodeURIComponent(token), { method: "POST" });
+    } catch { /* Local deletion still prevents this account from being used by the agent. */ }
+  }
+  await env.DB.prepare("DELETE FROM user_platform_connections WHERE user_id=? AND platform=?").bind(user.id, platform).run();
+  await env.DB.prepare("INSERT INTO user_audit_log(user_id,event,detail_json,created_at) VALUES(?,?,?,?)")
+    .bind(user.id, "publishing_account_disconnected", JSON.stringify({ platform }), new Date().toISOString()).run();
+  return json({ ok: true, disconnected: true });
+}
+export async function routePublishing(request, env, url, user = null) {
+  if (url.pathname === "/v1/publishing/youtube/callback" && request.method === "GET") return callbackYouTube(request, env, url);
+  if (url.pathname === "/v1/publishing/gumroad/callback" && request.method === "GET") return callbackGumroad(request, env, url);
+  if (!url.pathname.startsWith("/v2/publishing/")) return null;
+  if (!user) return json({ error: "UNAUTHORIZED" }, 401);
+  if (url.pathname === "/v2/publishing/connections" && request.method === "GET") return json({ connections: await listConnections(env, user) });
+  if (url.pathname === "/v2/publishing/youtube/connect" && request.method === "POST") return startYouTube(request, env, user);
+  if (url.pathname === "/v2/publishing/gumroad/connect" && request.method === "POST") return startGumroad(request, env, user);
+  if (url.pathname === "/v2/publishing/gumroad/drafts" && request.method === "GET") return listGumroadDrafts(env, user);
+  if (url.pathname === "/v2/publishing/gumroad/drafts" && request.method === "POST") return createGumroadDraft(request, env, user);
+  const gumroadPublishMatch = url.pathname.match(new RegExp("^/v2/publishing/gumroad/drafts/([A-Za-z0-9-]+)/publish$"));
+  if (gumroadPublishMatch && request.method === "POST") return publishGumroadDraft(request, env, user, gumroadPublishMatch[1]);
+  if (url.pathname === "/v2/publishing/youtube/publish" && request.method === "POST") return publishYouTubeVideo(request, env, user);
+  const match = url.pathname.match(/^\/v2\/publishing\/connections\/(youtube|gumroad|amazon_kdp|google_play_books)$/);
+  if (match && request.method === "DELETE") return disconnectPlatform(env, user, match[1]);
+  return json({ error: "NOT_FOUND" }, 404);
+}
