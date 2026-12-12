@@ -19,7 +19,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
 @Composable
-fun AgentConnectionScreen(back: () -> Unit, reconnect: () -> Unit = {}) {
+fun AgentConnectionScreen(back: () -> Unit, reconnect: () -> Unit = {}, refreshPublishingSignal: Int = 0) {
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
     val store = remember { AgentConnectionStore(context) }
@@ -156,7 +156,7 @@ fun AgentConnectionScreen(back: () -> Unit, reconnect: () -> Unit = {}) {
     }
 
     LaunchedEffect(Unit) {
-        if (store.isConfigured()) {
+        if (store.isConfigured() && refreshPublishingSignal == 0) {
             runTask {
                 val health = api.health()
                 if (!health.optBoolean("ok")) throw IllegalStateException("Agent service is unavailable.")
@@ -170,6 +170,15 @@ fun AgentConnectionScreen(back: () -> Unit, reconnect: () -> Unit = {}) {
                 refreshReadiness()
                 refreshPublishing()
                 "Signed in. " + if (configured) "Your AI provider is configured." else "Add your Gemini free-tier API key."
+            }
+        }
+    }
+
+    LaunchedEffect(refreshPublishingSignal) {
+        if (refreshPublishingSignal > 0 && store.isConfigured()) {
+            runTask {
+                refreshPublishing()
+                "YouTube and Gumroad connection status refreshed after returning from authorization."
             }
         }
     }
