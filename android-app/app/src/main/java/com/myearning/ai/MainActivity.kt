@@ -38,13 +38,26 @@ private val Page = Color(0xFFF6F7FC)
 
 class MainActivity : ComponentActivity() {
     private var openTradingFromNotification by mutableStateOf(false)
+    private var openPublishingFromOAuth by mutableStateOf(false)
+
+    private fun isPublishingOAuthReturn(intent: Intent?): Boolean {
+        val uri = intent?.data ?: return false
+        return uri.scheme == "myearningai" && uri.host == "oauth" && uri.path == "/success" &&
+            uri.getQueryParameter("platform") in setOf("youtube", "gumroad")
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         openTradingFromNotification = intent?.getBooleanExtra("open_trading", false) == true
+        openPublishingFromOAuth = isPublishingOAuthReturn(intent)
         AgentSyncScheduler.ensureScheduled(this)
         setContent {
-            MyEarningApp(openTradingFromNotification) { openTradingFromNotification = false }
+            MyEarningApp(
+                openTradingFromNotification = openTradingFromNotification,
+                openPublishingFromOAuth = openPublishingFromOAuth,
+                onTradingDestinationConsumed = { openTradingFromNotification = false },
+                onPublishingDestinationConsumed = { openPublishingFromOAuth = false }
+            )
         }
     }
 
@@ -52,6 +65,7 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         if (intent.getBooleanExtra("open_trading", false)) openTradingFromNotification = true
+        if (isPublishingOAuthReturn(intent)) openPublishingFromOAuth = true
     }
 }
 
@@ -134,12 +148,18 @@ private fun writeIdeas(context: Context, ideas: List<Idea>) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun MyEarningApp(openTradingFromNotification: Boolean = false, onTradingDestinationConsumed: () -> Unit = {}) {
+private fun MyEarningApp(
+    openTradingFromNotification: Boolean = false,
+    openPublishingFromOAuth: Boolean = false,
+    onTradingDestinationConsumed: () -> Unit = {},
+    onPublishingDestinationConsumed: () -> Unit = {}
+) {
     val context = LocalContext.current
     var page by rememberSaveable { mutableStateOf("Home") }
     val connectionStore = remember { AgentConnectionStore(context) }
     var unlocked by remember { mutableStateOf(connectionStore.isDeviceTrusted()) }
     var pendingTradingDestination by remember { mutableStateOf(openTradingFromNotification) }
+    var pendingPublishingDestination by remember { mutableStateOf(openPublishingFromOAuth) }
     var ideas by remember { mutableStateOf(readIdeas(context)) }
     var paused by rememberSaveable { mutableStateOf(accountPrefs(context).getBoolean("paused", true)) }
 
@@ -151,6 +171,14 @@ private fun MyEarningApp(openTradingFromNotification: Boolean = false, onTrading
         }
     }
 
+    LaunchedEffect(openPublishingFromOAuth) {
+        if (openPublishingFromOAuth) {
+            pendingPublishingDestination = !unlocked
+            if (unlocked) page = "Agent Connection"
+            onPublishingDestinationConsumed()
+        }
+    }
+
     val nav = listOf("Home", "Research", "Studios", "More")
     val navIcons = listOf(Icons.Default.Home, Icons.Default.Search, Icons.Default.MenuBook, Icons.Default.MoreHoriz)
 
@@ -159,8 +187,13 @@ private fun MyEarningApp(openTradingFromNotification: Boolean = false, onTrading
             PassphraseGateScreen(
                 onUnlocked = {
                     unlocked = true
-                    page = if (pendingTradingDestination) "Trading" else "Home"
+                    page = when {
+                        pendingTradingDestination -> "Trading"
+                        pendingPublishingDestination -> "Agent Connection"
+                        else -> "Home"
+                    }
                     pendingTradingDestination = false
+                    pendingPublishingDestination = false
                 }
             )
         } else {
