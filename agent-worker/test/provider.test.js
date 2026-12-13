@@ -213,7 +213,7 @@ test("provider connection test pins the free-tier model and ignores a legacy mod
     assert.equal(response.status, 200);
     assert.equal(body.ok, true);
     assert.equal(body.model, "gemini-3.5-flash-lite");
-    assert.match(requestedUrl, /models\/gemini-3\.1-flash:generateContent/);
+    assert.match(requestedUrl, /models\/gemini-3\.5-flash-lite:generateContent/);
   } finally {
     globalThis.fetch = originalFetch;
   }
