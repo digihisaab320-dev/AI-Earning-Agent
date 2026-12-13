@@ -1,0 +1,70 @@
+const decoder = new TextDecoder("utf-8", { fatal: true });
+function readU16(bytes, offset) { return bytes[offset] | (bytes[offset + 1] << 8); }
+function readU32(bytes, offset) { return (bytes[offset] | (bytes[offset + 1] << 8) | (bytes[offset + 2] << 16) | (bytes[offset + 3] << 24)) >>> 0; }
+export async function inspectProductZip(input) {
+  const bytes = input instanceof Uint8Array ? input : new Uint8Array(input);
+  if (bytes.byteLength < 300 || bytes.byteLength > 50 * 1024 * 1024) throw new Error("PRODUCT_EXPORT_SIZE_INVALID");
+  const minimum = Math.max(0, bytes.length - 65557);
+  let endOffset = -1;
+  for (let offset = bytes.length - 22; offset >= minimum; offset--) {
+    if (readU32(bytes, offset) === 0x06054b50) { endOffset = offset; break; }
+  }
+  if (endOffset < 0) throw new Error("PRODUCT_EXPORT_ZIP_DIRECTORY_MISSING");
+  const disk = readU16(bytes, endOffset + 4);
+  const centralDisk = readU16(bytes, endOffset + 6);
+  const diskEntries = readU16(bytes, endOffset + 8);
+  const entryCount = readU16(bytes, endOffset + 10);
+  const centralSize = readU32(bytes, endOffset + 12);
+  const centralOffset = readU32(bytes, endOffset + 16);
+  const commentLength = readU16(bytes, endOffset + 20);
+  if (disk !== 0 || centralDisk !== 0 || diskEntries !== entryCount || entryCount === 0xffff ||
+      centralSize === 0xffffffff || centralOffset === 0xffffffff ||
+      endOffset + 22 + commentLength !== bytes.length || centralOffset + centralSize !== endOffset) {
+    throw new Error("PRODUCT_EXPORT_ZIP_LAYOUT_INVALID");
+  }
+  const names = [];
+  const unique = new Set();
+  let cursor = centralOffset;
+  let hasReadme = false, hasCover = false, productFileCount = 0;
+  for (let index = 0; index < entryCount; index++) {
+    if (cursor + 46 > endOffset || readU32(bytes, cursor) !== 0x02014b50) throw new Error("PRODUCT_EXPORT_ZIP_ENTRY_INVALID");
+    const flags = readU16(bytes, cursor + 8), method = readU16(bytes, cursor + 10);
+    const compressedSize = readU32(bytes, cursor + 20), uncompressedSize = readU32(bytes, cursor + 24);
+    const nameLength = readU16(bytes, cursor + 28), extraLength = readU16(bytes, cursor + 30);
+    const entryCommentLength = readU16(bytes, cursor + 32), localOffset = readU32(bytes, cursor + 42);
+    const next = cursor + 46 + nameLength + extraLength + entryCommentLength;
+    if (next > endOffset || nameLength === 0 || (flags & 1) !== 0 || ![0, 8].includes(method) ||
+        compressedSize === 0xffffffff || uncompressedSize === 0xffffffff || localOffset === 0xffffffff) {
+      throw new Error("PRODUCT_EXPORT_ZIP_ENTRY_UNSUPPORTED");
+    }
+    let name;
+    try { name = decoder.decode(bytes.subarray(cursor + 46, cursor + 46 + nameLength)); }
+    catch { throw new Error("PRODUCT_EXPORT_ZIP_FILENAME_INVALID"); }
+    if (name.startsWith("/") || name.includes("\\") || name.split("/").some(part => part === "..") || unique.has(name)) {
+      throw new Error("PRODUCT_EXPORT_ZIP_PATH_INVALID");
+    }
+    unique.add(name);
+    if (localOffset + 30 > centralOffset || readU32(bytes, localOffset) !== 0x04034b50) throw new Error("PRODUCT_EXPORT_ZIP_LOCAL_HEADER_INVALID");
+    const localNameLength = readU16(bytes, localOffset + 26), localExtraLength = readU16(bytes, localOffset + 28);
+    const dataOffset = localOffset + 30 + localNameLength + localExtraLength;
+    if (localNameLength !== nameLength || dataOffset + compressedSize > centralOffset) throw new Error("PRODUCT_EXPORT_ZIP_DATA_INVALID");
+    let localName;
+    try { localName = decoder.decode(bytes.subarray(localOffset + 30, localOffset + 30 + localNameLength)); }
+    catch { throw new Error("PRODUCT_EXPORT_ZIP_FILENAME_INVALID"); }
+    if (localName !== name) throw new Error("PRODUCT_EXPORT_ZIP_NAME_MISMATCH");
+    if (!name.endsWith("/")) {
+      if (uncompressedSize <= 0) throw new Error("PRODUCT_EXPORT_EMPTY_FILE");
+      if (name === "README.md") { hasReadme = true; if (uncompressedSize < 40) throw new Error("PRODUCT_EXPORT_README_INVALID"); }
+      if (name === "product/cover.jpg") { hasCover = true; if (uncompressedSize < 1000) throw new Error("PRODUCT_EXPORT_COVER_INVALID"); }
+      if (name.startsWith("product/") && name !== "product/cover.jpg") productFileCount++;
+      names.push(name);
+    }
+    cursor = next;
+  }
+  if (cursor !== endOffset || !hasReadme || !hasCover || productFileCount < 2) throw new Error("PRODUCT_EXPORT_PACKAGE_INCOMPLETE");
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+  return {
+    sha256: Array.from(digest, value => value.toString(16).padStart(2, "0")).join(""),
+    bytes: bytes.byteLength, entries: names
+  };
+}
