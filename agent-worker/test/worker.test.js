@@ -84,7 +84,7 @@ test("job creation endpoint rejects unauthenticated writes", async () => {
 
 test("product export verification updates the signed-in account QA record only after package checks pass", async () => {
   const artifact = {
-    schemaVersion: 1, jobId: "job-123", studio: "product",
+    schemaVersion: 1, jobId: "a1234567-1234-4abc-8def-123456789abc", studio: "product",
     qualityChecks: [{ check: "final_deliverable_export", passed: false, detail: "Awaiting Android export." }],
     output: { title: "Test product" }, publishable: false
   };
@@ -99,7 +99,7 @@ test("product export verification updates the signed-in account QA record only a
               first: async () => {
                 if (sql.includes("FROM user_sessions")) return { id: "user-1", email: "owner@example.com" };
                 if (sql.includes("FROM user_jobs")) return {
-                  id: "job-123", studio: "product", status: "ready_for_review",
+                  id: "a1234567-1234-4abc-8def-123456789abc", studio: "product", status: "ready_for_review",
                   artifact_json: JSON.stringify(artifact), qa_json: JSON.stringify(artifact.qualityChecks)
                 };
                 return null;
@@ -115,7 +115,7 @@ test("product export verification updates the signed-in account QA record only a
       }
     }
   };
-  const response = await worker.fetch(new Request("https://agent.example/v2/jobs/job-123/export-verification", {
+  const response = await worker.fetch(new Request("https://agent.example/v2/jobs/a1234567-1234-4abc-8def-123456789abc/export-verification", {
     method: "POST",
     headers: { authorization: "Bearer test-session-token", "content-type": "application/json" },
     body: JSON.stringify({
@@ -135,8 +135,16 @@ test("product export verification updates the signed-in account QA record only a
 });
 
 test("product export verification rejects incomplete ZIP manifests", async () => {
-  const env = { DB: { prepare() { throw new Error("DB must not be touched for invalid manifests"); } } };
-  const response = await worker.fetch(new Request("https://agent.example/v2/jobs/job-123/export-verification", {
+  const env = {
+    DB: {
+      prepare(sql) {
+        return {
+          bind() { return { first: async () => sql.includes("FROM user_sessions") ? { id: "user-1", email: "owner@example.com" } : null }; }
+        };
+      }
+    }
+  };
+  const response = await worker.fetch(new Request("https://agent.example/v2/jobs/a1234567-1234-4abc-8def-123456789abc/export-verification", {
     method: "POST",
     headers: { authorization: "Bearer test-session-token", "content-type": "application/json" },
     body: JSON.stringify({
