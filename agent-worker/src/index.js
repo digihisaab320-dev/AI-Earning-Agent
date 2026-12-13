@@ -925,7 +925,7 @@ async function handleUserApi(request, env, url, user) {
     return json({ jobs });
   }
   if (url.pathname === "/v2/jobs" && request.method === "POST") return json({ error: "MANUAL_GENERATION_DISABLED_AUTONOMOUS_QUEUE_ONLY" }, 403);
-  const exportMatch = url.pathname.match(/^\\/v2\\/jobs\\/([a-f0-9-]+)\\/export-verification$/i);
+  const exportMatch = url.pathname.match(new RegExp("^/v2/jobs/([a-f0-9-]+)/export-verification$", "i"));
   if (exportMatch && request.method === "POST") {
     if (!(request.headers.get("content-type") || "").toLowerCase().startsWith("application/zip")) return json({ error: "ZIP_PRODUCT_FILE_REQUIRED" }, 415);
     let report;
