@@ -269,7 +269,7 @@ fun AgentConnectionScreen(back: () -> Unit, reconnect: () -> Unit = {}, refreshP
                     }
                 }
             }
-            item {
+            item(key = "provider_and_owner_migration_controls") {
                 Text("AI provider — zero-cost mode", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                 Text(
                     "Automatic generation uses Google Gemini free tier only. OpenAI API is disabled because it may become paid when free credits end. Do not use a Google project with Cloud Billing enabled.",
