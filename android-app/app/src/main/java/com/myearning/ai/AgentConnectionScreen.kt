@@ -41,6 +41,7 @@ fun AgentConnectionScreen(back: () -> Unit, reconnect: () -> Unit = {}, refreshP
     var readinessSummary by remember { mutableStateOf("Readiness will be checked after sign-in.") }
     var providerReadyForGeneration by remember { mutableStateOf(false) }
     var emergencyStopActive by remember { mutableStateOf(false) }
+    var automationReady by remember { mutableStateOf(false) }
     var accountId by remember { mutableStateOf("") }
     var ownerMigrationStatus by remember { mutableStateOf("Not checked") }
     var legacyGeminiKeyAvailable by remember { mutableStateOf(false) }
@@ -68,6 +69,7 @@ fun AgentConnectionScreen(back: () -> Unit, reconnect: () -> Unit = {}, refreshP
         val ready = readiness.optBoolean("readyForGeneration")
         providerReadyForGeneration = providerReady && encryptionReady
         emergencyStopActive = emergencyStop
+        automationReady = ready
         val blockers = mutableListOf<String>()
         if (!encryptionReady) blockers.add("Backend encryption is not ready")
         if (!providerReady) blockers.add("Add and test your own Gemini free-tier API key")
@@ -248,7 +250,7 @@ fun AgentConnectionScreen(back: () -> Unit, reconnect: () -> Unit = {}, refreshP
                         Text("Agent readiness", fontWeight = FontWeight.Bold)
                         Text(readinessSummary, color = if (readinessSummary.startsWith("Ready")) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
                         Text("Original owner data migration: " + ownerMigrationStatus, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        if (providerReadyForGeneration && !ready && !emergencyStopActive) {
+                        if (providerReadyForGeneration && !automationReady && !emergencyStopActive) {
                             Button(
                                 enabled = !busy,
                                 onClick = { runTask {
