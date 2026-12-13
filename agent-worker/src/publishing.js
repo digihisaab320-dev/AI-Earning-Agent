@@ -126,17 +126,23 @@ async function callbackYouTube(request, env, url) {
   }
 }
 async function startGumroad(request, env, user) {
-  const missingConfig = ["GUMROAD_CLIENT_ID", "GUMROAD_CLIENT_SECRET", "GUMROAD_OAUTH_REDIRECT_URI"].filter(name => !env[name]);
+  // Support the original Cloudflare secret/variable name as well as the newer
+  // explicit OAuth name. Never expose the redirect URI or credential values.
+  const redirectUri = env.GUMROAD_OAUTH_REDIRECT_URI || env.GUMROAD_REDIRECT_URI;
+  const missingConfig = [
+    ...["GUMROAD_CLIENT_ID", "GUMROAD_CLIENT_SECRET"].filter(name => !env[name]),
+    ...(!redirectUri ? ["GUMROAD_REDIRECT_URI"] : [])
+  ];
   if (missingConfig.length) return json({ error: "GUMROAD_OAUTH_NOT_CONFIGURED", missingConfiguration: missingConfig }, 503);
   if (!env.USER_CREDENTIALS_ENCRYPTION_KEY) return json({ error: "PUBLISHING_ENCRYPTION_NOT_CONFIGURED" }, 503);
   const state = randomToken(32);
   const created = new Date().toISOString();
   const expires = new Date(Date.now() + 10 * 60 * 1000).toISOString();
   await env.DB.prepare("INSERT INTO user_oauth_states(id,user_id,platform,state_hash,redirect_uri,expires_at,created_at) VALUES(?,?,?,?,?,?,?)")
-    .bind(crypto.randomUUID(), user.id, "gumroad", await hash(state), env.GUMROAD_OAUTH_REDIRECT_URI, expires, created).run();
+    .bind(crypto.randomUUID(), user.id, "gumroad", await hash(state), redirectUri, expires, created).run();
   const auth = new URL("https://gumroad.com/oauth/authorize");
   auth.searchParams.set("client_id", env.GUMROAD_CLIENT_ID);
-  auth.searchParams.set("redirect_uri", env.GUMROAD_OAUTH_REDIRECT_URI);
+  auth.searchParams.set("redirect_uri", redirectUri);
   auth.searchParams.set("response_type", "code");
   auth.searchParams.set("scope", "edit_products");
   auth.searchParams.set("state", state);
