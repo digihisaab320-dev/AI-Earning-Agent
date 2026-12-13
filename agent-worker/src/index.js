@@ -187,30 +187,32 @@ function validateOutput(studio, value) {
       !Array.isArray(value.sourceNotes) || value.sourceNotes.length < 1)) {
     throw new Error("BOOK_OUTPUT_INCOMPLETE");
   }
-  if (studio === "product" && (!safeText(value.customerProblem, 1000) || !safeText(value.audiefun recordProductExportVerification(jobId: String, file: java.io.File): JSONObject {
-        require(file.isFile && file.length() in 300..(50L * 1024L * 1024L)) { "PRODUCT_FILE_SIZE_INVALID" }
-        val connection = (URL(store.endpoint() + "/v2/jobs/$jobId/export-verification").openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"
-            connectTimeout = 30000
-            readTimeout = 300000
-            doOutput = true
-            setFixedLengthStreamingMode(file.length())
-            setRequestProperty("Accept", "application/json")
-            setRequestProperty("Content-Type", "application/zip")
-            setRequestProperty("Authorization", "Bearer ${store.token()}")
-        }
-        try {
-            connection.outputStream.use { output -> file.inputStream().use { input -> input.copyTo(output) } }
-            val code = connection.responseCode
-            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
-            val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
-            val parsed = try { JSONObject(body) } catch (_: Exception) { JSONObject().put("error", "INVALID_SERVER_RESPONSE") }
-            if (code !in 200..299) throw IllegalStateException(parsed.optString("error", "Product export verification failed (HTTP $code)."))
-            return parsed
-        } finally { connection.disconnect() }
-    }
-
-    function generateJob(env, job) {
+  if (studio === "product" && (!safeText(value.customerProblem, 1000) || !safeText(value.audience, 500) ||
+      !safeText(value.instructions, 5000) || !safeText(value.listingDescription, 5000) ||
+      !Array.isArray(value.files) || value.files.length < 2 ||
+      value.files.some(file => !safeText(file.name, 100) || safeText(file.content, 30000).length < 100) ||
+      !Array.isArray(value.qaChecklist) || value.qaChecklist.length < 2)) {
+    throw new Error("PRODUCT_OUTPUT_INCOMPLETE");
+  }
+  return { ...value, title, summary };
+}
+async function updateJobRow(env, job, assignments, values) {
+  const table = job.user_id ? "user_jobs" : "jobs";
+  const owner = job.user_id ? " AND user_id=?" : "";
+  const bindings = [...values, job.id];
+  if (job.user_id) bindings.push(job.user_id);
+  await env.DB.prepare("UPDATE " + table + " SET " + assignments + " WHERE id=?" + owner)
+    .bind(...bindings).run();
+}
+async function auditJob(env, job, event, detail = {}) {
+  if (job.user_id) {
+    await env.DB.prepare("INSERT INTO user_audit_log(user_id,job_id,event,detail_json,created_at) VALUES(?,?,?,?,?)")
+      .bind(job.user_id, job.id, event, JSON.stringify(detail), now()).run();
+  } else {
+    await audit(env, job.id, event, detail);
+  }
+}
+async function generateJob(env, job) {
   const started = now();
   await updateJobRow(env, job, "status='researching',updated_at=?", [started]);
   try {
