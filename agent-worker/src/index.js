@@ -180,7 +180,9 @@ function validateOutput(studio, value) {
     }
   }
   if (studio === "book" && (!safeText(value.subtitle, 240) || !safeText(value.audience, 500) ||
-      !Array.isArray(value.chapters) || value.chapters.length < 4 || value.chapters.length > 8 ||
+      !safeText(value.positioning, 1000) || safeText(value.description, 5000).length < 200 ||
+      !Array.isArray(value.keywords) || value.keywords.filter(item => safeText(item, 80)).length < 3 ||
+      !Array.isArray(value.chapters) || value.chapters.length < 4 || value.chapters.length > 6 ||
       value.chapters.some(chapter => !safeText(chapter.title, 160) ||
         safeText(chapter.body, 30000).split(/\s+/).filter(Boolean).length < 700) ||
       !Array.isArray(value.sourceNotes) || value.sourceNotes.length < 1)) {
@@ -236,7 +238,7 @@ async function generateJob(env, job) {
     if (job.studio === "shorts") {
       prompt = common + "\nCreate ONE complete 40-second English YouTube Short in a coherent mixed-knowledge channel style. Pick the strongest suitable topic from the trend list, but only if it can be explained accurately; otherwise choose a well-established science/history/technology fact and mark trend fit as low. JSON fields: title,summary,topic,hook,script,description,hashtags(array),scenes(array of 5 objects with seconds,visualBrief,caption,voiceover),factChecks(array),sourceSuggestions(array of real source URLs or empty),limitations(array). Script must be 80-100 words and fit 40 seconds at natural speech. No copyrighted characters, clips, music or copied scripts.";
     } else if (job.studio === "book") {
-      prompt = common + `\nCreate a book around this selected opportunity: "${topic}". It must be responsibly justified from the trend signals and catalog evidence. Do not claim proven demand. Create a complete concise original practical ebook package with 4-6 substantial chapters, each body at least 700 words, clear actionable content, examples, conclusion, glossary if useful, and sourceNotes containing only verifiable source URLs or explicit "needs manual verification". JSON fields: title,summary,subtitle,audience,positioning,chapters(array title/body),description,keywords(array),sourceNotes(array),limitations(array). Catalog signals: ${JSON.stringify(books)}`;
+      prompt = common + `\nCreate a book around this selected opportunity: "${topic}". It must be responsibly justified from the trend signals and catalog evidence. Do not claim proven demand. Create a complete concise original practical ebook package with exactly 4-6 substantial chapters, each body at least 700 words, clear actionable content, examples, conclusion, glossary if useful, a store description of at least 200 characters, at least 3 relevant keywords, and sourceNotes containing only verifiable source URLs or explicit "needs manual verification". JSON fields: title,summary,subtitle,audience,positioning,chapters(array title/body),description,keywords(array),sourceNotes(array),limitations(array). Catalog signals: ${JSON.stringify(books)}`;
     } else {
       prompt = common + `\nCreate a practical digital product for this selected opportunity: "${topic}". It must address a specific problem and be supported by the supplied signals or a clearly labelled evergreen workflow. Do not claim proven demand. Create complete usable source files, not merely an idea. Provide at least 2 files with file names and full contents; prefer CSV/Markdown/HTML templates that are genuinely usable. JSON fields: title,summary,customerProblem,audience,files(array name/mime/content),instructions,listingDescription,keywords(array),qaChecklist(array),limitations(array).`;
     }
