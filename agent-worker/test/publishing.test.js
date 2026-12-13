@@ -132,6 +132,29 @@ test("Gumroad OAuth start binds each seller authorization to the signed-in MyEar
   assert.notEqual(inserted[3], auth.searchParams.get("state"));
 });
 
+test("Gumroad OAuth start accepts the existing GUMROAD_REDIRECT_URI setting", async () => {
+  let inserted = null;
+  const env = {
+    GUMROAD_CLIENT_ID: "gumroad-client",
+    GUMROAD_CLIENT_SECRET: "gumroad-client-secret",
+    GUMROAD_REDIRECT_URI: "https://agent.example/v1/publishing/gumroad/callback",
+    USER_CREDENTIALS_ENCRYPTION_KEY: btoa(String.fromCharCode(...new Uint8Array(32))),
+    DB: { prepare(sql) {
+      assert.match(sql, /INSERT INTO user_oauth_states/);
+      return { bind(...values) { return { run: async () => { inserted = values; return { meta: { changes: 1 } }; } }; } };
+    } }
+  };
+  const response = await routePublishing(
+    new Request("https://agent.example/v2/publishing/gumroad/connect", { method: "POST" }),
+    env, new URL("https://agent.example/v2/publishing/gumroad/connect"), { id: "owner-A" }
+  );
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  const auth = new URL(body.authorizationUrl);
+  assert.equal(auth.searchParams.get("redirect_uri"), env.GUMROAD_REDIRECT_URI);
+  assert.equal(inserted[4], env.GUMROAD_REDIRECT_URI);
+});
+
 test("Gumroad OAuth start reports only missing Worker configuration names", async () => {
   const response = await routePublishing(
     new Request("https://agent.example/v2/publishing/gumroad/connect", { method: "POST" }),
@@ -139,7 +162,7 @@ test("Gumroad OAuth start reports only missing Worker configuration names", asyn
     new URL("https://agent.example/v2/publishing/gumroad/connect"), { id: "friend-B" }
   );
   assert.equal(response.status, 503);
-  assert.deepEqual((await response.json()).missingConfiguration, ["GUMROAD_CLIENT_ID", "GUMROAD_CLIENT_SECRET", "GUMROAD_OAUTH_REDIRECT_URI"]);
+  assert.deepEqual((await response.json()).missingConfiguration, ["GUMROAD_CLIENT_ID", "GUMROAD_CLIENT_SECRET", "GUMROAD_REDIRECT_URI"]);
 });
 
 test("Gumroad draft creation requires the owner's content approval", async () => {
