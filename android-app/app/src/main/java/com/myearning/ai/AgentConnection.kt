@@ -207,6 +207,47 @@ class AgentApiClient(private val store: AgentConnectionStore) {
 
     fun gumroadDrafts(): JSONObject = request("/v2/publishing/gumroad/drafts", "GET", null, true)
 
+    fun verifyProductExport(jobId: String, file: java.io.File): JSONObject {
+        require(file.isFile && file.length() in 300..(95L * 1024L * 1024L)) { "PRODUCT_EXPORT_FILE_INVALID" }
+        val names = java.util.zip.ZipFile(file).use { zip ->
+            val entries = zip.entries()
+            val result = mutableListOf<String>()
+            while (entries.hasMoreElements()) {
+                val entry = entries.nextElement()
+                if (!entry.isDirectory) {
+                    zip.getInputStream(entry).use { input ->
+                        val buffer = ByteArray(8192)
+                        while (input.read(buffer) != -1) { }
+                    }
+                    result += entry.name
+                }
+            }
+            result
+        }
+        val productFiles = names.count { it.startsWith("product/") && it != "product/cover.jpg" }
+        val hasReadme = names.any { it.equals("README.md", ignoreCase = true) }
+        val hasCover = names.any { it == "product/cover.jpg" }
+        require(names.size >= 4 && productFiles >= 2 && hasReadme && hasCover) { "PRODUCT_EXPORT_PACKAGE_INCOMPLETE" }
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buffer = ByteArray(8192)
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                digest.update(buffer, 0, count)
+            }
+        }
+        val sha256 = digest.digest().joinToString("") { "%02x".format(it) }
+        val body = JSONObject()
+            .put("sha256", sha256)
+            .put("sizeBytes", file.length())
+            .put("zipEntryCount", names.size)
+            .put("productFileCount", productFiles)
+            .put("hasReadme", hasReadme)
+            .put("hasCover", hasCover)
+        return request("/v2/jobs/$jobId/export-verification", "POST", body, true)
+    }
+
     fun createGumroadDraft(jobId: String, file: java.io.File, title: String, description: String, priceMinor: Long): JSONObject {
         require(file.isFile && file.length() in 1..(95L * 1024L * 1024L)) { "PRODUCT_FILE_SIZE_INVALID" }
         require(priceMinor in 1..100000000L) { "PRODUCT_PRICE_INVALID" }
