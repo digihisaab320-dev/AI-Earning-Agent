@@ -221,6 +221,7 @@ async function gumroadApi(path, token, method, form) {
   if (!response.ok || body.success === false) throw new Error("GUMROAD_API_" + response.status);
   return body;
 }
+async function hashBytesHex(bytes){const d=new Uint8Array(await crypto.subtle.digest("SHA-256",bytes));return Array.from(d,x=>x.toString(16).padStart(2,"0")).join("")}
 async function createGumroadDraft(request, env, user) {
   const jobId = safe(request.headers.get("x-source-job-id"), 80);
   const decodeProductHeader = value => { try { return decodeURIComponent(String(value || "")); } catch { return ""; } };
@@ -233,10 +234,13 @@ async function createGumroadDraft(request, env, user) {
   if (!(request.headers.get("content-type") || "").toLowerCase().startsWith("application/zip")) return json({ error: "ZIP_PRODUCT_FILE_REQUIRED" }, 415);
   const bytes = await request.arrayBuffer();
   if (!bytes.byteLength || bytes.byteLength > 95 * 1024 * 1024) return json({ error: "PRODUCT_FILE_SIZE_OUT_OF_RANGE" }, 413);
-  const job = await env.DB.prepare("SELECT id,status,review_decision,reviewed_at FROM user_jobs WHERE id=? AND user_id=?")
+  const job = await env.DB.prepare("SELECT id,status,review_decision,reviewed_at,artifact_json FROM user_jobs WHERE id=? AND user_id=?")
     .bind(jobId, user.id).first();
   if (!job) return json({ error: "JOB_NOT_FOUND" }, 404);
   if (job.status !== "ready_for_review" || job.review_decision !== "approved" || !job.reviewed_at) return json({ error: "CONTENT_APPROVAL_REQUIRED" }, 409);
+  let exportVerification;try{exportVerification=JSON.parse(job.artifact_json||"{}").exportVerification}catch{}
+  if(!exportVerification?.sha256||!Number.isSafeInteger(Number(exportVerification.sizeBytes)))return json({error:"PRODUCT_EXPORT_NOT_SERVER_VERIFIED"},409);
+  if(Number(exportVerification.sizeBytes)!==bytes.byteLength||exportVerification.sha256!==await hashBytesHex(bytes))return json({error:"PRODUCT_EXPORT_INTEGRITY_MISMATCH"},409);
   const existing = await env.DB.prepare("SELECT id,external_product_id,external_url,status,product_name,price_minor FROM user_gumroad_drafts WHERE user_id=? AND source_job_id=?")
     .bind(user.id, jobId).first();
   if (existing) return json({ ok: true, alreadyCreated: true, draftId: existing.id, productId: existing.external_product_id, productUrl: existing.external_url, status: existing.status });
