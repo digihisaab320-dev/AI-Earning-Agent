@@ -195,3 +195,52 @@ test("Gumroad draft cannot be made public without a separate Publish Now confirm
   assert.equal(response.status, 400);
   assert.equal((await response.json()).error, "EXPLICIT_PUBLISH_CONFIRMATION_REQUIRED");
 });
+
+
+test("Gumroad draft upload rejects an unverified product package", async () => {
+  const env = { DB: { prepare(sql) {
+    assert.match(sql, /artifact_json/);
+    return { bind(...args) {
+      assert.deepEqual(args, ["job-product", "owner-A"]);
+      return { first: async () => ({
+        id: "job-product", title: "Approved kit", status: "ready_for_review",
+        review_decision: "approved", reviewed_at: "2026-12-14T00:00:00Z",
+        artifact_json: JSON.stringify({ studio: "product", output: { listingDescription: "approved listing" } })
+      }) };
+    } };
+  } } };
+  const response = await routePublishing(
+    new Request("https://agent.example/v2/publishing/gumroad/drafts", {
+      method: "POST", headers: { "content-type": "application/zip", "x-source-job-id": "job-product",
+        "x-product-name": "Approved%20kit", "x-product-description": "approved%20listing", "x-product-price-minor": "999" },
+      body: new Uint8Array([80, 75, 3, 4])
+    }),
+    env, new URL("https://agent.example/v2/publishing/gumroad/drafts"), { id: "owner-A" }
+  );
+  assert.equal(response.status, 409);
+  assert.equal((await response.json()).error, "VERIFIED_PRODUCT_EXPORT_REQUIRED");
+});
+
+test("Gumroad draft upload rejects bytes that differ from the verified Android export", async () => {
+  const env = { DB: { prepare(sql) {
+    assert.match(sql, /artifact_json/);
+    return { bind() {
+      return { first: async () => ({
+        id: "job-product", title: "Approved kit", status: "ready_for_review",
+        review_decision: "approved", reviewed_at: "2026-12-14T00:00:00Z",
+        artifact_json: JSON.stringify({ studio: "product", output: { listingDescription: "approved listing" },
+          exportVerification: { sha256: "0".repeat(64), bytes: 4, entries: ["README.md", "product/cover.jpg", "product/a.csv", "product/b.csv"] } })
+      }) };
+    } }; 
+  } } };
+  const response = await routePublishing(
+    new Request("https://agent.example/v2/publishing/gumroad/drafts", {
+      method: "POST", headers: { "content-type": "application/zip", "x-source-job-id": "job-product",
+        "x-product-name": "Approved%20kit", "x-product-description": "approved%20listing", "x-product-price-minor": "999" },
+      body: new Uint8Array([80, 75, 3, 4])
+    }),
+    env, new URL("https://agent.example/v2/publishing/gumroad/drafts"), { id: "owner-A" }
+  );
+  assert.equal(response.status, 409);
+  assert.equal((await response.json()).error, "PRODUCT_EXPORT_DIGEST_MISMATCH");
+});
