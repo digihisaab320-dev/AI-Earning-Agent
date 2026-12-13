@@ -525,6 +525,24 @@ private fun SettingsScreen(paused: Boolean, changePaused: (Boolean) -> Unit) {
         ActivityResultContracts.RequestPermission()
     ) { granted -> notificationsAllowed = granted }
     var remoteStatus by remember { mutableStateOf(if (agentStore.isConfigured()) "Account session is saved on this device. Server status is checked when you change a control." else "Sign in under More → Account & AI Provider to control server-side automation.") }
+    LaunchedEffect(agentStore.userId()) {
+        if (agentStore.isConfigured()) {
+            remoteStatus = "Loading server automation status…"
+            executor.execute {
+                try {
+                    val serverPaused = AgentApiClient(agentStore).automationPaused()
+                    android.os.Handler(android.os.Looper.getMainLooper()).post {
+                        changePaused(serverPaused)
+                        remoteStatus = if (serverPaused) "Server automation is paused." else "Server automation is enabled."
+                    }
+                } catch (e: Exception) {
+                    android.os.Handler(android.os.Looper.getMainLooper()).post {
+                        remoteStatus = "Could not load server automation status: ${e.message}"
+                    }
+                }
+            }
+        }
+    }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item { Text("Settings & Safety", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold); Text("Starting budget: \$0. No paid action is enabled.", color = Muted) }
         item {
