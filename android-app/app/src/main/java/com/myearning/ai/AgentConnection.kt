@@ -207,6 +207,27 @@ class AgentApiClient(private val store: AgentConnectionStore) {
 
     fun gumroadDrafts(): JSONObject = request("/v2/publishing/gumroad/drafts", "GET", null, true)
 
+    fun recordProductExportVerification(jobId: String, file: java.io.File): JSONObject {
+        require(file.isFile && file.length() in 300..(95L * 1024L * 1024L)) { "PRODUCT_FILE_SIZE_INVALID" }
+        val entries = java.util.zip.ZipFile(file).use { zip ->
+            zip.entries().asSequence().filterNot { it.isDirectory }.map { it.name }.toList()
+        }
+        require(entries.size in 4..40 && entries.toSet().size == entries.size) { "PRODUCT_EXPORT_MANIFEST_INVALID" }
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buffer = ByteArray(8192)
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                digest.update(buffer, 0, count)
+            }
+        }
+        val sha256 = digest.digest().joinToString("") { "%02x".format(it) }
+        val manifest = org.json.JSONArray().apply { entries.forEach { put(it) } }
+        return request("/v2/jobs/$jobId/export-verification", "POST",
+            JSONObject().put("sha256", sha256).put("bytes", file.length()).put("entries", manifest), true)
+    }
+
     fun createGumroadDraft(jobId: String, file: java.io.File, title: String, description: String, priceMinor: Long): JSONObject {
         require(file.isFile && file.length() in 1..(95L * 1024L * 1024L)) { "PRODUCT_FILE_SIZE_INVALID" }
         require(priceMinor in 1..100000000L) { "PRODUCT_PRICE_INVALID" }
