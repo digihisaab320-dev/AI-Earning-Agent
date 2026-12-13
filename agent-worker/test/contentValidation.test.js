@@ -78,7 +78,8 @@ test("rejects incomplete digital product packages", () => {
   product.instructions = "";
   assert.throws(() => validateOutput("product", product), /PRODUCT_OUTPUT_INCOMPLETE/);
 });
-\ntest("rejects ebooks without store metadata or with more than six chapters", () => {
+
+test("rejects ebooks without store metadata or with more than six chapters", () => {
   const missingDescription = bookDraft();
   missingDescription.description = "too short";
   assert.throws(() => validateOutput("book", missingDescription), /BOOK_OUTPUT_INCOMPLETE/);
