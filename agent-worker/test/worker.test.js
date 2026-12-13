@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import worker, { validateOutput, localClock, scheduledTaskResult, buildDailyReport, isBookPublishingDay, maxDemandCandidates, processNextUserScheduledTask, remainingUserDailySlots, nextStudioInSequence, nextAvailableStudio } from "../src/index.js";
 import { reserveUniqueContent } from "../src/duplicateGuard.js";
 import { trustedAccountEmails } from "../src/auth.js";
+import { createHash } from "node:crypto";
+import { verifyProductZip } from "../src/productExport.js";
 
 test("health endpoint exposes status but no secret material", async () => {
   const response = await worker.fetch(new Request("https://agent.example/health"), {});
@@ -704,4 +706,15 @@ test("continuous shared sequence cycles product, shorts, and book without quota 
   assert.equal(nextAvailableStudio("shorts"), "shorts");
   assert.equal(nextAvailableStudio("book"), "book");
   assert.equal(nextAvailableStudio("unknown"), "product");
+});
+
+\ntest("server ZIP verifier inspects required files and computes SHA-256 from bytes",async()=>{
+ const crc32=data=>{let c=0xffffffff;for(const x of data){c^=x;for(let i=0;i<8;i++)c=(c>>>1)^(0xedb88320&-(c&1))}return(c^0xffffffff)>>>0};
+ const entries=[["product/cover.jpg",Buffer.alloc(1200,7)],["product/guide.txt",Buffer.from("A useful guide file with meaningful contents.")],["product/planner.txt",Buffer.from("A useful planner file with meaningful contents.")],["README.md",Buffer.from("# Product\\n\\nInstructions and listing details for the customer.\\n")]];
+ const local=[],central=[];let offset=0;
+ for(const [name,data] of entries){const n=Buffer.from(name),crc=crc32(data),lh=Buffer.alloc(30);lh.writeUInt32LE(0x04034b50,0);lh.writeUInt16LE(20,4);lh.writeUInt32LE(crc,14);lh.writeUInt32LE(data.length,18);lh.writeUInt32LE(data.length,22);lh.writeUInt16LE(n.length,26);local.push(lh,n,data);const ch=Buffer.alloc(46);ch.writeUInt32LE(0x02014b50,0);ch.writeUInt16LE(20,4);ch.writeUInt16LE(20,6);ch.writeUInt32LE(crc,16);ch.writeUInt32LE(data.length,20);ch.writeUInt32LE(data.length,24);ch.writeUInt16LE(n.length,28);ch.writeUInt32LE(offset,42);central.push(ch,n);offset+=lh.length+n.length+data.length}
+ const cd=Buffer.concat(central),e=Buffer.alloc(22);e.writeUInt32LE(0x06054b50,0);e.writeUInt16LE(entries.length,8);e.writeUInt16LE(entries.length,10);e.writeUInt32LE(cd.length,12);e.writeUInt32LE(offset,16);
+ const zip=Buffer.concat([...local,cd,e]),report=await verifyProductZip(zip);
+ assert.equal(report.zipEntryCount,4);assert.equal(report.productFileCount,2);assert.equal(report.hasReadme,true);assert.equal(report.hasCover,true);assert.equal(report.sha256,createHash("sha256").update(zip).digest("hex"));
+ await assert.rejects(()=>verifyProductZip(Buffer.from("not a zip")),/PRODUCT_EXPORT/);
 });
