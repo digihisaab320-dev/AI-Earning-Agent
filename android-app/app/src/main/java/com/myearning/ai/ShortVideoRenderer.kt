@@ -42,12 +42,13 @@ class ShortVideoRenderer(context: Context) {
             val scenes = output.optJSONArray("scenes") ?: error("Scene plan is missing.")
             require(scenes.length() == 5) { "Exactly five scenes are required." }
             val sceneData = (0 until scenes.length()).map { scenes.getJSONObject(it) }
+            StudioArtifactValidator.validateShort(
+                script,
+                sceneData.map { it.optInt("seconds") },
+                sceneData.map { it.optString("caption") },
+                sceneData.map { it.optString("visualBrief") }
+            )
             val seconds = sceneData.map { it.optInt("seconds") }
-            require(sceneData.all { it.optString("caption").isNotBlank() && it.optString("visualBrief").isNotBlank() }) {
-                "Every scene needs a caption and visual description."
-            }
-            require(seconds.sum() == 40 && seconds.all { it > 0 }) { "Scene timing must total exactly 40 seconds." }
-            require(script.trim().split(Regex("\\s+")).size in 80..105) { "Script must contain 80–105 words for this 40-second Short." }
 
             val dir = File(app.getExternalFilesDir(Environment.DIRECTORY_MOVIES) ?: app.filesDir, "MyEarningShorts").apply { mkdirs() }
             val jobSuffix = artifact.optString("jobId").filter { it.isLetterOrDigit() || it == '-' || it == '_' }.take(12).ifBlank { System.currentTimeMillis().toString() }
@@ -58,11 +59,16 @@ class ShortVideoRenderer(context: Context) {
                 val duration = try {
                     retriever.setDataSource(videoFile.absolutePath)
                     retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
-                } finally { retriever.release() }
-                if (duration in 39900L..40100L) {
-                    callback(videoFile, "Previously rendered 40-second MP4 is ready.")
+                    val cachedValid = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO) == "yes" &&
+                    retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_VIDEO) == "yes" &&
+                    retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() == 1080 &&
+                    retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() == 1920
+                if (duration in 39900L..40100L && cachedValid) {
+                    callback(videoFile, "Previously rendered 40-second vertical MP4 with narration is ready.")
+                    retriever.release()
                     return
                 }
+                retriever.release()
                 videoFile.delete()
             }
             val imageFiles = (0 until scenes.length()).map { index ->
@@ -93,7 +99,7 @@ class ShortVideoRenderer(context: Context) {
                 tts.shutdown()
                 return@TextToSpeech
             }
-            tts.setSpeechRate(1.08f)
+            tts.setSpeechRate(0.95f)
             tts.setPitch(1.0f)
             tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                 override fun onStart(utteranceId: String) = Unit
@@ -107,7 +113,7 @@ class ShortVideoRenderer(context: Context) {
                                 release()
                                 value
                             }
-                            if (duration !in 15000L..40500L) error("Narration duration is outside the safe range for a 40-second Short. Regenerate the script or check the installed English voice.")
+                            if (duration !in 36000L..40500L) error("Narration must fill at least 36 seconds without being cut off. Regenerate the 80–105 word script or install another English voice.")
                             exportVideo(audioFile, videoFile, images, seconds) { file, result -> cleanup(audioFile, images); callback(file, result) }
                         } catch (e: Exception) { cleanup(audioFile, images); callback(null, e.message ?: "Narration validation failed.") }
                         finally { tts.shutdown() }
@@ -153,6 +159,9 @@ class ShortVideoRenderer(context: Context) {
                             retriever.setDataSource(output.absolutePath)
                             val duration = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
                             val hasAudio = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO) == "yes"
+                            val hasVideo = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_VIDEO) == "yes"
+                            val width = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
+                            val height = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
                             retriever.release()
                             if (!output.exists() || output.length() < 100_000L) {
                                 output.delete()
@@ -160,10 +169,13 @@ class ShortVideoRenderer(context: Context) {
                             } else if (duration !in 39900L..40100L) {
                                 output.delete()
                                 callback(null, "Rendered video duration was ${duration}ms, not the required 40 seconds.")
-                            } else if (!hasAudio) {
+                            } else if (!hasAudio || !hasVideo) {
                                 output.delete()
-                                callback(null, "Rendered MP4 has no detectable narration audio track.")
-                            } else callback(output, "Verified 40-second MP4 with an audio track and five visual scenes.")
+                                callback(null, "Rendered MP4 is missing its narration audio or video stream.")
+                            } else if (width != 1080 || height != 1920) {
+                                output.delete()
+                                callback(null, "Rendered video is not the required 1080×1920 vertical format.")
+                            } else callback(output, "Verified 40-second vertical MP4 with narration and five timed caption scenes.")
                         } catch (e: Exception) { output.delete(); callback(null, e.message ?: "Could not verify exported video.") }
                     }
                     override fun onError(composition: Composition, exportResult: ExportResult, exportException: ExportException) {
