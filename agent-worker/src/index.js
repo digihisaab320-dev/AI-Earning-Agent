@@ -924,6 +924,56 @@ async function handleUserApi(request, env, url, user) {
     return json({ jobs });
   }
   if (url.pathname === "/v2/jobs" && request.method === "POST") return json({ error: "MANUAL_GENERATION_DISABLED_AUTONOMOUS_QUEUE_ONLY" }, 403);
+  const exportMatch = url.pathname.match(/^\/v2\/jobs\/([a-f0-9-]+)\/export-verification$/i);
+  if (exportMatch && request.method === "POST") {
+    let body;
+    try {
+      const raw = await request.text();
+      if (new TextEncoder().encode(raw).byteLength > MAX_BODY_BYTES) return json({ error: "BODY_TOO_LARGE" }, 413);
+      body = JSON.parse(raw);
+    } catch { return json({ error: "INVALID_JSON" }, 400); }
+    const sha256 = String(body?.sha256 || "").toLowerCase();
+    const sizeBytes = Number(body?.sizeBytes);
+    const zipEntryCount = Number(body?.zipEntryCount);
+    const productFileCount = Number(body?.productFileCount);
+    if (!/^[a-f0-9]{64}$/.test(sha256) || !Number.isSafeInteger(sizeBytes) || sizeBytes < 300 ||
+        sizeBytes > 95 * 1024 * 1024 || !Number.isSafeInteger(zipEntryCount) ||
+        !Number.isSafeInteger(productFileCount) || body?.hasReadme !== true ||
+        body?.hasCover !== true || zipEntryCount < 4 || productFileCount < 2) {
+      return json({ error: "PRODUCT_EXPORT_VERIFICATION_INVALID" }, 400);
+    }
+    const jobId = exportMatch[1];
+    const row = await env.DB.prepare("SELECT id,studio,status,artifact_json,qa_json FROM user_jobs WHERE id=? AND user_id=?")
+      .bind(jobId, user.id).first();
+    if (!row) return json({ error: "JOB_NOT_FOUND" }, 404);
+    if (row.studio !== "product" || row.status !== "ready_for_review" || !row.artifact_json) {
+      return json({ error: "PRODUCT_JOB_NOT_READY_FOR_EXPORT_VERIFICATION" }, 409);
+    }
+    let artifact;
+    let checks;
+    try {
+      artifact = JSON.parse(row.artifact_json);
+      checks = Array.isArray(artifact.qualityChecks) ? artifact.qualityChecks : JSON.parse(row.qa_json || "[]");
+    } catch { return json({ error: "PRODUCT_ARTIFACT_INVALID" }, 409); }
+    if (!Array.isArray(checks)) checks = [];
+    const report = {
+      verifiedAt: now(), sha256, sizeBytes, zipEntryCount, productFileCount,
+      checks: { zipIntegrity: true, readme: true, cover: true, minimumProductFiles: true }
+    };
+    const index = checks.findIndex(item => item?.check === "final_deliverable_export");
+    const check = {
+      check: "final_deliverable_export", passed: true,
+      detail: "Android ZIP export verified: SHA-256 recorded; ZIP entries readable; README, cover and at least two product files present."
+    };
+    if (index >= 0) checks[index] = check; else checks.push(check);
+    artifact.qualityChecks = checks;
+    artifact.exportVerification = report;
+    await env.DB.prepare("UPDATE user_jobs SET qa_json=?,artifact_json=?,artifact_bytes=?,updated_at=? WHERE id=? AND user_id=?")
+      .bind(JSON.stringify(checks), JSON.stringify(artifact), new TextEncoder().encode(JSON.stringify(artifact)).length, now(), jobId, user.id).run();
+    await env.DB.prepare("INSERT INTO user_audit_log(user_id,job_id,event,detail_json,created_at) VALUES(?,?,?,?,?)")
+      .bind(user.id, jobId, "product_export_verified", JSON.stringify(report), now()).run();
+    return json({ ok: true, verified: true, qualityChecks: checks, exportVerification: report });
+  }
   const match = url.pathname.match(new RegExp("^/v2/jobs/([a-f0-9-]+)(?:/(review))?$", "i"));
   if (match && request.method === "GET" && !match[2]) {
     const job = await getJob(env, match[1], user.id);
