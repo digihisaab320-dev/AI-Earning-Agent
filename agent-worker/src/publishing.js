@@ -233,10 +233,23 @@ async function createGumroadDraft(request, env, user) {
   if (!(request.headers.get("content-type") || "").toLowerCase().startsWith("application/zip")) return json({ error: "ZIP_PRODUCT_FILE_REQUIRED" }, 415);
   const bytes = await request.arrayBuffer();
   if (!bytes.byteLength || bytes.byteLength > 95 * 1024 * 1024) return json({ error: "PRODUCT_FILE_SIZE_OUT_OF_RANGE" }, 413);
-  const job = await env.DB.prepare("SELECT id,status,review_decision,reviewed_at FROM user_jobs WHERE id=? AND user_id=?")
+  const job = await env.DB.prepare("SELECT id,title,status,review_decision,reviewed_at,artifact_json FROM user_jobs WHERE id=? AND user_id=?")
     .bind(jobId, user.id).first();
   if (!job) return json({ error: "JOB_NOT_FOUND" }, 404);
   if (job.status !== "ready_for_review" || job.review_decision !== "approved" || !job.reviewed_at) return json({ error: "CONTENT_APPROVAL_REQUIRED" }, 409);
+  let artifact;
+  try { artifact = JSON.parse(job.artifact_json || "{}"); } catch { return json({ error: "ARTIFACT_INVALID" }, 409); }
+  const verification = artifact.exportVerification;
+  if (!verification || !/^[a-f0-9]{64}$/.test(String(verification.sha256 || "")) ||
+      Number(verification.bytes) !== bytes.byteLength || !Array.isArray(verification.entries)) {
+    return json({ error: "VERIFIED_PRODUCT_EXPORT_REQUIRED" }, 409);
+  }
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+  const actualSha256 = [...digest].map(value => value.toString(16).padStart(2, "0")).join("");
+  if (actualSha256 !== verification.sha256) return json({ error: "PRODUCT_EXPORT_DIGEST_MISMATCH" }, 409);
+  if (safe(job.title, 100) !== productName || safe(artifact.output?.listingDescription, 5000) !== description) {
+    return json({ error: "PRODUCT_METADATA_DOES_NOT_MATCH_APPROVED_ARTIFACT" }, 409);
+  }
   const existing = await env.DB.prepare("SELECT id,external_product_id,external_url,status,product_name,price_minor FROM user_gumroad_drafts WHERE user_id=? AND source_job_id=?")
     .bind(user.id, jobId).first();
   if (existing) return json({ ok: true, alreadyCreated: true, draftId: existing.id, productId: existing.external_product_id, productUrl: existing.external_url, status: existing.status });
