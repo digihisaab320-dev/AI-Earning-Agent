@@ -208,24 +208,26 @@ class AgentApiClient(private val store: AgentConnectionStore) {
     fun gumroadDrafts(): JSONObject = request("/v2/publishing/gumroad/drafts", "GET", null, true)
 
     fun recordProductExportVerification(jobId: String, file: java.io.File): JSONObject {
-        require(file.isFile && file.length() in 300..(95L * 1024L * 1024L)) { "PRODUCT_FILE_SIZE_INVALID" }
-        val entries = java.util.zip.ZipFile(file).use { zip ->
-            zip.entries().asSequence().filterNot { it.isDirectory }.map { it.name }.toList()
+        require(file.isFile && file.length() in 300..(50L * 1024L * 1024L)) { "PRODUCT_FILE_SIZE_INVALID" }
+        val connection = (URL(store.endpoint() + "/v2/jobs/$jobId/export-verification").openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = 30000
+            readTimeout = 300000
+            doOutput = true
+            setFixedLengthStreamingMode(file.length())
+            setRequestProperty("Accept", "application/json")
+            setRequestProperty("Content-Type", "application/zip")
+            setRequestProperty("Authorization", "Bearer ${store.token()}")
         }
-        require(entries.size in 4..40 && entries.toSet().size == entries.size) { "PRODUCT_EXPORT_MANIFEST_INVALID" }
-        val digest = java.security.MessageDigest.getInstance("SHA-256")
-        file.inputStream().use { input ->
-            val buffer = ByteArray(8192)
-            while (true) {
-                val count = input.read(buffer)
-                if (count < 0) break
-                digest.update(buffer, 0, count)
-            }
-        }
-        val sha256 = digest.digest().joinToString("") { "%02x".format(it) }
-        val manifest = org.json.JSONArray().apply { entries.forEach { put(it) } }
-        return request("/v2/jobs/$jobId/export-verification", "POST",
-            JSONObject().put("sha256", sha256).put("bytes", file.length()).put("entries", manifest), true)
+        try {
+            connection.outputStream.use { output -> file.inputStream().use { input -> input.copyTo(output) } }
+            val code = connection.responseCode
+            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+            val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            val parsed = try { JSONObject(body) } catch (_: Exception) { JSONObject().put("error", "INVALID_SERVER_RESPONSE") }
+            if (code !in 200..299) throw IllegalStateException(parsed.optString("error", "Product export verification failed (HTTP $code)."))
+            return parsed
+        } finally { connection.disconnect() }
     }
 
     fun createGumroadDraft(jobId: String, file: java.io.File, title: String, description: String, priceMinor: Long): JSONObject {
