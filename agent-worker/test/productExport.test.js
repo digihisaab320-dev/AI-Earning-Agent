@@ -72,5 +72,5 @@ test("Worker rejects incomplete, unsafe and malformed ZIP packages", async () =>
     ["README.md", Buffer.from("# Product\n\nInstructions and listing details for the customer.\n")]
   ]);
   await assert.rejects(() => inspectProductZip(unsafe), /PRODUCT_EXPORT_ZIP_PATH_INVALID/);
-  await assert.rejects(() => inspectProductZip(Buffer.from("not a zip")), /PRODUCT_EXPORT_ZIP_DIRECTORY_MISSING/);
+  await assert.rejects(() => inspectProductZip(Buffer.alloc(300)), /PRODUCT_EXPORT_ZIP_DIRECTORY_MISSING/);
 });
