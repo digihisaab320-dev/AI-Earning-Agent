@@ -113,10 +113,12 @@ test("Gemini generation uses the authenticated user's encrypted provider key", a
     const result = await callModel({
       DB: userDb("gemini", encrypted.stored),
       USER_CREDENTIALS_ENCRYPTION_KEY: encrypted.secret,
-      GEMINI_FREE_TIER_ONLY: "true"
+      GEMINI_FREE_TIER_ONLY: "true",
+      GEMINI_MODEL: "gemini-2.5-flash"
     }, "Return JSON", 128, "user-private-123");
     assert.deepEqual(result, { title: "Gemini", summary: "Private" });
     assert.match(captured.url, /generativelanguage\.googleapis\.com/);
+    assert.match(captured.url, /models\/gemini-3\.5-flash-lite:generateContent/);
     assert.equal(captured.options.headers["x-goog-api-key"], apiKey);
   } finally {
     globalThis.fetch = originalFetch;
@@ -190,9 +192,9 @@ async function providerTestFixture() {
   };
 }
 
-test("provider connection test uses the configured Gemini model", async () => {
+test("provider connection test pins the free-tier model and ignores a legacy model override", async () => {
   const fixture = await providerTestFixture();
-  fixture.env.GEMINI_MODEL = "gemini-3.1-flash";
+  fixture.env.GEMINI_MODEL = "gemini-2.5-flash";
   const originalFetch = globalThis.fetch;
   let requestedUrl = "";
   globalThis.fetch = async (url, options) => {
@@ -210,8 +212,8 @@ test("provider connection test uses the configured Gemini model", async () => {
     const body = await response.json();
     assert.equal(response.status, 200);
     assert.equal(body.ok, true);
-    assert.equal(body.model, "gemini-3.1-flash");
-    assert.match(requestedUrl, /models\/gemini-3\.1-flash:generateContent/);
+    assert.equal(body.model, "gemini-3.5-flash-lite");
+    assert.match(requestedUrl, /models\/gemini-3\.5-flash-lite:generateContent/);
   } finally {
     globalThis.fetch = originalFetch;
   }

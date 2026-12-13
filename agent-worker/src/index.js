@@ -105,7 +105,9 @@ async function callProviderModel(credential, prompt, maxTokens, env) {
     // Fail closed unless an operator has verified that this key belongs to a
     // Google project with Cloud Billing disabled and free-tier-only access.
     if (env.GEMINI_FREE_TIER_ONLY !== "true") throw new Error("FREE_TIER_NOT_CONFIRMED_ZERO_COST");
-    const model = env.GEMINI_MODEL || "gemini-2.5-flash";
+    // Pin generation to the currently free-tier-listed Flash-Lite model. Do not
+    // honor a dashboard override that could silently select a billable model.
+    const model = "gemini-3.5-flash-lite";
     const endpoint = "https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent";
     response = await fetch(endpoint, {
       method: "POST",

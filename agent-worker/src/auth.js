@@ -645,7 +645,8 @@ async function providerRoute(request, env, url, user) {
     let key;
     try { key = await decryptSecret(env, row.encrypted_api_key); }
     catch { return reply({ error: "CREDENTIAL_DECRYPTION_FAILED" }, 503); }
-    const model = String(env.GEMINI_MODEL || "gemini-2.5-flash").trim();
+    // Pin provider tests to the free-tier-listed model; ignore arbitrary Worker overrides.
+    const model = "gemini-3.5-flash-lite";
     if (!/^[A-Za-z0-9._-]{1,100}$/.test(model)) return reply({ ok: false, error: "GEMINI_MODEL_INVALID" }, 503);
     let response;
     try {
