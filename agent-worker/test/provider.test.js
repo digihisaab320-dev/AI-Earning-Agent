@@ -113,10 +113,12 @@ test("Gemini generation uses the authenticated user's encrypted provider key", a
     const result = await callModel({
       DB: userDb("gemini", encrypted.stored),
       USER_CREDENTIALS_ENCRYPTION_KEY: encrypted.secret,
-      GEMINI_FREE_TIER_ONLY: "true"
+      GEMINI_FREE_TIER_ONLY: "true",
+      GEMINI_MODEL: "gemini-2.5-flash"
     }, "Return JSON", 128, "user-private-123");
     assert.deepEqual(result, { title: "Gemini", summary: "Private" });
     assert.match(captured.url, /generativelanguage\.googleapis\.com/);
+    assert.match(captured.url, /models\/gemini-3\.5-flash-lite:generateContent/);
     assert.equal(captured.options.headers["x-goog-api-key"], apiKey);
   } finally {
     globalThis.fetch = originalFetch;
