@@ -72,9 +72,14 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
                     executor.execute {
                         try {
                             val file = ArtifactExporter.export(context, studioKey, artifact)
+                            if (studioKey == "product") {
+                                api.recordProductExportVerification(job.id, file)
+                            }
+                            val refreshedJobs = if (studioKey == "product") api.listJobs(studioKey) else null
                             android.os.Handler(android.os.Looper.getMainLooper()).post {
                                 preparedFiles = preparedFiles + (job.id to file)
-                                preparationMessages = preparationMessages + (job.id to "Complete export package is ready: ${file.name}")
+                                if (refreshedJobs != null) jobs = refreshedJobs
+                                preparationMessages = preparationMessages + (job.id to "Complete export package verified: ${file.name}")
                                 preparingIds = preparingIds - job.id
                             }
                         } catch (e: Exception) {
