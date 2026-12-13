@@ -39,6 +39,8 @@ fun AgentConnectionScreen(back: () -> Unit, reconnect: () -> Unit = {}, refreshP
     var configured by remember { mutableStateOf(false) }
     var backendReady by remember { mutableStateOf(false) }
     var readinessSummary by remember { mutableStateOf("Readiness will be checked after sign-in.") }
+    var providerReadyForGeneration by remember { mutableStateOf(false) }
+    var emergencyStopActive by remember { mutableStateOf(false) }
     var accountId by remember { mutableStateOf("") }
     var ownerMigrationStatus by remember { mutableStateOf("Not checked") }
     var legacyGeminiKeyAvailable by remember { mutableStateOf(false) }
@@ -64,6 +66,8 @@ fun AgentConnectionScreen(back: () -> Unit, reconnect: () -> Unit = {}, refreshP
         val backend = readiness.optJSONObject("backend")
         val encryptionReady = backend?.optBoolean("encryptionKeyValid") == true
         val ready = readiness.optBoolean("readyForGeneration")
+        providerReadyForGeneration = providerReady && encryptionReady
+        emergencyStopActive = emergencyStop
         val blockers = mutableListOf<String>()
         if (!encryptionReady) blockers.add("Backend encryption is not ready")
         if (!providerReady) blockers.add("Add and test your own Gemini free-tier API key")
@@ -244,6 +248,24 @@ fun AgentConnectionScreen(back: () -> Unit, reconnect: () -> Unit = {}, refreshP
                         Text("Agent readiness", fontWeight = FontWeight.Bold)
                         Text(readinessSummary, color = if (readinessSummary.startsWith("Ready")) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
                         Text("Original owner data migration: " + ownerMigrationStatus, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (providerReadyForGeneration && !ready && !emergencyStopActive) {
+                            Button(
+                                enabled = !busy,
+                                onClick = { runTask {
+                                    api.setAutomationPaused(false)
+                                    refreshReadiness()
+                                    "Automation enabled for this account. Generation remains subject to Gemini free-tier quota; publishing still requires your approval."
+                                } },
+                                modifier = Modifier.fillMaxWidth()
+                            ) { Text("Enable automation") }
+                        } else if (emergencyStopActive) {
+                            Text("Emergency stop is active. Clear it in Settings before enabling automation.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                        }
+                        OutlinedButton(
+                            enabled = !busy && accountConnected,
+                            onClick = { runTask { refreshReadiness(); "Server readiness status refreshed." } },
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("Refresh readiness") }
                     }
                 }
             }
@@ -355,7 +377,7 @@ fun AgentConnectionScreen(back: () -> Unit, reconnect: () -> Unit = {}, refreshP
                 Text("Publishing accounts", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                 Text("Har MyEarning AI account ka apna YouTube/Gumroad connection hota hai. Aapke dost apne Google account se connect karenge; aapka OAuth secret unhe nahi dikhega.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            item {
+            item(key = "publishing_youtube_card") {
                 Card {
                     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("YouTube", fontWeight = FontWeight.Bold)
@@ -381,7 +403,7 @@ fun AgentConnectionScreen(back: () -> Unit, reconnect: () -> Unit = {}, refreshP
                     }
                 }
             }
-            item {
+            item(key = "publishing_gumroad_card") {
                 Card {
                     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("Gumroad", fontWeight = FontWeight.Bold)
