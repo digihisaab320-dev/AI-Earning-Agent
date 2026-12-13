@@ -56,19 +56,20 @@ class ShortVideoRenderer(context: Context) {
             val videoFile = File(dir, "MyEarning_Short_${jobSuffix}.mp4")
             if (videoFile.exists() && videoFile.length() > 1000) {
                 val retriever = MediaMetadataRetriever()
-                val duration = try {
+                val duration: Long
+                val cachedValid: Boolean
+                try {
                     retriever.setDataSource(videoFile.absolutePath)
-                    retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
-                    val cachedValid = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO) == "yes" &&
-                    retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_VIDEO) == "yes" &&
-                    retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() == 1080 &&
-                    retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() == 1920
+                    duration = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+                    cachedValid = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO) == "yes" &&
+                        retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_VIDEO) == "yes" &&
+                        retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() == 1080 &&
+                        retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() == 1920
+                } finally { retriever.release() }
                 if (duration in 39900L..40100L && cachedValid) {
                     callback(videoFile, "Previously rendered 40-second vertical MP4 with narration is ready.")
-                    retriever.release()
                     return
                 }
-                retriever.release()
                 videoFile.delete()
             }
             val imageFiles = (0 until scenes.length()).map { index ->
