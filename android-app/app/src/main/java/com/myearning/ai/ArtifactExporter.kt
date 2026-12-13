@@ -5,6 +5,9 @@ import android.content.Intent
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.pdf.PdfRenderer
+import android.os.ParcelFileDescriptor
 import android.graphics.Canvas
 import android.graphics.LinearGradient
 import android.graphics.Shader
@@ -28,6 +31,15 @@ object ArtifactExporter {
         val target = File(dir, "${base}_package.zip")
         ZipOutputStream(FileOutputStream(target)).use { zip ->
             if (studio == "book") {
+                StudioArtifactValidator.validateBook(
+                    output.optString("title"), output.optString("subtitle"), output.optString("audience"),
+                    output.optString("summary"), output.optString("positioning"), output.optString("description"),
+                    output.optJSONArray("keywords")?.let { a -> (0 until a.length()).map { a.optString(it) } } ?: emptyList(),
+                    output.optJSONArray("sourceNotes")?.let { a -> (0 until a.length()).map { a.optString(it) } } ?: emptyList(),
+                    output.optJSONArray("chapters")?.let { a -> (0 until a.length()).map { i ->
+                        val ch = a.getJSONObject(i); StudioArtifactValidator.Chapter(ch.optString("title"), ch.optString("body"))
+                    } } ?: emptyList()
+                )
                 val markdown = bookMarkdown(output)
                 val mdFile = File(dir, "${base}.md")
                 mdFile.writeText(markdown, Charsets.UTF_8)
@@ -36,15 +48,33 @@ object ArtifactExporter {
                 val pdfFile = File(dir, "${base}.pdf")
                 writePdf(pdfFile, output)
                 require(pdfFile.length() > 500) { "PDF export did not pass basic validation." }
+                verifyPdf(pdfFile)
                 val coverFile = File(dir, "${base}_cover.jpg")
                 writeCoverJpeg(coverFile, output)
                 require(coverFile.length() > 10000) { "Book cover export did not pass basic validation." }
+                val decodedCover = BitmapFactory.decodeFile(coverFile.absolutePath) ?: error("Book cover JPEG could not be decoded.")
+                require(decodedCover.width == 1600 && decodedCover.height == 2560) { "Book cover dimensions are invalid." }
+                decodedCover.recycle()
                 val epubFile = File(dir, "${base}.epub")
                 writeEpub(epubFile, output, coverFile)
                 ZipFile(epubFile).use { epub ->
                     val required = listOf("mimetype", "META-INF/container.xml", "OEBPS/content.opf", "OEBPS/nav.xhtml", "OEBPS/cover.xhtml", "OEBPS/images/cover.jpg")
                     required.forEach { name -> require(epub.getEntry(name) != null) { "EPUB is missing $name." } }
                     require(epub.getEntry("OEBPS/chapter1.xhtml") != null) { "EPUB has no readable chapter content." }
+                    require(epub.entries().asSequence().firstOrNull()?.name == "mimetype" &&
+                        epub.getEntry("mimetype").method == ZipEntry.STORED) { "EPUB mimetype must be the first uncompressed entry." }
+                    val chapterCount = output.optJSONArray("chapters")?.length() ?: 0
+                    for (chapterIndex in 1..chapterCount) {
+                        val chapterEntry = epub.getEntry("OEBPS/chapter$chapterIndex.xhtml")
+                            ?: error("EPUB is missing chapter $chapterIndex.")
+                        val chapterText = epub.getInputStream(chapterEntry).bufferedReader(Charsets.UTF_8).use { it.readText() }
+                        require(chapterText.contains("<h1>") && chapterText.contains("</html>") && chapterText.length > 500) {
+                            "EPUB chapter $chapterIndex is empty or malformed."
+                        }
+                    }
+                    val opf = epub.getInputStream(epub.getEntry("OEBPS/content.opf")).bufferedReader(Charsets.UTF_8).use { it.readText() }
+                    require(opf.contains("<dc:title>") && opf.contains("<dc:language>en</dc:language>") &&
+                        (1..chapterCount).all { opf.contains("chapter$it.xhtml") }) { "EPUB metadata or chapter manifest is incomplete." }
                     epub.entries().asSequence().forEach { entry ->
                         if (!entry.isDirectory) epub.getInputStream(entry).use { run { val buffer = ByteArray(8192); while (it.read(buffer) != -1) { } } }
                     }
@@ -102,6 +132,20 @@ object ArtifactExporter {
             }
         }
         return target
+    }
+
+    private fun verifyPdf(file: File) {
+        val descriptor = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+        PdfRenderer(descriptor).use { renderer ->
+            require(renderer.pageCount >= 2) { "Book PDF is missing expected chapter pages." }
+            listOf(0, renderer.pageCount - 1).distinct().forEach { index ->
+                renderer.openPage(index).use { page ->
+                    val bitmap = Bitmap.createBitmap(256, 362, Bitmap.Config.ARGB_8888)
+                    page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                    bitmap.recycle()
+                }
+            }
+        }
     }
 
     fun share(context: Context, file: File, mime: String) {

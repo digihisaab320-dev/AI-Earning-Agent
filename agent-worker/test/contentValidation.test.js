@@ -23,6 +23,9 @@ function bookDraft() {
     summary: "A practical learning guide.",
     subtitle: "A step-by-step guide",
     audience: "Adult learners",
+    positioning: "A practical beginner-friendly guide with actionable exercises.",
+    description: "This practical guide gives readers a clear framework, detailed examples, actionable steps, common mistakes to avoid, and a repeatable process they can use immediately. It explains the reasoning behind each step and includes enough context for beginners to apply the material with confidence.",
+    keywords: ["learning", "practical guide", "skills"],
     chapters: Array.from({ length: 4 }, (_, i) => ({ title: "Chapter " + i, body: words(700) })),
     sourceNotes: ["Verify references manually before publication."]
   };
@@ -74,4 +77,15 @@ test("rejects incomplete digital product packages", () => {
   const product = productDraft();
   product.instructions = "";
   assert.throws(() => validateOutput("product", product), /PRODUCT_OUTPUT_INCOMPLETE/);
+});
+
+test("rejects ebooks without store metadata or with more than six chapters", () => {
+  const missingDescription = bookDraft();
+  missingDescription.description = "too short";
+  assert.throws(() => validateOutput("book", missingDescription), /BOOK_OUTPUT_INCOMPLETE/);
+  const tooManyChapters = bookDraft();
+  tooManyChapters.chapters.push({ title: "Extra chapter", body: words(700) });
+  tooManyChapters.chapters.push({ title: "Another extra chapter", body: words(700) });
+  tooManyChapters.chapters.push({ title: "One more chapter", body: words(700) });
+  assert.throws(() => validateOutput("book", tooManyChapters), /BOOK_OUTPUT_INCOMPLETE/);
 });
