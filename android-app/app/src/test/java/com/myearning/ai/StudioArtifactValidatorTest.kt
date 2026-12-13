@@ -10,14 +10,14 @@ class StudioArtifactValidatorTest {
     @Test fun acceptsCompleteBookAndRejectsShortChapter() {
         StudioArtifactValidator.validateBook(
             "Title", "Subtitle", "Audience", "Summary", "Positioning",
-            "A substantial store description that explains the book and its practical value to the intended reader.",
+            "This practical guide gives readers a clear framework, detailed examples, actionable steps, common mistakes to avoid, and a repeatable process they can use immediately. It explains the reasoning behind each step and includes enough context for beginners to apply the material with confidence.",
             listOf("one", "two", "three"), listOf("manual verification"),
             listOf(chapter, chapter, chapter, chapter)
         )
         assertThrows(IllegalArgumentException::class.java) {
             StudioArtifactValidator.validateBook(
                 "Title", "Subtitle", "Audience", "Summary", "Positioning",
-                "A substantial store description that explains the book and its practical value to the intended reader.",
+                "This practical guide gives readers a clear framework, detailed examples, actionable steps, common mistakes to avoid, and a repeatable process they can use immediately. It explains the reasoning behind each step and includes enough context for beginners to apply the material with confidence.",
                 listOf("one", "two", "three"), listOf("manual verification"),
                 listOf(chapter.copy(body = "too short"), chapter, chapter, chapter)
             )
