@@ -162,7 +162,7 @@ test("Gumroad OAuth start reports only missing Worker configuration names", asyn
     new URL("https://agent.example/v2/publishing/gumroad/connect"), { id: "friend-B" }
   );
   assert.equal(response.status, 503);
-  assert.deepEqual((await response.json()).missingConfiguration, ["GUMROAD_CLIENT_ID", "GUMROAD_CLIENT_SECRET", "GUMROAD_OAUTH_REDIRECT_URI"]);
+  assert.deepEqual((await response.json()).missingConfiguration, ["GUMROAD_CLIENT_ID", "GUMROAD_CLIENT_SECRET", "GUMROAD_REDIRECT_URI"]);
 });
 
 test("Gumroad draft creation requires the owner's content approval", async () => {
