@@ -82,6 +82,72 @@ test("job creation endpoint rejects unauthenticated writes", async () => {
   assert.equal(response.status, 401);
 });
 
+test("product export verification updates the signed-in account QA record only after package checks pass", async () => {
+  const artifact = {
+    schemaVersion: 1, jobId: "job-123", studio: "product",
+    qualityChecks: [{ check: "final_deliverable_export", passed: false, detail: "Awaiting Android export." }],
+    output: { title: "Test product" }, publishable: false
+  };
+  const updates = [];
+  const audits = [];
+  const env = {
+    DB: {
+      prepare(sql) {
+        return {
+          bind(...values) {
+            return {
+              first: async () => {
+                if (sql.includes("FROM user_sessions")) return { id: "user-1", email: "owner@example.com" };
+                if (sql.includes("FROM user_jobs")) return {
+                  id: "job-123", studio: "product", status: "ready_for_review",
+                  artifact_json: JSON.stringify(artifact), qa_json: JSON.stringify(artifact.qualityChecks)
+                };
+                return null;
+              },
+              run: async () => {
+                if (sql.includes("UPDATE user_jobs")) updates.push({ sql, values });
+                if (sql.includes("INSERT INTO user_audit_log")) audits.push({ sql, values });
+                return { meta: { changes: 1 } };
+              }
+            };
+          }
+        };
+      }
+    }
+  };
+  const response = await worker.fetch(new Request("https://agent.example/v2/jobs/job-123/export-verification", {
+    method: "POST",
+    headers: { authorization: "Bearer test-session-token", "content-type": "application/json" },
+    body: JSON.stringify({
+      sha256: "a".repeat(64), sizeBytes: 1200, zipEntryCount: 4, productFileCount: 2,
+      hasReadme: true, hasCover: true
+    })
+  }), env);
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.equal(body.verified, true);
+  assert.equal(body.qualityChecks.find(item => item.check === "final_deliverable_export").passed, true);
+  assert.equal(updates.length, 1);
+  assert.equal(audits.length, 1);
+  const savedArtifact = JSON.parse(updates[0].values[1]);
+  assert.equal(savedArtifact.exportVerification.sha256, "a".repeat(64));
+  assert.equal(savedArtifact.publishable, false);
+});
+
+test("product export verification rejects incomplete ZIP manifests", async () => {
+  const env = { DB: { prepare() { throw new Error("DB must not be touched for invalid manifests"); } } };
+  const response = await worker.fetch(new Request("https://agent.example/v2/jobs/job-123/export-verification", {
+    method: "POST",
+    headers: { authorization: "Bearer test-session-token", "content-type": "application/json" },
+    body: JSON.stringify({
+      sha256: "a".repeat(64), sizeBytes: 1200, zipEntryCount: 2, productFileCount: 1,
+      hasReadme: true, hasCover: false
+    })
+  }), env);
+  assert.equal(response.status, 400);
+  assert.equal((await response.json()).error, "PRODUCT_EXPORT_VERIFICATION_INVALID");
+});
+
 test("unknown routes fail closed", async () => {
   const response = await worker.fetch(new Request("https://agent.example/private"), {});
   assert.equal(response.status, 401);
