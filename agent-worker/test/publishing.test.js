@@ -310,7 +310,7 @@ test("Gumroad approved product flow creates an unpublished draft from the verifi
         status: 200, headers: { "content-type": "application/json" }
       });
     }
-    if (target.endsWith("/products")) {
+    if (target.includes("/products?")) {
       return new Response(JSON.stringify({ success: true, product: {
         id: "gumroad-product-1", short_url: "https://gumroad.com/l/approved-kit"
       } }), { status: 200, headers: { "content-type": "application/json" } });
