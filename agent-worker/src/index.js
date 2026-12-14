@@ -1016,7 +1016,7 @@ async function handleUserApi(request, env, url, user) {
       sequential: true, automationMode: "continuous_shared_monthly_sequence",
       nextStudio: sharedState?.active_studio || sharedState?.next_studio || "product",
       activeTask: Boolean(sharedState?.active_task_id), activeTaskId: sharedState?.active_user_id === user.id ? sharedState?.active_task_id || null : null,
-      latestTask: (tasks.results || []).find(task => task.user_id === user.id) || (tasks.results || [])[0] || null,
+      latestTask: (tasks.results || [])[0] || null,
       tasks: tasks.results || [], latestJob: latestJob || null });
   }
   if (url.pathname === "/v2/jobs" && request.method === "GET") {
