@@ -222,6 +222,7 @@ class AgentApiClient(private val store: AgentConnectionStore) {
     fun personalTradingMarket(): JSONObject = request("/v2/trading/personal-market", "GET", null, true)
     fun salesLedger(): JSONObject = request("/v2/sales", "GET", null, true)
     fun publishingConnections(): JSONObject = request("/v2/publishing/connections", "GET", null, true)
+    fun publishingConfiguration(): JSONObject = request("/v2/publishing/configuration", "GET", null, true)
     fun connectYouTube(): JSONObject = request("/v2/publishing/youtube/connect", "POST", JSONObject(), true)
     fun disconnectPublishing(platform: String): JSONObject =
         request("/v2/publishing/connections/$platform", "DELETE", null, true)
