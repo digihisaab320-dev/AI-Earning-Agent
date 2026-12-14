@@ -108,16 +108,16 @@ async function trendEvidence() {
 }
 function parseShortsCategoryResearch(xml, source, language) {
   const decode = value => safeText(String(value || "")
-    .replace(/<!\\[CDATA\\[([\\s\\S]*?)\\]\\]>/g, "$1")
+    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")
     .replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'")
     .replace(/&lt;/g, "<").replace(/&gt;/g, ">"), 500);
   const seen = new Set();
   const results = [];
-  for (const match of String(xml || "").matchAll(/<item\\b[^>]*>([\\s\\S]*?)<\\/item>/gi)) {
+  for (const match of String(xml || "").matchAll(/<item\b[^>]*>([\s\S]*?)<\/item>/gi)) {
     const item = match[1];
-    const title = decode(item.match(/<title\\b[^>]*>([\\s\\S]*?)<\\/title>/i)?.[1]);
-    const url = decode(item.match(/<link\\b[^>]*>([\\s\\S]*?)<\\/link>/i)?.[1]);
-    const publishedAt = decode(item.match(/<pubDate\\b[^>]*>([\\s\\S]*?)<\\/pubDate>/i)?.[1], 100);
+    const title = decode(item.match(/<title\b[^>]*>([\s\S]*?)<\/title>/i)?.[1]);
+    const url = decode(item.match(/<link\b[^>]*>([\s\S]*?)<\/link>/i)?.[1]);
+    const publishedAt = decode(item.match(/<pubDate\b[^>]*>([\s\S]*?)<\/pubDate>/i)?.[1], 100);
     if (!title || !url.startsWith("https://") || seen.has(url)) continue;
     seen.add(url);
     results.push({ title, url, publishedAt });
