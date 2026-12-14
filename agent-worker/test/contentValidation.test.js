@@ -51,12 +51,14 @@ test("accepts complete Shorts packages with durations below 40 seconds", () => {
   shorter.script = words(50);
   shorter.scenes = Array.from({ length: 5 }, (_, i) => ({ seconds: 5, visualBrief: "Scene " + i, caption: "Scene " + i }));
   assert.equal(validateOutput("shorts", shorter).title, "A useful science fact");
-  assert.throws(() => validateOutput("shorts", shorter, { durationSeconds: 25 }), /SHORTS_OUTPUT_DOES_NOT_MATCH_SAVED_DURATION/);
+  assert.throws(() => validateOutput("shorts", shorter, { durationSeconds: 30 }), /SHORTS_OUTPUT_DOES_NOT_MATCH_SAVED_DURATION/);
   const exactPreference = shortDraft();
   exactPreference.scenes = Array.from({ length: 5 }, (_, i) => ({ seconds: 5, visualBrief: "Scene " + i, caption: "Scene " + i }));
   exactPreference.script = words(20);
   assert.equal(validateOutput("shorts", exactPreference, { durationSeconds: 25 }).title, "A useful science fact");
-  assert.throws(() => validateOutput("shorts", shortDraft(), { durationSeconds: 25 }), /SHORTS_OUTPUT_DOES_NOT_MATCH_SAVED_DURATION/);
+  const mismatched = shortDraft();
+  mismatched.script = words(50);
+  assert.throws(() => validateOutput("shorts", mismatched, { durationSeconds: 25 }), /SHORTS_OUTPUT_DOES_NOT_MATCH_SAVED_DURATION/);
   const atForty = shortDraft();
   atForty.scenes[4].seconds = 16;
   assert.throws(() => validateOutput("shorts", atForty), /SHORTS_OUTPUT_INCOMPLETE_OR_INVALID_DURATION/);
