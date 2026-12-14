@@ -242,6 +242,70 @@ test("v2 job listing is scoped to the authenticated user", async () => {
   assert.ok(calls.some(sql => sql.includes("user_sessions")));
 });
 
+test("Shorts preferences are saved and read only inside the authenticated account", async () => {
+  const calls = [];
+  let stored = null;
+  const env = { DB: {
+    prepare(sql) {
+      calls.push(sql);
+      return {
+        bind(...values) {
+          if (sql.includes("user_sessions")) return { first: async () => ({ id: "shorts-user-A", email: "a@example.com" }) };
+          if (sql.includes("SELECT duration_seconds,language,category_description")) {
+            assert.deepEqual(values, ["shorts-user-A"]);
+            return { first: async () => stored };
+          }
+          if (sql.includes("INSERT INTO user_shorts_preferences")) return {
+            run: async () => {
+              assert.deepEqual(values.slice(0, 4), ["shorts-user-A", 23, "ur", "Urdu science explainers for curious beginners."]);
+              stored = { duration_seconds: 23, language: "ur", category_description: "Urdu science explainers for curious beginners.", updated_at: values[4] };
+              return { meta: { changes: 1 } };
+            }
+          };
+          if (sql.includes("INSERT INTO user_audit_log")) return { run: async () => ({ meta: { changes: 1 } }) };
+          throw new Error("Unexpected SQL: " + sql);
+        }
+      };
+    }
+  } };
+  const save = await worker.fetch(new Request("https://agent.example/v2/shorts/preferences", {
+    method: "PUT",
+    headers: { authorization: "Bearer session-token-A", "content-type": "application/json" },
+    body: JSON.stringify({ durationSeconds: 23, language: "ur", categoryDescription: "Urdu science explainers for curious beginners." })
+  }), env);
+  assert.equal(save.status, 200);
+  const savedBody = await save.json();
+  assert.equal(savedBody.preferences.durationSeconds, 23);
+  assert.equal(savedBody.preferences.language, "ur");
+  assert.equal(savedBody.preferences.configured, true);
+
+  const read = await worker.fetch(new Request("https://agent.example/v2/shorts/preferences", {
+    headers: { authorization: "Bearer session-token-A" }
+  }), env);
+  assert.equal(read.status, 200);
+  const readBody = await read.json();
+  assert.equal(readBody.preferences.categoryDescription, "Urdu science explainers for curious beginners.");
+  assert.ok(calls.every(sql => !sql.includes("user_id='")));
+});
+
+test("Shorts preferences reject durations outside 5-39 seconds and unsupported languages", async () => {
+  const env = { DB: { prepare(sql) { return { bind() {
+    if (sql.includes("user_sessions")) return { first: async () => ({ id: "shorts-user-B", email: "b@example.com" }) };
+    throw new Error("Preferences validation should reject before database writes: " + sql);
+  } }; } } };
+  const makeRequest = body => new Request("https://agent.example/v2/shorts/preferences", {
+    method: "PUT",
+    headers: { authorization: "Bearer session-token-B", "content-type": "application/json" },
+    body: JSON.stringify(body)
+  });
+  const duration = await worker.fetch(makeRequest({ durationSeconds: 40, language: "en", categoryDescription: "History explainers for beginners." }), env);
+  assert.equal(duration.status, 400);
+  assert.equal((await duration.json()).error, "SHORTS_DURATION_MUST_BE_5_TO_39_SECONDS");
+  const language = await worker.fetch(makeRequest({ durationSeconds: 20, language: "ar", categoryDescription: "History explainers for beginners." }), env);
+  assert.equal(language.status, 400);
+  assert.equal((await language.json()).error, "SHORTS_LANGUAGE_MUST_BE_EN_HI_OR_UR");
+});
+
 test("v2 job detail cannot read another user's job", async () => {
   const env = { DB: {
     prepare(sql) {
