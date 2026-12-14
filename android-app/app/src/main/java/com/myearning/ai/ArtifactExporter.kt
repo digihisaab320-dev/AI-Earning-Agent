@@ -19,26 +19,42 @@ import java.util.zip.ZipOutputStream
 import java.util.zip.ZipFile
 
 object ArtifactExporter {
-    internal fun validateBookOutput(output: JSONObject) {
-        require(output.optString("title").isNotBlank() &&
-            output.optString("subtitle").isNotBlank() &&
-            output.optString("audience").isNotBlank() &&
-            output.optString("summary").isNotBlank()) {
+    internal fun validateBookContent(
+        title: String,
+        subtitle: String,
+        audience: String,
+        summary: String,
+        chapters: List<Pair<String, String>>,
+        sourceNotes: List<String>
+    ) {
+        require(title.isNotBlank() && subtitle.isNotBlank() && audience.isNotBlank() && summary.isNotBlank()) {
             "Book title, subtitle, audience and summary are required."
         }
-        val chapters = output.optJSONArray("chapters") ?: error("Book chapters are missing.")
-        require(chapters.length() in 4..8) { "A complete ebook must contain 4–8 chapters." }
-        for (i in 0 until chapters.length()) {
-            val chapter = chapters.optJSONObject(i) ?: error("Book chapter is invalid.")
-            val words = chapter.optString("body").trim().split(Regex("\\s+")).filter { it.isNotBlank() }.size
-            require(chapter.optString("title").isNotBlank() && words >= 700) {
+        require(chapters.size in 4..8) { "A complete ebook must contain 4–8 chapters." }
+        chapters.forEach { (chapterTitle, body) ->
+            val words = body.trim().split(Regex("\\s+")).filter { it.isNotBlank() }.size
+            require(chapterTitle.isNotBlank() && words >= 700) {
                 "A chapter is incomplete. Each chapter must contain at least 700 words."
             }
         }
-        val sources = output.optJSONArray("sourceNotes") ?: error("Book source and verification notes are missing.")
-        require(sources.length() >= 1 && (0 until sources.length()).any { sources.optString(it).isNotBlank() }) {
+        require(sourceNotes.any { it.isNotBlank() }) {
             "Book source and verification notes are required."
         }
+    }
+
+    internal fun validateBookOutput(output: JSONObject) {
+        val chapters = output.optJSONArray("chapters") ?: error("Book chapters are missing.")
+        val chapterContent = (0 until chapters.length()).map { index ->
+            val chapter = chapters.optJSONObject(index) ?: error("Book chapter is invalid.")
+            chapter.optString("title") to chapter.optString("body")
+        }
+        val sources = output.optJSONArray("sourceNotes") ?: error("Book source and verification notes are missing.")
+        val sourceContent = (0 until sources.length()).map { sources.optString(it) }
+        validateBookContent(
+            output.optString("title"), output.optString("subtitle"),
+            output.optString("audience"), output.optString("summary"),
+            chapterContent, sourceContent
+        )
     }
 
     fun export(context: Context, studio: String, artifact: JSONObject): File {
