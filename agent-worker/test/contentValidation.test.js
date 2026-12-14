@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { validateOutput, normalizeShortsPreferences } from "../src/index.js";
+import { validateOutput, normalizeShortsPreferences, parseShortsCategoryResearch } from "../src/index.js";
 
 const words = (count) => Array.from({ length: count }, (_, i) => "useful" + i).join(" ");
 
@@ -104,4 +104,18 @@ test("Shorts output must match the account's saved target duration", () => {
   assert.equal(validateOutput("shorts", draft, preferences).title, "A useful science fact");
   draft.scenes[4].seconds = 6;
   assert.throws(() => validateOutput("shorts", draft, preferences), /SHORTS_OUTPUT_INCOMPLETE_OR_INVALID_DURATION/);
+});
+
+test("Shorts category research parser keeps only real HTTPS article links", () => {
+  const xml = `<?xml version="1.0"?><rss><channel>
+    <item><title><![CDATA[New science discovery &amp; research]]></title><link>https://news.example/article-1</link><pubDate>Mon, 14 Dec 2026 00:00:00 GMT</pubDate></item>
+    <item><title>Duplicate link</title><link>https://news.example/article-1</link></item>
+    <item><title>Unsafe result</title><link>javascript:alert(1)</link></item>
+  </channel></rss>`;
+  const result = parseShortsCategoryResearch(xml, "https://news.google.com/rss/search?q=science", "English");
+  assert.equal(result.kind, "shorts_category_research");
+  assert.equal(result.language, "English");
+  assert.equal(result.results.length, 1);
+  assert.equal(result.results[0].url, "https://news.example/article-1");
+  assert.match(result.results[0].title, /science discovery/);
 });
