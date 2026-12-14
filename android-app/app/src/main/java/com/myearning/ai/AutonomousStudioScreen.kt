@@ -515,7 +515,7 @@ private fun ShortVideoPreview(file: File) {
 }
 
 @Composable
-private fun ArtifactPreview(studio: String, artifact: JSONObject) {
+fun ArtifactPreview(studio: String, artifact: JSONObject) {
     val output = artifact.optJSONObject("output") ?: return
     Text("Generated preview", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
     when (studio) {
