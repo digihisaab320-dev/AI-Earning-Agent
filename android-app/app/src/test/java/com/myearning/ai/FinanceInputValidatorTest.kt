@@ -3,8 +3,6 @@ package com.myearning.ai
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
-import org.json.JSONArray
-import org.json.JSONObject
 
 class FinanceInputValidatorTest {
     @Test fun parsesWholeAndDecimalAmountsIntoMinorUnits() {
@@ -34,33 +32,32 @@ class FinanceInputValidatorTest {
         assertNull(FinanceInputValidator.currencyCode("US"))
         assertNull(FinanceInputValidator.currencyCode("US$"))
     }
-    private fun completeBook(): JSONObject {
-        val chapters = JSONArray()
-        repeat(4) { index ->
-            chapters.put(JSONObject().put("title", "Chapter ${index + 1}").put("body", (1..700).joinToString(" ") { "useful$it" }))
-        }
-        return JSONObject()
-            .put("title", "Practical Guide")
-            .put("subtitle", "A complete step-by-step guide")
-            .put("audience", "Independent learners")
-            .put("summary", "A detailed practical guide.")
-            .put("chapters", chapters)
-            .put("sourceNotes", JSONArray().put("Verify references manually before publication."))
-    }
+
+    private fun completeBookChapters() =
+        (1..4).map { index -> "Chapter $index" to (1..700).joinToString(" ") { "useful$it" } }
 
     @Test fun acceptsCompleteEbookContentBeforeExport() {
-        ArtifactExporter.validateBookOutput(completeBook())
+        ArtifactExporter.validateBookContent(
+            "Practical Guide", "A complete step-by-step guide", "Independent learners",
+            "A detailed practical guide.", completeBookChapters(),
+            listOf("Verify references manually before publication.")
+        )
     }
 
     @Test fun rejectsEbookWithIncompleteChapterOrMissingSourcesBeforeExport() {
-        val shortChapter = completeBook()
-        shortChapter.getJSONArray("chapters").getJSONObject(0).put("body", (1..699).joinToString(" ") { "word$it" })
+        val shortChapters = completeBookChapters().toMutableList()
+        shortChapters[0] = "Chapter 1" to (1..699).joinToString(" ") { "word$it" }
         org.junit.Assert.assertThrows(IllegalArgumentException::class.java) {
-            ArtifactExporter.validateBookOutput(shortChapter)
+            ArtifactExporter.validateBookContent(
+                "Practical Guide", "A complete step-by-step guide", "Independent learners",
+                "A detailed practical guide.", shortChapters, listOf("Verify manually.")
+            )
         }
-        val noSources = completeBook().put("sourceNotes", JSONArray())
         org.junit.Assert.assertThrows(IllegalArgumentException::class.java) {
-            ArtifactExporter.validateBookOutput(noSources)
+            ArtifactExporter.validateBookContent(
+                "Practical Guide", "A complete step-by-step guide", "Independent learners",
+                "A detailed practical guide.", completeBookChapters(), emptyList()
+            )
         }
     }
 
