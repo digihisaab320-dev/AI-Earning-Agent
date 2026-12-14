@@ -1006,12 +1006,18 @@ async function handleUserApi(request, env, url, user) {
   }
   if (url.pathname === "/v2/schedule" && request.method === "GET") {
     const local = localClock();
-    const tasks = await env.DB.prepare("SELECT id,studio,topic,priority,status,error_code,job_id FROM user_scheduled_tasks WHERE user_id=? AND local_date=? ORDER BY created_at DESC LIMIT 20")
-      .bind(user.id, local.date).all();
-    const sharedState = await env.DB.prepare("SELECT next_studio,active_studio,active_task_id FROM shared_automation_state WHERE id=1").first();
-    return json({ timezone: LOCAL_TIME_ZONE, localDate: local.date, sequential: true,
-      automationMode: "continuous_shared_monthly_sequence", nextStudio: sharedState?.active_studio || sharedState?.next_studio || "product",
-      activeTask: Boolean(sharedState?.active_task_id), tasks: tasks.results || [] });
+    const tasks = await env.DB.prepare("SELECT id,local_date AS localDate,studio,topic,status,error_code AS errorCode,job_id AS jobId,created_at AS createdAt,finished_at AS finishedAt FROM user_scheduled_tasks WHERE user_id=? ORDER BY created_at DESC LIMIT 10")
+      .bind(user.id).all();
+    const sharedState = await env.DB.prepare("SELECT next_studio,active_studio,active_task_id,active_user_id,updated_at FROM shared_automation_state WHERE id=1").first();
+    const latestJob = await env.DB.prepare("SELECT id,studio,status,title,error_code AS errorCode,created_at AS createdAt,updated_at AS updatedAt FROM user_jobs WHERE user_id=? ORDER BY created_at DESC LIMIT 1")
+      .bind(user.id).first();
+    return json({ timezone: LOCAL_TIME_ZONE, localDate: local.date,
+      localTime: String(local.hour).padStart(2,"0")+":"+String(local.minute).padStart(2,"0"), window: "06:00-00:00",
+      sequential: true, automationMode: "continuous_shared_monthly_sequence",
+      nextStudio: sharedState?.active_studio || sharedState?.next_studio || "product",
+      activeTask: Boolean(sharedState?.active_task_id), activeTaskId: sharedState?.active_user_id === user.id ? sharedState?.active_task_id || null : null,
+      latestTask: (tasks.results || []).find(task => task.user_id === user.id) || (tasks.results || [])[0] || null,
+      tasks: tasks.results || [], latestJob: latestJob || null });
   }
   if (url.pathname === "/v2/jobs" && request.method === "GET") {
     const studio = url.searchParams.get("studio");
@@ -1189,7 +1195,14 @@ export default {
     // Use the shared product → Shorts → eBook queue for every account.
     // It preserves the active task across Cron runs and retries safely when
     // Gemini's free quota is exhausted; no daily job-count cap is applied.
-    ctx.waitUntil(runSharedSequence(env).catch(() => undefined));
+    ctx.waitUntil((async () => {
+      try {
+        const result = await runSharedSequence(env);
+        console.log(JSON.stringify({ event: "automation_cron", scheduledTime: event?.scheduledTime || null, cron: event?.cron || null, ...result }));
+      } catch (error) {
+        console.error(JSON.stringify({ event: "automation_cron_failed", scheduledTime: event?.scheduledTime || null, errorCode: safeText(error?.message || "SCHEDULER_FAILED", 180) }));
+      }
+    })());
   }
 };
 
