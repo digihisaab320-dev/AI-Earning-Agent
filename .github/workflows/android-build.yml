@@ -76,8 +76,10 @@ jobs:
           echo "$package_info" | grep -q "versionCode='9'"
           "$apksigner" verify --print-certs "$apk" > "$RUNNER_TEMP/apk-cert.txt" 2>&1
           keytool -list -v -keystore "$RUNNER_TEMP/myearning-upload.jks" -storepass "$MYEAR_KEYSTORE_PASSWORD" -alias "$MYEAR_KEY_ALIAS" > "$RUNNER_TEMP/key-cert.txt"
-          apk_digest="$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' "$RUNNER_TEMP/apk-cert.txt" | tr -d ': ' | tr '[:upper:]' '[:lower:]')"
-          key_digest="$(sed -n 's/^[[:space:]]*SHA256: //p' "$RUNNER_TEMP/key-cert.txt" | tr -d ': ' | tr '[:upper:]' '[:lower:]')"
+          echo "apksigner certificate report:"
+          cat "$RUNNER_TEMP/apk-cert.txt"
+          apk_digest="$(grep -Eo '[[:xdigit:]]{64}' "$RUNNER_TEMP/apk-cert.txt" | sed -n '1p' | tr '[:upper:]' '[:lower:]')"
+          key_digest="$(grep -Eo '[[:xdigit:]]{64}' "$RUNNER_TEMP/key-cert.txt" | sed -n '1p' | tr '[:upper:]' '[:lower:]')"
           test -n "$apk_digest" && test -n "$key_digest"
           echo "APK signer SHA-256: $apk_digest"
           echo "Permanent keystore SHA-256: $key_digest"
