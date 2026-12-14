@@ -714,13 +714,19 @@ async function retryUserJob(env, userId, jobId, topic) {
 }
 const SHARED_DAILY_STUDIO_LIMITS = Object.freeze({ product: 2, shorts: 1, book: 1 });
 async function nextSharedDailyStudio(env, userId, localDate, startingStudio = "product") {
-  const rows = await env.DB.prepare(
-    "SELECT studio,COUNT(*) AS total FROM user_scheduled_tasks WHERE user_id=? AND local_date=? GROUP BY studio"
+  // Daily caps are consumed by approvals, not by rejected drafts. Keep one
+  // unreviewed draft per studio in flight so the scheduler cannot flood the inbox.
+  const approvedRows = await env.DB.prepare(
+    "SELECT studio,COUNT(*) AS total FROM user_jobs WHERE user_id=? AND review_decision='approved' AND date(reviewed_at,'unixepoch','+3 hours')=? GROUP BY studio"
   ).bind(userId, localDate).all();
-  const counts = new Map((rows.results || []).map(row => [row.studio, Number(row.total || 0)]));
+  const approved = new Map((approvedRows.results || []).map(row => [row.studio, Number(row.total || 0)]));
+  const pendingRows = await env.DB.prepare(
+    "SELECT DISTINCT studio FROM user_jobs WHERE user_id=? AND status='ready_for_review' AND COALESCE(review_decision,'')=''"
+  ).bind(userId).all();
+  const pending = new Set((pendingRows.results || []).map(row => row.studio));
   const start = STUDIO_SEQUENCE.indexOf(startingStudio);
   const ordered = STUDIO_SEQUENCE.map((_, index) => STUDIO_SEQUENCE[(Math.max(0, start) + index) % STUDIO_SEQUENCE.length]);
-  return ordered.find(name => Number(counts.get(name) || 0) < SHARED_DAILY_STUDIO_LIMITS[name]) || null;
+  return ordered.find(name => Number(approved.get(name) || 0) < SHARED_DAILY_STUDIO_LIMITS[name] && !pending.has(name)) || null;
 }
 async function runSharedSequence(env) {
   const clock = localClock(); // Date stamp only; generation is not restricted by local time.
@@ -1170,7 +1176,26 @@ async function handleUserApi(request, env, url, user) {
       .bind(decision === "approved" ? "ready_for_review" : "rejected", decision, now(), now(), match[1], user.id).run();
     await env.DB.prepare("INSERT INTO user_audit_log(user_id,job_id,event,detail_json,created_at) VALUES(?,?,?,?,?)")
       .bind(user.id, match[1], "content_reviewed", JSON.stringify({ decision, note: "Approval covers content review only; it does not authorize publishing." }), now()).run();
-    return json({ ok: true, decision, publishingAuthorized: false });
+    let replacement = null;
+    if (decision === "rejected") {
+      const settings = await env.DB.prepare("SELECT emergency_stop FROM user_agent_settings WHERE user_id=?").bind(user.id).first();
+      const provider = await env.DB.prepare("SELECT provider FROM provider_credentials WHERE user_id=?").bind(user.id).first();
+      if (Number(settings?.emergency_stop || 0) !== 0) {
+        return json({ ok: true, decision, replacementQueued: false, replacementReason: "EMERGENCY_STOP_ACTIVE", publishingAuthorized: false });
+      }
+      if (provider) {
+        const replacementJob = {
+          id: id(), user_id: user.id, studio: existing.studio,
+          triggerType: "daily_schedule", topicHint: "", status: "queued", title: "", summary: ""
+        };
+        await env.DB.prepare("INSERT INTO user_jobs(id,user_id,studio,trigger_type,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?)")
+          .bind(replacementJob.id, user.id, replacementJob.studio, "daily_schedule", "queued", now(), now()).run();
+        await auditJob(env, replacementJob, "rejection_replacement_created", { rejectedJobId: match[1], studio: existing.studio });
+        await generateJob(env, replacementJob);
+        replacement = await getJob(env, replacementJob.id, user.id);
+      }
+    }
+    return json({ ok: true, decision, replacementQueued: Boolean(replacement), replacement, publishingAuthorized: false });
   }
   return json({ error: "NOT_FOUND" }, 404);
 }
