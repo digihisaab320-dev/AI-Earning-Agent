@@ -189,8 +189,7 @@ class AgentApiClient(private val store: AgentConnectionStore) {
         val status = request("/v2/schedule", "GET", null, true)
         val sequential = if (status.optBoolean("sequential", true)) "ON" else "OFF"
         val lines = mutableListOf(
-            "Automatic schedule: " + status.optString("window", "06:00-00:00") + " Saudi local time • " +
-                status.optString("localTime", "--:--") + " now • sequential queue: " + sequential,
+            "Automatic queue: 24/7 continuous • sequential queue: " + sequential,
             "Next studio: " + status.optString("nextStudio", "product")
         )
         val active = status.optBoolean("activeTask", false)
