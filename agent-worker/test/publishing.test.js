@@ -336,7 +336,7 @@ test("Gumroad approved product flow creates an unpublished draft from the verifi
     assert.equal(body.status, "draft");
     assert.equal(body.productId, "gumroad-product-1");
     assert.equal(body.currency, "USD");
-    const createProduct = requests.find(item => item.url.endsWith("/products"));
+    const createProduct = requests.find(item => new URL(item.url).pathname.endsWith("/products"));
     assert.ok(createProduct);
     assert.equal(new URLSearchParams(createProduct.body).get("published"), "false");
     assert.equal(requests.some(item => item.url.includes("/enable")), false);
