@@ -32,4 +32,33 @@ class FinanceInputValidatorTest {
         assertNull(FinanceInputValidator.currencyCode("US"))
         assertNull(FinanceInputValidator.currencyCode("US$"))
     }
+
+    private fun completeBookChapters() =
+        (1..4).map { index -> "Chapter $index" to (1..700).joinToString(" ") { "useful$it" } }
+
+    @Test fun acceptsCompleteEbookContentBeforeExport() {
+        ArtifactExporter.validateBookContent(
+            "Practical Guide", "A complete step-by-step guide", "Independent learners",
+            "A detailed practical guide.", completeBookChapters(),
+            listOf("Verify references manually before publication.")
+        )
+    }
+
+    @Test fun rejectsEbookWithIncompleteChapterOrMissingSourcesBeforeExport() {
+        val shortChapters = completeBookChapters().toMutableList()
+        shortChapters[0] = "Chapter 1" to (1..699).joinToString(" ") { "word$it" }
+        org.junit.Assert.assertThrows(IllegalArgumentException::class.java) {
+            ArtifactExporter.validateBookContent(
+                "Practical Guide", "A complete step-by-step guide", "Independent learners",
+                "A detailed practical guide.", shortChapters, listOf("Verify manually.")
+            )
+        }
+        org.junit.Assert.assertThrows(IllegalArgumentException::class.java) {
+            ArtifactExporter.validateBookContent(
+                "Practical Guide", "A complete step-by-step guide", "Independent learners",
+                "A detailed practical guide.", completeBookChapters(), emptyList()
+            )
+        }
+    }
+
 }

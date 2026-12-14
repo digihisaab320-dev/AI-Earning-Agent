@@ -19,6 +19,44 @@ import java.util.zip.ZipOutputStream
 import java.util.zip.ZipFile
 
 object ArtifactExporter {
+    internal fun validateBookContent(
+        title: String,
+        subtitle: String,
+        audience: String,
+        summary: String,
+        chapters: List<Pair<String, String>>,
+        sourceNotes: List<String>
+    ) {
+        require(title.isNotBlank() && subtitle.isNotBlank() && audience.isNotBlank() && summary.isNotBlank()) {
+            "Book title, subtitle, audience and summary are required."
+        }
+        require(chapters.size in 4..8) { "A complete ebook must contain 4–8 chapters." }
+        chapters.forEach { (chapterTitle, body) ->
+            val words = body.trim().split(Regex("\\s+")).filter { it.isNotBlank() }.size
+            require(chapterTitle.isNotBlank() && words >= 700) {
+                "A chapter is incomplete. Each chapter must contain at least 700 words."
+            }
+        }
+        require(sourceNotes.any { it.isNotBlank() }) {
+            "Book source and verification notes are required."
+        }
+    }
+
+    internal fun validateBookOutput(output: JSONObject) {
+        val chapters = output.optJSONArray("chapters") ?: error("Book chapters are missing.")
+        val chapterContent = (0 until chapters.length()).map { index ->
+            val chapter = chapters.optJSONObject(index) ?: error("Book chapter is invalid.")
+            chapter.optString("title") to chapter.optString("body")
+        }
+        val sources = output.optJSONArray("sourceNotes") ?: error("Book source and verification notes are missing.")
+        val sourceContent = (0 until sources.length()).map { sources.optString(it) }
+        validateBookContent(
+            output.optString("title"), output.optString("subtitle"),
+            output.optString("audience"), output.optString("summary"),
+            chapterContent, sourceContent
+        )
+    }
+
     fun export(context: Context, studio: String, artifact: JSONObject): File {
         val output = artifact.optJSONObject("output") ?: error("Generated output is missing.")
         val dir = File(context.getExternalFilesDir(android.os.Environment.DIRECTORY_DOCUMENTS) ?: context.filesDir, "MyEarningExports").apply { mkdirs() }
@@ -28,6 +66,7 @@ object ArtifactExporter {
         val target = File(dir, "${base}_package.zip")
         ZipOutputStream(FileOutputStream(target)).use { zip ->
             if (studio == "book") {
+                validateBookOutput(output)
                 val markdown = bookMarkdown(output)
                 val mdFile = File(dir, "${base}.md")
                 mdFile.writeText(markdown, Charsets.UTF_8)
