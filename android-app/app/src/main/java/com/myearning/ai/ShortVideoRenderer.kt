@@ -119,7 +119,7 @@ class ShortVideoRenderer(context: Context) {
                                 value
                             }
                             if (duration !in 3000L..(targetDurationMs + 1000L)) error("Narration duration does not fit the selected Short length. Regenerate the script or check the installed English voice.")
-                            exportVideo(audioFile, videoFile, images, seconds) { file, result -> cleanup(audioFile, images); callback(file, result) }
+                            exportVideo(audioFile, videoFile, images, seconds, targetDurationMs) { file, result -> cleanup(audioFile, images); callback(file, result) }
                         } catch (e: Exception) { cleanup(audioFile, images); callback(null, e.message ?: "Narration validation failed.") }
                         finally { tts.shutdown() }
                     }
