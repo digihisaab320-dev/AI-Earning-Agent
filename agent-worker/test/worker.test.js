@@ -1,4 +1,5 @@
 import test from "node:test";
+import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
 import worker, { validateOutput, localClock, scheduledTaskResult, buildDailyReport, isBookPublishingDay, maxDemandCandidates, processNextUserScheduledTask, remainingUserDailySlots, nextStudioInSequence, nextAvailableStudio } from "../src/index.js";
 import { reserveUniqueContent } from "../src/duplicateGuard.js";
@@ -630,4 +631,108 @@ test("continuous shared sequence cycles product, shorts, and book without quota 
   assert.equal(nextAvailableStudio("shorts"), "shorts");
   assert.equal(nextAvailableStudio("book"), "book");
   assert.equal(nextAvailableStudio("unknown"), "product");
+});
+
+
+function makeVerifiedProductZip(entries) {
+  const crc32 = data => {
+    let crc = 0xffffffff;
+    for (const byte of data) {
+      crc ^= byte;
+      for (let bit = 0; bit < 8; bit++) crc = (crc >>> 1) ^ (0xedb88320 & -(crc & 1));
+    }
+    return (crc ^ 0xffffffff) >>> 0;
+  };
+  const local = [], central = [];
+  let offset = 0;
+  for (const [name, data] of entries) {
+    const filename = Buffer.from(name), crc = crc32(data), header = Buffer.alloc(30);
+    header.writeUInt32LE(0x04034b50, 0);
+    header.writeUInt16LE(20, 4);
+    header.writeUInt32LE(crc, 14);
+    header.writeUInt32LE(data.length, 18);
+    header.writeUInt32LE(data.length, 22);
+    header.writeUInt16LE(filename.length, 26);
+    local.push(header, filename, data);
+    const directory = Buffer.alloc(46);
+    directory.writeUInt32LE(0x02014b50, 0);
+    directory.writeUInt16LE(20, 4);
+    directory.writeUInt16LE(20, 6);
+    directory.writeUInt32LE(crc, 16);
+    directory.writeUInt32LE(data.length, 20);
+    directory.writeUInt32LE(data.length, 24);
+    directory.writeUInt16LE(filename.length, 28);
+    directory.writeUInt32LE(offset, 42);
+    central.push(directory, filename);
+    offset += header.length + filename.length + data.length;
+  }
+  const directoryBytes = Buffer.concat(central), end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(entries.length, 8);
+  end.writeUInt16LE(entries.length, 10);
+  end.writeUInt32LE(directoryBytes.length, 12);
+  end.writeUInt32LE(offset, 16);
+  return Buffer.concat([...local, directoryBytes, end]);
+}
+
+test("authenticated product export verification binds the uploaded ZIP to the owner's artifact manifest", async () => {
+  const token = "product-export-test-session";
+  const tokenHash = createHash("sha256").update(token).digest("base64");
+  const jobId = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+  const artifact = {
+    studio: "product",
+    output: { files: [{ name: "guide.md" }, { name: "tracker.csv" }] },
+    qualityChecks: [{ check: "final_deliverable_export", passed: false }]
+  };
+  const zip = makeVerifiedProductZip([
+    ["product/cover.jpg", Buffer.alloc(1200, 7)],
+    ["product/guide.md", Buffer.from("# Guide\\n\\n".padEnd(180, "g"))],
+    ["product/tracker.csv", Buffer.from("date,value\\n".padEnd(180, "t"))],
+    ["README.md", Buffer.from("# Toolkit\\n\\nCustomer instructions and listing information.\\n".padEnd(100, "r"))]
+  ]);
+  let savedArtifact = null, savedQa = null, auditWritten = false;
+  const env = { DB: { prepare(sql) {
+    return {
+      bind(...values) {
+        return {
+          first: async () => {
+            if (sql.includes("FROM user_sessions s JOIN users u")) {
+              assert.equal(values[0], tokenHash);
+              return { id: "owner-user", email: "owner@example.com" };
+            }
+            if (sql.includes("FROM user_jobs WHERE id=? AND user_id=?")) {
+              assert.deepEqual(values, [jobId, "owner-user"]);
+              return { id: jobId, studio: "product", status: "ready_for_review",
+                artifact_json: JSON.stringify(artifact), qa_json: "[]" };
+            }
+            return null;
+          },
+          run: async () => {
+            if (sql.startsWith("UPDATE user_jobs SET artifact_json")) {
+              savedArtifact = JSON.parse(values[0]);
+              savedQa = JSON.parse(values[1]);
+            } else if (sql.includes("INSERT INTO user_audit_log")) {
+              auditWritten = true;
+            }
+            return { meta: { changes: 1 } };
+          }
+        };
+      }
+    };
+  } } };
+  const response = await worker.fetch(new Request("https://agent.example/v2/jobs/" + jobId + "/export-verification", {
+    method: "POST",
+    headers: { authorization: "Bearer " + token, "content-type": "application/zip" },
+    body: zip
+  }), env);
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.equal(body.ok, true);
+  assert.equal(body.verified, true);
+  assert.equal(body.exportVerification.sha256, createHash("sha256").update(zip).digest("hex"));
+  assert.equal(body.exportVerification.bytes, zip.length);
+  assert.deepEqual(body.exportVerification.entries, ["README.md", "product/cover.jpg", "product/guide.md", "product/tracker.csv"]);
+  assert.equal(savedArtifact.exportVerification.sha256, body.exportVerification.sha256);
+  assert.equal(savedQa[0].passed, true);
+  assert.equal(auditWritten, true);
 });
