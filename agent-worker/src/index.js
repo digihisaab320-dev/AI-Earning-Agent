@@ -106,6 +106,49 @@ async function trendEvidence() {
   if (!evidence.length) throw new Error("TREND_SOURCE_UNAVAILABLE");
   return evidence;
 }
+function parseShortsCategoryResearch(xml, source, language) {
+  const decode = value => safeText(String(value || "")
+    .replace(/<!\\[CDATA\\[([\\s\\S]*?)\\]\\]>/g, "$1")
+    .replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'")
+    .replace(/&lt;/g, "<").replace(/&gt;/g, ">"), 500);
+  const seen = new Set();
+  const results = [];
+  for (const match of String(xml || "").matchAll(/<item\\b[^>]*>([\\s\\S]*?)<\\/item>/gi)) {
+    const item = match[1];
+    const title = decode(item.match(/<title\\b[^>]*>([\\s\\S]*?)<\\/title>/i)?.[1]);
+    const url = decode(item.match(/<link\\b[^>]*>([\\s\\S]*?)<\\/link>/i)?.[1]);
+    const publishedAt = decode(item.match(/<pubDate\\b[^>]*>([\\s\\S]*?)<\\/pubDate>/i)?.[1], 100);
+    if (!title || !url.startsWith("https://") || seen.has(url)) continue;
+    seen.add(url);
+    results.push({ title, url, publishedAt });
+    if (results.length >= 8) break;
+  }
+  return { kind: "shorts_category_research", source, language, retrievedAt: now(), results };
+}
+async function shortsCategoryEvidence(preferences) {
+  const locale = preferences.language === "Urdu"
+    ? { hl: "ur", gl: "PK", ceid: "PK:ur" }
+    : preferences.language === "Hindi"
+      ? { hl: "hi", gl: "IN", ceid: "IN:hi" }
+      : { hl: "en", gl: "US", ceid: "US:en" };
+  const source = "https://news.google.com/rss/search?q=" + encodeURIComponent(preferences.categoryDescription) +
+    "&hl=" + locale.hl + "&gl=" + locale.gl + "&ceid=" + locale.ceid;
+  try {
+    const response = await fetch(source, {
+      headers: { "user-agent": "MyEarningAI/1.0 category-research" },
+      cf: { cacheTtl: 900, cacheEverything: true }
+    });
+    if (!response.ok) throw new Error("HTTP_" + response.status);
+    const result = parseShortsCategoryResearch(await response.text(), source, preferences.language);
+    return { ...result, query: preferences.categoryDescription, status: result.results.length ? "research_found" : "no_matching_articles" };
+  } catch (error) {
+    return {
+      kind: "shorts_category_research", source, language: preferences.language,
+      query: preferences.categoryDescription, retrievedAt: now(), status: "source_unavailable",
+      errorCode: safeText(error?.message || "CATEGORY_RESEARCH_FAILED", 100), results: []
+    };
+  }
+}
 async function bookEvidence(topic) {
   const q = encodeURIComponent(topic);
   const url = "https://www.googleapis.com/books/v1/volumes?q=" + q + "&maxResults=8&printType=books";
@@ -236,6 +279,9 @@ async function generateJob(env, job) {
   try {
     const shortPreferences = job.studio === "shorts" ? await loadShortsPreferences(env, job.user_id || null) : null;
     const evidence = await trendEvidence();
+    if (job.studio === "shorts" && shortPreferences) {
+      evidence.push(await shortsCategoryEvidence(shortPreferences));
+    }
     const regionCount = evidence.filter(item => item.kind === "trend_feed").length;
     if (job.studio !== "shorts" && regionCount < 2) throw new Error("INSUFFICIENT_REGIONAL_TREND_EVIDENCE");
     let books = [];
@@ -1140,4 +1186,4 @@ export default {
   }
 };
 
-export { validateOutput, normalizeShortsPreferences, loadShortsPreferences, localClock, scheduledTaskResult, buildDailyReport, callModel, isBookPublishingDay, maxDemandCandidates, createUserJob, processNextUserScheduledTask, runSharedSequence, nextStudioInSequence, nextAvailableStudio, reserveUniqueContent };
+export { validateOutput, normalizeShortsPreferences, loadShortsPreferences, parseShortsCategoryResearch, shortsCategoryEvidence, localClock, scheduledTaskResult, buildDailyReport, callModel, isBookPublishingDay, maxDemandCandidates, createUserJob, processNextUserScheduledTask, runSharedSequence, nextStudioInSequence, nextAvailableStudio, reserveUniqueContent };
