@@ -69,7 +69,7 @@ fun WorkspaceEditorScreen(key: String, title: String, label: String, hint: Strin
 }
 
 @Composable
-fun ApprovalCenterScreen() {
+fun ApprovalCenterScreen(openStudio: (String) -> Unit) {
     val context = LocalContext.current
     val store = remember { AgentConnectionStore(context) }
     val api = remember { AgentApiClient(store) }
@@ -90,12 +90,14 @@ fun ApprovalCenterScreen() {
         executor.execute {
             try {
                 val studios = listOf("book", "product", "shorts")
-                val pending = studios.flatMap { api.listJobs(it) }
-                    .filter { it.status == "ready_for_review" && it.reviewDecision.isBlank() }
+                val allJobs = studios.flatMap { api.listJobs(it) }
+                    .filter { it.status == "ready_for_review" && it.reviewDecision != "rejected" }
                     .sortedByDescending { it.id }
                 Handler(Looper.getMainLooper()).post {
-                    serverJobs = pending
-                    serverMessage = if (pending.isEmpty()) "No generated content is waiting for review." else "${pending.size} generated draft(s) waiting for your review."
+                    serverJobs = allJobs
+                    val pendingCount = allJobs.count { it.reviewDecision.isBlank() }
+                    val approvedCount = allJobs.count { it.reviewDecision == "approved" }
+                    serverMessage = "$pendingCount draft(s) waiting for review • $approvedCount approved and awaiting next step."
                     serverLoading = false
                 }
             } catch (error: Exception) {
@@ -112,11 +114,11 @@ fun ApprovalCenterScreen() {
         executor.execute {
             try {
                 api.review(job.id, approve)
-                val pending = listOf("book", "product", "shorts").flatMap { api.listJobs(it) }
-                    .filter { it.status == "ready_for_review" && it.reviewDecision.isBlank() }
+                val allJobs = listOf("book", "product", "shorts").flatMap { api.listJobs(it) }
+                    .filter { it.status == "ready_for_review" && it.reviewDecision != "rejected" }
                     .sortedByDescending { it.id }
                 Handler(Looper.getMainLooper()).post {
-                    serverJobs = pending
+                    serverJobs = allJobs
                     reviewingId = null
                     serverMessage = if (approve) "Draft approved for the next step. Publishing still requires a separate confirmation." else "Draft rejected."
                 }
@@ -154,10 +156,15 @@ fun ApprovalCenterScreen() {
                 }
             }
         }
-        if (serverJobs.isEmpty() && !serverLoading) {
-            item { Text("No generated drafts are currently waiting for review.", modifier = Modifier.padding(horizontal = 4.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        val pendingJobs = serverJobs.filter { it.reviewDecision.isBlank() }
+        val approvedJobs = serverJobs.filter { it.reviewDecision == "approved" }
+        if (pendingJobs.isEmpty() && approvedJobs.isEmpty() && !serverLoading) {
+            item { Text("No generated drafts are waiting for review or publishing.", modifier = Modifier.padding(horizontal = 4.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
         }
-        items(serverJobs, key = { it.id }) { job ->
+        if (pendingJobs.isNotEmpty()) item {
+            Text("Waiting for your approval", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        }
+        items(pendingJobs, key = { it.id }) { job ->
             Card {
                 Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
                     Text(job.title.ifBlank { "Untitled generated draft" }, fontWeight = FontWeight.Bold)
@@ -167,6 +174,36 @@ fun ApprovalCenterScreen() {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(onClick = { reviewServerJob(job, true) }, enabled = reviewingId == null, modifier = Modifier.weight(1f)) { Text(if (reviewingId == job.id) "Saving…" else "Approve draft") }
                         OutlinedButton(onClick = { reviewServerJob(job, false) }, enabled = reviewingId == null, modifier = Modifier.weight(1f)) { Text("Reject") }
+                    }
+                }
+            }
+        }
+        if (approvedJobs.isNotEmpty()) item {
+            Divider()
+            Text("Approved • Ready for next step", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Text("These drafts stay here after approval. Open the matching studio to prepare and publish them with a separate confirmation.", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+        }
+        items(approvedJobs, key = { "approved_" + it.id }) { job ->
+            val studioPage = when (job.studio) {
+                "product" -> "Product Studio"
+                "shorts" -> "Shorts Studio"
+                else -> "Book Studio"
+            }
+            val studioLabel = when (job.studio) {
+                "product" -> "Continue to Digital Product Studio"
+                "shorts" -> "Continue to Shorts Studio"
+                else -> "Continue to eBook Studio"
+            }
+            Card {
+                Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                    Text(job.title.ifBlank { "Untitled generated draft" }, fontWeight = FontWeight.Bold)
+                    Text(job.studio.replace('_', ' ').uppercase(), color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelSmall)
+                    if (job.summary.isNotBlank()) Text(job.summary, style = MaterialTheme.typography.bodySmall)
+                    Text("✓ Approved • Publishing not yet authorized", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
+                    Button(onClick = { openStudio(studioPage) }, modifier = Modifier.fillMaxWidth()) {
+                        Icon(Icons.Default.ArrowForward, null)
+                        Spacer(Modifier.width(8.dp))
+                        Text(studioLabel)
                     }
                 }
             }
