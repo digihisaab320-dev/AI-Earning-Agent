@@ -91,7 +91,7 @@ async function trendEvidence() {
 }
 async function shortsTopicEvidence(categoryDescription, language = "en") {
   const wikiLanguage = ({ en: "en", hi: "hi", ur: "ur" })[language] || "en";
-  const query = safeText(categoryDescription, 1500).split(/\\s+/).slice(0, 14).join(" ");
+  const query = safeText(categoryDescription, 1500).split(/\s+/).slice(0, 14).join(" ");
   if (!query) return [];
   const url = "https://" + wikiLanguage + ".wikipedia.org/w/api.php?action=query&generator=search&gsrsearch=" +
     encodeURIComponent(query) + "&gsrlimit=5&prop=extracts%7Cinfo&exintro=1&explaintext=1&inprop=url&format=json&origin=*";
