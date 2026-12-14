@@ -300,6 +300,13 @@ class AgentApiClient(private val store: AgentConnectionStore) {
             .put("source", "manual")
             .put("occurredAt", occurredAt)
             .put("note", note), true)
+    fun shortsPreferences(): JSONObject = request("/v2/shorts/preferences", "GET", null, true)
+        .optJSONObject("preferences") ?: JSONObject()
+    fun saveShortsPreferences(durationSeconds: Int, language: String, categoryDescription: String): JSONObject =
+        request("/v2/shorts/preferences", "PUT", JSONObject()
+            .put("durationSeconds", durationSeconds)
+            .put("language", language)
+            .put("categoryDescription", categoryDescription), true)
     fun listJobSummaries(studio: String): List<AgentJob> = parseJobs(request("/v2/jobs?studio=$studio&summary=1", "GET", null, true))
     fun listJobs(studio: String): List<AgentJob> = parseJobs(request("/v2/jobs?studio=$studio", "GET", null, true))
     private fun parseJobs(response: JSONObject): List<AgentJob> {
