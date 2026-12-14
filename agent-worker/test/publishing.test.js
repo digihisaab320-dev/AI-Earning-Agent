@@ -1,4 +1,5 @@
 import test from "node:test";
+import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
 import { routePublishing } from "../src/publishing.js";
 
@@ -243,4 +244,103 @@ test("Gumroad draft upload rejects bytes that differ from the verified Android e
   );
   assert.equal(response.status, 409);
   assert.equal((await response.json()).error, "PRODUCT_EXPORT_DIGEST_MISMATCH");
+});
+
+
+test("Gumroad approved product flow creates an unpublished draft from the verified ZIP", async () => {
+  const keyBytes = new Uint8Array(32).fill(9);
+  const key = await crypto.subtle.importKey("raw", keyBytes, "AES-GCM", false, ["encrypt"]);
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const cipher = new Uint8Array(await crypto.subtle.encrypt(
+    { name: "AES-GCM", iv }, key, new TextEncoder().encode("gumroad-test-token")
+  ));
+  const tokenCiphertext = Buffer.from(iv).toString("base64") + "." + Buffer.from(cipher).toString("base64");
+  const zip = Buffer.from("approved-and-verified-product-zip");
+  const digest = createHash("sha256").update(zip).digest("hex");
+  const env = {
+    USER_CREDENTIALS_ENCRYPTION_KEY: Buffer.from(keyBytes).toString("base64"),
+    DB: { prepare(sql) {
+      return {
+        bind(...values) {
+          return {
+            first: async () => {
+              if (sql.includes("FROM user_jobs WHERE id=? AND user_id=?")) {
+                assert.deepEqual(values, ["job-product", "owner-A"]);
+                return {
+                  id: "job-product", title: "Approved kit", status: "ready_for_review",
+                  review_decision: "approved", reviewed_at: "2026-12-14T00:00:00Z",
+                  artifact_json: JSON.stringify({
+                    studio: "product", output: { listingDescription: "An approved useful kit" },
+                    exportVerification: { sha256: digest, bytes: zip.length,
+                      entries: ["README.md", "product/cover.jpg", "product/guide.md", "product/tracker.csv"] }
+                  })
+                };
+              }
+              if (sql.includes("SELECT access_token_ciphertext")) {
+                return { access_token_ciphertext: tokenCiphertext, token_expires_at: null, connection_status: "active" };
+              }
+              if (sql.includes("SELECT metadata_json FROM user_platform_connections")) {
+                return { metadata_json: JSON.stringify({ currency: "USD" }) };
+              }
+              if (sql.includes("FROM user_gumroad_drafts WHERE user_id=? AND source_job_id=?")) return null;
+              return null;
+            },
+            run: async () => ({ meta: { changes: 1 } })
+          };
+        }
+      };
+    } }
+  };
+  const originalFetch = globalThis.fetch;
+  const requests = [];
+  globalThis.fetch = async (url, init = {}) => {
+    const target = String(url);
+    requests.push({ url: target, method: init.method || "GET", body: init.body });
+    if (target.includes("/files/presign")) {
+      return new Response(JSON.stringify({
+        upload_id: "upload-1", key: "product-zip",
+        parts: [{ part_number: 1, presigned_url: "https://s3.amazonaws.com/test-bucket/product.zip" }]
+      }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    if (target.startsWith("https://s3.amazonaws.com/")) {
+      return new Response("", { status: 200, headers: { etag: '"test-etag"' } });
+    }
+    if (target.includes("/files/complete")) {
+      return new Response(JSON.stringify({ file_url: "https://files.gumroad.com/product.zip" }), {
+        status: 200, headers: { "content-type": "application/json" }
+      });
+    }
+    if (target.endsWith("/products")) {
+      return new Response(JSON.stringify({ success: true, product: {
+        id: "gumroad-product-1", short_url: "https://gumroad.com/l/approved-kit"
+      } }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    throw new Error("Unexpected network request in Gumroad test: " + target);
+  };
+  try {
+    const response = await routePublishing(
+      new Request("https://agent.example/v2/publishing/gumroad/drafts", {
+        method: "POST",
+        headers: {
+          "content-type": "application/zip", "x-source-job-id": "job-product",
+          "x-product-name": encodeURIComponent("Approved kit"),
+          "x-product-description": encodeURIComponent("An approved useful kit"),
+          "x-product-price-minor": "999"
+        },
+        body: zip
+      }),
+      env, new URL("https://agent.example/v2/publishing/gumroad/drafts"), { id: "owner-A" }
+    );
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.equal(body.status, "draft");
+    assert.equal(body.productId, "gumroad-product-1");
+    assert.equal(body.currency, "USD");
+    const createProduct = requests.find(item => item.url.endsWith("/products"));
+    assert.ok(createProduct);
+    assert.equal(new URLSearchParams(createProduct.body).get("published"), "false");
+    assert.equal(requests.some(item => item.url.includes("/enable")), false);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });
