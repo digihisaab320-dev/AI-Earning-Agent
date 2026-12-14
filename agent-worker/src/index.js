@@ -229,10 +229,19 @@ async function callModel(env, prompt, maxTokens = 5000, userId = null) {
   }
   throw new Error("AI_PROVIDER_NOT_CONFIGURED");
 }
-function validateOutput(studio, value, shortPreferences = null) {
-  if (!value || typeof value !== "object") throw new Error("INVALID_OUTPUT");
-  const title = safeText(value.title, 180);
-  const summary = safeText(value.summary, 1200);
+function validateOutput(studio, value, shortPreferences = null, topicHint = "") {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("INVALID_OUTPUT");
+  // Gemini may omit display metadata while still returning the requested payload.
+  // Derive metadata from real generated content; studio completeness checks below
+  // still reject missing deliverables and malformed drafts.
+  const derivedTitle = value.productTitle || value.name || value.topic || topicHint ||
+    (Array.isArray(value.files) && value.files.find(file => safeText(file?.name, 100))?.name) ||
+    (Array.isArray(value.chapters) && value.chapters.find(chapter => safeText(chapter?.title, 160))?.title) ||
+    value.hook || "";
+  const derivedSummary = value.listingDescription || value.customerProblem || value.description ||
+    value.positioning || value.audience || value.instructions || "";
+  const title = safeText(value.title || derivedTitle, 180);
+  const summary = safeText(value.summary || derivedSummary, 1200);
   if (!title || !summary) throw new Error("OUTPUT_MISSING_TITLE_OR_SUMMARY");
   if (studio === "shorts") {
     const words = safeText(value.script, 12000).split(/\s+/).filter(Boolean).length;
@@ -340,7 +349,7 @@ async function generateJob(env, job) {
       }
       const retryInstruction = attempt === 0 ? "" : "\nThe previous draft was rejected by the private cross-account originality guard. Create a substantially different topic angle, title, hook and complete body. Do not paraphrase the rejected concept. Choose another evidence-supported topic or return a genuinely distinct evergreen angle.";
       const candidate = validateOutput(job.studio,
-        await callModel(env, prompt + retryInstruction, job.studio === "book" ? 12000 : 7000, job.user_id || null), shortPreferences);
+        await callModel(env, prompt + retryInstruction, job.studio === "book" ? 12000 : 7000, job.user_id || null), shortPreferences, topic);
       if (job.studio === "shorts" && shortPreferences) {
         candidate.language = shortPreferences.language;
         candidate.targetDurationSeconds = shortPreferences.durationSeconds;
