@@ -487,7 +487,12 @@ private fun AppOpportunityScreen(back: () -> Unit, openConnection: () -> Unit) {
 private fun StudioCard(title: String, description: String, icon: ImageVector, click: () -> Unit) {
     Card(Modifier.fillMaxWidth().clickable(onClick = click), colors = CardDefaults.cardColors(containerColor = Color.White)) {
         Row(Modifier.padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(icon, null, tint = Purple, modifier = Modifier.size(34.dp)); Spacer(Modifier.width(14.dp))
+            Icon(icon, null, tint = when {
+                title.contains("Book", ignoreCase = true) -> Purple
+                title.contains("Product", ignoreCase = true) -> Teal
+                title.contains("Short", ignoreCase = true) -> Blue
+                else -> Amber
+            }, modifier = Modifier.size(34.dp)); Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) { Text(title, fontWeight = FontWeight.Bold); Text(description, color = Muted, style = MaterialTheme.typography.bodySmall) }
             Icon(Icons.Default.ChevronRight, null)
         }
