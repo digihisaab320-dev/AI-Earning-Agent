@@ -210,7 +210,7 @@ fun ApprovalCenterScreen(openStudio: (String) -> Unit) {
                         if (job.studio == "shorts") {
                             val previewFile = shortPreviews[job.id]
                             when {
-                                previewFile != null -> ShortVideoPreview(previewFile)
+                                previewFile != null -> ShortVideoPreview(previewFile, autoPlay = false)
                                 job.id in preparingShorts -> {
                                     LinearProgressIndicator(Modifier.fillMaxWidth())
                                     Text("Preparing playable video preview…", style = MaterialTheme.typography.bodySmall)
