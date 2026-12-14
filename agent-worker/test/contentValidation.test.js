@@ -48,6 +48,7 @@ test("accepts complete Shorts packages with durations below 40 seconds", () => {
   const result = validateOutput("shorts", shortDraft());
   assert.equal(result.title, "A useful science fact");
   const shorter = shortDraft();
+  shorter.script = words(50);
   shorter.scenes = Array.from({ length: 5 }, (_, i) => ({ seconds: 5, visualBrief: "Scene " + i, caption: "Scene " + i }));
   assert.equal(validateOutput("shorts", shorter).title, "A useful science fact");
   assert.throws(() => validateOutput("shorts", shorter, { durationSeconds: 25 }), /SHORTS_OUTPUT_DOES_NOT_MATCH_SAVED_DURATION/);
