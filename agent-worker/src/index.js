@@ -785,10 +785,13 @@ async function createUserJob(env, userId, studio, triggerType = "daily_schedule"
   if (Number(control.automation_paused || 0) !== 0) throw new Error("AUTOMATION_PAUSED");
   const provider = await env.DB.prepare("SELECT provider FROM provider_credentials WHERE user_id=?").bind(userId).first();
   if (!provider) throw new Error("AI_PROVIDER_NOT_CONFIGURED");
-  const job = { id: id(), user_id: userId, studio, triggerType, topicHint: safeText(selectedTopic, 160), status: "queued", title: "", summary: "" };
+  // The deployed D1 schema only permits the established scheduled trigger value.
+  // Continuous sequencing is still automated scheduling, so persist it compatibly.
+  const persistedTriggerType = triggerType === "continuous_sequence" ? "daily_schedule" : triggerType;
+  const job = { id: id(), user_id: userId, studio, triggerType: persistedTriggerType, topicHint: safeText(selectedTopic, 160), status: "queued", title: "", summary: "" };
   await env.DB.prepare("INSERT INTO user_jobs(id,user_id,studio,trigger_type,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?)")
-    .bind(job.id, userId, studio, triggerType, "queued", now(), now()).run();
-  await auditJob(env, job, "job_created", { studio, triggerType });
+    .bind(job.id, userId, studio, persistedTriggerType, "queued", now(), now()).run();
+  await auditJob(env, job, "job_created", { studio, triggerType: persistedTriggerType });
   await generateJob(env, job);
   return await getJob(env, job.id, userId);
 }
