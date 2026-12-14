@@ -17,6 +17,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 
 private fun prefs(context: Context) = accountPrefs(context)
 
@@ -80,6 +81,8 @@ fun ApprovalCenterScreen(openStudio: (String) -> Unit) {
     var serverLoading by remember { mutableStateOf(false) }
     var serverMessage by remember { mutableStateOf(if (connected) "Loading generated content for review…" else "Connect your existing agent account to see generated content reviews here.") }
     var reviewingId by remember { mutableStateOf<String?>(null) }
+    var shortPreviews by remember { mutableStateOf<Map<String, File>>(emptyMap()) }
+    var preparingShorts by remember { mutableStateOf<Set<String>>(emptySet()) }
 
     fun loadServerReviews() {
         if (!store.isConfigured()) {
@@ -99,6 +102,19 @@ fun ApprovalCenterScreen(openStudio: (String) -> Unit) {
                     val approvedCount = allJobs.count { it.reviewDecision == "approved" }
                     serverMessage = "$pendingCount draft(s) waiting for review • $approvedCount approved and awaiting next step."
                     serverLoading = false
+                    allJobs.filter { it.studio == "shorts" && it.artifact != null && it.id !in shortPreviews && it.id !in preparingShorts }
+                        .forEach { job ->
+                            preparingShorts = preparingShorts + job.id
+                            executor.execute {
+                                ShortVideoRenderer(context).render(job.artifact!!) { file, result ->
+                                    Handler(Looper.getMainLooper()).post {
+                                        preparingShorts = preparingShorts - job.id
+                                        if (file != null) shortPreviews = shortPreviews + (job.id to file)
+                                        else serverMessage = "Short preview preparation: $result"
+                                    }
+                                }
+                            }
+                        }
                 }
             } catch (error: Exception) {
                 Handler(Looper.getMainLooper()).post {
@@ -171,6 +187,21 @@ fun ApprovalCenterScreen(openStudio: (String) -> Unit) {
                     Text(job.studio.replace('_', ' ').uppercase(), color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelSmall)
                     if (job.summary.isNotBlank()) Text(job.summary, style = MaterialTheme.typography.bodySmall)
                     Text("Status: Waiting for content review", fontWeight = FontWeight.SemiBold)
+                    job.artifact?.let { artifact ->
+                        if (job.studio == "shorts") {
+                            val previewFile = shortPreviews[job.id]
+                            when {
+                                previewFile != null -> ShortVideoPreview(previewFile)
+                                job.id in preparingShorts -> {
+                                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                                    Text("Preparing playable video preview…", style = MaterialTheme.typography.bodySmall)
+                                }
+                                else -> Text("Video preview is not available yet. Refresh to retry.", style = MaterialTheme.typography.bodySmall)
+                            }
+                        } else {
+                            ArtifactPreview(job.studio, artifact)
+                        }
+                    } ?: Text("Full content preview is not available for this draft.", style = MaterialTheme.typography.bodySmall)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(onClick = { reviewServerJob(job, true) }, enabled = reviewingId == null, modifier = Modifier.weight(1f)) { Text(if (reviewingId == job.id) "Saving…" else "Approve draft") }
                         OutlinedButton(onClick = { reviewServerJob(job, false) }, enabled = reviewingId == null, modifier = Modifier.weight(1f)) { Text("Reject") }
