@@ -416,7 +416,7 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
             title = { Text("Confirm YouTube upload") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("This is a separate publishing authorization. The approved 40-second Short will be uploaded to the YouTube channel connected to this MyEarning AI account.")
+                    Text("This is a separate publishing authorization. The approved Short (under 40 seconds) will be uploaded to the YouTube channel connected to this MyEarning AI account.")
                     Text("Visibility", fontWeight = FontWeight.SemiBold)
                     listOf("private" to "Private (recommended)", "unlisted" to "Unlisted", "public" to "Public").forEach { (value, label) ->
                         Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
