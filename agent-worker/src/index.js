@@ -249,7 +249,7 @@ async function generateJob(env, job) {
     let prompt = "";
     if (job.studio === "shorts") {
       const languageName = ({ en: "English", hi: "Hindi", ur: "Urdu" })[shortsPreferences.language] || "English";
-      prompt = common + "\\nCreate ONE original YouTube Short strictly within this saved channel niche/description: " + JSON.stringify(shortsPreferences.categoryDescription) +
+      prompt = common + "\nCreate ONE original YouTube Short strictly within this saved channel niche/description: " + JSON.stringify(shortsPreferences.categoryDescription) +
         ". The saved output language is " + languageName + "; write the title, hook, narration script, scene captions, description and on-screen text naturally in that language only (do not mix languages). The saved target duration is exactly " + shortsPreferences.durationSeconds +
         " seconds; create exactly five scenes whose integer seconds add up to exactly that duration. Keep total duration below 40 seconds. Research and choose a fresh, accurate subtopic that fits the saved niche. Use supplied trend evidence only when relevant to the niche; otherwise use a well-established evergreen subject inside the niche. Do not drift into unrelated general topics. Clearly distinguish sourced facts from uncertainty, do not invent citations or URLs. JSON fields: title,summary,topic,hook,script,description,language,targetDurationSeconds,hashtags(array),scenes(array of 5 objects with seconds,visualBrief,caption,voiceover),factChecks(array),sourceSuggestions(array of real source URLs or empty),limitations(array). Script must be concise and fit the selected duration at natural speech. No copyrighted characters, clips, music or copied scripts.";
     } else if (job.studio === "book") {
