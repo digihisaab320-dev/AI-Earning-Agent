@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
 import { routePublishing } from "../src/publishing.js";
 
-test("YouTube OAuth start binds one-time state to the signed-in user and asks only for upload scope", async () => {
+test("YouTube OAuth start binds one-time state to the signed-in user and requests upload plus channel-read scopes", async () => {
   let inserted = null;
   const env = {
     GOOGLE_OAUTH_CLIENT_ID: "test-client.apps.googleusercontent.com",
@@ -28,6 +28,7 @@ test("YouTube OAuth start binds one-time state to the signed-in user and asks on
   assert.equal(auth.searchParams.get("redirect_uri"), env.GOOGLE_OAUTH_REDIRECT_URI);
   assert.equal(auth.searchParams.get("access_type"), "offline");
   assert.match(auth.searchParams.get("scope"), /youtube\.upload/);
+  assert.match(auth.searchParams.get("scope"), /youtube\.readonly/);
   assert.equal(inserted[1], "user-A");
   assert.equal(inserted[2], "youtube");
   assert.notEqual(inserted[3], auth.searchParams.get("state"));
