@@ -1,5 +1,6 @@
 const JSON_HEADERS = { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" };
 const YOUTUBE_SCOPE = "https://www.googleapis.com/auth/youtube.upload";
+const YOUTUBE_READ_SCOPE = "https://www.googleapis.com/auth/youtube.readonly";
 const enc = new TextEncoder();
 function json(data, status = 200) {
   return new Response(JSON.stringify(data), { status, headers: JSON_HEADERS });
@@ -63,7 +64,7 @@ async function startYouTube(request, env, user) {
   auth.searchParams.set("client_id", env.GOOGLE_OAUTH_CLIENT_ID);
   auth.searchParams.set("redirect_uri", env.GOOGLE_OAUTH_REDIRECT_URI);
   auth.searchParams.set("response_type", "code");
-  auth.searchParams.set("scope", YOUTUBE_SCOPE + " https://www.googleapis.com/auth/userinfo.profile");
+  auth.searchParams.set("scope", YOUTUBE_SCOPE + " " + YOUTUBE_READ_SCOPE + " https://www.googleapis.com/auth/userinfo.profile");
   auth.searchParams.set("access_type", "offline");
   auth.searchParams.set("prompt", "consent");
   auth.searchParams.set("include_granted_scopes", "true");
@@ -93,12 +94,24 @@ async function callbackYouTube(request, env, url) {
     if (!tokenResponse.ok) return page("Authorization failed", "Google could not complete the account connection. Please retry.");
     const token = await tokenResponse.json();
     if (!token.access_token) return page("Authorization failed", "Google did not return an access token.");
+    const grantedScopes = String(token.scope || "").split(" ").filter(Boolean);
+    if (!grantedScopes.includes(YOUTUBE_SCOPE) || !grantedScopes.includes(YOUTUBE_READ_SCOPE)) {
+      return page("Permission not granted", "MyEarning AI needs YouTube upload and channel-read permissions. Please reconnect and approve both requested permissions.");
+    }
     const channelResponse = await fetch("https://youtube.googleapis.com/youtube/v3/channels?part=snippet&mine=true", {
       headers: { authorization: "Bearer " + token.access_token }
     });
-    if (!channelResponse.ok) return page("Channel lookup failed", "Google authorized the account, but YouTube did not return a channel. Check that a channel exists and retry.");
-    const grantedScopes = String(token.scope || "").split(" ").filter(Boolean);
-    if (!grantedScopes.includes(YOUTUBE_SCOPE)) return page("Permission not granted", "MyEarning AI needs YouTube upload permission. Please reconnect and approve the requested scope.");
+    if (!channelResponse.ok) {
+      const channelError = await channelResponse.json().catch(() => ({}));
+      const reason = safe(channelError.error?.errors?.[0]?.reason || channelError.error?.status || "", 80);
+      if (reason === "accessNotConfigured" || reason === "SERVICE_DISABLED") {
+        return page("YouTube API setup required", "The YouTube Data API v3 is not enabled for the Google Cloud project used by this OAuth app. Enable YouTube Data API v3, then reconnect.");
+      }
+      if (channelResponse.status === 403) {
+        return page("YouTube channel permission denied", "Google authorization succeeded, but channel access was denied. Reconnect and approve YouTube channel-read permission for the same Google account.");
+      }
+      return page("Channel lookup failed", "YouTube could not complete the channel lookup. Please retry; if it continues, check that YouTube Data API v3 is enabled.");
+    }
     const channelData = await channelResponse.json();
     const channel = channelData.items?.[0];
     if (!channel?.id) return page("YouTube channel not found", "Create a YouTube channel for this Google account, then connect again.");
@@ -483,6 +496,22 @@ export async function routePublishing(request, env, url, user = null) {
   if (url.pathname === "/v1/publishing/gumroad/callback" && request.method === "GET") return callbackGumroad(request, env, url);
   if (!url.pathname.startsWith("/v2/publishing/")) return null;
   if (!user) return json({ error: "UNAUTHORIZED" }, 401);
+  if (url.pathname === "/v2/publishing/configuration" && request.method === "GET") {
+    const youtubeMissing = ["GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET", "GOOGLE_OAUTH_REDIRECT_URI"].filter(name => !env[name]);
+    const gumroadRedirect = env.GUMROAD_OAUTH_REDIRECT_URI || env.GUMROAD_REDIRECT_URI;
+    const gumroadMissing = [
+      ...["GUMROAD_CLIENT_ID", "GUMROAD_CLIENT_SECRET"].filter(name => !env[name]),
+      ...(!gumroadRedirect ? ["GUMROAD_OAUTH_REDIRECT_URI_OR_GUMROAD_REDIRECT_URI"] : [])
+    ];
+    const encryptionConfigured = Boolean(env.USER_CREDENTIALS_ENCRYPTION_KEY) && (() => {
+      try { return unb64(env.USER_CREDENTIALS_ENCRYPTION_KEY).length === 32; } catch { return false; }
+    })();
+    return json({
+      youtubeConfigured: youtubeMissing.length === 0 && encryptionConfigured,
+      youtubeMissing, gumroadConfigured: gumroadMissing.length === 0 && encryptionConfigured,
+      gumroadMissing, encryptionConfigured
+    });
+  }
   if (url.pathname === "/v2/publishing/connections" && request.method === "GET") return json({ connections: await listConnections(env, user) });
   if (url.pathname === "/v2/publishing/youtube/connect" && request.method === "POST") return startYouTube(request, env, user);
   if (url.pathname === "/v2/publishing/gumroad/connect" && request.method === "POST") return startGumroad(request, env, user);

@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
 import { routePublishing } from "../src/publishing.js";
 
-test("YouTube OAuth start binds one-time state to the signed-in user and asks only for upload scope", async () => {
+test("YouTube OAuth start binds one-time state to the signed-in user and requests upload plus channel-read scopes", async () => {
   let inserted = null;
   const env = {
     GOOGLE_OAUTH_CLIENT_ID: "test-client.apps.googleusercontent.com",
@@ -28,6 +28,7 @@ test("YouTube OAuth start binds one-time state to the signed-in user and asks on
   assert.equal(auth.searchParams.get("redirect_uri"), env.GOOGLE_OAUTH_REDIRECT_URI);
   assert.equal(auth.searchParams.get("access_type"), "offline");
   assert.match(auth.searchParams.get("scope"), /youtube\.upload/);
+  assert.match(auth.searchParams.get("scope"), /youtube\.readonly/);
   assert.equal(inserted[1], "user-A");
   assert.equal(inserted[2], "youtube");
   assert.notEqual(inserted[3], auth.searchParams.get("state"));
@@ -43,6 +44,27 @@ test("YouTube OAuth start reports only missing Worker configuration names", asyn
   );
   assert.equal(response.status, 503);
   assert.deepEqual((await response.json()).missingConfiguration, ["GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET", "GOOGLE_OAUTH_REDIRECT_URI"]);
+});
+
+test("publishing configuration diagnostics expose missing names but never credential values", async () => {
+  const env = {
+    GOOGLE_OAUTH_CLIENT_ID: "google-secret-client-id",
+    GOOGLE_OAUTH_CLIENT_SECRET: "google-secret-client-secret",
+    GUMROAD_CLIENT_ID: "gumroad-secret-client-id",
+    GUMROAD_CLIENT_SECRET: "gumroad-secret-client-secret",
+    USER_CREDENTIALS_ENCRYPTION_KEY: btoa("01234567890123456789012345678901")
+  };
+  const response = await routePublishing(
+    new Request("https://agent.example/v2/publishing/configuration"),
+    env, new URL("https://agent.example/v2/publishing/configuration"), { id: "user-A" }
+  );
+  const body = await response.json();
+  assert.equal(body.youtubeConfigured, false);
+  assert.equal(body.gumroadConfigured, false);
+  assert.deepEqual(body.youtubeMissing, ["GOOGLE_OAUTH_REDIRECT_URI"]);
+  assert.deepEqual(body.gumroadMissing, ["GUMROAD_OAUTH_REDIRECT_URI_OR_GUMROAD_REDIRECT_URI"]);
+  assert.equal(JSON.stringify(body).includes("secret-client"), false);
+  assert.equal(JSON.stringify(body).includes("0123456789"), false);
 });
 
 test("publishing connection listing is strictly scoped to the authenticated user", async () => {
