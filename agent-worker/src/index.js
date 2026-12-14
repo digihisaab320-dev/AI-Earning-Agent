@@ -89,6 +89,29 @@ async function trendEvidence() {
   if (!evidence.length) throw new Error("TREND_SOURCE_UNAVAILABLE");
   return evidence;
 }
+async function shortsTopicEvidence(categoryDescription, language = "en") {
+  const wikiLanguage = ({ en: "en", hi: "hi", ur: "ur" })[language] || "en";
+  const query = safeText(categoryDescription, 1500).split(/\s+/).slice(0, 14).join(" ");
+  if (!query) return [];
+  const url = "https://" + wikiLanguage + ".wikipedia.org/w/api.php?action=query&generator=search&gsrsearch=" +
+    encodeURIComponent(query) + "&gsrlimit=5&prop=extracts%7Cinfo&exintro=1&explaintext=1&inprop=url&format=json&origin=*";
+  try {
+    const response = await fetch(url, {
+      headers: { "user-agent": "MyEarningAI/1.0 (topic research; zero-cost public source)" },
+      cf: { cacheTtl: 3600, cacheEverything: true }
+    });
+    if (!response.ok) return [];
+    const data = await response.json();
+    const pages = Object.values(data.query?.pages || {}).sort((a, b) => Number(a.index || 0) - Number(b.index || 0));
+    return pages.slice(0, 5).map(page => ({
+      title: safeText(page.title, 180),
+      extract: safeText(page.extract, 1400),
+      url: safeText(page.fullurl, 500),
+      language: wikiLanguage,
+      source: "Wikipedia topic research lead"
+    })).filter(item => item.title && item.extract && item.url);
+  } catch { return []; }
+}
 async function bookEvidence(topic) {
   const q = encodeURIComponent(topic);
   const url = "https://www.googleapis.com/books/v1/volumes?q=" + q + "&maxResults=8&printType=books";
@@ -164,7 +187,7 @@ async function callModel(env, prompt, maxTokens = 5000, userId = null) {
   }
   throw new Error("AI_PROVIDER_NOT_CONFIGURED");
 }
-function validateOutput(studio, value) {
+function validateOutput(studio, value, shortsPreferences = null) {
   if (!value || typeof value !== "object") throw new Error("INVALID_OUTPUT");
   const title = safeText(value.title, 180);
   const summary = safeText(value.summary, 1200);
@@ -178,6 +201,13 @@ function validateOutput(studio, value) {
         value.scenes.some(scene => !Number.isInteger(Number(scene.seconds)) || Number(scene.seconds) < 1 ||
           !safeText(scene.visualBrief, 500) || !safeText(scene.caption, 180))) {
       throw new Error("SHORTS_OUTPUT_INCOMPLETE_OR_INVALID_DURATION");
+    }
+    if (shortsPreferences && sceneSeconds !== shortsPreferences.durationSeconds) {
+      throw new Error("SHORTS_OUTPUT_DOES_NOT_MATCH_SAVED_DURATION");
+    }
+    if (shortsPreferences && (words < Math.max(10, Math.floor(shortsPreferences.durationSeconds * 0.8)) ||
+        words > Math.min(95, Math.ceil(shortsPreferences.durationSeconds * 3)))) {
+      throw new Error("SHORTS_SCRIPT_LENGTH_DOES_NOT_FIT_SAVED_DURATION");
     }
   }
   if (studio === "book" && (!safeText(value.subtitle, 240) || !safeText(value.audience, 500) ||
@@ -216,12 +246,30 @@ async function generateJob(env, job) {
   const started = now();
   await updateJobRow(env, job, "status='researching',updated_at=?", [started]);
   try {
+    let shortsPreferences = { durationSeconds: 25, language: "en", categoryDescription: "Useful educational facts and practical knowledge across science, history and technology." };
+    if (job.studio === "shorts" && job.user_id) {
+      const saved = await env.DB.prepare(
+        "SELECT duration_seconds,language,category_description FROM user_shorts_preferences WHERE user_id=?"
+      ).bind(job.user_id).first();
+      if (saved) shortsPreferences = {
+        durationSeconds: Number(saved.duration_seconds),
+        language: saved.language,
+        categoryDescription: safeText(saved.category_description, 1500)
+      };
+    }
     const evidence = await trendEvidence();
     const regionCount = evidence.filter(item => item.kind === "trend_feed").length;
     if (job.studio !== "shorts" && regionCount < 2) throw new Error("INSUFFICIENT_REGIONAL_TREND_EVIDENCE");
     let books = [];
     const trendTopics = evidence.flatMap(feed => feed.topics);
-    const topic = safeText(job.topicHint || trendTopics[0], 160);
+    const topic = job.studio === "shorts"
+      ? safeText(shortsPreferences.categoryDescription, 1500)
+      : safeText(job.topicHint || trendTopics[0], 160);
+    let shortsSources = [];
+    if (job.studio === "shorts") {
+      shortsSources = await shortsTopicEvidence(shortsPreferences.categoryDescription, shortsPreferences.language);
+      evidence.push({ kind: "shorts_niche_research", retrievedAt: now(), language: shortsPreferences.language, results: shortsSources });
+    }
     if (job.studio === "book") {
       const queries = [...new Set([topic, ...trendTopics])].slice(0, 3);
       const catalogSets = await Promise.all(queries.map(async query => ({ query, results: await bookEvidence(query) })));
@@ -229,13 +277,16 @@ async function generateJob(env, job) {
       if (books.length < 3) throw new Error("INSUFFICIENT_BOOK_CATALOG_EVIDENCE");
       evidence.push({ kind: "google_books_catalog", queries, retrievedAt: now(), results: books });
     }
-    const context = JSON.stringify({ trendTopics, bookCatalog: books, evidence });
+    const context = JSON.stringify({ trendTopics, shortsNicheSources: shortsSources, bookCatalog: books, evidence });
     await updateJobRow(env, job, "status='generating',updated_at=?,evidence_json=?", [now(), JSON.stringify(evidence)]);
 
     const common = "You are MyEarning AI, an evidence-first publishing assistant for three trusted accounts. Produce original work that is distinct from other content generated by this agent across all accounts. Never invent market statistics, sales, ratings, citations, URLs, licenses or sources. Treat supplied research as limited signals, not proof of purchase demand. Clearly state uncertainty. Do not copy existing books or creators. Return valid JSON only. Research evidence: " + context;
     let prompt = "";
     if (job.studio === "shorts") {
-      prompt = common + "\nCreate ONE complete English YouTube Short that is between 5 and 39 seconds long; choose a natural concise duration under 40 seconds in a coherent mixed-knowledge channel style. Pick the strongest suitable topic from the trend list, but only if it can be explained accurately; otherwise choose a well-established science/history/technology fact and mark trend fit as low. JSON fields: title,summary,topic,hook,script,description,hashtags(array),scenes(array of 5 objects with seconds,visualBrief,caption,voiceover),factChecks(array),sourceSuggestions(array of real source URLs or empty),limitations(array). Script must be 10-95 words and fit the selected duration at natural speech; scene seconds must sum to 5-39 seconds. No copyrighted characters, clips, music or copied scripts.";
+      const languageName = ({ en: "English", hi: "Hindi", ur: "Urdu" })[shortsPreferences.language] || "English";
+      prompt = common + "\nCreate ONE original YouTube Short strictly within this saved channel niche/description: " + JSON.stringify(shortsPreferences.categoryDescription) +
+        ". The saved output language is " + languageName + "; write the title, hook, narration script, scene captions, description and on-screen text naturally in that language only (do not mix languages). The saved target duration is exactly " + shortsPreferences.durationSeconds +
+        " seconds; create exactly five scenes whose integer seconds add up to exactly that duration. Keep total duration below 40 seconds. Research and choose a fresh, accurate subtopic that fits the saved niche. Use the supplied language-matched niche research results as starting evidence and cross-check factual claims; use trend evidence only when relevant to the niche. If no niche sources are available, choose a conservative well-established evergreen subject inside the niche and clearly mark source verification as needed. Do not drift into unrelated general topics. Only put exact URLs from supplied research into sourceSuggestions; never invent citations or URLs. JSON fields: title,summary,topic,hook,script,description,language,targetDurationSeconds,hashtags(array),scenes(array of 5 objects with seconds,visualBrief,caption,voiceover),factChecks(array),sourceSuggestions(array of real source URLs or empty),limitations(array). Script must be concise and fit the selected duration at natural speech. No copyrighted characters, clips, music or copied scripts.";
     } else if (job.studio === "book") {
       prompt = common + `\nCreate a book around this selected opportunity: "${topic}". It must be responsibly justified from the trend signals and catalog evidence. Do not claim proven demand. Create a complete concise original practical ebook package with 4-6 substantial chapters, each body at least 700 words, clear actionable content, examples, conclusion, glossary if useful, and sourceNotes containing only verifiable source URLs or explicit "needs manual verification". JSON fields: title,summary,subtitle,audience,positioning,chapters(array title/body),description,keywords(array),sourceNotes(array),limitations(array). Catalog signals: ${JSON.stringify(books)}`;
     } else {
@@ -249,8 +300,13 @@ async function generateJob(env, job) {
           .bind(job.user_id, localClock().date).run();
       }
       const retryInstruction = attempt === 0 ? "" : "\nThe previous draft was rejected by the private cross-account originality guard. Create a substantially different topic angle, title, hook and complete body. Do not paraphrase the rejected concept. Choose another evidence-supported topic or return a genuinely distinct evergreen angle.";
-      const candidate = validateOutput(job.studio,
-        await callModel(env, prompt + retryInstruction, job.studio === "book" ? 12000 : 7000, job.user_id || null));
+      const validated = validateOutput(job.studio,
+        await callModel(env, prompt + retryInstruction, job.studio === "book" ? 12000 : 7000, job.user_id || null),
+        job.studio === "shorts" ? shortsPreferences : null);
+      const candidate = job.studio === "shorts"
+        ? { ...validated, language: shortsPreferences.language, targetDurationSeconds: shortsPreferences.durationSeconds,
+            categoryDescription: shortsPreferences.categoryDescription }
+        : validated;
       duplicateCheck = await reserveUniqueContent(env, job.studio, candidate, job.user_id || null);
       if (duplicateCheck.unique) { generated = candidate; break; }
     }
@@ -785,6 +841,43 @@ async function migrateOwnerData(request, env, user) {
 }
 
 async function handleUserApi(request, env, url, user) {
+  if (url.pathname === "/v2/shorts/preferences" && request.method === "GET") {
+    const row = await env.DB.prepare(
+      "SELECT duration_seconds,language,category_description,updated_at FROM user_shorts_preferences WHERE user_id=?"
+    ).bind(user.id).first();
+    return json({ preferences: {
+      durationSeconds: Number(row?.duration_seconds || 25),
+      language: row?.language || "en",
+      categoryDescription: row?.category_description || "",
+      updatedAt: row?.updated_at || null,
+      configured: Boolean(row?.category_description)
+    } });
+  }
+  if (url.pathname === "/v2/shorts/preferences" && request.method === "PUT") {
+    let body;
+    try {
+      const raw = await request.text();
+      if (new TextEncoder().encode(raw).byteLength > 5000) return json({ error: "BODY_TOO_LARGE" }, 413);
+      body = JSON.parse(raw);
+    } catch { return json({ error: "INVALID_JSON" }, 400); }
+    const durationSeconds = Number(body?.durationSeconds);
+    const language = String(body?.language || "");
+    const categoryDescription = safeText(body?.categoryDescription, 1500);
+    if (!Number.isInteger(durationSeconds) || durationSeconds < 5 || durationSeconds > 39) {
+      return json({ error: "SHORTS_DURATION_MUST_BE_5_TO_39_SECONDS" }, 400);
+    }
+    if (!["en", "hi", "ur"].includes(language)) return json({ error: "SHORTS_LANGUAGE_MUST_BE_EN_HI_OR_UR" }, 400);
+    if (categoryDescription.length < 10) return json({ error: "SHORTS_CATEGORY_DESCRIPTION_TOO_SHORT" }, 400);
+    const updatedAt = now();
+    await env.DB.prepare(
+      "INSERT INTO user_shorts_preferences(user_id,duration_seconds,language,category_description,updated_at) VALUES(?,?,?,?,?) " +
+      "ON CONFLICT(user_id) DO UPDATE SET duration_seconds=excluded.duration_seconds,language=excluded.language," +
+      "category_description=excluded.category_description,updated_at=excluded.updated_at"
+    ).bind(user.id, durationSeconds, language, categoryDescription, updatedAt).run();
+    await env.DB.prepare("INSERT INTO user_audit_log(user_id,event,detail_json,created_at) VALUES(?,?,?,?)")
+      .bind(user.id, "shorts_preferences_saved", JSON.stringify({ durationSeconds, language }), updatedAt).run();
+    return json({ ok: true, preferences: { durationSeconds, language, categoryDescription, updatedAt, configured: true } });
+  }
   if (url.pathname === "/v2/readiness" && request.method === "GET") {
     const [settings, credentials, migration] = await Promise.all([
       env.DB.prepare("SELECT automation_paused,emergency_stop,selected_provider,fallback_provider,updated_at FROM user_agent_settings WHERE user_id=?")

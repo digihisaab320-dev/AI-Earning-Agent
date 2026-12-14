@@ -11,6 +11,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.viewinterop.AndroidView
 import android.net.Uri
 import android.widget.VideoView
@@ -42,6 +44,12 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
     var confirmGumroadDraft by remember { mutableStateOf<JSONObject?>(null) }
     var confirmPublishJob by remember { mutableStateOf<AgentJob?>(null) }
     var publishPrivacy by remember { mutableStateOf("private") }
+    var shortsDuration by remember { mutableStateOf("25") }
+    var shortsLanguage by remember { mutableStateOf("en") }
+    var shortsCategory by remember { mutableStateOf("") }
+    var shortsPreferencesConfigured by remember { mutableStateOf(false) }
+    var shortsPreferencesMessage by remember { mutableStateOf("Choose your channel topic, language and duration, then save.") }
+    var shortsLanguageExpanded by remember { mutableStateOf(false) }
 
     fun runAsync(action: () -> Unit) {
         busy = true
@@ -97,6 +105,7 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
         runAsync {
             val result = api.listJobs(studioKey)
             val schedule = api.scheduleStatus()
+            val savedShortsPreferences = if (studioKey == "shorts") api.shortsPreferences() else null
             val connections = api.publishingConnections().optJSONArray("connections") ?: JSONArray()
             val connectedToYoutube = (0 until connections.length()).any { index ->
                 val row = connections.optJSONObject(index)
@@ -119,6 +128,13 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
                 gumroadDrafts = draftMap
                 jobs = result
                 scheduleInfo = schedule
+                if (savedShortsPreferences != null) {
+                    shortsDuration = savedShortsPreferences.optInt("durationSeconds", 25).toString()
+                    shortsLanguage = savedShortsPreferences.optString("language", "en")
+                    shortsCategory = savedShortsPreferences.optString("categoryDescription", "")
+                    shortsPreferencesConfigured = savedShortsPreferences.optBoolean("configured", false)
+                    shortsPreferencesMessage = if (shortsPreferencesConfigured) "Saved preferences are active for future Shorts." else "Set your channel preferences once. The Agent will use them for every future Short."
+                }
                 connected = true
                 message = if (result.isEmpty()) "No agent output yet. Scheduled generation will appear here." else "Loaded ${result.size} recent agent result(s)."
                 busy = false
@@ -132,7 +148,7 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
         item {
             TextButton(onClick = back) { Icon(Icons.Default.ArrowBack, null); Text("  All studios") }
             Text(studio, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-            Text("Agent-selected topics • complete draft preview • your approval before publishing", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(if (studioKey == "shorts") "Your saved channel preferences • niche research • your approval before publishing" else "Agent-selected topics • complete draft preview • your approval before publishing", color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         item {
             Card(colors = CardDefaults.cardColors(containerColor = if (connected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.secondaryContainer)) {
@@ -151,13 +167,73 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
             }
             if (!connected) Button(onClick = openConnection, modifier = Modifier.fillMaxWidth()) { Icon(Icons.Default.Cloud, null); Text(" Connect Agent Service") }
         }
+        if (studioKey == "shorts") {
+            item {
+                Card {
+                    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("Saved Shorts Channel Preferences", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Text("Choose these once. Every future Short will follow this topic, language and exact duration.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        OutlinedTextField(
+                            value = shortsDuration,
+                            onValueChange = { value -> shortsDuration = value.filter(Char::isDigit).take(2) },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("Video duration (5–39 seconds)") },
+                            supportingText = { Text("40 seconds is not allowed. Choose the exact target duration.") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
+                        )
+                        Box {
+                            OutlinedButton(onClick = { shortsLanguageExpanded = true }, modifier = Modifier.fillMaxWidth()) {
+                                Text("Language: " + when (shortsLanguage) { "hi" -> "Hindi"; "ur" -> "Urdu"; else -> "English" })
+                            }
+                            DropdownMenu(expanded = shortsLanguageExpanded, onDismissRequest = { shortsLanguageExpanded = false }) {
+                                DropdownMenuItem(text = { Text("English") }, onClick = { shortsLanguage = "en"; shortsLanguageExpanded = false })
+                                DropdownMenuItem(text = { Text("Hindi") }, onClick = { shortsLanguage = "hi"; shortsLanguageExpanded = false })
+                                DropdownMenuItem(text = { Text("Urdu") }, onClick = { shortsLanguage = "ur"; shortsLanguageExpanded = false })
+                            }
+                        }
+                        OutlinedTextField(
+                            value = shortsCategory,
+                            onValueChange = { shortsCategory = it.take(1500) },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("Category / channel description") },
+                            placeholder = { Text("Example: Urdu science facts explained simply for students, with surprising discoveries and reliable sources.") },
+                            supportingText = { Text("Describe the exact kind of Shorts you want. Up to 1,500 characters.") },
+                            minLines = 4,
+                            maxLines = 7
+                        )
+                        Text(shortsPreferencesMessage, style = MaterialTheme.typography.bodySmall,
+                            color = if (shortsPreferencesConfigured) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                        Button(
+                            enabled = connected && !busy && shortsDuration.toIntOrNull()?.let { it in 5..39 } == true && shortsCategory.trim().length >= 10,
+                            onClick = {
+                                val duration = shortsDuration.toIntOrNull() ?: return@Button
+                                runAsync {
+                                    val saved = api.saveShortsPreferences(duration, shortsLanguage, shortsCategory.trim())
+                                    val prefs = saved.optJSONObject("preferences") ?: JSONObject()
+                                    android.os.Handler(android.os.Looper.getMainLooper()).post {
+                                        shortsDuration = prefs.optInt("durationSeconds", duration).toString()
+                                        shortsLanguage = prefs.optString("language", shortsLanguage)
+                                        shortsCategory = prefs.optString("categoryDescription", shortsCategory)
+                                        shortsPreferencesConfigured = true
+                                        shortsPreferencesMessage = "Saved successfully. New Shorts will follow these preferences."
+                                        busy = false
+                                    }
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text(if (shortsPreferencesConfigured) "Save Preferences" else "Save Channel Preferences") }
+                    }
+                }
+            }
+        }
         if (jobs.isEmpty()) {
             item {
                 Card {
                     Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Icon(Icons.Default.AutoAwesome, null, tint = MaterialTheme.colorScheme.primary)
                         Text("No completed drafts yet", fontWeight = FontWeight.Bold)
-                        Text("Once connected, the agent selects a topic and creates the draft without asking you to write the idea, title or description.", style = MaterialTheme.typography.bodySmall)
+                        Text(if (studioKey == "shorts") "The Agent researches your saved channel description and prepares each Short in your selected language and duration." else "Once connected, the agent selects a topic and creates the draft without asking you to write the idea, title or description.", style = MaterialTheme.typography.bodySmall)
                     }
                 }
             }
@@ -183,7 +259,7 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
                                 }, modifier = Modifier.fillMaxWidth()) { Icon(Icons.Default.Share, null); Spacer(Modifier.width(8.dp)); Text("Share finished file") }
                             } else if (job.id in preparingIds) {
                                 LinearProgressIndicator(Modifier.fillMaxWidth())
-                                Text(if (studioKey == "shorts") "Creating the 40-second narrated video automatically…" else "Packaging the complete files automatically…", style = MaterialTheme.typography.bodySmall)
+                                Text(if (studioKey == "shorts") "Creating the narrated Short at your saved duration and language…" else "Packaging the complete files automatically…", style = MaterialTheme.typography.bodySmall)
                             } else {
                                 Text(preparationMessages[job.id] ?: "Preparing the final deliverable…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                                 OutlinedButton(onClick = { prepareDeliverables(listOf(job)) }, modifier = Modifier.fillMaxWidth()) { Text("Retry file preparation") }
@@ -421,6 +497,11 @@ private fun ArtifactPreview(studio: String, artifact: JSONObject) {
     Text("Generated preview", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
     when (studio) {
         "shorts" -> {
+            val languageLabel = when (output.optString("language", "en")) { "hi" -> "Hindi"; "ur" -> "Urdu"; else -> "English" }
+            Text("Saved settings: ${output.optInt("targetDurationSeconds", 0)} sec • $languageLabel", fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
+            if (output.optString("categoryDescription").isNotBlank()) {
+                Text("Channel category: " + output.optString("categoryDescription"), style = MaterialTheme.typography.bodySmall)
+            }
             Text("Topic: " + output.optString("topic"), fontWeight = FontWeight.SemiBold)
             Text("Hook: " + output.optString("hook"))
             Text(output.optString("script"))

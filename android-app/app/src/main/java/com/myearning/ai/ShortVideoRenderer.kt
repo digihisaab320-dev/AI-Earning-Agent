@@ -8,6 +8,10 @@ import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
+import android.text.Layout
+import android.text.StaticLayout
+import android.text.TextPaint
+import android.text.TextDirectionHeuristics
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Bundle
@@ -46,9 +50,16 @@ class ShortVideoRenderer(context: Context) {
             require(sceneData.all { it.optString("caption").isNotBlank() && it.optString("visualBrief").isNotBlank() }) {
                 "Every scene needs a caption and visual description."
             }
-            val targetDurationMs = seconds.sum() * 1000L
-            require(seconds.all { it > 0 } && seconds.sum() in 5..39) { "Short scene timing must total between 5 and 39 seconds." }
-            require(script.trim().split(Regex("\\s+")).size in 10..95) { "Script must contain 10–95 words and fit the selected Short duration." }
+            val targetDurationSeconds = output.optInt("targetDurationSeconds", seconds.sum())
+            require(seconds.all { it > 0 } && targetDurationSeconds in 5..39 && seconds.sum() == targetDurationSeconds) {
+                "Short scene timing must match the saved duration between 5 and 39 seconds."
+            }
+            val targetDurationMs = targetDurationSeconds * 1000L
+            val languageCode = output.optString("language", "en").let { if (it in setOf("en", "hi", "ur")) it else "en" }
+            val scriptWords = script.trim().split(Regex("\\s+")).size
+            require(scriptWords in maxOf(10, (targetDurationSeconds * 0.8).toInt())..minOf(95, targetDurationSeconds * 3)) {
+                "Script length does not fit the saved Short duration."
+            }
 
             val dir = File(app.getExternalFilesDir(Environment.DIRECTORY_MOVIES) ?: app.filesDir, "MyEarningShorts").apply { mkdirs() }
             val jobSuffix = artifact.optString("jobId").filter { it.isLetterOrDigit() || it == '-' || it == '_' }.take(12).ifBlank { System.currentTimeMillis().toString() }
@@ -79,28 +90,33 @@ class ShortVideoRenderer(context: Context) {
             val imageFiles = (0 until scenes.length()).map { index ->
                 val scene = scenes.getJSONObject(index)
                 val file = File(dir, "scene_${System.currentTimeMillis()}_${index}.png")
-                val bitmap = renderScene(title, scene.optString("caption"), scene.optString("visualBrief"), index)
+                val bitmap = renderScene(title, scene.optString("caption"), scene.optString("visualBrief"), index, languageCode)
                 FileOutputStream(file).use { stream -> bitmap.compress(Bitmap.CompressFormat.PNG, 100, stream) }
                 bitmap.recycle()
                 file
             }
-            synthesize(script, audioFile, videoFile, imageFiles, seconds, targetDurationMs, callback)
+            synthesize(script, audioFile, videoFile, imageFiles, seconds, targetDurationMs, languageCode, callback)
         } catch (e: Exception) {
             callback(null, e.message ?: "Could not prepare Short video.")
         }
     }
 
-    private fun synthesize(script: String, audioFile: File, videoFile: File, images: List<File>, seconds: List<Int>, targetDurationMs: Long, callback: (File?, String) -> Unit) {
+    private fun synthesize(script: String, audioFile: File, videoFile: File, images: List<File>, seconds: List<Int>, targetDurationMs: Long, languageCode: String, callback: (File?, String) -> Unit) {
         lateinit var tts: TextToSpeech
         tts = TextToSpeech(app) { status ->
             if (status != TextToSpeech.SUCCESS) {
-                main.post { cleanup(audioFile, images); callback(null, "English text-to-speech is unavailable on this device.") }
+                main.post { cleanup(audioFile, images); callback(null, "Text-to-speech is unavailable on this device.") }
                 tts.shutdown()
                 return@TextToSpeech
             }
-            val language = tts.setLanguage(Locale.US)
+            val locale = when (languageCode) {
+                "hi" -> Locale.forLanguageTag("hi-IN")
+                "ur" -> Locale.forLanguageTag("ur-PK")
+                else -> Locale.US
+            }
+            val language = tts.setLanguage(locale)
             if (language == TextToSpeech.LANG_MISSING_DATA || language == TextToSpeech.LANG_NOT_SUPPORTED) {
-                main.post { cleanup(audioFile, images); callback(null, "An English TTS voice is not installed. Install an English voice and retry.") }
+                main.post { cleanup(audioFile, images); callback(null, "The selected language voice is not installed. Install its Android text-to-speech voice and retry.") }
                 tts.shutdown()
                 return@TextToSpeech
             }
@@ -118,7 +134,7 @@ class ShortVideoRenderer(context: Context) {
                                 release()
                                 value
                             }
-                            if (duration !in (targetDurationMs - 2000L).coerceAtLeast(3000L)..(targetDurationMs + 1000L)) error("Narration duration does not fit the selected Short length. Regenerate the script or check the installed English voice.")
+                            if (duration !in (targetDurationMs - 2000L).coerceAtLeast(3000L)..(targetDurationMs + 1000L)) error("Narration duration does not fit the selected Short length. Regenerate the script or check the installed language voice.")
                             exportVideo(audioFile, videoFile, images, seconds, targetDurationMs) { file, result -> cleanup(audioFile, images); callback(file, result) }
                         } catch (e: Exception) { cleanup(audioFile, images); callback(null, e.message ?: "Narration validation failed.") }
                         finally { tts.shutdown() }
@@ -130,7 +146,7 @@ class ShortVideoRenderer(context: Context) {
             })
             val result = tts.synthesizeToFile(script, Bundle(), audioFile, "myearning_short_narration")
             if (result == TextToSpeech.ERROR) {
-                main.post { cleanup(audioFile, images); callback(null, "Could not start English narration synthesis."); tts.shutdown() }
+                main.post { cleanup(audioFile, images); callback(null, "Could not start narration synthesis in the selected language."); tts.shutdown() }
             }
         }
     }
@@ -188,7 +204,7 @@ class ShortVideoRenderer(context: Context) {
 
     private fun cleanup(audio: File, images: List<File>) { audio.delete(); images.forEach { it.delete() } }
 
-    private fun renderScene(title: String, caption: String, visual: String, index: Int): Bitmap {
+    private fun renderScene(title: String, caption: String, visual: String, index: Int, languageCode: String): Bitmap {
         val width = 1080
         val height = 1920
         val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
@@ -215,34 +231,36 @@ class ShortVideoRenderer(context: Context) {
         paint.textSize = 30f
         canvas.drawText("SCENE ${index + 1} / 5", 82f, 205f, paint)
         paint.textSize = 56f
-        drawWrapped(canvas, title, 90f, 570f, 900f, paint, 66f, 3)
+        drawWrapped(canvas, title, 90f, 570f, 900f, paint, 66f, 3, languageCode)
         paint.color = 0xFFFFD166.toInt()
         paint.textSize = 58f
-        drawWrapped(canvas, caption, 90f, 1000f, 900f, paint, 74f, 5)
+        drawWrapped(canvas, caption, 90f, 1000f, 900f, paint, 74f, 5, languageCode)
         paint.color = 0xFFE6EAF5.toInt()
         paint.textSize = 31f
-        drawWrapped(canvas, visual, 90f, 1450f, 900f, paint, 42f, 4)
+        drawWrapped(canvas, visual, 90f, 1450f, 900f, paint, 42f, 4, languageCode)
         paint.color = 0xCCFFFFFF.toInt()
         paint.textSize = 28f
         canvas.drawText("Follow for more useful ideas", 90f, 1800f, paint)
         return bitmap
     }
 
-    private fun drawWrapped(canvas: Canvas, text: String, x: Float, startY: Float, maxWidth: Float, paint: Paint, lineHeight: Float, maxLines: Int) {
-        val words = text.replace("\\n", " ").split(Regex("\\s+"))
-        var line = ""
-        var y = startY
-        var count = 0
-        for (word in words) {
-            val candidate = if (line.isEmpty()) word else "$line $word"
-            if (paint.measureText(candidate) > maxWidth && line.isNotEmpty()) {
-                canvas.drawText(line, x, y, paint)
-                y += lineHeight
-                count++
-                line = word
-                if (count >= maxLines) break
-            } else line = candidate
-        }
-        if (count < maxLines && line.isNotBlank()) canvas.drawText(line, x, y, paint)
+    private fun drawWrapped(
+        canvas: Canvas, text: String, x: Float, startY: Float, maxWidth: Float,
+        paint: Paint, lineHeight: Float, maxLines: Int, languageCode: String
+    ) {
+        val content = text.replace("\\n", " ").trim()
+        if (content.isEmpty()) return
+        val textPaint = TextPaint(paint).apply { isSubpixelText = true }
+        val direction = if (languageCode == "ur") TextDirectionHeuristics.RTL else TextDirectionHeuristics.FIRSTSTRONG_LTR
+        val layout = StaticLayout.Builder.obtain(content, 0, content.length, textPaint, maxWidth.toInt())
+            .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+            .setTextDirection(direction)
+            .setIncludePad(false)
+            .setMaxLines(maxLines)
+            .build()
+        canvas.save()
+        canvas.translate(x, startY - textPaint.textSize)
+        layout.draw(canvas)
+        canvas.restore()
     }
 }
