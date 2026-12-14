@@ -194,7 +194,7 @@ function mergeBookCatalogEvidence(sets) {
   const merged = [];
   for (const set of sets) {
     for (const item of set.results || []) {
-      const key = safeText(item.title, 180).toLocaleLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+      const key = safeText(item.title, 180).toLocaleLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
       if (!key || seen.has(key)) continue;
       seen.add(key);
       merged.push({ ...item, query: set.query });
@@ -1287,4 +1287,4 @@ export default {
   }
 };
 
-export { validateOutput, normalizeShortsPreferences, loadShortsPreferences, parseShortsCategoryResearch, shortsCategoryEvidence, localClock, scheduledTaskResult, buildDailyReport, callModel, isBookPublishingDay, maxDemandCandidates, nextSharedDailyStudio, createUserJob, processNextUserScheduledTask, runSharedSequence, nextStudioInSequence, nextAvailableStudio, reserveUniqueContent };
+export { mergeBookCatalogEvidence, openLibraryBookEvidence, validateOutput, normalizeShortsPreferences, loadShortsPreferences, parseShortsCategoryResearch, shortsCategoryEvidence, localClock, scheduledTaskResult, buildDailyReport, callModel, isBookPublishingDay, maxDemandCandidates, nextSharedDailyStudio, createUserJob, processNextUserScheduledTask, runSharedSequence, nextStudioInSequence, nextAvailableStudio, reserveUniqueContent };
