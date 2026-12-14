@@ -611,7 +611,6 @@ async function processNextUserScheduledTask(env) {
 async function runUserAutomation(env) {
   if (env.GEMINI_FREE_TIER_ONLY !== "true") return { status: "paused", reason: "FREE_TIER_NOT_CONFIRMED_ZERO_COST" };
   const clock = localClock();
-  if (clock.hour < 6) return { status: "outside_schedule_window", window: "06:00-00:00", timezone: LOCAL_TIME_ZONE };
   const accounts = await env.DB.prepare(
     "SELECT settings.user_id FROM user_agent_settings settings " +
     "JOIN provider_credentials credentials ON credentials.user_id=settings.user_id AND credentials.provider='gemini' " +
@@ -1127,7 +1126,7 @@ async function handle(request, env) {
     const local = localClock();
     const tasks = await env.DB.prepare("SELECT id,studio,topic,priority,status,error_code,job_id FROM scheduled_tasks WHERE local_date=? ORDER BY priority DESC,created_at ASC").bind(local.date).all();
     const run = await env.DB.prepare("SELECT status,planned_at,completed_at,report_json FROM daily_runs WHERE local_date=?").bind(local.date).first();
-    return json({ timezone: LOCAL_TIME_ZONE, localDate: local.date, localTime: String(local.hour).padStart(2,"0")+":"+String(local.minute).padStart(2,"0"), window: "06:00-00:00", sequential: true, planStatus: run?.status || "not_started", plannedAt: run?.planned_at || null, completedAt: run?.completed_at || null, tasks: tasks.results || [], report: run?.report_json ? JSON.parse(run.report_json) : null });
+    return json({ localDate: local.date, scheduleMode: "continuous", sequential: true, planStatus: run?.status || "not_started", plannedAt: run?.planned_at || null, completedAt: run?.completed_at || null, tasks: tasks.results || [], report: run?.report_json ? JSON.parse(run.report_json) : null });
   }
   if (url.pathname === "/v1/control" && request.method === "GET") {
     const row = await env.DB.prepare("SELECT automation_paused,emergency_stop,updated_at FROM agent_settings WHERE id=1").first();
