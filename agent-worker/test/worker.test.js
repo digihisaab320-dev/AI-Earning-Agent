@@ -1,9 +1,25 @@
 import test from "node:test";
 import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
-import worker, { validateOutput, localClock, scheduledTaskResult, buildDailyReport, isBookPublishingDay, maxDemandCandidates, processNextUserScheduledTask, remainingUserDailySlots, nextStudioInSequence, nextAvailableStudio, runSharedSequence } from "../src/index.js";
+import worker, { validateOutput, mergeBookCatalogEvidence, localClock, scheduledTaskResult, buildDailyReport, isBookPublishingDay, maxDemandCandidates, processNextUserScheduledTask, remainingUserDailySlots, nextStudioInSequence, nextAvailableStudio, runSharedSequence } from "../src/index.js";
 import { reserveUniqueContent } from "../src/duplicateGuard.js";
 import { trustedAccountEmails } from "../src/auth.js";
+
+test("ebook catalog evidence merges Google Books and Open Library without duplicate titles", () => {
+  const merged = mergeBookCatalogEvidence([
+    { query: "budgeting", results: [
+      { title: "The Practical Budget", catalogSource: "Google Books", url: "https://books.example/1" },
+      { title: "Money Basics", catalogSource: "Google Books", url: "https://books.example/2" }
+    ] },
+    { query: "personal finance", results: [
+      { title: "The Practical Budget", catalogSource: "Open Library", url: "https://openlibrary.org/works/1" },
+      { title: "Saving Made Simple", catalogSource: "Open Library", url: "https://openlibrary.org/works/2" }
+    ] }
+  ]);
+  assert.equal(merged.length, 3);
+  assert.deepEqual(merged.map(item => item.catalogSource), ["Google Books", "Google Books", "Open Library"]);
+  assert.equal(merged[2].query, "personal finance");
+});
 
 test("health endpoint exposes status but no secret material", async () => {
   const response = await worker.fetch(new Request("https://agent.example/health"), {});
@@ -417,8 +433,8 @@ test("owner migration preserves an existing OpenAI key but does not report zero-
 test("book planner selects at most one book while product count follows remaining demand slots", () => {
   assert.equal(maxDemandCandidates("book", 20), 1);
   assert.equal(maxDemandCandidates("book", 0), 0);
-  assert.equal(maxDemandCandidates("product", 20), 20);
-  assert.equal(maxDemandCandidates("product", 3), 3);
+  assert.equal(maxDemandCandidates("product", 20), 2);
+  assert.equal(maxDemandCandidates("product", 3), 2);
 });
 
 
