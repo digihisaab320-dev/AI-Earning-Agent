@@ -19,6 +19,28 @@ import java.util.zip.ZipOutputStream
 import java.util.zip.ZipFile
 
 object ArtifactExporter {
+    internal fun validateBookOutput(output: JSONObject) {
+        require(output.optString("title").isNotBlank() &&
+            output.optString("subtitle").isNotBlank() &&
+            output.optString("audience").isNotBlank() &&
+            output.optString("summary").isNotBlank()) {
+            "Book title, subtitle, audience and summary are required."
+        }
+        val chapters = output.optJSONArray("chapters") ?: error("Book chapters are missing.")
+        require(chapters.length() in 4..8) { "A complete ebook must contain 4–8 chapters." }
+        for (i in 0 until chapters.length()) {
+            val chapter = chapters.optJSONObject(i) ?: error("Book chapter is invalid.")
+            val words = chapter.optString("body").trim().split(Regex("\\s+")).filter { it.isNotBlank() }.size
+            require(chapter.optString("title").isNotBlank() && words >= 700) {
+                "A chapter is incomplete. Each chapter must contain at least 700 words."
+            }
+        }
+        val sources = output.optJSONArray("sourceNotes") ?: error("Book source and verification notes are missing.")
+        require(sources.length() >= 1 && (0 until sources.length()).any { sources.optString(it).isNotBlank() }) {
+            "Book source and verification notes are required."
+        }
+    }
+
     fun export(context: Context, studio: String, artifact: JSONObject): File {
         val output = artifact.optJSONObject("output") ?: error("Generated output is missing.")
         val dir = File(context.getExternalFilesDir(android.os.Environment.DIRECTORY_DOCUMENTS) ?: context.filesDir, "MyEarningExports").apply { mkdirs() }
@@ -28,6 +50,7 @@ object ArtifactExporter {
         val target = File(dir, "${base}_package.zip")
         ZipOutputStream(FileOutputStream(target)).use { zip ->
             if (studio == "book") {
+                validateBookOutput(output)
                 val markdown = bookMarkdown(output)
                 val mdFile = File(dir, "${base}.md")
                 mdFile.writeText(markdown, Charsets.UTF_8)
