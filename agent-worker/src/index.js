@@ -643,8 +643,7 @@ async function retryUserJob(env, userId, jobId, topic) {
   return await getJob(env, jobId, userId);
 }
 async function runSharedSequence(env) {
-  const clock = localClock();
-  if (clock.hour < 6) return { status: "outside_schedule_window", window: "06:00-00:00", timezone: LOCAL_TIME_ZONE };
+  const clock = localClock(); // Date stamp only; generation is not restricted by local time.
   const state = await env.DB.prepare("SELECT * FROM shared_automation_state WHERE id=1").first();
   if (!state) return { status: "not_configured", reason: "SHARED_AUTOMATION_MIGRATION_REQUIRED" };
 
@@ -1011,9 +1010,8 @@ async function handleUserApi(request, env, url, user) {
     const sharedState = await env.DB.prepare("SELECT next_studio,active_studio,active_task_id,active_user_id,updated_at FROM shared_automation_state WHERE id=1").first();
     const latestJob = await env.DB.prepare("SELECT id,studio,status,title,error_code AS errorCode,created_at AS createdAt,updated_at AS updatedAt FROM user_jobs WHERE user_id=? ORDER BY created_at DESC LIMIT 1")
       .bind(user.id).first();
-    return json({ timezone: LOCAL_TIME_ZONE, localDate: local.date,
-      localTime: String(local.hour).padStart(2,"0")+":"+String(local.minute).padStart(2,"0"), window: "06:00-00:00",
-      sequential: true, automationMode: "continuous_shared_monthly_sequence",
+    return json({ localDate: local.date,
+      sequential: true, scheduleMode: "continuous", automationMode: "continuous_shared_sequence",
       nextStudio: sharedState?.active_studio || sharedState?.next_studio || "product",
       activeTask: Boolean(sharedState?.active_task_id), activeTaskId: sharedState?.active_user_id === user.id ? sharedState?.active_task_id || null : null,
       latestTask: (tasks.results || [])[0] || null,
