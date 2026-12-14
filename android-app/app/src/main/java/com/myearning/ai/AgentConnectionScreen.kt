@@ -250,13 +250,20 @@ fun AgentConnectionScreen(back: () -> Unit, reconnect: () -> Unit = {}, refreshP
                         Text("Agent readiness", fontWeight = FontWeight.Bold)
                         Text(readinessSummary, color = if (readinessSummary.startsWith("Ready")) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
                         Text("Original owner data migration: " + ownerMigrationStatus, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        if (providerReadyForGeneration && !automationReady && !emergencyStopActive) {
+                        if (!automationReady && !emergencyStopActive) {
+                            if (!providerReadyForGeneration) {
+                                Text(
+                                    "Automation can be resumed now, but generation will wait until Gemini and backend encryption are ready.",
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            }
                             Button(
                                 enabled = !busy,
                                 onClick = { runTask {
                                     api.setAutomationPaused(false)
                                     refreshReadiness()
-                                    "Automation enabled for this account. Generation remains subject to Gemini free-tier quota; publishing still requires your approval."
+                                    "Automation resume requested for this account. Generation still requires a configured Gemini free-tier key; publishing always requires your approval."
                                 } },
                                 modifier = Modifier.fillMaxWidth()
                             ) { Text("Enable automation") }
