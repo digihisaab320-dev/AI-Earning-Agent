@@ -10,10 +10,12 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -22,6 +24,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -31,10 +34,12 @@ import androidx.core.content.ContextCompat
 import org.json.JSONArray
 import org.json.JSONObject
 
-private val Purple = Color(0xFF6654D9)
+private val Purple = Color(0xFF5948D6)
 private val Blue = Color(0xFF2876D2)
+private val Teal = Color(0xFF159B91)
+private val Coral = Color(0xFFE77B58)
 private val Muted = Color(0xFF687386)
-private val Page = Color(0xFFF6F7FC)
+private val Page = Color(0xFFF4F6FC)
 
 class MainActivity : ComponentActivity() {
     private var openTradingFromNotification by mutableStateOf(false)
@@ -189,7 +194,7 @@ private fun MyEarningApp(
     val nav = listOf("Home", "Research", "Studios", "More")
     val navIcons = listOf(Icons.Default.Home, Icons.Default.Search, Icons.Default.MenuBook, Icons.Default.MoreHoriz)
 
-    MaterialTheme(colorScheme = lightColorScheme(primary = Purple, secondary = Blue, background = Page, surface = Color.White)) {
+    MaterialTheme(colorScheme = lightColorScheme(primary = Purple, onPrimary = Color.White, secondary = Teal, onSecondary = Color.White, tertiary = Coral, background = Page, surface = Color.White, surfaceVariant = Color(0xFFEEF0FA), onSurfaceVariant = Muted)) {
         if (!unlocked) {
             PassphraseGateScreen(
                 onUnlocked = {
@@ -258,8 +263,18 @@ private fun MyEarningApp(
 private fun HomeScreen(count: Int, paused: Boolean, research: () -> Unit, studios: () -> Unit, approvals: () -> Unit) {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item {
-            Text("Build your publishing business", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-            Text("Research opportunities, create useful products and manage your workflow in one place.", color = Muted)
+            Box(
+                Modifier.fillMaxWidth()
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(Brush.linearGradient(listOf(Color(0xFF5146D8), Color(0xFF167F91))))
+                    .padding(20.dp)
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("MYEARNING AI", style = MaterialTheme.typography.labelLarge, color = Color.White.copy(alpha = 0.82f), fontWeight = FontWeight.Bold)
+                    Text("Build your publishing business", style = MaterialTheme.typography.headlineSmall, color = Color.White, fontWeight = FontWeight.Bold)
+                    Text("Research opportunities, create useful products and manage your workflow in one place.", color = Color.White.copy(alpha = 0.9f))
+                }
+            }
         }
         item { Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Metric("Books published", "0", Icons.Default.MenuBook, Modifier.weight(1f))
@@ -270,10 +285,10 @@ private fun HomeScreen(count: Int, paused: Boolean, research: () -> Unit, studio
             Metric("Research ideas", count.toString(), Icons.Default.Lightbulb, Modifier.weight(1f))
         } }
         item {
-            Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
+            Card(colors = CardDefaults.cardColors(containerColor = if (paused) Color(0xFFFFF3E8) else Color(0xFFE5F7F1))) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(if (paused) Icons.Default.PauseCircle else Icons.Default.PlayCircle, null, tint = Purple)
+                        Icon(if (paused) Icons.Default.PauseCircle else Icons.Default.PlayCircle, null, tint = if (paused) Coral else Teal)
                         Spacer(Modifier.width(8.dp))
                         Text(if (paused) "Automation is paused" else "Automation is enabled", fontWeight = FontWeight.SemiBold)
                     }
@@ -287,7 +302,7 @@ private fun HomeScreen(count: Int, paused: Boolean, research: () -> Unit, studio
             OutlinedButton(onClick = studios, modifier = Modifier.weight(1f)) { Icon(Icons.Default.MenuBook, null); Spacer(Modifier.width(6.dp)); Text("Studios") }
         } }
         item {
-            Card(Modifier.fillMaxWidth().clickable(onClick = approvals), colors = CardDefaults.cardColors(containerColor = Color.White)) {
+            Card(Modifier.fillMaxWidth().clickable(onClick = approvals), colors = CardDefaults.cardColors(containerColor = Color(0xFFEFEDFF))) {
                 Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Default.VerifiedUser, null, tint = Purple); Spacer(Modifier.width(10.dp))
                     Column(Modifier.weight(1f)) {
@@ -303,9 +318,11 @@ private fun HomeScreen(count: Int, paused: Boolean, research: () -> Unit, studio
 
 @Composable
 private fun Metric(title: String, value: String, icon: ImageVector, modifier: Modifier) {
-    Card(modifier, colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(18.dp)) {
+    val accent = when (title) { "Books published" -> Color(0xFF5948D6); "Products published" -> Teal; "Recorded sales" -> Coral; else -> Color(0xFFCE6598) }
+    val tile = when (title) { "Books published" -> Color(0xFFEFEDFF); "Products published" -> Color(0xFFE5F7F1); "Recorded sales" -> Color(0xFFFFF1E7); else -> Color(0xFFFFEEF5) }
+    Card(modifier, colors = CardDefaults.cardColors(containerColor = tile), shape = RoundedCornerShape(18.dp)) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-            Icon(icon, null, tint = Purple)
+            Icon(icon, null, tint = accent)
             Text(value, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
             Text(title, style = MaterialTheme.typography.bodySmall, color = Muted)
         }
@@ -463,9 +480,14 @@ private fun AppOpportunityScreen(back: () -> Unit, openConnection: () -> Unit) {
 
 @Composable
 private fun StudioCard(title: String, description: String, icon: ImageVector, click: () -> Unit) {
+    val accent = when (title) { "Book Publishing Studio" -> Purple; "Digital Product Studio" -> Teal; else -> Coral }
+    val tile = when (title) { "Book Publishing Studio" -> Color(0xFFEFEDFF); "Digital Product Studio" -> Color(0xFFE5F7F1); else -> Color(0xFFFFF1E7) }
     Card(Modifier.fillMaxWidth().clickable(onClick = click), colors = CardDefaults.cardColors(containerColor = Color.White)) {
         Row(Modifier.padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(icon, null, tint = Purple, modifier = Modifier.size(34.dp)); Spacer(Modifier.width(14.dp))
+            Box(Modifier.size(54.dp).clip(CircleShape).background(tile), contentAlignment = Alignment.Center) {
+                Icon(icon, null, tint = accent, modifier = Modifier.size(29.dp))
+            }
+            Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) { Text(title, fontWeight = FontWeight.Bold); Text(description, color = Muted, style = MaterialTheme.typography.bodySmall) }
             Icon(Icons.Default.ChevronRight, null)
         }
