@@ -499,7 +499,7 @@ private fun ResearchEvidence(artifact: JSONObject) {
 
 
 @Composable
-private fun ShortVideoPreview(file: File) {
+private fun ShortVideoPreview(file: File, autoPlay: Boolean = true) {
     AndroidView(
         factory = { ctx ->
             val view = VideoView(ctx)
@@ -507,7 +507,7 @@ private fun ShortVideoPreview(file: File) {
             controller.setAnchorView(view)
             view.setMediaController(controller)
             view.setVideoURI(Uri.fromFile(file))
-            view.setOnPreparedListener { player -> player.isLooping = false; view.start() }
+            view.setOnPreparedListener { player -> player.isLooping = false; if (autoPlay) view.start() }
             view
         },
         modifier = Modifier.fillMaxWidth().height(420.dp)
