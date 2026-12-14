@@ -48,7 +48,7 @@ class ShortVideoRenderer(context: Context) {
             }
             val targetDurationMs = seconds.sum() * 1000L
             require(seconds.all { it > 0 } && seconds.sum() in 5..39) { "Short scene timing must total between 5 and 39 seconds." }
-            require(script.trim().split(Regex("\\s+")).size in 20..95) { "Script must contain 20–95 words and fit the selected Short duration." }
+            require(script.trim().split(Regex("\\s+")).size in 10..95) { "Script must contain 10–95 words and fit the selected Short duration." }
 
             val dir = File(app.getExternalFilesDir(Environment.DIRECTORY_MOVIES) ?: app.filesDir, "MyEarningShorts").apply { mkdirs() }
             val jobSuffix = artifact.optString("jobId").filter { it.isLetterOrDigit() || it == '-' || it == '_' }.take(12).ifBlank { System.currentTimeMillis().toString() }
@@ -118,7 +118,7 @@ class ShortVideoRenderer(context: Context) {
                                 release()
                                 value
                             }
-                            if (duration !in 3000L..(targetDurationMs + 1000L)) error("Narration duration does not fit the selected Short length. Regenerate the script or check the installed English voice.")
+                            if (duration !in (targetDurationMs - 2000L).coerceAtLeast(3000L)..(targetDurationMs + 1000L)) error("Narration duration does not fit the selected Short length. Regenerate the script or check the installed English voice.")
                             exportVideo(audioFile, videoFile, images, seconds, targetDurationMs) { file, result -> cleanup(audioFile, images); callback(file, result) }
                         } catch (e: Exception) { cleanup(audioFile, images); callback(null, e.message ?: "Narration validation failed.") }
                         finally { tts.shutdown() }
@@ -164,6 +164,7 @@ class ShortVideoRenderer(context: Context) {
                             retriever.setDataSource(output.absolutePath)
                             val duration = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
                             val hasAudio = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO) == "yes"
+                            val hasVideo = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_VIDEO) == "yes"
                             retriever.release()
                             if (!output.exists() || output.length() < 100_000L) {
                                 output.delete()
@@ -171,9 +172,9 @@ class ShortVideoRenderer(context: Context) {
                             } else if (duration !in (targetDurationMs - 500L)..(targetDurationMs + 500L) || duration >= 40_000L) {
                                 output.delete()
                                 callback(null, "Rendered video duration was ${duration}ms; it must match the selected scene timing and stay under 40 seconds.")
-                            } else if (!hasAudio) {
+                            } else if (!hasAudio || !hasVideo) {
                                 output.delete()
-                                callback(null, "Rendered MP4 has no detectable narration audio track.")
+                                callback(null, "Rendered MP4 is missing its narration audio or video track.")
                             } else callback(output, "Verified MP4 under 40 seconds with an audio track and five visual scenes.")
                         } catch (e: Exception) { output.delete(); callback(null, e.message ?: "Could not verify exported video.") }
                     }
