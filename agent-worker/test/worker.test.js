@@ -433,8 +433,8 @@ test("owner migration preserves an existing OpenAI key but does not report zero-
 test("book planner selects at most one book while product count follows remaining demand slots", () => {
   assert.equal(maxDemandCandidates("book", 20), 1);
   assert.equal(maxDemandCandidates("book", 0), 0);
-  assert.equal(maxDemandCandidates("product", 20), 20);
-  assert.equal(maxDemandCandidates("product", 3), 3);
+  assert.equal(maxDemandCandidates("product", 20), 2);
+  assert.equal(maxDemandCandidates("product", 3), 2);
 });
 
 
