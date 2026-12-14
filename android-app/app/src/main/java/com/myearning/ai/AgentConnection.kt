@@ -188,8 +188,31 @@ class AgentApiClient(private val store: AgentConnectionStore) {
     fun scheduleStatus(): String {
         val status = request("/v2/schedule", "GET", null, true)
         val sequential = if (status.optBoolean("sequential", true)) "ON" else "OFF"
-        return "Automatic schedule: " + status.optString("window", "06:00-00:00") + " Saudi local time • " +
-            status.optString("localTime", "--:--") + " now • sequential queue: " + sequential
+        val lines = mutableListOf(
+            "Automatic schedule: " + status.optString("window", "06:00-00:00") + " Saudi local time • " +
+                status.optString("localTime", "--:--") + " now • sequential queue: " + sequential,
+            "Next studio: " + status.optString("nextStudio", "product")
+        )
+        val active = status.optBoolean("activeTask", false)
+        lines += if (active) "Queue: a task is currently active." else "Queue: no task currently running."
+        val task = status.optJSONObject("latestTask")
+        if (task != null) {
+            val studio = task.optString("studio", "unknown")
+            val state = task.optString("status", "unknown")
+            val error = task.optString("errorCode")
+            lines += "Latest scheduled task: $studio • $state" + if (error.isNotBlank()) " • $error" else ""
+        } else {
+            lines += "Latest scheduled task: none recorded yet."
+        }
+        val job = status.optJSONObject("latestJob")
+        if (job != null) {
+            val error = job.optString("errorCode")
+            lines += "Latest generation: " + job.optString("studio") + " • " + job.optString("status") +
+                if (error.isNotBlank()) " • $error" else ""
+        } else {
+            lines += "Latest generation: no job recorded yet."
+        }
+        return lines.joinToString("\\n")
     }
     fun automationPaused(): Boolean = request("/v2/control", "GET", null, true).optBoolean("automationPaused", true)
     fun setAutomationPaused(paused: Boolean): JSONObject = request("/v2/control", "POST", JSONObject().put("paused", paused), true)
