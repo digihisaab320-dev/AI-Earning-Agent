@@ -411,3 +411,34 @@ test("Gumroad existing draft is idempotent and scoped to the authenticated accou
     globalThis.fetch = originalFetch;
   }
 });
+
+
+test("Gumroad publish cannot access a draft owned by another account", async () => {
+  let bound = null;
+  let networkCalls = 0;
+  const env = {
+    DB: { prepare(sql) {
+      assert.match(sql, /FROM user_gumroad_drafts WHERE id=\? AND user_id=\?/);
+      return { bind(...values) {
+        bound = values;
+        return { first: async () => null };
+      }; } }
+    }
+  };
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => { networkCalls++; throw new Error("No Gumroad call is allowed for another account's draft"); };
+  try {
+    const response = await routePublishing(
+      new Request("https://agent.example/v2/publishing/gumroad/drafts/draft-owned-by-A/publish", {
+        method: "POST", headers: { "content-type": "application/json", "x-publish-confirmed": "true" }, body: "{}"
+      }),
+      env, new URL("https://agent.example/v2/publishing/gumroad/drafts/draft-owned-by-A/publish"), { id: "friend-B" }
+    );
+    assert.equal(response.status, 404);
+    assert.equal((await response.json()).error, "GUMROAD_DRAFT_NOT_FOUND");
+    assert.deepEqual(bound, ["draft-owned-by-A", "friend-B"]);
+    assert.equal(networkCalls, 0);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
