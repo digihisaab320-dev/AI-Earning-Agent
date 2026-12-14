@@ -31,10 +31,12 @@ import androidx.core.content.ContextCompat
 import org.json.JSONArray
 import org.json.JSONObject
 
-private val Purple = Color(0xFF6654D9)
-private val Blue = Color(0xFF2876D2)
+private val Purple = Color(0xFF7047E8)
+private val Blue = Color(0xFF168FE5)
+private val Teal = Color(0xFF00A98F)
+private val Amber = Color(0xFFFFA33B)
 private val Muted = Color(0xFF687386)
-private val Page = Color(0xFFF6F7FC)
+private val Page = Color(0xFFF5F3FF)
 
 class MainActivity : ComponentActivity() {
     private var openTradingFromNotification by mutableStateOf(false)
@@ -189,7 +191,15 @@ private fun MyEarningApp(
     val nav = listOf("Home", "Research", "Studios", "More")
     val navIcons = listOf(Icons.Default.Home, Icons.Default.Search, Icons.Default.MenuBook, Icons.Default.MoreHoriz)
 
-    MaterialTheme(colorScheme = lightColorScheme(primary = Purple, secondary = Blue, background = Page, surface = Color.White)) {
+    MaterialTheme(colorScheme = lightColorScheme(
+        primary = Purple,
+        secondary = Blue,
+        tertiary = Teal,
+        background = Page,
+        surface = Color.White,
+        surfaceVariant = Color(0xFFF0ECFF),
+        onPrimary = Color.White
+    )) {
         if (!unlocked) {
             PassphraseGateScreen(
                 onUnlocked = {
@@ -223,7 +233,14 @@ private fun MyEarningApp(
                             selected = page == label || (label == "Studios" && page in listOf("Book Studio", "Product Studio", "Shorts Studio")),
                             onClick = { page = label },
                             icon = { Icon(navIcons[i], null) },
-                            label = { Text(label) }
+                            label = { Text(label, fontWeight = if (page == label) FontWeight.SemiBold else FontWeight.Normal) },
+                            colors = NavigationBarItemDefaults.colors(
+                                selectedIconColor = Purple,
+                                selectedTextColor = Purple,
+                                indicatorColor = Color(0xFFECE5FF),
+                                unselectedIconColor = Muted,
+                                unselectedTextColor = Muted
+                            )
                         )
                     }
                 }
@@ -305,8 +322,13 @@ private fun HomeScreen(count: Int, paused: Boolean, research: () -> Unit, studio
 private fun Metric(title: String, value: String, icon: ImageVector, modifier: Modifier) {
     Card(modifier, colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(18.dp)) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-            Icon(icon, null, tint = Purple)
-            Text(value, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+            Icon(icon, null, tint = when (title) {
+                "Books published" -> Purple
+                "Products published" -> Teal
+                "Recorded sales" -> Amber
+                else -> Blue
+            })
+            Text(value, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = Color(0xFF25243A))
             Text(title, style = MaterialTheme.typography.bodySmall, color = Muted)
         }
     }
