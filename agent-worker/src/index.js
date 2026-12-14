@@ -157,13 +157,50 @@ async function shortsCategoryEvidence(preferences) {
 async function bookEvidence(topic) {
   const q = encodeURIComponent(topic);
   const url = "https://www.googleapis.com/books/v1/volumes?q=" + q + "&maxResults=8&printType=books";
-  const response = await fetch(url);
-  if (!response.ok) return [];
-  const data = await response.json();
-  return (data.items || []).slice(0, 8).map(item => {
-    const v = item.volumeInfo || {};
-    return { title: safeText(v.title, 180), authors: (v.authors || []).slice(0, 3), averageRating: v.averageRating ?? null, ratingsCount: v.ratingsCount ?? 0, publishedDate: v.publishedDate || "", url: v.infoLink || "" };
-  });
+  try {
+    const response = await fetch(url, { headers: { "user-agent": "MyEarningAI/1.0 book-catalog" }, cf: { cacheTtl: 900, cacheEverything: true } });
+    if (!response.ok) return [];
+    const data = await response.json();
+    return (data.items || []).slice(0, 8).map(item => {
+      const v = item.volumeInfo || {};
+      return { title: safeText(v.title, 180), authors: (v.authors || []).slice(0, 3), averageRating: v.averageRating ?? null, ratingsCount: v.ratingsCount ?? 0, publishedDate: v.publishedDate || "", url: v.infoLink || "", catalogSource: "Google Books" };
+    }).filter(item => item.title);
+  } catch { return []; }
+}
+async function openLibraryBookEvidence(topic) {
+  const url = "https://openlibrary.org/search.json?q=" + encodeURIComponent(topic) +
+    "&limit=8&fields=title,author_name,first_publish_year,edition_count,key,isbn";
+  try {
+    const response = await fetch(url, { headers: { "user-agent": "MyEarningAI/1.0 (ebook research)" }, cf: { cacheTtl: 900, cacheEverything: true } });
+    if (!response.ok) return [];
+    const data = await response.json();
+    return (data.docs || []).slice(0, 8).map(item => {
+      const key = safeText(item.key, 120);
+      return {
+        title: safeText(item.title, 180),
+        authors: (item.author_name || []).slice(0, 3).map(name => safeText(name, 100)),
+        averageRating: null,
+        ratingsCount: null,
+        publishedDate: item.first_publish_year ? String(item.first_publish_year) : "",
+        url: key ? "https://openlibrary.org/" + key.replace(/^\/+/, "") : "",
+        editionCount: Number(item.edition_count || 0),
+        catalogSource: "Open Library"
+      };
+    }).filter(item => item.title);
+  } catch { return []; }
+}
+function mergeBookCatalogEvidence(sets) {
+  const seen = new Set();
+  const merged = [];
+  for (const set of sets) {
+    for (const item of set.results || []) {
+      const key = safeText(item.title, 180).toLocaleLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      merged.push({ ...item, query: set.query });
+    }
+  }
+  return merged;
 }
 async function callProviderModel(credential, prompt, maxTokens, env) {
   let response, outputText = "";
@@ -323,10 +360,16 @@ async function generateJob(env, job) {
     const topic = safeText(job.topicHint || candidateTopics[0], 160);
     if (job.studio === "book") {
       const queries = [...new Set([topic, ...candidateTopics])].slice(0, 3);
-      const catalogSets = await Promise.all(queries.map(async query => ({ query, results: await bookEvidence(query) })));
-      books = catalogSets.flatMap(set => set.results.map(item => ({ ...item, query: set.query })));
+      const googleSets = await Promise.all(queries.map(async query => ({ query, results: await bookEvidence(query) })));
+      let catalogSets = googleSets;
+      books = mergeBookCatalogEvidence(catalogSets);
+      if (books.length < 3) {
+        const openLibrarySets = await Promise.all(queries.map(async query => ({ query, results: await openLibraryBookEvidence(query) })));
+        catalogSets = [...googleSets, ...openLibrarySets];
+        books = mergeBookCatalogEvidence(catalogSets);
+      }
       if (books.length < 3) throw new Error("INSUFFICIENT_BOOK_CATALOG_EVIDENCE");
-      evidence.push({ kind: "google_books_catalog", queries, retrievedAt: now(), results: books });
+      evidence.push({ kind: "book_catalog", sources: [...new Set(books.map(item => item.catalogSource))], queries, retrievedAt: now(), results: books });
     }
     const context = JSON.stringify({ trendTopics, bookCatalog: books, evidence });
     await updateJobRow(env, job, "status='generating',updated_at=?,evidence_json=?", [now(), JSON.stringify(evidence)]);
