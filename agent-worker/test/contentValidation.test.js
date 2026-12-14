@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { validateOutput } from "../src/index.js";
+import { validateOutput, normalizeShortsPreferences } from "../src/index.js";
 
 const words = (count) => Array.from({ length: count }, (_, i) => "useful" + i).join(" ");
 
@@ -80,4 +80,28 @@ test("rejects incomplete digital product packages", () => {
   const product = productDraft();
   product.instructions = "";
   assert.throws(() => validateOutput("product", product), /PRODUCT_OUTPUT_INCOMPLETE/);
+});
+
+test("Shorts preferences accept only supported languages and durations below 40 seconds", () => {
+  assert.deepEqual(normalizeShortsPreferences({
+    durationSeconds: 24,
+    categoryDescription: "Urdu science facts for curious learners",
+    language: "Urdu"
+  }), {
+    durationSeconds: 24,
+    categoryDescription: "Urdu science facts for curious learners",
+    language: "Urdu"
+  });
+  assert.throws(() => normalizeShortsPreferences({ durationSeconds: 40, categoryDescription: "Science facts", language: "English" }), /SHORTS_DURATION_MUST_BE_5_TO_39_SECONDS/);
+  assert.throws(() => normalizeShortsPreferences({ durationSeconds: 20, categoryDescription: "Science facts", language: "Arabic" }), /SHORTS_LANGUAGE_NOT_SUPPORTED/);
+  assert.throws(() => normalizeShortsPreferences({ durationSeconds: 20, categoryDescription: "x", language: "Hindi" }), /SHORTS_CATEGORY_DESCRIPTION_REQUIRED/);
+});
+
+test("Shorts output must match the account's saved target duration", () => {
+  const preferences = { durationSeconds: 25, categoryDescription: "History stories explained simply", language: "Hindi" };
+  const draft = shortDraft();
+  draft.scenes = Array.from({ length: 5 }, (_, i) => ({ seconds: 5, visualBrief: "Scene " + i, caption: "दृश्य " + i }));
+  assert.equal(validateOutput("shorts", draft, preferences).title, "A useful science fact");
+  draft.scenes[4].seconds = 6;
+  assert.throws(() => validateOutput("shorts", draft, preferences), /SHORTS_OUTPUT_INCOMPLETE_OR_INVALID_DURATION/);
 });
