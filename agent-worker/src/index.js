@@ -1,6 +1,7 @@
 import { routeUserAuth, authenticateUser, sessionRejectionCode, loadUserProviderCredential, encryptUserProviderCredential } from "./auth.js";
 import { reserveUniqueContent } from "./duplicateGuard.js";
 import { routePublishing } from "./publishing.js";
+import { inspectProductZip } from "./productExport.js";
 import { oauthConnectPage } from "./oauthConnectPage.js";
 import { passphraseSetupPage } from "./passphraseSetupPage.js";
 import { getXauMarketSnapshot } from "./xauMarket.js";
@@ -924,21 +925,12 @@ async function handleUserApi(request, env, url, user) {
     return json({ jobs });
   }
   if (url.pathname === "/v2/jobs" && request.method === "POST") return json({ error: "MANUAL_GENERATION_DISABLED_AUTONOMOUS_QUEUE_ONLY" }, 403);
-  const exportMatch = url.pathname.match(/^\/v2\/jobs\/([a-f0-9-]+)\/export-verification$/i);
+  const exportMatch = url.pathname.match(new RegExp("^/v2/jobs/([a-f0-9-]+)/export-verification$", "i"));
   if (exportMatch && request.method === "POST") {
-    let body;
-    try {
-      const raw = await request.text();
-      if (new TextEncoder().encode(raw).byteLength > MAX_BODY_BYTES) return json({ error: "BODY_TOO_LARGE" }, 413);
-      body = JSON.parse(raw);
-    } catch { return json({ error: "INVALID_JSON" }, 400); }
-    const sha256 = String(body?.sha256 || "").toLowerCase();
-    const byteLength = Number(body?.bytes);
-    const entries = Array.isArray(body?.entries) ? body.entries.map(value => safeText(value, 180)).filter(Boolean) : [];
-    if (!/^[a-f0-9]{64}$/.test(sha256) || !Number.isSafeInteger(byteLength) || byteLength < 300 || byteLength > 95 * 1024 * 1024 ||
-        entries.length < 4 || entries.length > 40 || new Set(entries).size !== entries.length) {
-      return json({ error: "INVALID_EXPORT_VERIFICATION" }, 400);
-    }
+    if (!(request.headers.get("content-type") || "").toLowerCase().startsWith("application/zip")) return json({ error: "ZIP_PRODUCT_FILE_REQUIRED" }, 415);
+    let report;
+    try { report = await inspectProductZip(await request.arrayBuffer()); }
+    catch (error) { return json({ error: safeText(error?.message || "PRODUCT_EXPORT_INVALID", 120) }, 400); }
     const job = await env.DB.prepare("SELECT id,studio,status,artifact_json,qa_json FROM user_jobs WHERE id=? AND user_id=?")
       .bind(exportMatch[1], user.id).first();
     if (!job) return json({ error: "JOB_NOT_FOUND" }, 404);
@@ -956,21 +948,21 @@ async function handleUserApi(request, env, url, user) {
       used.add(base);
       expected.push("product/" + name);
     }
-    if (files.length < 2 || expected.length !== entries.length || expected.some(name => !entries.includes(name))) {
+    if (files.length < 2 || expected.length !== report.entries.length || expected.some(name => !report.entries.includes(name))) {
       return json({ error: "EXPORT_MANIFEST_DOES_NOT_MATCH_APPROVED_ARTIFACT" }, 409);
     }
     const verifiedAt = now();
-    artifact.exportVerification = { sha256, bytes: byteLength, entries: expected, verifiedAt };
+    artifact.exportVerification = { sha256: report.sha256, bytes: report.bytes, entries: expected, verifiedAt };
     const qa = Array.isArray(artifact.qualityChecks) ? artifact.qualityChecks : [];
     const check = qa.find(item => item?.check === "final_deliverable_export");
-    if (check) { check.passed = true; check.detail = "Android export ZIP was opened and every expected deliverable was read; upload will be checked against its SHA-256 digest."; }
-    else qa.push({ check: "final_deliverable_export", passed: true, detail: "Android export ZIP verified and bound to its SHA-256 digest." });
+    if (check) { check.passed = true; check.detail = "Worker inspected the uploaded ZIP structure and local headers, matched every file to the approved artifact manifest, and computed SHA-256 from the uploaded bytes."; }
+    else qa.push({ check: "final_deliverable_export", passed: true, detail: "Worker inspected the uploaded ZIP and matched it to the approved artifact manifest." });
     artifact.qualityChecks = qa;
     await env.DB.prepare("UPDATE user_jobs SET artifact_json=?,qa_json=?,updated_at=? WHERE id=? AND user_id=?")
       .bind(JSON.stringify(artifact), JSON.stringify(qa), verifiedAt, job.id, user.id).run();
     await env.DB.prepare("INSERT INTO user_audit_log(user_id,job_id,event,detail_json,created_at) VALUES(?,?,?,?,?)")
-      .bind(user.id, job.id, "product_export_verified", JSON.stringify({ bytes: byteLength, sha256, entries: entries.length }), verifiedAt).run();
-    return json({ ok: true, verified: true, qualityChecks: qa });
+      .bind(user.id, job.id, "product_export_verified", JSON.stringify({ bytes: report.bytes, sha256: report.sha256, entries: report.entries.length }), verifiedAt).run();
+    return json({ ok: true, verified: true, qualityChecks: qa, exportVerification: artifact.exportVerification });
   }
   const match = url.pathname.match(new RegExp("^/v2/jobs/([a-f0-9-]+)(?:/(review))?$", "i"));
   if (match && request.method === "GET" && !match[2]) {

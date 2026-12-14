@@ -1,0 +1,76 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { inspectProductZip } from "../src/productExport.js";
+
+function makeZip(entries) {
+  const crc32 = data => {
+    let crc = 0xffffffff;
+    for (const byte of data) {
+      crc ^= byte;
+      for (let bit = 0; bit < 8; bit++) crc = (crc >>> 1) ^ (0xedb88320 & -(crc & 1));
+    }
+    return (crc ^ 0xffffffff) >>> 0;
+  };
+  const local = [], central = [];
+  let offset = 0;
+  for (const [name, data] of entries) {
+    const filename = Buffer.from(name), crc = crc32(data), header = Buffer.alloc(30);
+    header.writeUInt32LE(0x04034b50, 0);
+    header.writeUInt16LE(20, 4);
+    header.writeUInt32LE(crc, 14);
+    header.writeUInt32LE(data.length, 18);
+    header.writeUInt32LE(data.length, 22);
+    header.writeUInt16LE(filename.length, 26);
+    local.push(header, filename, data);
+    const directory = Buffer.alloc(46);
+    directory.writeUInt32LE(0x02014b50, 0);
+    directory.writeUInt16LE(20, 4);
+    directory.writeUInt16LE(20, 6);
+    directory.writeUInt32LE(crc, 16);
+    directory.writeUInt32LE(data.length, 20);
+    directory.writeUInt32LE(data.length, 24);
+    directory.writeUInt16LE(filename.length, 28);
+    directory.writeUInt32LE(offset, 42);
+    central.push(directory, filename);
+    offset += header.length + filename.length + data.length;
+  }
+  const directoryBytes = Buffer.concat(central), end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(entries.length, 8);
+  end.writeUInt16LE(entries.length, 10);
+  end.writeUInt32LE(directoryBytes.length, 12);
+  end.writeUInt32LE(offset, 16);
+  return Buffer.concat([...local, directoryBytes, end]);
+}
+
+test("Worker inspects actual ZIP bytes, matches required package files and calculates SHA-256", async () => {
+  const zip = makeZip([
+    ["product/cover.jpg", Buffer.alloc(1200, 1)],
+    ["product/guide.txt", Buffer.from("A useful product guide with real content.")],
+    ["product/planner.txt", Buffer.from("A useful product planner with real content.")],
+    ["README.md", Buffer.from("# Product\n\nInstructions and listing details for the customer.\n")]
+  ]);
+  const result = await inspectProductZip(zip);
+  assert.equal(result.entries.length, 4);
+  assert.deepEqual(result.entries, ["product/cover.jpg", "product/guide.txt", "product/planner.txt", "README.md"]);
+  assert.equal(result.bytes, zip.length);
+  assert.equal(result.sha256, createHash("sha256").update(zip).digest("hex"));
+});
+
+test("Worker rejects incomplete, unsafe and malformed ZIP packages", async () => {
+  const incomplete = makeZip([
+    ["product/cover.jpg", Buffer.alloc(1200, 1)],
+    ["product/guide.txt", Buffer.from("A useful product guide with real content.")],
+    ["README.md", Buffer.from("# Product\n\nInstructions and listing details for the customer.\n")]
+  ]);
+  await assert.rejects(() => inspectProductZip(incomplete), /PRODUCT_EXPORT_PACKAGE_INCOMPLETE/);
+  const unsafe = makeZip([
+    ["product/cover.jpg", Buffer.alloc(1200, 1)],
+    ["product/../escape.txt", Buffer.from("unsafe path")],
+    ["product/planner.txt", Buffer.from("A useful product planner with real content.")],
+    ["README.md", Buffer.from("# Product\n\nInstructions and listing details for the customer.\n")]
+  ]);
+  await assert.rejects(() => inspectProductZip(unsafe), /PRODUCT_EXPORT_ZIP_PATH_INVALID/);
+  await assert.rejects(() => inspectProductZip(Buffer.alloc(300)), /PRODUCT_EXPORT_ZIP_DIRECTORY_MISSING/);
+});
