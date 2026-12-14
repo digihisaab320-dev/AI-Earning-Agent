@@ -56,11 +56,11 @@ test("accepts complete Shorts packages with durations below 40 seconds", () => {
 });
 test("rejects Shorts with insufficient narration or invalid scene duration", () => {
   const short = shortDraft();
-  short.script = words(65);
-  assert.throws(() => validateOutput("shorts", short), /SHORTS_OUTPUT_INCOMPLETE_OR_INVALID_DURATION/g);
+  short.script = words(15);
+  assert.throws(() => validateOutput("shorts", short), /SHORTS_OUTPUT_INCOMPLETE_OR_INVALID_DURATION/);
   const wrongTiming = shortDraft();
   wrongTiming.scenes[4].seconds = 0;
-  assert.throws(() => validateOutput("shorts", wrongTiming), /SHORTS_OUTPUT_INCOMPLETE_OR_NOT_40_SECONDS/);
+  assert.throws(() => validateOutput("shorts", wrongTiming), /SHORTS_OUTPUT_INCOMPLETE_OR_INVALID_DURATION/);
 });
 test("accepts an ebook with four substantial chapters and source notes", () => {
   assert.equal(validateOutput("book", bookDraft()).chapters.length, 4);
