@@ -29,6 +29,8 @@ import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 import java.util.Locale
+import kotlin.math.ceil
+import kotlin.math.floor
 
 class ShortVideoRenderer(context: Context) {
     private val app = context.applicationContext
@@ -54,7 +56,10 @@ class ShortVideoRenderer(context: Context) {
             }
             val targetDurationMs = seconds.sum() * 1000L
             require(seconds.all { it > 0 } && seconds.sum() in 5..39) { "Short scene timing must total between 5 and 39 seconds." }
-            require(script.trim().split(Regex("\\s+")).size in 10..95) { "Script must contain 10–95 words and fit the selected Short duration." }
+            val scriptWords = script.trim().split(Regex("\\s+")).filter { it.isNotBlank() }.size
+            val minimumWords = ceil(seconds.sum() * 1.5).toInt()
+            val maximumWords = floor(seconds.sum() * 3.2).toInt()
+            require(scriptWords in minimumWords..maximumWords) { "Script must contain $minimumWords–$maximumWords words for the selected Short duration." }
 
             val dir = File(app.getExternalFilesDir(Environment.DIRECTORY_MOVIES) ?: app.filesDir, "MyEarningShorts").apply { mkdirs() }
             val jobSuffix = artifact.optString("jobId").filter { it.isLetterOrDigit() || it == '-' || it == '_' }.take(12).ifBlank { System.currentTimeMillis().toString() }
