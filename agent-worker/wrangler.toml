@@ -14,6 +14,6 @@ database_name = "myearning-agent"
 database_id = "SET_AFTER_CREATE_D1_DATABASE"
 
 [triggers]
-crons = ["*/15 * * * *"]
+crons = ["* * * * *"]
 
 # Harmless configuration touch to trigger the GitHub Actions deployment workflow.
