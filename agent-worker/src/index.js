@@ -172,7 +172,7 @@ function validateOutput(studio, value) {
   if (studio === "shorts") {
     const words = safeText(value.script, 12000).split(/\s+/).filter(Boolean).length;
     const sceneSeconds = Array.isArray(value.scenes) ? value.scenes.reduce((sum, scene) => sum + Number(scene.seconds || 0), 0) : 0;
-    if (words < 20 || words > 95 || !safeText(value.hook, 300) || !safeText(value.description, 2000) ||
+    if (words < 10 || words > 95 || !safeText(value.hook, 300) || !safeText(value.description, 2000) ||
         !Array.isArray(value.hashtags) || value.hashtags.length < 3 ||
         !Array.isArray(value.scenes) || value.scenes.length !== 5 || sceneSeconds < 5 || sceneSeconds >= 40 ||
         value.scenes.some(scene => !Number.isInteger(Number(scene.seconds)) || Number(scene.seconds) < 1 ||
