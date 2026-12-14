@@ -505,7 +505,8 @@ export async function remainingUserDailySlots(env, userId) {
   return Math.max(0, limit - Number(row?.jobs_created || 0) - Number(pending?.total || 0));
 }
 function maxDemandCandidates(studio, availableSlots) {
-  return studio === "book" ? Math.min(1, Math.max(0, availableSlots)) : Math.max(0, availableSlots);
+  const dailyLimit = studio === "product" ? 2 : studio === "book" || studio === "shorts" ? 1 : 0;
+  return Math.min(dailyLimit, Math.max(0, availableSlots));
 }
 async function enqueueUserDemandBatch(env, userId, studio, localDate) {
   const evidence = await trendEvidence();
@@ -564,7 +565,7 @@ async function planUserLocalDay(env, userId, localDate) {
     planningWarnings.push({ studio: "product", code });
     quotaPaused = code === "PROVIDER_QUOTA_EXCEEDED";
   }
-  if (!quotaPaused && isBookPublishingDay(localDate)) {
+  if (!quotaPaused) {
     try { books = await enqueueUserDemandBatch(env, userId, "book", localDate); }
     catch (error) {
       const code = safeText(error?.message || "RESEARCH_FAILED", 180);
@@ -573,7 +574,7 @@ async function planUserLocalDay(env, userId, localDate) {
     }
   }
   await env.DB.prepare("UPDATE user_daily_runs SET status='planned',planned_at=?,plan_json=? WHERE user_id=? AND local_date=?")
-    .bind(now(), JSON.stringify({ shorts: shortsScheduled ? 1 : 0, products, books, bookCadenceDays: 3, planningWarnings, quotaPaused, quotaPausedAt: quotaPaused ? now() : null, timezone: LOCAL_TIME_ZONE }), userId, localDate).run();
+    .bind(now(), JSON.stringify({ shorts: shortsScheduled ? 1 : 0, products, books, bookCadenceDays: 1, planningWarnings, quotaPaused, quotaPausedAt: quotaPaused ? now() : null, timezone: LOCAL_TIME_ZONE }), userId, localDate).run();
   await env.DB.prepare("INSERT INTO user_audit_log(user_id,event,detail_json,created_at) VALUES(?,?,?,?)")
     .bind(userId, "daily_plan_created", JSON.stringify({ localDate, shorts: shortsScheduled ? 1 : 0, products, books, planningWarnings }), now()).run();
 }
@@ -668,6 +669,16 @@ async function retryUserJob(env, userId, jobId, topic) {
   await generateJob(env, job);
   return await getJob(env, jobId, userId);
 }
+const SHARED_DAILY_STUDIO_LIMITS = Object.freeze({ product: 2, shorts: 1, book: 1 });
+async function nextSharedDailyStudio(env, userId, localDate, startingStudio = "product") {
+  const rows = await env.DB.prepare(
+    "SELECT studio,COUNT(*) AS total FROM user_scheduled_tasks WHERE user_id=? AND local_date=? GROUP BY studio"
+  ).bind(userId, localDate).all();
+  const counts = new Map((rows.results || []).map(row => [row.studio, Number(row.total || 0)]));
+  const start = STUDIO_SEQUENCE.indexOf(startingStudio);
+  const ordered = STUDIO_SEQUENCE.map((_, index) => STUDIO_SEQUENCE[(Math.max(0, start) + index) % STUDIO_SEQUENCE.length]);
+  return ordered.find(name => Number(counts.get(name) || 0) < SHARED_DAILY_STUDIO_LIMITS[name]) || null;
+}
 async function runSharedSequence(env) {
   const clock = localClock(); // Date stamp only; generation is not restricted by local time.
   const state = await env.DB.prepare("SELECT * FROM shared_automation_state WHERE id=1").first();
@@ -695,8 +706,6 @@ async function runSharedSequence(env) {
     topic = task.topic || topic;
     studio = task.studio || studio;
   } else {
-    studio = nextAvailableStudio(state.next_studio || "product");
-
     const account = await env.DB.prepare(
       "SELECT settings.user_id FROM user_agent_settings settings " +
       "JOIN provider_credentials credentials ON credentials.user_id=settings.user_id AND credentials.provider='gemini' " +
@@ -705,6 +714,8 @@ async function runSharedSequence(env) {
     ).bind(state.last_user_id || "").first();
     if (!account) return { status: "idle", reason: "NO_ACTIVE_GEMINI_ACCOUNTS" };
     userId = account.user_id;
+    studio = await nextSharedDailyStudio(env, userId, clock.date, state.next_studio || "product");
+    if (!studio) return { status: "idle", reason: "DAILY_STUDIO_LIMITS_REACHED", dailyLimits: SHARED_DAILY_STUDIO_LIMITS };
 
     let evidence;
     try { evidence = await trendEvidence(); }
@@ -1233,4 +1244,4 @@ export default {
   }
 };
 
-export { validateOutput, normalizeShortsPreferences, loadShortsPreferences, parseShortsCategoryResearch, shortsCategoryEvidence, localClock, scheduledTaskResult, buildDailyReport, callModel, isBookPublishingDay, maxDemandCandidates, createUserJob, processNextUserScheduledTask, runSharedSequence, nextStudioInSequence, nextAvailableStudio, reserveUniqueContent };
+export { validateOutput, normalizeShortsPreferences, loadShortsPreferences, parseShortsCategoryResearch, shortsCategoryEvidence, localClock, scheduledTaskResult, buildDailyReport, callModel, isBookPublishingDay, maxDemandCandidates, nextSharedDailyStudio, createUserJob, processNextUserScheduledTask, runSharedSequence, nextStudioInSequence, nextAvailableStudio, reserveUniqueContent };
