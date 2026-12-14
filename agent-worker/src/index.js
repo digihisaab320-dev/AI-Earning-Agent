@@ -568,6 +568,7 @@ async function retryUserJob(env, userId, jobId, topic) {
 }
 async function runSharedSequence(env) {
   const clock = localClock();
+  if (clock.hour < 6) return { status: "outside_schedule_window", window: "06:00-00:00", timezone: LOCAL_TIME_ZONE };
   const state = await env.DB.prepare("SELECT * FROM shared_automation_state WHERE id=1").first();
   if (!state) return { status: "not_configured", reason: "SHARED_AUTOMATION_MIGRATION_REQUIRED" };
 
@@ -1087,26 +1088,10 @@ export default {
   async scheduled(event, env, ctx) {
     if (!env.DB || env.GEMINI_FREE_TIER_ONLY !== "true") return;
     ctx.waitUntil(env.DB.prepare("DELETE FROM auth_rate_limits WHERE window_started_at < unixepoch()-86400").run().catch(() => undefined));
-    const activeUser = await env.DB.prepare(
-      "SELECT settings.user_id FROM user_agent_settings settings JOIN provider_credentials credentials " +
-      "ON credentials.user_id=settings.user_id AND credentials.provider='gemini' " +
-      "WHERE settings.selected_provider='gemini' AND settings.automation_paused=0 AND settings.emergency_stop=0 LIMIT 1"
-    ).first();
-    if (activeUser) {
-      ctx.waitUntil(runUserAutomation(env).catch(() => undefined));
-      return;
-    }
-    // Legacy owner scheduling is retained only for accounts not yet migrated.
-    if (!env.APP_ACCESS_TOKEN || !env.GEMINI_API_KEY || await automationPaused(env)) return;
-    ctx.waitUntil((async () => {
-      const local = localClock();
-      const plan = await env.DB.prepare("SELECT status FROM daily_runs WHERE local_date=?").bind(local.date).first();
-      if (plan?.status !== "planned" && plan?.status !== "completed") {
-        try { await planLocalDay(env, local.date); }
-        catch (error) { await audit(env, null, "daily_plan_failed", { localDate: local.date, code: safeText(error?.message || "PLAN_FAILED", 220) }); return; }
-      }
-      await processNextScheduledTask(env);
-    })());
+    // Use the shared product → Shorts → eBook queue for every account.
+    // It preserves the active task across Cron runs and retries safely when
+    // Gemini's free quota is exhausted; no daily job-count cap is applied.
+    ctx.waitUntil(runSharedSequence(env).catch(() => undefined));
   }
 };
 
