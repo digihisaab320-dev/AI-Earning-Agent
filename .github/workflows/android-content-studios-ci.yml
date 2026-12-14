@@ -2,7 +2,7 @@ name: Android Content Studios CI
 
 on:
   push:
-    branches: ["feature/**"]
+    branches: ["main", "feature/**"]
     paths:
       - "android-app/**"
       - ".github/workflows/android-content-studios-ci.yml"
