@@ -62,7 +62,7 @@ class ShortVideoRenderer(context: Context) {
                             val duration = extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
                             val hasVideo = extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_VIDEO) == "yes"
                             val hasAudio = extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO) == "yes"
-                            videoFile.length() > 100_000L && duration in 39900L..40100L && hasVideo && hasAudio
+                            videoFile.length() > 100_000L && duration in (targetDurationMs - 500L)..(targetDurationMs + 500L) && duration < 40_000L && hasVideo && hasAudio
                         } finally { release() }
                     }
                 } catch (_: Exception) {
