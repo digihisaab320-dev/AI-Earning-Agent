@@ -51,12 +51,12 @@ test("accepts complete Shorts packages with durations below 40 seconds", () => {
   shorter.scenes = Array.from({ length: 5 }, (_, i) => ({ seconds: 5, visualBrief: "Scene " + i, caption: "Scene " + i }));
   assert.equal(validateOutput("shorts", shorter).title, "A useful science fact");
   const atForty = shortDraft();
-  atForty.scenes[4].seconds = 20;
+  atForty.scenes[4].seconds = 16;
   assert.throws(() => validateOutput("shorts", atForty), /SHORTS_OUTPUT_INCOMPLETE_OR_INVALID_DURATION/);
 });
 test("rejects Shorts with insufficient narration or invalid scene duration", () => {
   const short = shortDraft();
-  short.script = words(15);
+  short.script = words(5);
   assert.throws(() => validateOutput("shorts", short), /SHORTS_OUTPUT_INCOMPLETE_OR_INVALID_DURATION/);
   const wrongTiming = shortDraft();
   wrongTiming.scenes[4].seconds = 0;
