@@ -382,7 +382,7 @@ class AgentApiClient(private val store: AgentConnectionStore) {
         title = value.optString("title"),
         summary = value.optString("summary"),
         artifact = value.optJSONObject("artifact"),
-        reviewDecision = value.optString("reviewDecision"),
+        reviewDecision = value.optString("reviewDecision").trim().let { decision -> if (decision.isBlank() || decision.equals("null", ignoreCase = true)) "" else decision },
         errorCode = value.optString("errorCode")
     )
 }
