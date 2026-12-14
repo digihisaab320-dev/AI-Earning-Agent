@@ -754,10 +754,14 @@ test("Cron uses the shared continuous studio sequence and preserves the Saudi sc
   } };
   await worker.scheduled({}, env, { waitUntil(promise) { waits.push(promise); } });
   await Promise.all(waits);
-  assert.ok(sqlStatements.some(sql => sql.includes("shared_automation_state")));
+  const clock = localClock();
   assert.ok(!sqlStatements.some(sql => sql.includes("SELECT settings.user_id FROM user_agent_settings settings")));
   assert.ok(!sqlStatements.some(sql => sql.includes("FROM daily_runs WHERE local_date")));
-  const clock = localClock();
+  if (clock.hour < 6) {
+    assert.ok(!sqlStatements.some(sql => sql.includes("shared_automation_state")));
+  } else {
+    assert.ok(sqlStatements.some(sql => sql.includes("shared_automation_state")));
+  }
   const sequence = await runSharedSequence({ DB: env.DB });
   if (clock.hour < 6) {
     assert.deepEqual(sequence, { status: "outside_schedule_window", window: "06:00-00:00", timezone: "Asia/Riyadh" });
