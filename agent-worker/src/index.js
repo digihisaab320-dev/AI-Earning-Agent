@@ -182,6 +182,10 @@ function validateOutput(studio, value, shortsPreferences = null) {
     if (shortsPreferences && sceneSeconds !== shortsPreferences.durationSeconds) {
       throw new Error("SHORTS_OUTPUT_DOES_NOT_MATCH_SAVED_DURATION");
     }
+    if (shortsPreferences && (words < Math.max(10, Math.floor(shortsPreferences.durationSeconds * 0.8)) ||
+        words > Math.min(95, Math.ceil(shortsPreferences.durationSeconds * 3)))) {
+      throw new Error("SHORTS_SCRIPT_LENGTH_DOES_NOT_FIT_SAVED_DURATION");
+    }
   }
   if (studio === "book" && (!safeText(value.subtitle, 240) || !safeText(value.audience, 500) ||
       !Array.isArray(value.chapters) || value.chapters.length < 4 || value.chapters.length > 8 ||
