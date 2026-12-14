@@ -54,6 +54,8 @@ fun AgentConnectionScreen(back: () -> Unit, reconnect: () -> Unit = {}, refreshP
     var youtubeConnected by remember { mutableStateOf(false) }
     var youtubeLabel by remember { mutableStateOf("Not connected") }
     var gumroadConnected by remember { mutableStateOf(false) }
+    var youtubeSetupMessage by remember { mutableStateOf("Checking Worker OAuth setup…") }
+    var gumroadSetupMessage by remember { mutableStateOf("Checking Worker OAuth setup…") }
     var sessionRejected by remember { mutableStateOf(false) }
 
     // Refresh server-derived status; never cache or display provider key material.
@@ -82,6 +84,13 @@ fun AgentConnectionScreen(back: () -> Unit, reconnect: () -> Unit = {}, refreshP
     }
 
     fun refreshPublishing() {
+        val config = api.publishingConfiguration()
+        val youtubeMissing = config.optJSONArray("youtubeMissing")
+        val gumroadMissing = config.optJSONArray("gumroadMissing")
+        youtubeSetupMessage = if (config.optBoolean("youtubeConfigured")) "OAuth service configured on Worker." else
+            "Worker setup missing: " + (0 until (youtubeMissing?.length() ?: 0)).joinToString(", ") { youtubeMissing!!.optString(it) }.ifBlank { if (!config.optBoolean("encryptionConfigured")) "USER_CREDENTIALS_ENCRYPTION_KEY" else "unknown configuration" }
+        gumroadSetupMessage = if (config.optBoolean("gumroadConfigured")) "OAuth service configured on Worker." else
+            "Worker setup missing: " + (0 until (gumroadMissing?.length() ?: 0)).joinToString(", ") { gumroadMissing!!.optString(it) }.ifBlank { if (!config.optBoolean("encryptionConfigured")) "USER_CREDENTIALS_ENCRYPTION_KEY" else "unknown configuration" }
         val response = api.publishingConnections()
         val rows = response.optJSONArray("connections") ?: org.json.JSONArray()
         var nextYoutubeConnected = false
@@ -397,6 +406,7 @@ fun AgentConnectionScreen(back: () -> Unit, reconnect: () -> Unit = {}, refreshP
                     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("YouTube", fontWeight = FontWeight.Bold)
                         Text(if (youtubeConnected) "Connected: $youtubeLabel" else "Not connected", color = if (youtubeConnected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(youtubeSetupMessage, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Button(enabled = !busy, onClick = { runTask {
                             val response = api.connectYouTube()
                             val authUrl = response.optString("authorizationUrl")
@@ -423,6 +433,7 @@ fun AgentConnectionScreen(back: () -> Unit, reconnect: () -> Unit = {}, refreshP
                     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("Gumroad", fontWeight = FontWeight.Bold)
                         Text(if (gumroadConnected) "Seller account connected" else "Not connected", color = if (gumroadConnected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(gumroadSetupMessage, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text("Har user apna Gumroad seller account OAuth se connect karega. Product draft approval ke baad create hoga; public sale ke liye alag confirmation rahegi.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Button(enabled = !busy, onClick = { runTask {
                             val response = api.gumroadPublishingStatus()
