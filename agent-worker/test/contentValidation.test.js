@@ -13,7 +13,7 @@ function shortDraft() {
     description: "An original short explaining a useful science fact.",
     hashtags: ["#science", "#knowledge", "#shorts"],
     scenes: Array.from({ length: 5 }, (_, i) => ({
-      seconds: 8, visualBrief: "Original abstract scene " + i, caption: "Scene " + i
+      seconds: 6, visualBrief: "Original abstract scene " + i, caption: "Scene " + i
     }))
   };
 }
@@ -48,10 +48,10 @@ test("accepts complete Shorts packages with durations below 40 seconds", () => {
   const result = validateOutput("shorts", shortDraft());
   assert.equal(result.title, "A useful science fact");
   const shorter = shortDraft();
-  shorter.scenes = Array.from({ length: 5 }, (_, i) => ({ seconds: 6, visualBrief: "Scene " + i, caption: "Scene " + i }));
+  shorter.scenes = Array.from({ length: 5 }, (_, i) => ({ seconds: 5, visualBrief: "Scene " + i, caption: "Scene " + i }));
   assert.equal(validateOutput("shorts", shorter).title, "A useful science fact");
   const atForty = shortDraft();
-  atForty.scenes[4].seconds = 9;
+  atForty.scenes[4].seconds = 20;
   assert.throws(() => validateOutput("shorts", atForty), /SHORTS_OUTPUT_INCOMPLETE_OR_INVALID_DURATION/);
 });
 test("rejects Shorts with insufficient narration or invalid scene duration", () => {
