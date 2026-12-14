@@ -553,7 +553,7 @@ fun ArtifactPreview(studio: String, artifact: JSONObject) {
             for (i in 0 until files.length()) {
                 val file = files.optJSONObject(i) ?: continue
                 Text("File: " + file.optString("name"), fontWeight = FontWeight.SemiBold)
-                Text(file.optString("content").take(3500), style = MaterialTheme.typography.bodySmall)
+                Text(file.optString("content"), style = MaterialTheme.typography.bodySmall)
             }
             Text(output.optString("instructions"), style = MaterialTheme.typography.bodySmall)
             Text("Listing description", fontWeight = FontWeight.SemiBold)
