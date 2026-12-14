@@ -499,7 +499,7 @@ private fun ResearchEvidence(artifact: JSONObject) {
 
 
 @Composable
-private fun ShortVideoPreview(file: File, autoPlay: Boolean = true) {
+fun ShortVideoPreview(file: File, autoPlay: Boolean = true) {
     AndroidView(
         factory = { ctx ->
             val view = VideoView(ctx)
