@@ -75,11 +75,10 @@ jobs:
           echo "$package_info" | grep -q "name='com.digihisaab.aiearningagent'"
           echo "$package_info" | grep -q "versionCode='9'"
           "$apksigner" verify --print-certs "$apk" > "$RUNNER_TEMP/apk-cert.txt" 2>&1
-          keytool -list -v -keystore "$RUNNER_TEMP/myearning-upload.jks" -storepass "$MYEAR_KEYSTORE_PASSWORD" -alias "$MYEAR_KEY_ALIAS" > "$RUNNER_TEMP/key-cert.txt"
           echo "apksigner certificate report:"
           cat "$RUNNER_TEMP/apk-cert.txt"
           apk_digest="$(grep -Eo '[[:xdigit:]]{64}' "$RUNNER_TEMP/apk-cert.txt" | sed -n '1p' | tr '[:upper:]' '[:lower:]')"
-          key_digest="$(grep -Eo '[[:xdigit:]]{64}' "$RUNNER_TEMP/key-cert.txt" | sed -n '1p' | tr '[:upper:]' '[:lower:]')"
+          key_digest="$(keytool -exportcert -keystore "$RUNNER_TEMP/myearning-upload.jks" -storepass "$MYEAR_KEYSTORE_PASSWORD" -alias "$MYEAR_KEY_ALIAS" | sha256sum | awk '{print tolower($1)}')"
           test -n "$apk_digest" && test -n "$key_digest"
           echo "APK signer SHA-256: $apk_digest"
           echo "Permanent keystore SHA-256: $key_digest"
