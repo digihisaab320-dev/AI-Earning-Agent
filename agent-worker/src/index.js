@@ -164,7 +164,7 @@ async function callModel(env, prompt, maxTokens = 5000, userId = null) {
   }
   throw new Error("AI_PROVIDER_NOT_CONFIGURED");
 }
-function validateOutput(studio, value) {
+function validateOutput(studio, value, shortsPreferences = null) {
   if (!value || typeof value !== "object") throw new Error("INVALID_OUTPUT");
   const title = safeText(value.title, 180);
   const summary = safeText(value.summary, 1200);
@@ -178,6 +178,9 @@ function validateOutput(studio, value) {
         value.scenes.some(scene => !Number.isInteger(Number(scene.seconds)) || Number(scene.seconds) < 1 ||
           !safeText(scene.visualBrief, 500) || !safeText(scene.caption, 180))) {
       throw new Error("SHORTS_OUTPUT_INCOMPLETE_OR_INVALID_DURATION");
+    }
+    if (shortsPreferences && sceneSeconds !== shortsPreferences.durationSeconds) {
+      throw new Error("SHORTS_OUTPUT_DOES_NOT_MATCH_SAVED_DURATION");
     }
   }
   if (studio === "book" && (!safeText(value.subtitle, 240) || !safeText(value.audience, 500) ||
@@ -266,7 +269,8 @@ async function generateJob(env, job) {
       }
       const retryInstruction = attempt === 0 ? "" : "\nThe previous draft was rejected by the private cross-account originality guard. Create a substantially different topic angle, title, hook and complete body. Do not paraphrase the rejected concept. Choose another evidence-supported topic or return a genuinely distinct evergreen angle.";
       const validated = validateOutput(job.studio,
-        await callModel(env, prompt + retryInstruction, job.studio === "book" ? 12000 : 7000, job.user_id || null));
+        await callModel(env, prompt + retryInstruction, job.studio === "book" ? 12000 : 7000, job.user_id || null),
+        job.studio === "shorts" ? shortsPreferences : null);
       const candidate = job.studio === "shorts"
         ? { ...validated, language: shortsPreferences.language, targetDurationSeconds: shortsPreferences.durationSeconds,
             categoryDescription: shortsPreferences.categoryDescription }
