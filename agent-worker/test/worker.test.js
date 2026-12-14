@@ -89,14 +89,14 @@ test("unknown routes fail closed", async () => {
 });
 
 // Regression coverage for the stricter deliverable contract used by the three active studios.
-test("Short validator requires five scenes and exactly 40 seconds", () => {
+test("Short validator requires five scenes and a duration under 40 seconds", () => {
   const valid = {
     title: "A short fact", summary: "A short summary", hook: "An intriguing opening hook", description: "A short description", hashtags: ["#science", "#facts", "#shorts"],
     script: Array(85).fill("word").join(" "),
-    scenes: Array.from({ length: 5 }, (_, i) => ({ seconds: 8, visualBrief: "Original graphic scene " + i, caption: "Caption " + i }))
+    scenes: Array.from({ length: 5 }, (_, i) => ({ seconds: 6, visualBrief: "Original graphic scene " + i, caption: "Caption " + i }))
   };
   assert.equal(validateOutput("shorts", valid).title, "A short fact");
-  assert.throws(() => validateOutput("shorts", { ...valid, scenes: valid.scenes.map((s, i) => ({ ...s, seconds: i === 4 ? 7 : 8 })) }), /SHORTS_OUTPUT_INCOMPLETE/);
+  assert.throws(() => validateOutput("shorts", { ...valid, scenes: valid.scenes.map((s, i) => ({ ...s, seconds: i === 4 ? 16 : 6 })) }), /SHORTS_OUTPUT_INCOMPLETE/);
 });
 
 test("Book validator rejects incomplete chapter bodies", () => {

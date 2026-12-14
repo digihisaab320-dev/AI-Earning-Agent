@@ -46,24 +46,35 @@ class ShortVideoRenderer(context: Context) {
             require(sceneData.all { it.optString("caption").isNotBlank() && it.optString("visualBrief").isNotBlank() }) {
                 "Every scene needs a caption and visual description."
             }
-            require(seconds.sum() == 40 && seconds.all { it > 0 }) { "Scene timing must total exactly 40 seconds." }
-            require(script.trim().split(Regex("\\s+")).size in 80..105) { "Script must contain 80–105 words for this 40-second Short." }
+            val targetDurationMs = seconds.sum() * 1000L
+            require(seconds.all { it > 0 } && seconds.sum() in 5..39) { "Short scene timing must total between 5 and 39 seconds." }
+            require(script.trim().split(Regex("\\s+")).size in 10..95) { "Script must contain 10–95 words and fit the selected Short duration." }
 
             val dir = File(app.getExternalFilesDir(Environment.DIRECTORY_MOVIES) ?: app.filesDir, "MyEarningShorts").apply { mkdirs() }
             val jobSuffix = artifact.optString("jobId").filter { it.isLetterOrDigit() || it == '-' || it == '_' }.take(12).ifBlank { System.currentTimeMillis().toString() }
             val audioFile = File(dir, "narration_${jobSuffix}.wav")
             val videoFile = File(dir, "MyEarning_Short_${jobSuffix}.mp4")
-            if (videoFile.exists() && videoFile.length() > 1000) {
-                val retriever = MediaMetadataRetriever()
-                val duration = try {
-                    retriever.setDataSource(videoFile.absolutePath)
-                    retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
-                } finally { retriever.release() }
-                if (duration in 39900L..40100L) {
-                    callback(videoFile, "Previously rendered 40-second MP4 is ready.")
+            if (videoFile.exists()) {
+                val mediaIsValid = try {
+                    MediaMetadataRetriever().run {
+                        try {
+                            setDataSource(videoFile.absolutePath)
+                            val duration = extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+                            val hasVideo = extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_VIDEO) == "yes"
+                            val hasAudio = extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO) == "yes"
+                            videoFile.length() > 100_000L && duration in (targetDurationMs - 500L)..(targetDurationMs + 500L) && duration < 40_000L && hasVideo && hasAudio
+                        } finally { release() }
+                    }
+                } catch (_: Exception) {
+                    false
+                }
+                if (mediaIsValid) {
+                    callback(videoFile, "Previously rendered Short under 40 seconds with video and narration audio is ready.")
                     return
                 }
+                // Never reuse a partial, silent, or malformed export for an approved job.
                 videoFile.delete()
+                audioFile.delete()
             }
             val imageFiles = (0 until scenes.length()).map { index ->
                 val scene = scenes.getJSONObject(index)
@@ -73,13 +84,13 @@ class ShortVideoRenderer(context: Context) {
                 bitmap.recycle()
                 file
             }
-            synthesize(script, audioFile, videoFile, imageFiles, seconds, callback)
+            synthesize(script, audioFile, videoFile, imageFiles, seconds, targetDurationMs, callback)
         } catch (e: Exception) {
             callback(null, e.message ?: "Could not prepare Short video.")
         }
     }
 
-    private fun synthesize(script: String, audioFile: File, videoFile: File, images: List<File>, seconds: List<Int>, callback: (File?, String) -> Unit) {
+    private fun synthesize(script: String, audioFile: File, videoFile: File, images: List<File>, seconds: List<Int>, targetDurationMs: Long, callback: (File?, String) -> Unit) {
         lateinit var tts: TextToSpeech
         tts = TextToSpeech(app) { status ->
             if (status != TextToSpeech.SUCCESS) {
@@ -107,8 +118,8 @@ class ShortVideoRenderer(context: Context) {
                                 release()
                                 value
                             }
-                            if (duration !in 15000L..40500L) error("Narration duration is outside the safe range for a 40-second Short. Regenerate the script or check the installed English voice.")
-                            exportVideo(audioFile, videoFile, images, seconds) { file, result -> cleanup(audioFile, images); callback(file, result) }
+                            if (duration !in (targetDurationMs - 2000L).coerceAtLeast(3000L)..(targetDurationMs + 1000L)) error("Narration duration does not fit the selected Short length. Regenerate the script or check the installed English voice.")
+                            exportVideo(audioFile, videoFile, images, seconds, targetDurationMs) { file, result -> cleanup(audioFile, images); callback(file, result) }
                         } catch (e: Exception) { cleanup(audioFile, images); callback(null, e.message ?: "Narration validation failed.") }
                         finally { tts.shutdown() }
                     }
@@ -125,7 +136,7 @@ class ShortVideoRenderer(context: Context) {
     }
 
     @OptIn(UnstableApi::class)
-    private fun exportVideo(audio: File, output: File, images: List<File>, seconds: List<Int>, callback: (File?, String) -> Unit) {
+    private fun exportVideo(audio: File, output: File, images: List<File>, seconds: List<Int>, targetDurationMs: Long, callback: (File?, String) -> Unit) {
         try {
             val videoItems = images.mapIndexed { index, file ->
                 val item = MediaItem.Builder().setUri(Uri.fromFile(file)).setImageDurationMs(seconds[index] * 1000L).build()
@@ -136,7 +147,7 @@ class ShortVideoRenderer(context: Context) {
                 .setUri(Uri.fromFile(audio))
                 .setClippingConfiguration(
                     MediaItem.ClippingConfiguration.Builder()
-                        .setEndPositionMs(40_000L)
+                        .setEndPositionMs(targetDurationMs)
                         .build()
                 )
                 .build()
@@ -153,17 +164,18 @@ class ShortVideoRenderer(context: Context) {
                             retriever.setDataSource(output.absolutePath)
                             val duration = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
                             val hasAudio = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO) == "yes"
+                            val hasVideo = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_VIDEO) == "yes"
                             retriever.release()
                             if (!output.exists() || output.length() < 100_000L) {
                                 output.delete()
                                 callback(null, "Rendered MP4 is unexpectedly small or empty.")
-                            } else if (duration !in 39900L..40100L) {
+                            } else if (duration !in (targetDurationMs - 500L)..(targetDurationMs + 500L) || duration >= 40_000L) {
                                 output.delete()
-                                callback(null, "Rendered video duration was ${duration}ms, not the required 40 seconds.")
-                            } else if (!hasAudio) {
+                                callback(null, "Rendered video duration was ${duration}ms; it must match the selected scene timing and stay under 40 seconds.")
+                            } else if (!hasAudio || !hasVideo) {
                                 output.delete()
-                                callback(null, "Rendered MP4 has no detectable narration audio track.")
-                            } else callback(output, "Verified 40-second MP4 with an audio track and five visual scenes.")
+                                callback(null, "Rendered MP4 is missing its narration audio or video track.")
+                            } else callback(output, "Verified MP4 under 40 seconds with an audio track and five visual scenes.")
                         } catch (e: Exception) { output.delete(); callback(null, e.message ?: "Could not verify exported video.") }
                     }
                     override fun onError(composition: Composition, exportResult: ExportResult, exportException: ExportException) {

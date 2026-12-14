@@ -13,7 +13,7 @@ function shortDraft() {
     description: "An original short explaining a useful science fact.",
     hashtags: ["#science", "#knowledge", "#shorts"],
     scenes: Array.from({ length: 5 }, (_, i) => ({
-      seconds: 8, visualBrief: "Original abstract scene " + i, caption: "Scene " + i
+      seconds: 6, visualBrief: "Original abstract scene " + i, caption: "Scene " + i
     }))
   };
 }
@@ -44,17 +44,23 @@ function productDraft() {
   };
 }
 
-test("accepts a complete 40-second Shorts package", () => {
+test("accepts complete Shorts packages with durations below 40 seconds", () => {
   const result = validateOutput("shorts", shortDraft());
   assert.equal(result.title, "A useful science fact");
+  const shorter = shortDraft();
+  shorter.scenes = Array.from({ length: 5 }, (_, i) => ({ seconds: 5, visualBrief: "Scene " + i, caption: "Scene " + i }));
+  assert.equal(validateOutput("shorts", shorter).title, "A useful science fact");
+  const atForty = shortDraft();
+  atForty.scenes[4].seconds = 16;
+  assert.throws(() => validateOutput("shorts", atForty), /SHORTS_OUTPUT_INCOMPLETE_OR_INVALID_DURATION/);
 });
-test("rejects Shorts with insufficient narration or incorrect scene timing", () => {
+test("rejects Shorts with insufficient narration or invalid scene duration", () => {
   const short = shortDraft();
-  short.script = words(65);
-  assert.throws(() => validateOutput("shorts", short), /SHORTS_OUTPUT_INCOMPLETE_OR_NOT_40_SECONDS/);
+  short.script = words(5);
+  assert.throws(() => validateOutput("shorts", short), /SHORTS_OUTPUT_INCOMPLETE_OR_INVALID_DURATION/);
   const wrongTiming = shortDraft();
-  wrongTiming.scenes[4].seconds = 7;
-  assert.throws(() => validateOutput("shorts", wrongTiming), /SHORTS_OUTPUT_INCOMPLETE_OR_NOT_40_SECONDS/);
+  wrongTiming.scenes[4].seconds = 0;
+  assert.throws(() => validateOutput("shorts", wrongTiming), /SHORTS_OUTPUT_INCOMPLETE_OR_INVALID_DURATION/);
 });
 test("accepts an ebook with four substantial chapters and source notes", () => {
   assert.equal(validateOutput("book", bookDraft()).chapters.length, 4);
