@@ -6,10 +6,12 @@ on:
     paths:
       - "android-app/**"
       - ".github/workflows/android-content-studios-ci.yml"
+      - ".github/workflows/build-android-apk.yml"
   pull_request:
     paths:
       - "android-app/**"
       - ".github/workflows/android-content-studios-ci.yml"
+      - ".github/workflows/build-android-apk.yml"
 
 permissions:
   contents: read
