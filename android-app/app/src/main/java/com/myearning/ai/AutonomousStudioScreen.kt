@@ -497,6 +497,11 @@ private fun ArtifactPreview(studio: String, artifact: JSONObject) {
     Text("Generated preview", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
     when (studio) {
         "shorts" -> {
+            val languageLabel = when (output.optString("language", "en")) { "hi" -> "Hindi"; "ur" -> "Urdu"; else -> "English" }
+            Text("Saved settings: ${output.optInt("targetDurationSeconds", 0)} sec • $languageLabel", fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
+            if (output.optString("categoryDescription").isNotBlank()) {
+                Text("Channel category: " + output.optString("categoryDescription"), style = MaterialTheme.typography.bodySmall)
+            }
             Text("Topic: " + output.optString("topic"), fontWeight = FontWeight.SemiBold)
             Text("Hook: " + output.optString("hook"))
             Text(output.optString("script"))
