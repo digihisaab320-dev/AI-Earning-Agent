@@ -53,17 +53,27 @@ class ShortVideoRenderer(context: Context) {
             val jobSuffix = artifact.optString("jobId").filter { it.isLetterOrDigit() || it == '-' || it == '_' }.take(12).ifBlank { System.currentTimeMillis().toString() }
             val audioFile = File(dir, "narration_${jobSuffix}.wav")
             val videoFile = File(dir, "MyEarning_Short_${jobSuffix}.mp4")
-            if (videoFile.exists() && videoFile.length() > 1000) {
-                val retriever = MediaMetadataRetriever()
-                val duration = try {
-                    retriever.setDataSource(videoFile.absolutePath)
-                    retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
-                } finally { retriever.release() }
-                if (duration in 39900L..40100L) {
-                    callback(videoFile, "Previously rendered 40-second MP4 is ready.")
+            if (videoFile.exists()) {
+                val mediaIsValid = try {
+                    MediaMetadataRetriever().run {
+                        try {
+                            setDataSource(videoFile.absolutePath)
+                            val duration = extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+                            val hasVideo = extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_VIDEO) == "yes"
+                            val hasAudio = extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO) == "yes"
+                            videoFile.length() > 100_000L && duration in 39900L..40100L && hasVideo && hasAudio
+                        } finally { release() }
+                    }
+                } catch (_: Exception) {
+                    false
+                }
+                if (mediaIsValid) {
+                    callback(videoFile, "Previously rendered 40-second MP4 with video and narration audio is ready.")
                     return
                 }
+                // Never reuse a partial, silent, or malformed export for an approved job.
                 videoFile.delete()
+                audioFile.delete()
             }
             val imageFiles = (0 until scenes.length()).map { index ->
                 val scene = scenes.getJSONObject(index)
