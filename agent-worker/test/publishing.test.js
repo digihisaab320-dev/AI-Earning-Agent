@@ -344,3 +344,70 @@ test("Gumroad approved product flow creates an unpublished draft from the verifi
     globalThis.fetch = originalFetch;
   }
 });
+
+
+test("Gumroad existing draft is idempotent and scoped to the authenticated account", async () => {
+  const zip = Buffer.from("verified-package");
+  const digest = createHash("sha256").update(zip).digest("hex");
+  const queries = [];
+  const env = {
+    DB: { prepare(sql) {
+      queries.push(sql);
+      return { bind(...values) {
+        return {
+          first: async () => {
+            if (sql.includes("FROM user_jobs WHERE id=? AND user_id=?")) {
+              assert.deepEqual(values, ["job-product", "friend-B"]);
+              return {
+                id: "job-product", title: "Approved kit", status: "ready_for_review",
+                review_decision: "approved", reviewed_at: "2026-12-14T00:00:00Z",
+                artifact_json: JSON.stringify({
+                  studio: "product", output: { listingDescription: "An approved useful kit" },
+                  exportVerification: { sha256: digest, bytes: zip.length,
+                    entries: ["README.md", "product/cover.jpg", "product/guide.md", "product/tracker.csv"] }
+                })
+              };
+            }
+            if (sql.includes("FROM user_gumroad_drafts WHERE user_id=? AND source_job_id=?")) {
+              assert.deepEqual(values, ["friend-B", "job-product"]);
+              return {
+                id: "existing-draft", external_product_id: "gumroad-existing",
+                external_url: "https://gumroad.com/l/existing", status: "draft",
+                product_name: "Approved kit", price_minor: 999
+              };
+            }
+            throw new Error("Unexpected database read: " + sql);
+          }
+        };
+      } };
+    } }
+  };
+  const originalFetch = globalThis.fetch;
+  let networkCalls = 0;
+  globalThis.fetch = async () => { networkCalls++; throw new Error("Existing draft must not trigger Gumroad network calls"); };
+  try {
+    const response = await routePublishing(
+      new Request("https://agent.example/v2/publishing/gumroad/drafts", {
+        method: "POST",
+        headers: {
+          "content-type": "application/zip", "x-source-job-id": "job-product",
+          "x-product-name": encodeURIComponent("Approved kit"),
+          "x-product-description": encodeURIComponent("An approved useful kit"),
+          "x-product-price-minor": "999"
+        },
+        body: zip
+      }),
+      env, new URL("https://agent.example/v2/publishing/gumroad/drafts"), { id: "friend-B" }
+    );
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.equal(body.alreadyCreated, true);
+    assert.equal(body.draftId, "existing-draft");
+    assert.equal(body.productId, "gumroad-existing");
+    assert.equal(body.status, "draft");
+    assert.equal(networkCalls, 0);
+    assert.equal(queries.length, 2);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
