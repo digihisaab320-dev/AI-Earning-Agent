@@ -39,6 +39,12 @@ class ShortVideoRenderer(context: Context) {
             val output = artifact.optJSONObject("output") ?: error("Short artifact is missing.")
             val title = output.optString("title").ifBlank { "Daily Knowledge Short" }
             val script = output.optString("script")
+            val language = output.optString("language", "English")
+            val voiceLocale = when (language) {
+                "Urdu" -> Locale.forLanguageTag("ur-PK")
+                "Hindi" -> Locale.forLanguageTag("hi-IN")
+                else -> Locale.US
+            }
             val scenes = output.optJSONArray("scenes") ?: error("Scene plan is missing.")
             require(scenes.length() == 5) { "Exactly five scenes are required." }
             val sceneData = (0 until scenes.length()).map { scenes.getJSONObject(it) }
@@ -84,23 +90,23 @@ class ShortVideoRenderer(context: Context) {
                 bitmap.recycle()
                 file
             }
-            synthesize(script, audioFile, videoFile, imageFiles, seconds, targetDurationMs, callback)
+            synthesize(script, audioFile, videoFile, imageFiles, seconds, targetDurationMs, voiceLocale, language, callback)
         } catch (e: Exception) {
             callback(null, e.message ?: "Could not prepare Short video.")
         }
     }
 
-    private fun synthesize(script: String, audioFile: File, videoFile: File, images: List<File>, seconds: List<Int>, targetDurationMs: Long, callback: (File?, String) -> Unit) {
+    private fun synthesize(script: String, audioFile: File, videoFile: File, images: List<File>, seconds: List<Int>, targetDurationMs: Long, voiceLocale: Locale, voiceLanguage: String, callback: (File?, String) -> Unit) {
         lateinit var tts: TextToSpeech
         tts = TextToSpeech(app) { status ->
             if (status != TextToSpeech.SUCCESS) {
-                main.post { cleanup(audioFile, images); callback(null, "English text-to-speech is unavailable on this device.") }
+                main.post { cleanup(audioFile, images); callback(null, "Text-to-speech is unavailable on this device.") }
                 tts.shutdown()
                 return@TextToSpeech
             }
-            val language = tts.setLanguage(Locale.US)
-            if (language == TextToSpeech.LANG_MISSING_DATA || language == TextToSpeech.LANG_NOT_SUPPORTED) {
-                main.post { cleanup(audioFile, images); callback(null, "An English TTS voice is not installed. Install an English voice and retry.") }
+            val languageStatus = tts.setLanguage(voiceLocale)
+            if (languageStatus == TextToSpeech.LANG_MISSING_DATA || languageStatus == TextToSpeech.LANG_NOT_SUPPORTED) {
+                main.post { cleanup(audioFile, images); callback(null, "The $voiceLanguage TTS voice is not installed on this device. Install that language's text-to-speech voice and retry.") }
                 tts.shutdown()
                 return@TextToSpeech
             }

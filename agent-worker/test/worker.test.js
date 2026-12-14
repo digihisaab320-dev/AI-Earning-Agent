@@ -769,3 +769,76 @@ test("Cron uses the shared continuous studio sequence and preserves the Saudi sc
     assert.deepEqual(sequence, { status: "not_configured", reason: "SHARED_AUTOMATION_MIGRATION_REQUIRED" });
   }
 });
+
+test("Shorts preferences GET and PUT are private to the authenticated account", async () => {
+  const token = "shorts-preferences-session-token";
+  const tokenHash = createHash("sha256").update(token).digest("base64");
+  const writes = [];
+  const env = { DB: {
+    prepare(sql) {
+      return {
+        bind(...values) {
+          if (sql.includes("FROM user_sessions")) {
+            assert.equal(values[0], tokenHash);
+            return { first: async () => ({ id: "user-A", email: "a@example.com" }) };
+          }
+          if (sql.includes("FROM user_shorts_preferences")) {
+            assert.deepEqual(values, ["user-A"]);
+            return { first: async () => null };
+          }
+          if (sql.includes("INSERT INTO user_shorts_preferences")) {
+            writes.push({ sql, values });
+            return { run: async () => ({ meta: { changes: 1 } }) };
+          }
+          if (sql.includes("INSERT INTO user_audit_log")) {
+            assert.equal(values[0], "user-A");
+            return { run: async () => ({ meta: { changes: 1 } }) };
+          }
+          throw new Error("Unexpected SQL: " + sql);
+        }
+      };
+    }
+  } };
+  const get = await worker.fetch(new Request("https://agent.example/v2/shorts/preferences", {
+    headers: { authorization: "Bearer " + token }
+  }), env);
+  assert.equal(get.status, 200);
+  const defaults = await get.json();
+  assert.equal(defaults.saved, false);
+  assert.equal(defaults.preferences.durationSeconds, 30);
+  assert.equal(defaults.preferences.language, "English");
+
+  const put = await worker.fetch(new Request("https://agent.example/v2/shorts/preferences", {
+    method: "PUT",
+    headers: { authorization: "Bearer " + token, "content-type": "application/json" },
+    body: JSON.stringify({ durationSeconds: 22, categoryDescription: "Hindi history mysteries explained clearly", language: "Hindi" })
+  }), env);
+  assert.equal(put.status, 200);
+  const saved = await put.json();
+  assert.equal(saved.saved, true);
+  assert.equal(saved.preferences.durationSeconds, 22);
+  assert.equal(saved.preferences.language, "Hindi");
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0].values[0], "user-A");
+  assert.deepEqual(writes[0].values.slice(1, 4), [22, "Hindi history mysteries explained clearly", "Hindi"]);
+});
+
+test("Shorts preferences endpoint rejects unsupported language and 40-second duration", async () => {
+  const token = "shorts-invalid-preferences-token";
+  const tokenHash = createHash("sha256").update(token).digest("base64");
+  const env = { DB: {
+    prepare(sql) {
+      return { bind(...values) {
+        if (sql.includes("FROM user_sessions")) return { first: async () => ({ id: "user-B", email: "b@example.com" }) };
+        throw new Error("Unexpected DB access: " + sql);
+      } };
+    }
+  } };
+  const response = await worker.fetch(new Request("https://agent.example/v2/shorts/preferences", {
+    method: "PUT",
+    headers: { authorization: "Bearer " + token, "content-type": "application/json" },
+    body: JSON.stringify({ durationSeconds: 40, categoryDescription: "Science facts", language: "English" })
+  }), env);
+  assert.equal(response.status, 400);
+  assert.equal((await response.json()).error, "SHORTS_DURATION_MUST_BE_5_TO_39_SECONDS");
+});
