@@ -56,7 +56,10 @@ class ShortVideoRenderer(context: Context) {
             }
             val targetDurationMs = targetDurationSeconds * 1000L
             val languageCode = output.optString("language", "en").let { if (it in setOf("en", "hi", "ur")) it else "en" }
-            require(script.trim().split(Regex("\\s+")).size in 10..95) { "Script must contain 10–95 words and fit the selected Short duration." }
+            val scriptWords = script.trim().split(Regex("\\s+")).size
+            require(scriptWords in maxOf(10, (targetDurationSeconds * 0.8).toInt())..minOf(95, targetDurationSeconds * 3)) {
+                "Script length does not fit the saved Short duration."
+            }
 
             val dir = File(app.getExternalFilesDir(Environment.DIRECTORY_MOVIES) ?: app.filesDir, "MyEarningShorts").apply { mkdirs() }
             val jobSuffix = artifact.optString("jobId").filter { it.isLetterOrDigit() || it == '-' || it == '_' }.take(12).ifBlank { System.currentTimeMillis().toString() }
@@ -143,7 +146,7 @@ class ShortVideoRenderer(context: Context) {
             })
             val result = tts.synthesizeToFile(script, Bundle(), audioFile, "myearning_short_narration")
             if (result == TextToSpeech.ERROR) {
-                main.post { cleanup(audioFile, images); callback(null, "Could not start English narration synthesis."); tts.shutdown() }
+                main.post { cleanup(audioFile, images); callback(null, "Could not start narration synthesis in the selected language."); tts.shutdown() }
             }
         }
     }
