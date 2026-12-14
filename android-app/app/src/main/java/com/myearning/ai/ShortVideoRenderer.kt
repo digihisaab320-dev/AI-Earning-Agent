@@ -90,23 +90,23 @@ class ShortVideoRenderer(context: Context) {
                 bitmap.recycle()
                 file
             }
-            synthesize(script, audioFile, videoFile, imageFiles, seconds, targetDurationMs, voiceLocale, callback)
+            synthesize(script, audioFile, videoFile, imageFiles, seconds, targetDurationMs, voiceLocale, language, callback)
         } catch (e: Exception) {
             callback(null, e.message ?: "Could not prepare Short video.")
         }
     }
 
-    private fun synthesize(script: String, audioFile: File, videoFile: File, images: List<File>, seconds: List<Int>, targetDurationMs: Long, voiceLocale: Locale, callback: (File?, String) -> Unit) {
+    private fun synthesize(script: String, audioFile: File, videoFile: File, images: List<File>, seconds: List<Int>, targetDurationMs: Long, voiceLocale: Locale, voiceLanguage: String, callback: (File?, String) -> Unit) {
         lateinit var tts: TextToSpeech
         tts = TextToSpeech(app) { status ->
             if (status != TextToSpeech.SUCCESS) {
-                main.post { cleanup(audioFile, images); callback(null, "English text-to-speech is unavailable on this device.") }
+                main.post { cleanup(audioFile, images); callback(null, "Text-to-speech is unavailable on this device.") }
                 tts.shutdown()
                 return@TextToSpeech
             }
             val languageStatus = tts.setLanguage(voiceLocale)
             if (languageStatus == TextToSpeech.LANG_MISSING_DATA || languageStatus == TextToSpeech.LANG_NOT_SUPPORTED) {
-                main.post { cleanup(audioFile, images); callback(null, "The $language TTS voice is not installed on this device. Install that language's text-to-speech voice and retry.") }
+                main.post { cleanup(audioFile, images); callback(null, "The $voiceLanguage TTS voice is not installed on this device. Install that language's text-to-speech voice and retry.") }
                 tts.shutdown()
                 return@TextToSpeech
             }
