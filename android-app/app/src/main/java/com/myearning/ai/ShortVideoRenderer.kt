@@ -84,13 +84,13 @@ class ShortVideoRenderer(context: Context) {
                 bitmap.recycle()
                 file
             }
-            synthesize(script, audioFile, videoFile, imageFiles, seconds, callback)
+            synthesize(script, audioFile, videoFile, imageFiles, seconds, targetDurationMs, callback)
         } catch (e: Exception) {
             callback(null, e.message ?: "Could not prepare Short video.")
         }
     }
 
-    private fun synthesize(script: String, audioFile: File, videoFile: File, images: List<File>, seconds: List<Int>, callback: (File?, String) -> Unit) {
+    private fun synthesize(script: String, audioFile: File, videoFile: File, images: List<File>, seconds: List<Int>, targetDurationMs: Long, callback: (File?, String) -> Unit) {
         lateinit var tts: TextToSpeech
         tts = TextToSpeech(app) { status ->
             if (status != TextToSpeech.SUCCESS) {
