@@ -2,7 +2,7 @@ name: Agent Worker Tests
 
 on:
   push:
-    branches: ["feature/**"]
+    branches: ["main", "feature/**"]
     paths:
       - "agent-worker/**"
       - ".github/workflows/agent-worker-test.yml"
