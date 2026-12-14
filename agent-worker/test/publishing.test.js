@@ -422,8 +422,8 @@ test("Gumroad publish cannot access a draft owned by another account", async () 
       return { bind(...values) {
         bound = values;
         return { first: async () => null };
-      }; } }
-    }
+      } };
+    } }
   };
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async () => { networkCalls++; throw new Error("No Gumroad call is allowed for another account's draft"); };
