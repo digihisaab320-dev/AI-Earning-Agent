@@ -87,9 +87,9 @@ fun AgentConnectionScreen(back: () -> Unit, reconnect: () -> Unit = {}, refreshP
         val config = api.publishingConfiguration()
         val youtubeMissing = config.optJSONArray("youtubeMissing")
         val gumroadMissing = config.optJSONArray("gumroadMissing")
-        youtubeSetupMessage = if (config.optBoolean("youtubeConfigured")) "OAuth service configured on Worker." else
+        val nextYoutubeSetupMessage = if (config.optBoolean("youtubeConfigured")) "OAuth service configured on Worker." else
             "Worker setup missing: " + (0 until (youtubeMissing?.length() ?: 0)).joinToString(", ") { youtubeMissing!!.optString(it) }.ifBlank { if (!config.optBoolean("encryptionConfigured")) "USER_CREDENTIALS_ENCRYPTION_KEY" else "unknown configuration" }
-        gumroadSetupMessage = if (config.optBoolean("gumroadConfigured")) "OAuth service configured on Worker." else
+        val nextGumroadSetupMessage = if (config.optBoolean("gumroadConfigured")) "OAuth service configured on Worker." else
             "Worker setup missing: " + (0 until (gumroadMissing?.length() ?: 0)).joinToString(", ") { gumroadMissing!!.optString(it) }.ifBlank { if (!config.optBoolean("encryptionConfigured")) "USER_CREDENTIALS_ENCRYPTION_KEY" else "unknown configuration" }
         val response = api.publishingConnections()
         val rows = response.optJSONArray("connections") ?: org.json.JSONArray()
@@ -110,6 +110,8 @@ fun AgentConnectionScreen(back: () -> Unit, reconnect: () -> Unit = {}, refreshP
             youtubeConnected = nextYoutubeConnected
             gumroadConnected = nextGumroadConnected
             youtubeLabel = nextYoutubeLabel
+            youtubeSetupMessage = nextYoutubeSetupMessage
+            gumroadSetupMessage = nextGumroadSetupMessage
         }
     }
 
