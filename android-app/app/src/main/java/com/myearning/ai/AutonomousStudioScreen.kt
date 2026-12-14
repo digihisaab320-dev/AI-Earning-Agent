@@ -30,7 +30,7 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
     var connected by remember { mutableStateOf(store.isConfigured()) }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf(if (connected) "Loading agent jobs…" else "Connect the agent service to enable autonomous generation.") }
-    var scheduleInfo by remember { mutableStateOf("Daily automatic schedule: 6:00 AM–12:00 AM Saudi local time. Tasks run sequentially.") }
+    var scheduleInfo by remember { mutableStateOf("Continuous automatic queue: runs 24/7, one studio after another.") }
     var jobs by remember { mutableStateOf<List<AgentJob>>(emptyList()) }
     var preparedFiles by remember { mutableStateOf<Map<String, File>>(emptyMap()) }
     var preparingIds by remember { mutableStateOf<Set<String>>(emptySet()) }

@@ -738,7 +738,7 @@ test("authenticated product export verification binds the uploaded ZIP to the ow
 });
 
 
-test("Cron uses the shared continuous studio sequence and preserves the Saudi schedule window", async () => {
+test("Cron runs the shared continuous studio sequence without a local-time window", async () => {
   const sqlStatements = [];
   const waits = [];
   const env = { GEMINI_FREE_TIER_ONLY: "true", DB: {
@@ -754,20 +754,11 @@ test("Cron uses the shared continuous studio sequence and preserves the Saudi sc
   } };
   await worker.scheduled({}, env, { waitUntil(promise) { waits.push(promise); } });
   await Promise.all(waits);
-  const clock = localClock();
+  assert.ok(sqlStatements.some(sql => sql.includes("shared_automation_state")));
   assert.ok(!sqlStatements.some(sql => sql.includes("SELECT settings.user_id FROM user_agent_settings settings")));
   assert.ok(!sqlStatements.some(sql => sql.includes("FROM daily_runs WHERE local_date")));
-  if (clock.hour < 6) {
-    assert.ok(!sqlStatements.some(sql => sql.includes("shared_automation_state")));
-  } else {
-    assert.ok(sqlStatements.some(sql => sql.includes("shared_automation_state")));
-  }
   const sequence = await runSharedSequence({ DB: env.DB });
-  if (clock.hour < 6) {
-    assert.deepEqual(sequence, { status: "outside_schedule_window", window: "06:00-00:00", timezone: "Asia/Riyadh" });
-  } else {
-    assert.deepEqual(sequence, { status: "not_configured", reason: "SHARED_AUTOMATION_MIGRATION_REQUIRED" });
-  }
+  assert.deepEqual(sequence, { status: "not_configured", reason: "SHARED_AUTOMATION_MIGRATION_REQUIRED" });
 });
 
 test("Shorts preferences GET and PUT are private to the authenticated account", async () => {
