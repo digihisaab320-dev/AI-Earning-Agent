@@ -237,7 +237,8 @@ function validateOutput(studio, value, shortPreferences = null) {
   if (studio === "shorts") {
     const words = safeText(value.script, 12000).split(/\s+/).filter(Boolean).length;
     const sceneSeconds = Array.isArray(value.scenes) ? value.scenes.reduce((sum, scene) => sum + Number(scene.seconds || 0), 0) : 0;
-    const wordBounds = shortsScriptWordBounds(shortPreferences?.durationSeconds ?? sceneSeconds);
+    const durationForWordBounds = shortPreferences?.durationSeconds ?? Math.min(39, Math.max(5, sceneSeconds));
+    const wordBounds = shortsScriptWordBounds(durationForWordBounds);
     if (words < wordBounds.min || words > wordBounds.max || !safeText(value.hook, 300) || !safeText(value.description, 2000) ||
         !Array.isArray(value.hashtags) || value.hashtags.length < 3 ||
         !Array.isArray(value.scenes) || value.scenes.length !== 5 || sceneSeconds < 5 || sceneSeconds >= 40 ||
