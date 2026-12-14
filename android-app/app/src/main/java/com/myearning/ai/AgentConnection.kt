@@ -212,7 +212,7 @@ class AgentApiClient(private val store: AgentConnectionStore) {
         } else {
             lines += "Latest generation: no job recorded yet."
         }
-        return lines.joinToString("\\n")
+        return lines.joinToString("\n")
     }
     fun automationPaused(): Boolean = request("/v2/control", "GET", null, true).optBoolean("automationPaused", true)
     fun setAutomationPaused(paused: Boolean): JSONObject = request("/v2/control", "POST", JSONObject().put("paused", paused), true)
