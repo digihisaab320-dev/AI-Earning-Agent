@@ -717,7 +717,7 @@ async function nextSharedDailyStudio(env, userId, localDate, startingStudio = "p
   // Daily caps are consumed by approvals, not by rejected drafts. Keep one
   // unreviewed draft per studio in flight so the scheduler cannot flood the inbox.
   const approvedRows = await env.DB.prepare(
-    "SELECT studio,COUNT(*) AS total FROM user_jobs WHERE user_id=? AND review_decision='approved' AND date(reviewed_at,'unixepoch','+3 hours')=? GROUP BY studio"
+    "SELECT studio,COUNT(*) AS total FROM user_jobs WHERE user_id=? AND review_decision='approved' AND date(reviewed_at,'+3 hours')=? GROUP BY studio"
   ).bind(userId, localDate).all();
   const approved = new Map((approvedRows.results || []).map(row => [row.studio, Number(row.total || 0)]));
   const pendingRows = await env.DB.prepare(
@@ -1170,7 +1170,7 @@ async function handleUserApi(request, env, url, user) {
     } catch { return json({ error: "INVALID_JSON" }, 400); }
     const decision = body?.decision === "approve" ? "approved" : body?.decision === "reject" ? "rejected" : "";
     if (!decision) return json({ error: "INVALID_REVIEW_DECISION" }, 400);
-    const existing = await env.DB.prepare("SELECT status FROM user_jobs WHERE id=? AND user_id=?").bind(match[1], user.id).first();
+    const existing = await env.DB.prepare("SELECT status,studio FROM user_jobs WHERE id=? AND user_id=?").bind(match[1], user.id).first();
     if (!existing || existing.status !== "ready_for_review") return json({ error: "JOB_NOT_READY_FOR_REVIEW" }, 409);
     await env.DB.prepare("UPDATE user_jobs SET status=?,review_decision=?,reviewed_at=?,updated_at=? WHERE id=? AND user_id=?")
       .bind(decision === "approved" ? "ready_for_review" : "rejected", decision, now(), now(), match[1], user.id).run();
