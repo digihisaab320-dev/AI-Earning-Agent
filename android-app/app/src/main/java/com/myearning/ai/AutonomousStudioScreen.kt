@@ -148,7 +148,7 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
         item {
             TextButton(onClick = back) { Icon(Icons.Default.ArrowBack, null); Text("  All studios") }
             Text(studio, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-            Text("Agent-selected topics • complete draft preview • your approval before publishing", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(if (studioKey == "shorts") "Your saved channel preferences • niche research • your approval before publishing" else "Agent-selected topics • complete draft preview • your approval before publishing", color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         item {
             Card(colors = CardDefaults.cardColors(containerColor = if (connected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.secondaryContainer)) {
@@ -233,7 +233,7 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
                     Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Icon(Icons.Default.AutoAwesome, null, tint = MaterialTheme.colorScheme.primary)
                         Text("No completed drafts yet", fontWeight = FontWeight.Bold)
-                        Text("Once connected, the agent selects a topic and creates the draft without asking you to write the idea, title or description.", style = MaterialTheme.typography.bodySmall)
+                        Text(if (studioKey == "shorts") "The Agent researches your saved channel description and prepares each Short in your selected language and duration." else "Once connected, the agent selects a topic and creates the draft without asking you to write the idea, title or description.", style = MaterialTheme.typography.bodySmall)
                     }
                 }
             }
