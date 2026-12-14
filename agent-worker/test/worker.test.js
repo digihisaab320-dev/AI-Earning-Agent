@@ -1,7 +1,7 @@
 import test from "node:test";
 import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
-import worker, { validateOutput, localClock, scheduledTaskResult, buildDailyReport, isBookPublishingDay, maxDemandCandidates, processNextUserScheduledTask, remainingUserDailySlots, nextStudioInSequence, nextAvailableStudio } from "../src/index.js";
+import worker, { validateOutput, localClock, scheduledTaskResult, buildDailyReport, isBookPublishingDay, maxDemandCandidates, processNextUserScheduledTask, remainingUserDailySlots, nextStudioInSequence, nextAvailableStudio, runSharedSequence } from "../src/index.js";
 import { reserveUniqueContent } from "../src/duplicateGuard.js";
 import { trustedAccountEmails } from "../src/auth.js";
 
@@ -735,4 +735,37 @@ test("authenticated product export verification binds the uploaded ZIP to the ow
   assert.equal(savedArtifact.exportVerification.sha256, body.exportVerification.sha256);
   assert.equal(savedQa[0].passed, true);
   assert.equal(auditWritten, true);
+});
+
+
+test("Cron uses the shared continuous studio sequence and preserves the Saudi schedule window", async () => {
+  const sqlStatements = [];
+  const waits = [];
+  const env = { GEMINI_FREE_TIER_ONLY: "true", DB: {
+    prepare(sql) {
+      sqlStatements.push(sql);
+      return {
+        bind() { return this; },
+        first: async () => null,
+        run: async () => ({ meta: { changes: 0 } }),
+        all: async () => ({ results: [] })
+      };
+    }
+  } };
+  await worker.scheduled({}, env, { waitUntil(promise) { waits.push(promise); } });
+  await Promise.all(waits);
+  const clock = localClock();
+  assert.ok(!sqlStatements.some(sql => sql.includes("SELECT settings.user_id FROM user_agent_settings settings")));
+  assert.ok(!sqlStatements.some(sql => sql.includes("FROM daily_runs WHERE local_date")));
+  if (clock.hour < 6) {
+    assert.ok(!sqlStatements.some(sql => sql.includes("shared_automation_state")));
+  } else {
+    assert.ok(sqlStatements.some(sql => sql.includes("shared_automation_state")));
+  }
+  const sequence = await runSharedSequence({ DB: env.DB });
+  if (clock.hour < 6) {
+    assert.deepEqual(sequence, { status: "outside_schedule_window", window: "06:00-00:00", timezone: "Asia/Riyadh" });
+  } else {
+    assert.deepEqual(sequence, { status: "not_configured", reason: "SHARED_AUTOMATION_MIGRATION_REQUIRED" });
+  }
 });
