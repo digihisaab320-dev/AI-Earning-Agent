@@ -58,12 +58,27 @@ jobs:
           export MYEARNING_KEY_ALIAS="$MYEARNING_KEY_ALIAS"
           export MYEARNING_KEY_PASSWORD="$MYEARNING_KEY_PASSWORD"
           gradle --no-daemon -p android-app assembleRelease
-      - name: Verify signed APK
+      - name: Verify package, version and permanent signing certificate
+        env:
+          MYEAR_KEYSTORE_PASSWORD: ${{ secrets.MYEAR_KEYSTORE_PASSWORD }}
+          MYEAR_KEY_ALIAS: ${{ secrets.MYEAR_KEY_ALIAS }}
         run: |
           set -euo pipefail
+          apk="android-app/app/build/outputs/apk/release/app-release.apk"
           apksigner="$(find "$ANDROID_HOME/build-tools" -maxdepth 2 -type f -name apksigner | sort -V | tail -n 1)"
-          test -n "$apksigner" || (echo "Android apksigner tool is unavailable" && exit 1)
-          "$apksigner" verify --verbose android-app/app/build/outputs/apk/release/app-release.apk
+          aapt="$(find "$ANDROID_HOME/build-tools" -maxdepth 2 -type f -name aapt | sort -V | tail -n 1)"
+          test -n "$apksigner" && test -n "$aapt"
+          "$apksigner" verify --verbose "$apk"
+          package_info="$("$aapt" dump badging "$apk" | head -n 1)"
+          echo "$package_info"
+          echo "$package_info" | grep -q "name='com.digihisaab.aiearningagent'"
+          echo "$package_info" | grep -q "versionCode='9'"
+          apk_digest="$("$apksigner" verify --print-certs "$apk" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -n 1 | tr -d ': ' | tr '[:upper:]' '[:lower:]')"
+          key_digest="$(keytool -list -v -keystore "$RUNNER_TEMP/myearning-upload.jks" -storepass "$MYEAR_KEYSTORE_PASSWORD" -alias "$MYEAR_KEY_ALIAS" | sed -n 's/^[[:space:]]*SHA256: //p' | head -n 1 | tr -d ': ' | tr '[:upper:]' '[:lower:]')"
+          test -n "$apk_digest" && test -n "$key_digest"
+          echo "APK signer SHA-256: $apk_digest"
+          echo "Permanent keystore SHA-256: $key_digest"
+          test "$apk_digest" = "$key_digest"
       - uses: actions/upload-artifact@v4
         with:
           name: MyEarning-AI-Permanent-Signed-APK
