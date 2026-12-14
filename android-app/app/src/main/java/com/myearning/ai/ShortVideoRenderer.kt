@@ -124,7 +124,7 @@ class ShortVideoRenderer(context: Context) {
                                 release()
                                 value
                             }
-                            if (duration !in (targetDurationMs - 2000L).coerceAtLeast(3000L)..(targetDurationMs + 1000L)) error("Narration duration does not fit the selected Short length. Regenerate the script or check the installed English voice.")
+                            if (duration !in (targetDurationMs - 2000L).coerceAtLeast(3000L)..(targetDurationMs + 1000L)) error("Narration duration does not fit the selected Short length. Regenerate the script or check the installed $voiceLanguage voice.")
                             exportVideo(audioFile, videoFile, images, seconds, targetDurationMs) { file, result -> cleanup(audioFile, images); callback(file, result) }
                         } catch (e: Exception) { cleanup(audioFile, images); callback(null, e.message ?: "Narration validation failed.") }
                         finally { tts.shutdown() }
@@ -136,7 +136,7 @@ class ShortVideoRenderer(context: Context) {
             })
             val result = tts.synthesizeToFile(script, Bundle(), audioFile, "myearning_short_narration")
             if (result == TextToSpeech.ERROR) {
-                main.post { cleanup(audioFile, images); callback(null, "Could not start English narration synthesis."); tts.shutdown() }
+                main.post { cleanup(audioFile, images); callback(null, "Could not start $voiceLanguage narration synthesis."); tts.shutdown() }
             }
         }
     }
