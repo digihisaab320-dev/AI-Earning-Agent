@@ -483,6 +483,22 @@ export async function routePublishing(request, env, url, user = null) {
   if (url.pathname === "/v1/publishing/gumroad/callback" && request.method === "GET") return callbackGumroad(request, env, url);
   if (!url.pathname.startsWith("/v2/publishing/")) return null;
   if (!user) return json({ error: "UNAUTHORIZED" }, 401);
+  if (url.pathname === "/v2/publishing/configuration" && request.method === "GET") {
+    const youtubeMissing = ["GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET", "GOOGLE_OAUTH_REDIRECT_URI"].filter(name => !env[name]);
+    const gumroadRedirect = env.GUMROAD_OAUTH_REDIRECT_URI || env.GUMROAD_REDIRECT_URI;
+    const gumroadMissing = [
+      ...["GUMROAD_CLIENT_ID", "GUMROAD_CLIENT_SECRET"].filter(name => !env[name]),
+      ...(!gumroadRedirect ? ["GUMROAD_OAUTH_REDIRECT_URI_OR_GUMROAD_REDIRECT_URI"] : [])
+    ];
+    const encryptionConfigured = Boolean(env.USER_CREDENTIALS_ENCRYPTION_KEY) && (() => {
+      try { return unb64(env.USER_CREDENTIALS_ENCRYPTION_KEY).length === 32; } catch { return false; }
+    })();
+    return json({
+      youtubeConfigured: youtubeMissing.length === 0 && encryptionConfigured,
+      youtubeMissing, gumroadConfigured: gumroadMissing.length === 0 && encryptionConfigured,
+      gumroadMissing, encryptionConfigured
+    });
+  }
   if (url.pathname === "/v2/publishing/connections" && request.method === "GET") return json({ connections: await listConnections(env, user) });
   if (url.pathname === "/v2/publishing/youtube/connect" && request.method === "POST") return startYouTube(request, env, user);
   if (url.pathname === "/v2/publishing/gumroad/connect" && request.method === "POST") return startGumroad(request, env, user);
