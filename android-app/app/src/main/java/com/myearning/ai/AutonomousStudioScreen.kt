@@ -476,11 +476,19 @@ private fun ResearchEvidence(artifact: JSONObject) {
         if (topics != null) {
             Text((0 until topics.length()).joinToString(" • ") { topics.optString(it) }, style = MaterialTheme.typography.bodySmall)
         }
+        if (source.optString("query").isNotBlank()) {
+            Text("Channel brief: " + source.optString("query"), style = MaterialTheme.typography.bodySmall)
+        }
+        if (source.optString("status").isNotBlank()) {
+            Text("Research status: " + source.optString("status").replace('_', ' '), style = MaterialTheme.typography.bodySmall)
+        }
         val results = source.optJSONArray("results")
         if (results != null) {
             for (j in 0 until results.length()) {
                 val item = results.optJSONObject(j) ?: continue
-                Text(item.optString("title") + " • ratings: " + item.optInt("ratingsCount") + " • " + item.optString("publishedDate"), style = MaterialTheme.typography.bodySmall)
+                val date = item.optString("publishedAt").ifBlank { item.optString("publishedDate") }
+                val rating = if (source.optString("kind") == "google_books_catalog") " • ratings: " + item.optInt("ratingsCount") else ""
+                Text(item.optString("title") + rating + if (date.isNotBlank()) " • " + date else "", style = MaterialTheme.typography.bodySmall)
                 if (item.optString("url").isNotBlank()) Text(item.optString("url"), style = MaterialTheme.typography.labelSmall)
             }
         }
@@ -513,6 +521,7 @@ private fun ArtifactPreview(studio: String, artifact: JSONObject) {
     when (studio) {
         "shorts" -> {
             Text("Topic: " + output.optString("topic"), fontWeight = FontWeight.SemiBold)
+            Text("Language: " + output.optString("language", "English") + " • Target duration: " + output.optInt("targetDurationSeconds", 0) + " sec", style = MaterialTheme.typography.bodySmall)
             Text("Hook: " + output.optString("hook"))
             Text(output.optString("script"))
             Text("Description: " + output.optString("description"), style = MaterialTheme.typography.bodySmall)
