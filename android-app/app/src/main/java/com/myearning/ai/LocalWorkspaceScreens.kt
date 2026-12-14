@@ -129,14 +129,33 @@ fun ApprovalCenterScreen(openStudio: (String) -> Unit) {
         reviewingId = job.id
         executor.execute {
             try {
-                api.review(job.id, approve)
+                val reviewResult = api.review(job.id, approve)
                 val allJobs = listOf("book", "product", "shorts").flatMap { api.listJobs(it) }
                     .filter { it.status == "ready_for_review" && it.reviewDecision != "rejected" }
                     .sortedByDescending { it.id }
                 Handler(Looper.getMainLooper()).post {
                     serverJobs = allJobs
                     reviewingId = null
-                    serverMessage = if (approve) "Draft approved for the next step. Publishing still requires a separate confirmation." else "Draft rejected."
+                    serverMessage = if (approve) {
+                        "Draft approved. Today's studio limit is now consumed; publishing still requires separate confirmation."
+                    } else if (reviewResult.optBoolean("replacementQueued")) {
+                        "Draft rejected. A fresh replacement draft has been generated and added to Approval Center."
+                    } else {
+                        "Draft rejected. Replacement was not generated: " + reviewResult.optString("replacementReason", "check agent connection and provider settings")
+                    }
+                    allJobs.filter { it.studio == "shorts" && it.artifact != null && it.id !in shortPreviews && it.id !in preparingShorts }
+                        .forEach { replacementJob ->
+                            preparingShorts = preparingShorts + replacementJob.id
+                            executor.execute {
+                                ShortVideoRenderer(context).render(replacementJob.artifact!!) { file, result ->
+                                    Handler(Looper.getMainLooper()).post {
+                                        preparingShorts = preparingShorts - replacementJob.id
+                                        if (file != null) shortPreviews = shortPreviews + (replacementJob.id to file)
+                                        else serverMessage = "Replacement Short preview: $result"
+                                    }
+                                }
+                            }
+                        }
                 }
             } catch (error: Exception) {
                 Handler(Looper.getMainLooper()).post {
