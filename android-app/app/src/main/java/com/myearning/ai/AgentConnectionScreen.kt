@@ -201,9 +201,11 @@ fun AgentConnectionScreen(back: () -> Unit, reconnect: () -> Unit = {}, refreshP
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
-            TextButton(onClick = back) { Text("←  Back") }
-            Text("MyEarning AI Account", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-            Text("Each account has its own private workspace, automation settings and AI provider key.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                TextButton(onClick = back) { Text("←  Back") }
+                Text("MyEarning AI Account", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                Text("Each account has its own private workspace, automation settings and AI provider key.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
         if (!accountConnected) {
             item {
@@ -279,6 +281,7 @@ fun AgentConnectionScreen(back: () -> Unit, reconnect: () -> Unit = {}, refreshP
                 }
             }
             item(key = "provider_and_owner_migration_controls") {
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("AI provider — zero-cost mode", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                 Text(
                     "Automatic generation uses Google Gemini free tier only. OpenAI API is disabled because it may become paid when free credits end. Do not use a Google project with Cloud Billing enabled.",
@@ -379,12 +382,15 @@ fun AgentConnectionScreen(back: () -> Unit, reconnect: () -> Unit = {}, refreshP
                     } },
                     modifier = Modifier.fillMaxWidth()
                 ) { Text("Sign out") }
+                }
             }
         }
         if (accountConnected) {
             item {
-                Text("Publishing accounts", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                Text("Har MyEarning AI account ka apna YouTube/Gumroad connection hota hai. Aapke dost apne Google account se connect karenge; aapka OAuth secret unhe nahi dikhega.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Publishing accounts", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Text("Har MyEarning AI account ka apna YouTube/Gumroad connection hota hai. Aapke dost apne Google account se connect karenge; aapka OAuth secret unhe nahi dikhega.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
             item(key = "publishing_youtube_card") {
                 Card {
@@ -449,6 +455,7 @@ fun AgentConnectionScreen(back: () -> Unit, reconnect: () -> Unit = {}, refreshP
             }
         }
         item {
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(
                 message,
                 color = if (statusColor) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
@@ -458,6 +465,7 @@ fun AgentConnectionScreen(back: () -> Unit, reconnect: () -> Unit = {}, refreshP
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+            }
         }
     }
 }
