@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { validateOutput, normalizeShortsPreferences, parseShortsCategoryResearch } from "../src/index.js";
+import { validateOutput, normalizeShortsPreferences, parseShortsCategoryResearch, shortsScriptWordBounds } from "../src/index.js";
 
 const words = (count) => Array.from({ length: count }, (_, i) => "useful" + i).join(" ");
 
@@ -48,7 +48,8 @@ test("accepts complete Shorts packages with durations below 40 seconds", () => {
   const result = validateOutput("shorts", shortDraft());
   assert.equal(result.title, "A useful science fact");
   const shorter = shortDraft();
-  shorter.scenes = Array.from({ length: 5 }, (_, i) => ({ seconds: 5, visualBrief: "Scene " + i, caption: "Scene " + i }));
+  shorter.script = words(12);
+  shorter.scenes = Array.from({ length: 5 }, (_, i) => ({ seconds: 1, visualBrief: "Scene " + i, caption: "Scene " + i }));
   assert.equal(validateOutput("shorts", shorter).title, "A useful science fact");
   const atForty = shortDraft();
   atForty.scenes[4].seconds = 16;
@@ -100,6 +101,7 @@ test("Shorts preferences accept only supported languages and durations below 40 
 test("Shorts output must match the account's saved target duration", () => {
   const preferences = { durationSeconds: 25, categoryDescription: "History stories explained simply", language: "Hindi" };
   const draft = shortDraft();
+  draft.script = words(60);
   draft.scenes = Array.from({ length: 5 }, (_, i) => ({ seconds: 5, visualBrief: "Scene " + i, caption: "दृश्य " + i }));
   assert.equal(validateOutput("shorts", draft, preferences).title, "A useful science fact");
   draft.scenes[4].seconds = 6;
@@ -118,4 +120,13 @@ test("Shorts category research parser keeps only real HTTPS article links", () =
   assert.equal(result.results.length, 1);
   assert.equal(result.results[0].url, "https://news.example/article-1");
   assert.match(result.results[0].title, /science discovery/);
+});
+
+test("Shorts narration word limits scale with the selected duration", () => {
+  assert.deepEqual(shortsScriptWordBounds(5), { min: 8, max: 16 });
+  assert.deepEqual(shortsScriptWordBounds(39), { min: 59, max: 124 });
+  const tooLongForFiveSeconds = shortDraft();
+  tooLongForFiveSeconds.script = words(17);
+  tooLongForFiveSeconds.scenes = Array.from({ length: 5 }, (_, i) => ({ seconds: 1, visualBrief: "Scene " + i, caption: "Scene " + i }));
+  assert.throws(() => validateOutput("shorts", tooLongForFiveSeconds), /SHORTS_OUTPUT_INCOMPLETE_OR_INVALID_DURATION/);
 });
