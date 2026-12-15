@@ -250,7 +250,12 @@ private fun MyEarningApp(
             Box(Modifier.fillMaxSize().padding(padding)) {
                 when (page) {
                     "Home" -> HomeScreen(ideas.size, paused, { page = "Research" }, { page = "Studios" }, { page = "Approvals" })
-                    "Research" -> ResearchScreen(ideas, agentApi, connectionStore.isConfigured())
+                    "Research" -> ResearchScreen(ideas, agentApi, connectionStore.isConfigured()) { idea ->
+                        if (ideas.none { it.title.equals(idea.title, ignoreCase = true) }) {
+                            ideas = ideas + idea
+                            writeIdeas(context, ideas)
+                        }
+                    }
                     "Studios" -> StudiosScreen({ page = "Book Studio" }, { page = "Product Studio" }, { page = "Shorts Studio" }, { page = "Trading" })
                     "Shorts Studio" -> AutonomousStudioScreen("YouTube Shorts Studio", { page = "Studios" }, { page = "Approvals" }, { page = "Agent Connection" })
                     "Book Studio" -> AutonomousStudioScreen("Book Publishing Studio", { page = "Studios" }, { page = "Approvals" }, { page = "Agent Connection" })
@@ -337,7 +342,7 @@ private fun Metric(title: String, value: String, icon: ImageVector, modifier: Mo
 }
 
 @Composable
-private fun ResearchScreen(ideas: List<Idea>, api: AgentApiClient, connected: Boolean) {
+private fun ResearchScreen(ideas: List<Idea>, api: AgentApiClient, connected: Boolean, saveIdea: (Idea) -> Unit) {
     var researchItems by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var researchStatus by remember { mutableStateOf("Research signals have not been loaded yet.") }
     var refreshedAt by remember { mutableStateOf("") }
@@ -418,6 +423,7 @@ private fun ResearchScreen(ideas: List<Idea>, api: AgentApiClient, connected: Bo
                     val source = item.optString("source")
                     if (source.isNotBlank()) Text("Source: $source", style = MaterialTheme.typography.labelSmall, color = Blue)
                     Text("Research only • Not verified sales demand", color = Color(0xFF9A6700), style = MaterialTheme.typography.labelSmall)
+                    OutlinedButton(onClick = { saveIdea(Idea(item.optString("title"), item.optString("category"), item.optString("signal"), item.optString("competition"), source)) }) { Text(if (ideas.any { it.title.equals(item.optString("title"), ignoreCase = true) }) "Saved" else "Save idea") }
                 }
             }
         }
