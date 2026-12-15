@@ -464,3 +464,33 @@ test("Gumroad publish cannot access a draft owned by another account", async () 
     globalThis.fetch = originalFetch;
   }
 });
+
+test("publishing history returns only the authenticated account's records", async () => {
+  let owner = null;
+  const env = { DB: { prepare(sql) {
+    assert.match(sql, /FROM user_publish_jobs WHERE user_id=\?/);
+    return { bind(userId) {
+      owner = userId;
+      return { all: async () => ({ results: [
+        { id: "pub-A", sourceJobId: "job-A", platform: "youtube", status: "published", externalUrl: "https://youtube.com/watch?v=abc" }
+      ] }) };
+    } };
+  } } };
+  const response = await routePublishing(
+    new Request("https://agent.example/v2/publishing/history"),
+    env, new URL("https://agent.example/v2/publishing/history"), { id: "user-A" }
+  );
+  assert.equal(response.status, 200);
+  assert.equal(owner, "user-A");
+  const body = await response.json();
+  assert.equal(body.history.length, 1);
+  assert.equal(body.history[0].id, "pub-A");
+});
+
+test("publishing history rejects unauthenticated access", async () => {
+  const response = await routePublishing(
+    new Request("https://agent.example/v2/publishing/history"),
+    {}, new URL("https://agent.example/v2/publishing/history"), null
+  );
+  assert.equal(response.status, 401);
+});
