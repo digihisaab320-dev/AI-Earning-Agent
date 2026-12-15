@@ -468,7 +468,10 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
                     confirmPublishJob = null
                     runAsync {
                         val output = selectedPublishJob.artifact?.optJSONObject("output") ?: JSONObject()
-                        val description = output.optString("description").ifBlank { output.optString("summary") }
+                        val baseDescription = output.optString("description").ifBlank { output.optString("summary") }
+                        val hashtags = output.optJSONArray("hashtags") ?: JSONArray()
+                        val hashtagLine = (0 until hashtags.length()).joinToString(" ") { hashtags.optString(it) }.trim()
+                        val description = if (hashtagLine.isBlank()) baseDescription else baseDescription + "\\n\\n" + hashtagLine
                         val result = api.uploadYouTubeVideo(selectedPublishJob.id, file, selectedPublishJob.title, description, privacy)
                         val url = result.optString("videoUrl")
                         android.os.Handler(android.os.Looper.getMainLooper()).post {
