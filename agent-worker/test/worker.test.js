@@ -826,7 +826,7 @@ test("Shorts preferences GET and PUT are private to the authenticated account", 
             assert.deepEqual(values, ["user-A"]);
             return { first: async () => null };
           }
-          if (sql.includes("INSERT INTO user_shorts_preferences")) {
+          if (sql.includes("INSERT INTO user_shorts_preferences") || sql.includes("INSERT INTO user_youtube_video_preferences")) {
             writes.push({ sql, values });
             return { run: async () => ({ meta: { changes: 1 } }) };
           }
@@ -847,20 +847,28 @@ test("Shorts preferences GET and PUT are private to the authenticated account", 
   assert.equal(defaults.saved, false);
   assert.equal(defaults.preferences.durationSeconds, 30);
   assert.equal(defaults.preferences.language, "English");
+  assert.equal(defaults.preferences.videoMode, "shorts");
+  assert.equal(defaults.preferences.longDurationMinutes, 5);
 
   const put = await worker.fetch(new Request("https://agent.example/v2/shorts/preferences", {
     method: "PUT",
     headers: { authorization: "Bearer " + token, "content-type": "application/json" },
-    body: JSON.stringify({ durationSeconds: 22, categoryDescription: "Hindi history mysteries explained clearly", language: "Hindi" })
+    body: JSON.stringify({ durationSeconds: 22, categoryDescription: "Hindi history mysteries explained clearly", language: "Hindi", videoMode: "long", longDurationMinutes: 8 })
   }), env);
   assert.equal(put.status, 200);
   const saved = await put.json();
   assert.equal(saved.saved, true);
   assert.equal(saved.preferences.durationSeconds, 22);
   assert.equal(saved.preferences.language, "Hindi");
-  assert.equal(writes.length, 1);
-  assert.equal(writes[0].values[0], "user-A");
-  assert.deepEqual(writes[0].values.slice(1, 4), [22, "Hindi history mysteries explained clearly", "Hindi"]);
+  assert.equal(saved.preferences.videoMode, "long");
+  assert.equal(saved.preferences.longDurationMinutes, 8);
+  assert.equal(writes.length, 2);
+  const shortsWrite = writes.find(item => item.sql.includes("user_shorts_preferences"));
+  const modeWrite = writes.find(item => item.sql.includes("user_youtube_video_preferences"));
+  assert.equal(shortsWrite.values[0], "user-A");
+  assert.deepEqual(shortsWrite.values.slice(1, 4), [22, "Hindi history mysteries explained clearly", "Hindi"]);
+  assert.deepEqual(modeWrite.values, ["user-A", "long", 8, modeWrite.values[3]]);
+  assert.equal(typeof modeWrite.values[3], "string");
 });
 
 test("Shorts preferences endpoint rejects unsupported language and 40-second duration", async () => {

@@ -15,14 +15,15 @@ db.executescript((root / "migrations/0008_user_publishing_integrations.sql").rea
 db.executescript((root / "migrations/0009_publish_authorization_guards.sql").read_text())
 db.executescript((root / "migrations/0010_user_gumroad_drafts.sql").read_text())
 db.executescript((root / "migrations/0011_user_shorts_preferences.sql").read_text())
+db.executescript((root / "migrations/0012_youtube_long_video_preferences.sql").read_text())
 # Re-applying all additive migrations is safe for repeated deployments.
-for migration in ("0003_email_verification_password_recovery.sql", "0004_user_sales_ledger.sql", "0005_global_content_fingerprints.sql", "0006_passphrase_accounts.sql", "0007_shared_continuous_sequence.sql", "0008_user_publishing_integrations.sql", "0009_publish_authorization_guards.sql", "0010_user_gumroad_drafts.sql", "0011_user_shorts_preferences.sql"):
+for migration in ("0003_email_verification_password_recovery.sql", "0004_user_sales_ledger.sql", "0005_global_content_fingerprints.sql", "0006_passphrase_accounts.sql", "0007_shared_continuous_sequence.sql", "0008_user_publishing_integrations.sql", "0009_publish_authorization_guards.sql", "0010_user_gumroad_drafts.sql", "0011_user_shorts_preferences.sql", "0012_youtube_long_video_preferences.sql"):
     db.executescript((root / "migrations" / migration).read_text())
 
 tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
 required = {"users", "user_sessions", "provider_credentials", "user_agent_settings",
             "user_jobs", "user_scheduled_tasks", "user_daily_runs",
-            "user_daily_limits", "user_audit_log", "auth_rate_limits", "user_migration_state", "verified_emails", "email_action_tokens", "user_sales_entries", "global_content_fingerprints", "global_content_registry_state", "shared_automation_state", "user_platform_connections", "user_oauth_states", "user_publish_jobs", "user_gumroad_drafts", "user_shorts_preferences"}
+            "user_daily_limits", "user_audit_log", "auth_rate_limits", "user_migration_state", "verified_emails", "email_action_tokens", "user_sales_entries", "global_content_fingerprints", "global_content_registry_state", "shared_automation_state", "user_platform_connections", "user_oauth_states", "user_publish_jobs", "user_gumroad_drafts", "user_shorts_preferences", "user_youtube_video_preferences"}
 assert required <= tables, f"Missing tables: {required - tables}"
 
 for user_id, email in (("u1", "one@example.test"), ("u2", "two@example.test")):
@@ -43,6 +44,19 @@ db.execute(
 assert db.execute("SELECT language,duration_seconds FROM user_shorts_preferences WHERE user_id='u1'").fetchone() == ("Urdu", 24)
 assert db.execute("SELECT language,duration_seconds FROM user_shorts_preferences WHERE user_id='u2'").fetchone() == ("English", 30)
 assert db.execute("SELECT COUNT(*) FROM user_shorts_preferences WHERE user_id='u1' AND category_description='English history explainers'").fetchone()[0] == 0
+# YouTube Studio mode and long-form duration remain private per account.
+db.execute("INSERT INTO user_youtube_video_preferences(user_id,video_mode,long_duration_minutes,updated_at) VALUES('u1','long',8,'now')")
+db.execute("INSERT INTO user_youtube_video_preferences(user_id,video_mode,long_duration_minutes,updated_at) VALUES('u2','shorts',5,'now')")
+assert db.execute("SELECT video_mode,long_duration_minutes FROM user_youtube_video_preferences WHERE user_id='u1'").fetchone() == ("long", 8)
+assert db.execute("SELECT video_mode,long_duration_minutes FROM user_youtube_video_preferences WHERE user_id='u2'").fetchone() == ("shorts", 5)
+for invalid_mode, invalid_minutes in (("live", 5), ("long", 11)):
+    try:
+        db.execute("INSERT INTO user_youtube_video_preferences(user_id,video_mode,long_duration_minutes,updated_at) VALUES(?,?,?,'now')",
+                   ("invalid-" + invalid_mode + str(invalid_minutes), invalid_mode, invalid_minutes))
+        raise AssertionError("Invalid YouTube video preferences were accepted")
+    except sqlite3.IntegrityError:
+        pass
+
 for invalid in ((40, "Science facts", "English"), (20, "Science facts", "Arabic"), (20, "x", "Hindi")):
     try:
         db.execute(
@@ -285,3 +299,6 @@ except sqlite3.IntegrityError:
     pass
 db.execute("UPDATE user_gumroad_drafts SET status='published',publish_confirmed_at='explicit-now' WHERE id='gd-u1'")
 assert db.execute("SELECT status FROM user_gumroad_drafts WHERE user_id='u1' AND id='gd-u1'").fetchone()[0] == "published"
+
+# Reapplying the new preference migration must be safe on every manual deploy.
+db.executescript((root / "migrations/0012_youtube_long_video_preferences.sql").read_text())
