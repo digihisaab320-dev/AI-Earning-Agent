@@ -18,6 +18,7 @@ import org.json.JSONObject
  */
 class LongVideoRenderService : Service() {
     private var activeJobId: String? = null
+    private var renderWakeLock: android.os.PowerManager.WakeLock? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -45,6 +46,8 @@ class LongVideoRenderService : Service() {
             startForeground(NOTIFICATION_ID, notification)
         }
         try {
+            val power = getSystemService(android.os.PowerManager::class.java)
+            renderWakeLock = power.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "$packageName:LongVideoRender").apply { setReferenceCounted(false); acquire() }
             val artifact = JSONObject(artifactJson)
             LongVideoRenderer(applicationContext).render(artifact) { file, message ->
                 val status = if (file != null) "complete" else "failed"
@@ -59,6 +62,7 @@ class LongVideoRenderService : Service() {
                     .putExtra(EXTRA_MESSAGE, message)
                     .putExtra(EXTRA_FILE_PATH, file?.absolutePath ?: ""))
                 activeJobId = null
+                releaseRenderWakeLock()
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf(startId)
             }
@@ -70,6 +74,7 @@ class LongVideoRenderService : Service() {
                 .putExtra(EXTRA_JOB_ID, jobId).putExtra(EXTRA_STATUS, "failed")
                 .putExtra(EXTRA_MESSAGE, message).putExtra(EXTRA_FILE_PATH, ""))
             activeJobId = null
+            releaseRenderWakeLock()
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf(startId)
         }
@@ -85,6 +90,16 @@ class LongVideoRenderService : Service() {
             .setOnlyAlertOnce(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .build()
+
+    override fun onDestroy() {
+        releaseRenderWakeLock()
+        super.onDestroy()
+    }
+
+    private fun releaseRenderWakeLock() {
+        renderWakeLock?.let { if (it.isHeld) it.release() }
+        renderWakeLock = null
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
