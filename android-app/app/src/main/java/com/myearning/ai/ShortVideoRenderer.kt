@@ -102,46 +102,89 @@ class ShortVideoRenderer(context: Context) {
     }
 
     private fun synthesize(script: String, audioFile: File, videoFile: File, images: List<File>, seconds: List<Int>, targetDurationMs: Long, voiceLocale: Locale, voiceLanguage: String, callback: (File?, String) -> Unit) {
-        lateinit var tts: TextToSpeech
-        tts = TextToSpeech(app) { status ->
-            if (status != TextToSpeech.SUCCESS) {
-                main.post { cleanup(audioFile, images); callback(null, "Text-to-speech is unavailable on this device.") }
-                tts.shutdown()
-                return@TextToSpeech
+        // Android TTS engines are service-backed; initialize and control them on the main thread.
+        main.post {
+            var tts: TextToSpeech? = null
+            var completed = false
+            fun fail(message: String) {
+                if (completed) return
+                completed = true
+                cleanup(audioFile, images)
+                tts?.shutdown()
+                callback(null, message)
             }
-            val languageStatus = tts.setLanguage(voiceLocale)
-            if (languageStatus == TextToSpeech.LANG_MISSING_DATA || languageStatus == TextToSpeech.LANG_NOT_SUPPORTED) {
-                main.post { cleanup(audioFile, images); callback(null, "The $voiceLanguage TTS voice is not installed on this device. Install that language's text-to-speech voice and retry.") }
-                tts.shutdown()
-                return@TextToSpeech
-            }
-            tts.setSpeechRate(1.08f)
-            tts.setPitch(1.0f)
-            tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                override fun onStart(utteranceId: String) = Unit
-                override fun onDone(utteranceId: String) {
+
+            try {
+                tts = TextToSpeech(app) { status ->
                     main.post {
+                        val engine = tts
+                        if (completed || engine == null) return@post
+                        if (status != TextToSpeech.SUCCESS) {
+                            fail("Android TTS engine could not initialize (status $status). Check that a text-to-speech engine is enabled in Android Settings.")
+                            return@post
+                        }
+
                         try {
-                            if (!audioFile.exists() || audioFile.length() < 1024) error("Narration audio was not created.")
-                            val duration = MediaMetadataRetriever().run {
-                                setDataSource(audioFile.absolutePath)
-                                val value = extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
-                                release()
-                                value
+                            val languageStatus = engine.setLanguage(voiceLocale)
+                            if (languageStatus == TextToSpeech.LANG_MISSING_DATA || languageStatus == TextToSpeech.LANG_NOT_SUPPORTED) {
+                                fail("The $voiceLanguage TTS voice is unavailable (language status $languageStatus). Install that language's voice in Android Text-to-speech settings, then retry.")
+                                return@post
                             }
-                            if (duration !in (targetDurationMs - 2000L).coerceAtLeast(3000L)..(targetDurationMs + 1000L)) error("Narration duration does not fit the selected Short length. Regenerate the script or check the installed $voiceLanguage voice.")
-                            exportVideo(audioFile, videoFile, images, seconds, targetDurationMs) { file, result -> cleanup(audioFile, images); callback(file, result) }
-                        } catch (e: Exception) { cleanup(audioFile, images); callback(null, e.message ?: "Narration validation failed.") }
-                        finally { tts.shutdown() }
+
+                            engine.setSpeechRate(1.08f)
+                            engine.setPitch(1.0f)
+                            engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                                override fun onStart(utteranceId: String) = Unit
+
+                                override fun onDone(utteranceId: String) {
+                                    main.post {
+                                        if (completed) return@post
+                                        try {
+                                            if (!audioFile.exists() || audioFile.length() < 1024) error("Android TTS reported completion but created no narration audio.")
+                                            val duration = MediaMetadataRetriever().run {
+                                                try {
+                                                    setDataSource(audioFile.absolutePath)
+                                                    extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+                                                } finally { release() }
+                                            }
+                                            if (duration !in (targetDurationMs - 2000L).coerceAtLeast(3000L)..(targetDurationMs + 1000L)) {
+                                                error("Narration duration does not fit the selected Short length. Regenerate the script or check the installed $voiceLanguage voice.")
+                                            }
+                                            engine.shutdown()
+                                            exportVideo(audioFile, videoFile, images, seconds, targetDurationMs) { file, result ->
+                                                if (!completed) {
+                                                    completed = true
+                                                    cleanup(audioFile, images)
+                                                    if (file == null) videoFile.delete()
+                                                    callback(file, result)
+                                                }
+                                            }
+                                        } catch (e: Exception) {
+                                            fail(e.message ?: "Narration validation failed.")
+                                        }
+                                    }
+                                }
+
+                                override fun onError(utteranceId: String) {
+                                    main.post { fail("Android TTS engine failed while synthesizing $voiceLanguage narration. Check the installed voice and default TTS engine, then retry.") }
+                                }
+
+                                override fun onError(utteranceId: String, errorCode: Int) {
+                                    main.post { fail("Android TTS synthesis failed (engine error $errorCode) for $voiceLanguage. Check the installed voice and default TTS engine, then retry.") }
+                                }
+                            })
+
+                            val result = engine.synthesizeToFile(script, Bundle(), audioFile, "myearning_short_narration")
+                            if (result == TextToSpeech.ERROR) {
+                                fail("Android could not start $voiceLanguage narration synthesis. Check the default TTS engine and installed voice.")
+                            }
+                        } catch (e: Exception) {
+                            fail(e.message ?: "Could not initialize Android text-to-speech.")
+                        }
                     }
                 }
-                override fun onError(utteranceId: String) {
-                    main.post { cleanup(audioFile, images); callback(null, "Device text-to-speech failed while creating narration."); tts.shutdown() }
-                }
-            })
-            val result = tts.synthesizeToFile(script, Bundle(), audioFile, "myearning_short_narration")
-            if (result == TextToSpeech.ERROR) {
-                main.post { cleanup(audioFile, images); callback(null, "Could not start $voiceLanguage narration synthesis."); tts.shutdown() }
+            } catch (e: Exception) {
+                fail(e.message ?: "Could not start the Android text-to-speech engine.")
             }
         }
     }
