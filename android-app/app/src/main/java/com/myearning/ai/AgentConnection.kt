@@ -161,6 +161,7 @@ class AgentApiClient(private val store: AgentConnectionStore) {
         request("/v1/auth/forgot-password", "POST", JSONObject().put("email", email), false)
     fun providerStatus(): JSONObject = request("/v1/providers", "GET", null, true)
     fun readiness(): JSONObject = request("/v2/readiness", "GET", null, true)
+    fun quotaMonitor(): JSONObject = request("/v2/quota-monitor", "GET", null, true)
     fun saveProvider(provider: String, apiKey: String): JSONObject =
         request("/v1/providers", "PUT", JSONObject().put("provider", provider).put("apiKey", apiKey), true)
     fun selectProvider(provider: String, fallbackProvider: String?): JSONObject {
