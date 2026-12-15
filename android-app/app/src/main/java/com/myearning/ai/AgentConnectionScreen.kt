@@ -67,6 +67,7 @@ fun AgentConnectionScreen(back: () -> Unit, reconnect: () -> Unit = {}, refreshP
                 .format(java.time.format.DateTimeFormatter.ofPattern("dd MMM yyyy, hh:mm a")) + " Saudi time"
         } catch (_: Exception) { "not available" }
         val errorCode = quota.optString("lastErrorCode", "")
+        val lastErrorAt = quota.optString("lastErrorAt", "")
         val statusText = when (quota.optString("status", "unknown")) {
             "quota_exhausted" -> "Gemini quota limit response detected. Estimated next daily reset: $resetSaudi. This is not a provider-confirmed countdown."
             "temporary_server_error" -> "Temporary Gemini server error ($errorCode). This is not proof of quota exhaustion. The Worker retries on its next 15-minute Cron."
@@ -76,7 +77,8 @@ fun AgentConnectionScreen(back: () -> Unit, reconnect: () -> Unit = {}, refreshP
         }
         val metric = quota.optString("quotaMetric", "")
         val detail = if (metric.isNotBlank() && metric != "null") " Quota metric: $metric." else ""
-        return statusText + detail
+        val lastError = if (lastErrorAt.isNotBlank() && lastErrorAt != "null") " Last recorded error: $lastErrorAt." else ""
+        return statusText + detail + lastError
     }
 
 
