@@ -73,7 +73,7 @@ class ShortVideoRenderer(context: Context) {
                             val duration = extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
                             val hasVideo = extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_VIDEO) == "yes"
                             val hasAudio = extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO) == "yes"
-                            videoFile.length() > 100_000L && duration in (targetDurationMs - 500L)..(targetDurationMs + 500L) && duration < 40_000L && hasVideo && hasAudio
+                            videoFile.length() > 100_000L && duration in 5_000L..39_999L && hasVideo && hasAudio
                         } finally { release() }
                     }
                 } catch (_: Exception) {
@@ -147,11 +147,15 @@ class ShortVideoRenderer(context: Context) {
                                                     extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
                                                 } finally { release() }
                                             }
-                                            if (duration !in (targetDurationMs - 2000L).coerceAtLeast(3000L)..(targetDurationMs + 1000L)) {
-                                                error("Narration duration does not fit the selected Short length. Regenerate the script or check the installed $voiceLanguage voice.")
+                                            if (duration < 5_000L || duration >= 40_000L) {
+                                                error("$voiceLanguage narration is ${duration / 1000.0}s. A Short must fit between 5 and 39 seconds; regenerate a shorter script.")
                                             }
+                                            // Keep every spoken word: adapt the five visual scene lengths to the actual
+                                            // on-device TTS duration instead of rejecting valid Hindi/Urdu voices.
+                                            val fittedSeconds = fitSceneDurations(seconds, ceil(duration / 1000.0).toInt())
+                                            val fittedDurationMs = fittedSeconds.sum() * 1000L
                                             engine.shutdown()
-                                            exportVideo(audioFile, videoFile, images, seconds, targetDurationMs) { file, result ->
+                                            exportVideo(audioFile, videoFile, images, fittedSeconds, fittedDurationMs) { file, result ->
                                                 if (!completed) {
                                                     completed = true
                                                     cleanup(audioFile, images)
@@ -238,6 +242,24 @@ class ShortVideoRenderer(context: Context) {
                 }).build()
             transformer.start(composition, output.absolutePath)
         } catch (e: Exception) { output.delete(); callback(null, e.message ?: "Video rendering could not start.") }
+    }
+
+    private fun fitSceneDurations(original: List<Int>, targetSeconds: Int): List<Int> {
+        require(original.size == 5 && original.all { it > 0 }) { "Five valid scene durations are required." }
+        require(targetSeconds in original.size..39) { "Narration must fit within a 5–39 second Short." }
+        val distributable = targetSeconds - original.size
+        val total = original.sum().toDouble()
+        val exact = original.map { it.toDouble() / total * distributable }
+        val allocated = exact.map { floor(it).toInt() + 1 }.toMutableList()
+        var remaining = targetSeconds - allocated.sum()
+        val priority = exact.indices.sortedByDescending { exact[it] - floor(exact[it]) }
+        var index = 0
+        while (remaining > 0) {
+            allocated[priority[index % priority.size]] += 1
+            remaining--
+            index++
+        }
+        return allocated
     }
 
     private fun cleanup(audio: File, images: List<File>) { audio.delete(); images.forEach { it.delete() } }
