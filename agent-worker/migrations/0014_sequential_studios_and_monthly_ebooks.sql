@@ -1,6 +1,11 @@
 -- Sequential automation: two products, one Short, one long video.
-ALTER TABLE shared_automation_state ADD COLUMN sequence_position INTEGER NOT NULL DEFAULT 0
-  CHECK (sequence_position BETWEEN 0 AND 3);
+CREATE TABLE IF NOT EXISTS shared_automation_sequence (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  sequence_position INTEGER NOT NULL DEFAULT 0 CHECK (sequence_position BETWEEN 0 AND 3),
+  updated_at TEXT NOT NULL
+);
+INSERT OR IGNORE INTO shared_automation_sequence(id,sequence_position,updated_at)
+VALUES (1,0,datetime('now'));
 
 -- Each private account receives two eBooks every 30 days, outside the main sequence.
 CREATE TABLE IF NOT EXISTS user_ebook_monthly_state (
