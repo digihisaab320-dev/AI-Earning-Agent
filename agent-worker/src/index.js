@@ -310,6 +310,43 @@ async function callModel(env, prompt, maxTokens = 5000, userId = null) {
   }
   throw new Error("AI_PROVIDER_NOT_CONFIGURED");
 }
+export function normalizeLongVideoOutput(value, durationMinutes) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("LONG_VIDEO_OUTPUT_INCOMPLETE_OR_INVALID_DURATION");
+  const bounds = longVideoScriptWordBounds(durationMinutes);
+  const expectedSeconds = durationMinutes * 60;
+  if (!Array.isArray(value.scenes) || value.scenes.length < 8 || value.scenes.length > 12) throw new Error("LONG_VIDEO_OUTPUT_INCOMPLETE_OR_INVALID_DURATION");
+  const scenes = value.scenes.map(scene => ({ ...scene, seconds: Number(scene?.seconds),
+    voiceover: safeText(scene?.voiceover, 5000), caption: safeText(scene?.caption, 180), visualBrief: safeText(scene?.visualBrief, 500) }));
+  if (scenes.some(scene => !scene.voiceover || !scene.caption || !scene.visualBrief || scene.voiceover.split(/\s+/).filter(Boolean).length < 20))
+    throw new Error("LONG_VIDEO_OUTPUT_INCOMPLETE_OR_INVALID_DURATION");
+  const script = scenes.map(scene => scene.voiceover).join("\n\n");
+  const words = script.split(/\s+/).filter(Boolean).length;
+  if (words < bounds.min || words > bounds.max) throw new Error("LONG_VIDEO_OUTPUT_INCOMPLETE_OR_INVALID_DURATION");
+  const weights = scenes.map(scene => Number.isFinite(scene.seconds) && scene.seconds > 0 ? scene.seconds : 1);
+  const totalWeight = weights.reduce((sum, item) => sum + item, 0);
+  const distributable = expectedSeconds - scenes.length * 10;
+  const exact = weights.map(weight => weight / totalWeight * distributable);
+  const allocated = exact.map(item => Math.floor(item) + 10);
+  let remainder = expectedSeconds - allocated.reduce((sum, item) => sum + item, 0);
+  const priority = exact.map((item, index) => ({ index, fraction: item - Math.floor(item) })).sort((a, b) => b.fraction - a.fraction);
+  for (let i = 0; remainder > 0; i++, remainder--) allocated[priority[i % priority.length].index]++;
+  const normalizedScenes = scenes.map((scene, index) => ({ ...scene, seconds: allocated[index] }));
+  const chapters = Array.isArray(value.chapters) ? value.chapters : [];
+  const validChapters = chapters.length >= 4 && chapters.length <= 8 && chapters.every(chapter =>
+    safeText(chapter?.title, 160) && Number.isInteger(Number(chapter?.startSeconds)) &&
+    Number(chapter.startSeconds) >= 0 && Number(chapter.startSeconds) < expectedSeconds);
+  const normalizedChapters = validChapters ? chapters : Array.from({ length: 4 }, (_, index) => {
+    const sceneIndex = Math.floor(index * normalizedScenes.length / 4);
+    return { title: normalizedScenes[sceneIndex].caption, startSeconds: normalizedScenes.slice(0, sceneIndex).reduce((sum, scene) => sum + scene.seconds, 0) };
+  });
+  const hashtags = Array.isArray(value.hashtags) ? value.hashtags.filter(item => safeText(item, 80)).slice(0, 12) : [];
+  while (hashtags.length < 3) hashtags.push(["#education", "#learning", "#explained"][hashtags.length]);
+  const summary = safeText(value.summary || value.description || value.title || "An original educational video.", 1200);
+  return { ...value, format: "youtube_long", script, description: safeText(value.description || summary, 4500),
+    thumbnailBrief: safeText(value.thumbnailBrief || value.title || "Original educational video thumbnail", 500),
+    hashtags, chapters: normalizedChapters, scenes: normalizedScenes };
+}
+
 function validateOutput(studio, value, shortPreferences = null, topicHint = "") {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("INVALID_OUTPUT");
   // Gemini may omit display metadata while still returning the requested payload.
@@ -325,6 +362,7 @@ function validateOutput(studio, value, shortPreferences = null, topicHint = "") 
   const summary = safeText(value.summary || derivedSummary, 1200);
   if (!title || !summary) throw new Error("OUTPUT_MISSING_TITLE_OR_SUMMARY");
   if (studio === "shorts" && shortPreferences?.videoMode === "long") {
+    value = normalizeLongVideoOutput(value, shortPreferences.longDurationMinutes);
     const words = safeText(value.script, 24000).split(/\s+/).filter(Boolean).length;
     const sceneSeconds = Array.isArray(value.scenes) ? value.scenes.reduce((sum, scene) => sum + Number(scene.seconds || 0), 0) : 0;
     const sceneVoiceoverWords = Array.isArray(value.scenes) ? value.scenes.reduce((sum, scene) => sum + safeText(scene.voiceover, 5000).split(/\s+/).filter(Boolean).length, 0) : 0;
@@ -463,8 +501,22 @@ async function generateJob(env, job) {
           .bind(job.user_id, localClock().date).run();
       }
       const retryInstruction = attempt === 0 ? "" : "\nThe previous draft was rejected by the private cross-account originality guard. Create a substantially different topic angle, title, hook and complete body. Do not paraphrase the rejected concept. Choose another evidence-supported topic or return a genuinely distinct evergreen angle.";
-      const candidate = validateOutput(job.studio,
-        await callModel(env, prompt + retryInstruction, job.studio === "book" ? 12000 : (job.studio === "shorts" && shortPreferences?.videoMode === "long" ? 14000 : 7000), job.user_id || null), shortPreferences, topic);
+      let modelOutput = await callModel(env, prompt + retryInstruction, job.studio === "book" ? 12000 : (job.studio === "shorts" && shortPreferences?.videoMode === "long" ? 16000 : 7000), job.user_id || null);
+      let candidate;
+      try {
+        candidate = validateOutput(job.studio, modelOutput, shortPreferences, topic);
+      } catch (validationError) {
+        const isLongVideo = job.studio === "shorts" && shortPreferences?.videoMode === "long";
+        if (!isLongVideo || validationError?.message !== "LONG_VIDEO_OUTPUT_INCOMPLETE_OR_INVALID_DURATION") throw validationError;
+        if (job.user_id) {
+          await env.DB.prepare("UPDATE user_daily_limits SET model_calls=model_calls+1 WHERE user_id=? AND day_local=?")
+            .bind(job.user_id, localClock().date).run();
+        }
+        const bounds = longVideoScriptWordBounds(shortPreferences.longDurationMinutes);
+        const repairPrompt = prompt + "\nCORRECTION REQUIRED: Return a complete corrected JSON object only. Include 8–12 scenes, each with at least 20 words of natural voiceover, valid captions and visualBriefs, 4–8 chapters, and narration within " + bounds.min + "–" + bounds.max + " words. Scene voiceovers are the authoritative narration. Scene seconds may be approximate; the system normalizes them to exactly " + (shortPreferences.longDurationMinutes * 60) + " seconds. Language: " + shortPreferences.language + ". Previous validation error: " + safeText(validationError.message, 180) + ". Correct this output: " + JSON.stringify(modelOutput).slice(0, 48000);
+        modelOutput = await callModel(env, repairPrompt, 16000, job.user_id || null);
+        candidate = validateOutput(job.studio, modelOutput, shortPreferences, topic);
+      }
       if (job.studio === "shorts" && shortPreferences) {
         candidate.language = shortPreferences.language;
         candidate.videoMode = shortPreferences.videoMode;

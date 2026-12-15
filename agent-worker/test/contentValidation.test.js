@@ -173,8 +173,9 @@ test("long-form YouTube drafts require a full narrated 16:9 scene plan, chapters
   assert.throws(() => validateOutput("shorts", noNarration, preferences), /LONG_VIDEO_OUTPUT_INCOMPLETE_OR_INVALID_DURATION/);
   const wrongSceneTiming = structuredClone(draft);
   wrongSceneTiming.scenes[9].seconds = 29;
-  assert.throws(() => validateOutput("shorts", wrongSceneTiming, preferences), /LONG_VIDEO_OUTPUT_INCOMPLETE_OR_INVALID_DURATION/);
+  const normalizedTiming = validateOutput("shorts", wrongSceneTiming, preferences);
+  assert.equal(normalizedTiming.scenes.reduce((sum, scene) => sum + scene.seconds, 0), 300);
   const missingChapter = structuredClone(draft);
   missingChapter.chapters = [];
-  assert.throws(() => validateOutput("shorts", missingChapter, preferences), /LONG_VIDEO_OUTPUT_INCOMPLETE_OR_INVALID_DURATION/);
+  assert.equal(validateOutput("shorts", missingChapter, preferences).chapters.length, 4);
 });
