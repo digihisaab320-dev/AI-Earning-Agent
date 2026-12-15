@@ -58,19 +58,34 @@ fun AgentConnectionScreen(back: () -> Unit, reconnect: () -> Unit = {}, refreshP
     var youtubeSetupMessage by remember { mutableStateOf("Checking Worker OAuth setup…") }
     var gumroadSetupMessage by remember { mutableStateOf("Checking Worker OAuth setup…") }
     var sessionRejected by remember { mutableStateOf(false) }
+    fun formatQuotaMonitor(quota: JSONObject): String {
+        val resetRaw = quota.optString("resetAt", "")
+        val resetSaudi = try {
+            java.time.Instant.parse(resetRaw)
+                .atZone(java.time.ZoneId.of("Asia/Riyadh"))
+                .format(java.time.format.DateTimeFormatter.ofPattern("dd MMM yyyy, hh:mm a")) + " Saudi time"
+        } catch (_: Exception) { "not available" }
+        val errorCode = quota.optString("lastErrorCode", "")
+        val statusText = when (quota.optString("status", "unknown")) {
+            "quota_exhausted" -> "Gemini quota limit response detected. Estimated next daily reset: $resetSaudi. This is not a provider-confirmed countdown."
+            "temporary_server_error" -> "Temporary Gemini server error ($errorCode). This is not proof of quota exhaustion. The Worker retries on its next 15-minute Cron."
+            "authentication_error" -> "Gemini authentication or project authorization error. Check the key and project access in AI Studio."
+            "no_recent_error" -> "No recent provider or quota error recorded. Estimated next daily reset: $resetSaudi."
+            else -> "Last provider error: " + errorCode.ifBlank { "unknown" } + ". Estimated next daily reset: $resetSaudi."
+        }
+        val metric = quota.optString("quotaMetric", "")
+        val detail = if (metric.isNotBlank() && metric != "null") " Quota metric: $metric." else ""
+        return statusText + detail
+    }
+
 
     // Refresh server-derived status; never cache or display provider key material.
     fun refreshReadiness() {
         val readiness = api.readiness()
-        val quota = api.quotaMonitor()
-        val quotaStatus = quota.optString("status", "unknown")
-        val quotaReset = quota.optString("resetAt", "").replace("T", " ").replace("Z", " UTC")
-        quotaMonitorSummary = when (quotaStatus) {
-            "quota_exhausted" -> "Quota limit response detected. Estimated next daily reset: $quotaReset. Reset time is an estimate, not a provider-confirmed countdown."
-            "temporary_server_error" -> "Temporary Gemini server error (${quota.optString("lastErrorCode")}). This is not proof of quota exhaustion. Retry: ${quota.optString("retryAfter")}."
-            "authentication_error" -> "Gemini API key or project authorization error. Check the key in AI Studio."
-            "no_recent_error" -> "No recent quota or provider error recorded. Next daily reset estimate: $quotaReset."
-            else -> "Last provider error: ${quota.optString("lastErrorCode", "unknown")}. Daily reset estimate: $quotaReset."
+        try {
+            quotaMonitorSummary = formatQuotaMonitor(api.quotaMonitor())
+        } catch (quotaError: Exception) {
+            quotaMonitorSummary = "Quota monitor temporarily unavailable: ${quotaError.message ?: "please retry"}. Account readiness is checked independently."
         }
         accountId = readiness.optJSONObject("account")?.optString("id").orEmpty()
         val providerReady = readiness.optJSONObject("provider")?.optBoolean("configured") == true
@@ -273,8 +288,8 @@ fun AgentConnectionScreen(back: () -> Unit, reconnect: () -> Unit = {}, refreshP
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text("Gemini quota monitor", fontWeight = FontWeight.Bold)
                         Text(quotaMonitorSummary, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text("Daily reset estimate uses midnight America/Los_Angeles (Pacific Time). Exact reset and RPM/TPM/RPD usage are not exposed reliably by the Gemini API. API keys in the same Google Cloud project share quota.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        OutlinedButton(enabled = !busy, onClick = { runTask { val q = api.quotaMonitor(); quotaMonitorSummary = "Status: " + q.optString("status") + " • Estimated reset: " + q.optString("resetAt"); "Gemini quota monitor refreshed." } }, modifier = Modifier.fillMaxWidth()) { Text("Refresh quota status") }
+                        Text("Daily reset is estimated from midnight Pacific Time and converted to Saudi time. Gemini does not reliably expose exact remaining RPM/TPM/RPD usage. API keys in the same Google Cloud project share quota.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        OutlinedButton(enabled = !busy, onClick = { runTask { quotaMonitorSummary = formatQuotaMonitor(api.quotaMonitor()); "Gemini quota monitor refreshed." } }, modifier = Modifier.fillMaxWidth()) { Text("Refresh quota status") }
                     }
                 }
             }
