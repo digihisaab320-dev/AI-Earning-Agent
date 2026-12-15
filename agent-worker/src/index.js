@@ -847,7 +847,7 @@ async function runSharedSequence(env) {
       await env.DB.prepare("DELETE FROM user_scheduled_tasks WHERE id=? AND user_id=? AND status='queued'").bind(taskId, userId).run();
       return { status: "busy" };
     }
-    task = { id: taskId, user_id: userId, studio, topic, reason: WEEKLY_LONG_VIDEO_REASON, status: "queued", job_id: null };
+    task = { id: taskId, user_id: userId, local_date: clock.date, studio, topic, reason: WEEKLY_LONG_VIDEO_REASON, status: "queued", job_id: null };
   } else {
     const account = await env.DB.prepare(
       "SELECT settings.user_id FROM user_agent_settings settings " +
