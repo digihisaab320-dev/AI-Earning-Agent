@@ -372,7 +372,7 @@ private fun StudiosScreen(books: () -> Unit, products: () -> Unit, shorts: () ->
         item { Text("Creation Studios", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold); Text("Choose what you want to create. Nothing is published automatically.", color = Muted) }
         item { StudioCard("Book Publishing Studio", "Two quality-checked eBooks are scheduled every 30 days, separately from the product and YouTube sequence.", Icons.Default.MenuBook, books) }
         item { StudioCard("Digital Product Studio", "Demand-led templates, printables, educational kits and other useful downloads. No fixed per-studio quantity cap.", Icons.Default.Inventory2, products) }
-        item { StudioCard("YouTube Shorts Studio", "One 40-second English Short candidate per day, with preview and manual approval safeguards.", Icons.Default.SmartDisplay, shorts) }
+        item { StudioCard("YouTube Shorts Studio", "One Short follows two completed digital-product tasks; one long video follows the Short.", Icons.Default.SmartDisplay, shorts) }
     }
 }
 
