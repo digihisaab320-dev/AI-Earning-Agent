@@ -57,6 +57,76 @@ object ArtifactExporter {
         )
     }
 
+    internal fun validateProductContent(
+        customerProblem: String,
+        audience: String,
+        instructions: String,
+        listingDescription: String,
+        files: List<Triple<String, String, String>>,
+        keywords: List<String>,
+        qaChecklist: List<String>
+    ) {
+        val allowed = mapOf("md" to "text/markdown", "csv" to "text/csv", "html" to "text/html", "txt" to "text/plain", "json" to "application/json")
+        val names = mutableSetOf<String>()
+        val formats = mutableSetOf<String>()
+        val contents = mutableSetOf<String>()
+        require(customerProblem.trim().length >= 30 && audience.trim().length >= 15 &&
+            instructions.trim().length >= 100 && listingDescription.trim().length >= 180) {
+            "Product listing, audience or customer instructions are incomplete."
+        }
+        require(keywords.map { it.trim().lowercase() }.filter { it.isNotBlank() }.distinct().size >= 3) {
+            "A product needs at least three distinct keywords."
+        }
+        require(qaChecklist.map { it.trim() }.filter { it.isNotBlank() }.distinct().size >= 4) {
+            "A product needs at least four actionable QA checks."
+        }
+        require(files.size >= 2) { "A product needs at least two deliverable files." }
+        files.forEach { (name, mime, contentRaw) ->
+            val content = contentRaw.trim()
+            val extension = name.substringAfterLast('.', "").lowercase()
+            require(name.isNotBlank() && !name.contains('/') && !name.contains('\\\\') &&
+                names.add(name.lowercase()) && allowed[extension] == mime.lowercase() &&
+                content.length in 200..30000) { "Product file name, MIME type or content is invalid." }
+            formats.add(extension)
+            val normalized = content.lowercase().replace(Regex("[^\\\\p{L}\\\\p{N}]+"), " ").trim()
+            require(normalized.isNotBlank() && contents.add(normalized)) { "Product files must contain distinct content." }
+            val words = normalized.split(Regex("\\\\s+")).filter { it.isNotBlank() }
+            require(words.size >= 35 && words.distinct().size.toDouble() / words.size >= 0.3) {
+                "Product file content is too short or repetitive."
+            }
+            when (extension) {
+                "md" -> require(Regex("(?m)^#{1,3}\\\\s+.+$").findAll(content).count() >= 2) {
+                    "Product Markdown file needs at least two section headings."
+                }
+                "csv" -> {
+                    val rows = content.lines().map { it.trim() }.filter { it.isNotBlank() }
+                    val columns = rows.map { it.split(',').size }
+                    require(rows.size >= 4 && columns.first() >= 2 && columns.all { it == columns.first() }) {
+                        "Product CSV must have a header and at least three consistent data rows."
+                    }
+                    val header = rows.first().split(',').map { it.trim().lowercase() }
+                    require(header.all { it.isNotBlank() } && header.distinct().size == header.size) {
+                        "Product CSV header fields must be unique."
+                    }
+                }
+                "html" -> require(Regex("<html\\\\b", RegexOption.IGNORE_CASE).containsMatchIn(content) &&
+                    Regex("<body\\\\b", RegexOption.IGNORE_CASE).containsMatchIn(content) &&
+                    Regex("</body\\\\s*>", RegexOption.IGNORE_CASE).containsMatchIn(content)) {
+                    "Product HTML file is missing its document structure."
+                }
+                "json" -> {
+                    val parsed = try { org.json.JSONTokener(content).nextValue() } catch (_: Exception) {
+                        throw IllegalArgumentException("Product JSON file is invalid.")
+                    }
+                    require(parsed is org.json.JSONObject || parsed is org.json.JSONArray && parsed.length() > 0) {
+                        "Product JSON file must contain a non-empty object or array."
+                    }
+                }
+            }
+        }
+        require(formats.size >= 2) { "A digital product must include at least two distinct file formats." }
+    }
+
     fun export(context: Context, studio: String, artifact: JSONObject): File {
         val output = artifact.optJSONObject("output") ?: error("Generated output is missing.")
         val dir = File(context.getExternalFilesDir(android.os.Environment.DIRECTORY_DOCUMENTS) ?: context.filesDir, "MyEarningExports").apply { mkdirs() }
@@ -96,6 +166,20 @@ object ArtifactExporter {
                 addFile(zip, epubFile, "book/${base}.epub")
                 addFile(zip, coverFile, "book/${base}_cover.jpg")
             } else if (studio == "product") {
+                val productFiles = output.optJSONArray("files") ?: error("Product files are missing.")
+                val fileInputs = (0 until productFiles.length()).map { index ->
+                    val item = productFiles.getJSONObject(index)
+                    Triple(item.optString("name"), item.optString("mime"), item.optString("content"))
+                }
+                val keywordsForValidation = output.optJSONArray("keywords")?.let { array ->
+                    (0 until array.length()).map { array.optString(it) }
+                } ?: emptyList()
+                val qaForValidation = output.optJSONArray("qaChecklist")?.let { array ->
+                    (0 until array.length()).map { array.optString(it) }
+                } ?: emptyList()
+                validateProductContent(output.optString("customerProblem"), output.optString("audience"),
+                    output.optString("instructions"), output.optString("listingDescription"),
+                    fileInputs, keywordsForValidation, qaForValidation)
                 val coverFile = File(dir, "${base}_cover.jpg")
                 writeProductCoverJpeg(coverFile, output)
                 require(coverFile.length() > 10000) { "Product listing cover export did not pass basic validation." }
