@@ -4,6 +4,7 @@ import java.io.File
 import java.io.RandomAccessFile
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.max
@@ -16,6 +17,7 @@ import kotlin.math.sin
  */
 internal object OriginalMusicBed {
     data class Result(val mixed: Boolean, val message: String)
+    private val cycleCache = ConcurrentHashMap<Int, IntArray>()
 
     fun mixInPlace(
         wav: File,
@@ -32,7 +34,7 @@ internal object OriginalMusicBed {
             require(format.dataLength > 0L && format.dataLength % format.blockAlign == 0L) {
                 "Narration WAV data is incomplete; music mix was not applied."
             }
-            val cycle = makeMusicCycle(format.sampleRate)
+            val cycle = cycleCache.getOrPut(format.sampleRate) { makeMusicCycle(format.sampleRate) }
             RandomAccessFile(wav, "r").use { input ->
                 RandomAccessFile(temp, "rw").use { output ->
                     output.setLength(0L)
