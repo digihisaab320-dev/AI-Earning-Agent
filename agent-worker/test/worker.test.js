@@ -1,7 +1,7 @@
 import test from "node:test";
 import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
-import worker, { validateOutput, mergeBookCatalogEvidence, localClock, scheduledTaskResult, buildDailyReport, isBookPublishingDay, maxDemandCandidates, processNextUserScheduledTask, remainingUserDailySlots, nextStudioInSequence, nextAvailableStudio, runSharedSequence, nextSharedDailyStudio, sequenceStudioAt, SEQUENCE_STEPS, shouldWaitForQuotaReset, sequencePositionForTask, isSequenceLongVideoTask, rejectionReplacementBlockReason } from "../src/index.js";
+import worker, { validateOutput, mergeBookCatalogEvidence, localClock, scheduledTaskResult, buildDailyReport, isBookPublishingDay, maxDemandCandidates, processNextUserScheduledTask, remainingUserDailySlots, nextStudioInSequence, nextAvailableStudio, runSharedSequence, nextSharedDailyStudio, sequenceStudioAt, SEQUENCE_STEPS, shouldWaitForQuotaReset, isTransientProviderError, sequencePositionForTask, isSequenceLongVideoTask, rejectionReplacementBlockReason } from "../src/index.js";
 import { reserveUniqueContent } from "../src/duplicateGuard.js";
 import { trustedAccountEmails } from "../src/auth.js";
 
@@ -678,6 +678,14 @@ test("completed sequence task retains its original step across a Worker restart"
   assert.equal(sequencePositionForTask({ reason: "SEQUENCE_STEP:3:LONG_VIDEO" }), 3);
   assert.equal(sequencePositionForTask({ reason: "Shared continuous sequence" }), null);
   assert.equal(isSequenceLongVideoTask({ reason: "SEQUENCE_STEP:3:LONG_VIDEO" }), true);
+});
+test("transient provider 5xx errors retry without being treated as free-quota exhaustion", () => {
+  assert.equal(isTransientProviderError("PROVIDER_REQUEST_FAILED_503"), true);
+  assert.equal(isTransientProviderError("PROVIDER_REQUEST_FAILED_500"), true);
+  assert.equal(isTransientProviderError("PROVIDER_REQUEST_FAILED_599"), true);
+  assert.equal(isTransientProviderError("PROVIDER_REQUEST_FAILED_429"), false);
+  assert.equal(isTransientProviderError("PROVIDER_AUTH_FAILED"), false);
+  assert.equal(shouldWaitForQuotaReset({ error_code: "PROVIDER_REQUEST_FAILED_503", local_date: "2026-12-15" }, "2026-12-15"), false);
 });
 test("quota-paused sequence task waits until the next Saudi local date before retry", () => {
   const task = { error_code: "WAITING_FOR_FREE_QUOTA", local_date: "2026-12-15" };
