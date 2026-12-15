@@ -1,9 +1,18 @@
 import test from "node:test";
 import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
-import worker, { validateOutput, mergeBookCatalogEvidence, localClock, scheduledTaskResult, buildDailyReport, isBookPublishingDay, maxDemandCandidates, processNextUserScheduledTask, remainingUserDailySlots, nextStudioInSequence, nextAvailableStudio, runSharedSequence, nextSharedDailyStudio, sequenceStudioAt, SEQUENCE_STEPS, shouldWaitForQuotaReset, isTransientProviderError, sequencePositionForTask, isSequenceLongVideoTask, rejectionReplacementBlockReason } from "../src/index.js";
+import worker, { validateOutput, mergeBookCatalogEvidence, localClock, scheduledTaskResult, buildDailyReport, isBookPublishingDay, maxDemandCandidates, processNextUserScheduledTask, remainingUserDailySlots, nextStudioInSequence, nextAvailableStudio, runSharedSequence, nextSharedDailyStudio, sequenceStudioAt, SEQUENCE_STEPS, shouldWaitForQuotaReset, isTransientProviderError, nextGeminiDailyReset, sequencePositionForTask, isSequenceLongVideoTask, rejectionReplacementBlockReason } from "../src/index.js";
 import { reserveUniqueContent } from "../src/duplicateGuard.js";
 import { trustedAccountEmails } from "../src/auth.js";
+
+
+test("Gemini daily reset estimate uses Pacific local midnight and handles DST transitions", () => {
+  assert.equal(nextGeminiDailyReset(new Date("2026-12-15T12:00:00Z")), "2026-12-16T08:00:00.000Z");
+  assert.equal(nextGeminiDailyReset(new Date("2026-03-07T20:00:00Z")), "2026-03-08T08:00:00.000Z");
+  assert.equal(nextGeminiDailyReset(new Date("2026-03-08T09:30:00Z")), "2026-03-09T07:00:00.000Z");
+  assert.equal(nextGeminiDailyReset(new Date("2026-10-31T19:00:00Z")), "2026-11-01T07:00:00.000Z");
+  assert.equal(nextGeminiDailyReset(new Date("2026-11-01T09:30:00Z")), "2026-11-02T08:00:00.000Z");
+});
 
 test("ebook catalog evidence merges Google Books and Open Library without duplicate titles", () => {
   const merged = mergeBookCatalogEvidence([
