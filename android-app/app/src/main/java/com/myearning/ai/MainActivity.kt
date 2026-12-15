@@ -256,6 +256,7 @@ private fun MyEarningApp(
                     "Product Studio" -> AutonomousStudioScreen("Digital Product Studio", { page = "Studios" }, { page = "Approvals" }, { page = "Agent Connection" })
                     "More" -> MoreScreen { page = it }
                     "Approvals" -> ApprovalCenterScreen { page = it }
+                    "Published History" -> PublishedHistoryScreen { page = "More" }
                     "Agent Connection" -> AgentConnectionScreen({ page = "More" }, { unlocked = false }, publishingOAuthReturnCount)
                     "Finance" -> SalesFinanceScreen { page = "Agent Connection" }
                     "Trading" -> TradingAssistantScreen({ page = "Studios" }, { page = "Agent Connection" })
@@ -369,7 +370,7 @@ private fun ResearchScreen(ideas: List<Idea>) {
 private fun StudiosScreen(books: () -> Unit, products: () -> Unit, shorts: () -> Unit, trading: () -> Unit) {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item { Text("Creation Studios", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold); Text("Choose what you want to create. Nothing is published automatically.", color = Muted) }
-        item { StudioCard("Book Publishing Studio", "Demand-led English books with no fixed quantity cap. The agent creates only distinct, quality-checked opportunities within free capacity.", Icons.Default.MenuBook, books) }
+        item { StudioCard("Book Publishing Studio", "Two quality-checked eBooks are scheduled every 30 days, separately from the product and YouTube sequence.", Icons.Default.MenuBook, books) }
         item { StudioCard("Digital Product Studio", "Demand-led templates, printables, educational kits and other useful downloads. No fixed per-studio quantity cap.", Icons.Default.Inventory2, products) }
         item { StudioCard("YouTube Shorts Studio", "One 40-second English Short candidate per day, with preview and manual approval safeguards.", Icons.Default.SmartDisplay, shorts) }
     }
@@ -520,6 +521,7 @@ private fun MoreScreen(navigate: (String) -> Unit) {
         item { MenuItem("YouTube Shorts Studio", "One 40-second English Short candidate per day", Icons.Default.SmartDisplay) { navigate("Shorts Studio") } }
         item { MenuItem("Account & AI Provider", "Sign in and securely connect your Gemini free-tier key", Icons.Default.Cloud) { navigate("Agent Connection") } }
         item { MenuItem("Approval Center", "Review actions requiring your permission", Icons.Default.VerifiedUser) { navigate("Approvals") } }
+        item { MenuItem("Published History", "View YouTube and Gumroad publishing results", Icons.Default.History) { navigate("Published History") } }
         item { MenuItem("Sales & Finance", "Track actual sales, fees and refunds", Icons.Default.AccountBalanceWallet) { navigate("Finance") } }
         item { MenuItem("Settings", "Automation pause, budget and privacy", Icons.Default.Settings) { navigate("Settings") } }
     }
