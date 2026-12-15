@@ -34,6 +34,7 @@ Android control center for the private MyEarning AI Cloudflare Worker.
 - YouTube and Gumroad integrations are implemented in the app/Worker code. Real use requires valid per-account OAuth connections and correctly configured Cloudflare secrets.
 - Publishing requires a separate explicit user action. Verify final facts, copyright, rights, pricing, privacy setting and media quality before publishing.
 - YouTube videos are assembled locally from scenes, graphics/captions and device TTS; this is not photorealistic generative video footage.
+- Ready-to-review media/export files are prepared on the Android device when Approval Center or the matching Studio loads the jobs. Long-video rendering then runs in a foreground service and can continue if the app is backgrounded; WorkManager currently handles result notifications, not unattended media rendering before the user opens the app.
 - Digital product exports are packaged files; successful export verification does not prove marketplace demand or sales.
 
 ## Known limitations / remaining verification
