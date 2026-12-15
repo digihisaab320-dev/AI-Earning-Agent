@@ -224,7 +224,7 @@ fun ApprovalCenterScreen(openStudio: (String) -> Unit) {
         item {
             Card {
                 Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Generated content • Book, Digital Product & Shorts", fontWeight = FontWeight.Bold)
+                    Text("Generated content • Book, Digital Product, Shorts & Long Videos", fontWeight = FontWeight.Bold)
                     Text(serverMessage, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                     OutlinedButton(onClick = { loadServerReviews() }, enabled = connected && !serverLoading && reviewingId == null, modifier = Modifier.fillMaxWidth()) {
                         Icon(Icons.Default.Refresh, null); Spacer(Modifier.width(8.dp)); Text(if (serverLoading) "Refreshing…" else "Refresh generated reviews")
