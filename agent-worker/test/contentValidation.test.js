@@ -144,8 +144,8 @@ test("long-form YouTube preferences are account-scoped, bounded to 5–10 minute
     videoMode: "long", durationSeconds: 30, longDurationMinutes: 8,
     categoryDescription: "Educational explainers for beginners", language: "English"
   });
-  assert.deepEqual(longVideoScriptWordBounds(5), { min: 450, max: 900 });
-  assert.deepEqual(longVideoScriptWordBounds(10), { min: 900, max: 1800 });
+  assert.deepEqual(longVideoScriptWordBounds(5), { min: 600, max: 900 });
+  assert.deepEqual(longVideoScriptWordBounds(10), { min: 1200, max: 1800 });
   assert.throws(() => longVideoScriptWordBounds(4), /LONG_VIDEO_DURATION_MUST_BE_5_TO_10_MINUTES/);
 });
 
