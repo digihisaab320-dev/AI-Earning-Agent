@@ -21,7 +21,7 @@ function isMonthlyEbookTask(task) {
   return String(task?.reason || "").startsWith(MONTHLY_EBOOK_REASON_PREFIX);
 }
 function sequencePositionForTask(task) {
-  const match = /^SEQUENCE_STEP:(\\d+)(?::LONG_VIDEO)?$/.exec(String(task?.reason || ""));
+  const match = /^SEQUENCE_STEP:(\d+)(?::LONG_VIDEO)?$/.exec(String(task?.reason || ""));
   if (!match) return null;
   const position = Number(match[1]);
   return Number.isInteger(position) && position >= 0 && position < SEQUENCE_STEPS.length ? position : null;
@@ -944,7 +944,7 @@ async function runSharedSequence(env) {
         ).bind(task.id, task.id, now(), userId, task.id, task.id).run();
       }
       const taskPosition = sequencePositionForTask(task);
-      const nextPosition = monthlyTask ? sequencePosition : ((taskPosition === null ? sequencePosition : taskPosition) + (monthlyTask ? 0 : 1)) % SEQUENCE_STEPS.length;
+      const nextPosition = monthlyTask ? sequencePosition : ((taskPosition === null ? sequencePosition : taskPosition) + 1) % SEQUENCE_STEPS.length;
       const nextStudio = sequenceStudioAt(nextPosition);
       await env.DB.prepare("UPDATE shared_automation_sequence SET sequence_position=?,updated_at=? WHERE id=1")
         .bind(nextPosition, now()).run();
