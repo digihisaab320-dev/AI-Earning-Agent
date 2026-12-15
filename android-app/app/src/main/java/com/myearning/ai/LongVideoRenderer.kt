@@ -81,7 +81,9 @@ class LongVideoRenderer(context: Context) {
             if (state == TextToSpeech.LANG_MISSING_DATA || state == TextToSpeech.LANG_NOT_SUPPORTED) {
                 main.post { finish(false, "Install the " + language + " TTS voice in Android settings and retry.") }; return@TextToSpeech
             }
-            tts.setSpeechRate(0.94f)
+            NarrationVoiceQuality.select(tts, locale)
+            // Keep a natural, measured pace while using the best installed voice for this language.
+            tts.setSpeechRate(0.98f)
             lateinit var next: () -> Unit
             next = {
                 if (index == parts.size) finish(true, "Scene narration synthesized.")
