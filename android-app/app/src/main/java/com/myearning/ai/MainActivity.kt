@@ -169,9 +169,9 @@ private fun MyEarningApp(
     var unlocked by remember { mutableStateOf(connectionStore.isDeviceTrusted()) }
     var pendingTradingDestination by remember { mutableStateOf(openTradingFromNotification) }
     var pendingPublishingDestination by remember { mutableStateOf(openPublishingFromOAuth) }
-    var ideas by remember { mutableStateOf(readIdeas(context)) }
+    var ideas by remember(connectionStore.userId()) { mutableStateOf(readIdeas(context)) }
     val agentApi = remember { AgentApiClient(connectionStore) }
-    var paused by rememberSaveable { mutableStateOf(accountPrefs(context).getBoolean("paused", true)) }
+    var paused by rememberSaveable(connectionStore.userId()) { mutableStateOf(accountPrefs(context).getBoolean("paused", true)) }
 
     LaunchedEffect(openTradingFromNotification) {
         if (openTradingFromNotification) {
