@@ -1114,6 +1114,28 @@ function rejectionReplacementBlockReason(settings, provider) {
   if (!provider) return "GEMINI_CREDENTIAL_MISSING";
   return null;
 }
+async function getDashboardSnapshot(env, userId) {
+  const [published, sales, review] = await Promise.all([
+    env.DB.prepare(
+      "SELECT j.studio AS studio,COUNT(*) AS total FROM user_publish_jobs p " +
+      "JOIN user_jobs j ON j.id=p.source_job_id AND j.user_id=p.user_id " +
+      "WHERE p.user_id=? AND p.status='published' GROUP BY j.studio"
+    ).bind(userId).all(),
+    env.DB.prepare("SELECT COUNT(*) AS total FROM user_sales_entries WHERE user_id=?").bind(userId).first(),
+    env.DB.prepare("SELECT COUNT(*) AS total FROM user_jobs WHERE user_id=? AND status='ready_for_review'").bind(userId).first()
+  ]);
+  const counts = Object.fromEntries((published.results || []).map(row => [row.studio, Number(row.total || 0)]));
+  return {
+    publishedBooks: counts.book || 0,
+    publishedProducts: counts.product || 0,
+    publishedVideos: counts.shorts || 0,
+    recordedSales: Number(sales?.total || 0),
+    awaitingReview: Number(review?.total || 0),
+    updatedAt: now(),
+    accountScoped: true,
+    salesNote: "Recorded sales means actual ledger entries, not estimated revenue."
+  };
+}
 async function getResearchSnapshot() {
   const feeds = await trendEvidence();
   const ideas = [];
@@ -1217,7 +1239,7 @@ async function handleUserApi(request, env, url, user) {
       .bind(user.id, "shorts_preferences_saved", JSON.stringify(preferences), updatedAt).run();
     return json({ ok: true, preferences, saved: true, updatedAt });
   }
-  if (url.pathname === "/v2/research" && request.method === "GET") {
+  if (url.pathname === "/v2/dashboard" && request.method === "GET") {\n    return json(await getDashboardSnapshot(env, user.id));\n  }\n  if (url.pathname === "/v2/research" && request.method === "GET") {
     return json(await getResearchSnapshot());
   }
   if (url.pathname === "/v2/quota-monitor" && request.method === "GET") {
