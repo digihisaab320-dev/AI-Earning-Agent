@@ -469,7 +469,9 @@ async function generateJob(env, job) {
   await updateJobRow(env, job, "status='researching',updated_at=?", [started]);
   try {
     const shortPreferences = job.studio === "shorts" ? await loadShortsPreferences(env, job.user_id || null) : null;
-    if (shortPreferences && job.forceLongVideo) shortPreferences.videoMode = "long";
+    // Task type is authoritative. Saved YouTube preferences describe channel defaults only;
+    // they must never turn an ordinary Shorts queue item into a long-form generation.
+    if (shortPreferences) shortPreferences.videoMode = job.forceLongVideo === true ? "long" : "shorts";
     const evidence = await trendEvidence();
     if (job.studio === "shorts" && shortPreferences) {
       evidence.push(await shortsCategoryEvidence(shortPreferences));
