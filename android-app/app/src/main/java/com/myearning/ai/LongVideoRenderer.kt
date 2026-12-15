@@ -27,6 +27,9 @@ class LongVideoRenderer(context: Context) {
             val out = artifact.optJSONObject("output") ?: error("Long-video artifact is missing.")
             val mediaRights = MediaLicenseGate.validateArtifact(out)
             require(mediaRights.accepted) { mediaRights.message }
+            require((out.optJSONArray("mediaAssets")?.length() ?: 0) == 0) {
+                "This renderer currently uses original illustrations only; third-party footage ingestion is not enabled."
+            }
             require(out.optString("format") == "youtube_long") { "This is not a long-form video draft." }
             val scenes = out.optJSONArray("scenes") ?: error("Scene plan is missing.")
             require(scenes.length() in 8..12) { "Long videos need 8–12 scenes." }
