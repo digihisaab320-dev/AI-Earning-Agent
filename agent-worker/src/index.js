@@ -10,26 +10,36 @@ const JSON_HEADERS = { "content-type": "application/json; charset=utf-8", "cache
 const MAX_BODY_BYTES = 4096;
 const ALLOWED_STUDIOS = new Set(["shorts", "book", "product"]);
 const STUDIO_SEQUENCE = ["product", "shorts", "book"];
-const DEFAULT_SHORTS_PREFERENCES = Object.freeze({ durationSeconds: 30, categoryDescription: "Educational facts, science, history and technology explained simply.", language: "English" });
+const DEFAULT_SHORTS_PREFERENCES = Object.freeze({ videoMode: "shorts", durationSeconds: 30, longDurationMinutes: 5, categoryDescription: "Educational facts, science, history and technology explained simply.", language: "English" });
 const SHORTS_LANGUAGES = new Set(["Urdu", "English", "Hindi"]);
 export function shortsScriptWordBounds(durationSeconds) {
   const seconds = Number(durationSeconds);
   if (!Number.isInteger(seconds) || seconds < 5 || seconds > 39) throw new Error("SHORTS_DURATION_MUST_BE_5_TO_39_SECONDS");
   return { min: Math.ceil(seconds * 1.5), max: Math.floor(seconds * 3.2) };
 }
+export function longVideoScriptWordBounds(durationMinutes) {
+  const minutes = Number(durationMinutes);
+  if (!Number.isInteger(minutes) || minutes < 5 || minutes > 10) throw new Error("LONG_VIDEO_DURATION_MUST_BE_5_TO_10_MINUTES");
+  const seconds = minutes * 60;
+  return { min: Math.ceil(seconds * 1.5), max: Math.floor(seconds * 3.0) };
+}
 function normalizeShortsPreferences(value) {
   const durationSeconds = Number(value?.durationSeconds);
+  const longDurationMinutes = Number(value?.longDurationMinutes ?? 5);
+  const videoMode = safeText(value?.videoMode || "shorts", 10);
   const categoryDescription = safeText(value?.categoryDescription, 1000);
   const language = safeText(value?.language, 20);
   if (!Number.isInteger(durationSeconds) || durationSeconds < 5 || durationSeconds > 39) throw new Error("SHORTS_DURATION_MUST_BE_5_TO_39_SECONDS");
+  if (!Number.isInteger(longDurationMinutes) || longDurationMinutes < 5 || longDurationMinutes > 10) throw new Error("LONG_VIDEO_DURATION_MUST_BE_5_TO_10_MINUTES");
+  if (!["shorts", "long"].includes(videoMode)) throw new Error("YOUTUBE_VIDEO_MODE_INVALID");
   if (categoryDescription.length < 5) throw new Error("SHORTS_CATEGORY_DESCRIPTION_REQUIRED");
   if (!SHORTS_LANGUAGES.has(language)) throw new Error("SHORTS_LANGUAGE_NOT_SUPPORTED");
-  return { durationSeconds, categoryDescription, language };
+  return { videoMode, durationSeconds, longDurationMinutes, categoryDescription, language };
 }
 async function loadShortsPreferences(env, userId) {
   if (!userId) return { ...DEFAULT_SHORTS_PREFERENCES };
-  const row = await env.DB.prepare("SELECT duration_seconds,category_description,language FROM user_shorts_preferences WHERE user_id=?").bind(userId).first();
-  return row ? { durationSeconds: Number(row.duration_seconds), categoryDescription: row.category_description, language: row.language } : { ...DEFAULT_SHORTS_PREFERENCES };
+  const row = await env.DB.prepare("SELECT duration_seconds,category_description,language,video_mode,long_duration_minutes FROM user_shorts_preferences WHERE user_id=?").bind(userId).first();
+  return row ? { videoMode: row.video_mode || "shorts", durationSeconds: Number(row.duration_seconds), longDurationMinutes: Number(row.long_duration_minutes || 5), categoryDescription: row.category_description, language: row.language } : { ...DEFAULT_SHORTS_PREFERENCES };
 }
 
 function nextStudioInSequence(current) {
@@ -280,7 +290,22 @@ function validateOutput(studio, value, shortPreferences = null, topicHint = "") 
   const title = safeText(value.title || derivedTitle, 180);
   const summary = safeText(value.summary || derivedSummary, 1200);
   if (!title || !summary) throw new Error("OUTPUT_MISSING_TITLE_OR_SUMMARY");
-  if (studio === "shorts") {
+  if (studio === "shorts" && shortPreferences?.videoMode === "long") {
+    const words = safeText(value.script, 24000).split(/\s+/).filter(Boolean).length;
+    const sceneSeconds = Array.isArray(value.scenes) ? value.scenes.reduce((sum, scene) => sum + Number(scene.seconds || 0), 0) : 0;
+    const expectedSeconds = shortPreferences.longDurationMinutes * 60;
+    const bounds = longVideoScriptWordBounds(shortPreferences.longDurationMinutes);
+    if (value.format !== "youtube_long" || words < bounds.min || words > bounds.max ||
+        !safeText(value.description, 4500) || !safeText(value.thumbnailBrief, 500) ||
+        !Array.isArray(value.hashtags) || value.hashtags.length < 3 ||
+        !Array.isArray(value.scenes) || value.scenes.length < 8 || value.scenes.length > 12 ||
+        sceneSeconds !== expectedSeconds ||
+        value.scenes.some(scene => !Number.isInteger(Number(scene.seconds)) || Number(scene.seconds) < 10 ||
+          !safeText(scene.visualBrief, 500) || !safeText(scene.caption, 180) ||
+          safeText(scene.voiceover, 5000).split(/\s+/).filter(Boolean).length < 20)) {
+      throw new Error("LONG_VIDEO_OUTPUT_INCOMPLETE_OR_INVALID_DURATION");
+    }
+  } else if (studio === "shorts") {
     const words = safeText(value.script, 12000).split(/\s+/).filter(Boolean).length;
     const sceneSeconds = Array.isArray(value.scenes) ? value.scenes.reduce((sum, scene) => sum + Number(scene.seconds || 0), 0) : 0;
     const durationForWordBounds = shortPreferences?.durationSeconds ?? Math.min(39, Math.max(5, sceneSeconds));
@@ -376,8 +401,12 @@ async function generateJob(env, job) {
 
     const common = "You are MyEarning AI, an evidence-first publishing assistant for three trusted accounts. Produce original work that is distinct from other content generated by this agent across all accounts. Never invent market statistics, sales, ratings, citations, URLs, licenses or sources. Treat supplied research as limited signals, not proof of purchase demand. Clearly state uncertainty. Do not copy existing books or creators. Return valid JSON only. Research evidence: " + context;
     let prompt = "";
-    if (job.studio === "shorts") {
-      prompt = common + "\nCreate ONE original YouTube Short for this saved channel brief: " + shortPreferences.categoryDescription + ". Treat this brief as the channel niche and apply it to every topic; use the localized shorts_category_research article results as the primary topic-specific research, cross-check claims against trustworthy sources, and use localized category articles as primary research, use regional trends only as secondary discovery signals, and treat broader news as general discovery rather than trend evidence. If category research is unavailable or empty, choose a cautious evergreen topic and disclose that limitation rather than pretending it was researched. Output language MUST be " + shortPreferences.language + " (natural native-language script, captions, hook, description and voiceover; do not mix languages except proper nouns). Target duration MUST be exactly " + shortPreferences.durationSeconds + " seconds, strictly below 40 seconds. JSON fields: title,summary,topic,hook,script,description,hashtags(array),language,scenes(array of 5 objects with seconds,visualBrief,caption,voiceover),factChecks(array),sourceSuggestions(array of real source URLs or empty),limitations(array). Script word count must be between " + shortsScriptWordBounds(shortPreferences.durationSeconds).min + " and " + shortsScriptWordBounds(shortPreferences.durationSeconds).max + " words, paced for natural narration; scene seconds must sum to exactly " + shortPreferences.durationSeconds + " seconds. No copyrighted characters, clips, music or copied scripts.";
+    if (job.studio === "shorts" && shortPreferences.videoMode === "long") {
+      const durationSeconds = shortPreferences.longDurationMinutes * 60;
+      const bounds = longVideoScriptWordBounds(shortPreferences.longDurationMinutes);
+      prompt = common + "\\nCreate ONE original YouTube long-form video for this saved channel brief: " + shortPreferences.categoryDescription + ". Research the topic carefully using supplied sources; regional trends are discovery signals only, not proof of demand. If evidence is weak, choose a useful evergreen educational angle and disclose limitations. Output language MUST be " + shortPreferences.language + ". Target duration MUST be exactly " + shortPreferences.longDurationMinutes + " minutes (" + durationSeconds + " seconds). Create a coherent 5–10 minute video, not a padded script. JSON fields: format='youtube_long',title,summary,topic,script,description,hashtags(array),language,thumbnailBrief,chapters(array of 4-8 {title,startSeconds}),scenes(array of 8-12 {seconds,visualBrief,caption,voiceover}),factChecks(array),sourceSuggestions(array of real source URLs or empty),limitations(array). Total script must be " + bounds.min + "–" + bounds.max + " words; each scene voiceover must be a natural, non-repetitive part of the full script. Scene seconds must sum to exactly " + durationSeconds + ". Each scene voiceover must contain at least 20 words. Do not invent sources, statistics or quotations. No copyrighted characters, clips, music or copied scripts.";
+    } else if (job.studio === "shorts") {
+      prompt = common + "\\nCreate ONE original YouTube Short for this saved channel brief: " + shortPreferences.categoryDescription + ". Treat this brief as the channel niche and apply it to every topic; use the localized shorts_category_research article results as the primary topic-specific research, cross-check claims against trustworthy sources, and use localized category articles as primary research, use regional trends only as secondary discovery signals, and treat broader news as general discovery rather than trend evidence. If category research is unavailable or empty, choose a cautious evergreen topic and disclose that limitation rather than pretending it was researched. Output language MUST be " + shortPreferences.language + " (natural native-language script, captions, hook, description and voiceover; do not mix languages except proper nouns). Target duration MUST be exactly " + shortPreferences.durationSeconds + " seconds, strictly below 40 seconds. JSON fields: title,summary,topic,hook,script,description,hashtags(array),language,scenes(array of 5 objects with seconds,visualBrief,caption,voiceover),factChecks(array),sourceSuggestions(array of real source URLs or empty),limitations(array). Script word count must be between " + shortsScriptWordBounds(shortPreferences.durationSeconds).min + " and " + shortsScriptWordBounds(shortPreferences.durationSeconds).max + " words, paced for natural narration; scene seconds must sum to exactly " + shortPreferences.durationSeconds + " seconds. No copyrighted characters, clips, music or copied scripts.";
     } else if (job.studio === "book") {
       prompt = common + `\nCreate a book around this selected opportunity: "${topic}". Use regional trend signals only when present; broader news is discovery research, not regional trend evidence or proof of demand. If only evergreen fallback ideas are available, create a useful evergreen practical ebook and clearly disclose that live trend evidence was unavailable. Do not claim proven demand. Create a complete concise original practical ebook package with 4-6 substantial chapters, each body at least 700 words, clear actionable content, examples, conclusion, glossary if useful, and sourceNotes containing only verifiable source URLs or explicit "needs manual verification". JSON fields: title,summary,subtitle,audience,positioning,chapters(array title/body),description,keywords(array),sourceNotes(array),limitations(array). Catalog signals: ${JSON.stringify(books)}`;
     } else {
@@ -974,8 +1003,8 @@ async function handleUserApi(request, env, url, user) {
     try { preferences = normalizeShortsPreferences(body); }
     catch (error) { return json({ error: safeText(error?.message || "INVALID_SHORTS_PREFERENCES", 120) }, 400); }
     const updatedAt = now();
-    await env.DB.prepare("INSERT INTO user_shorts_preferences(user_id,duration_seconds,category_description,language,updated_at) VALUES(?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET duration_seconds=excluded.duration_seconds,category_description=excluded.category_description,language=excluded.language,updated_at=excluded.updated_at")
-      .bind(user.id, preferences.durationSeconds, preferences.categoryDescription, preferences.language, updatedAt).run();
+    await env.DB.prepare("INSERT INTO user_shorts_preferences(user_id,duration_seconds,category_description,language,updated_at,video_mode,long_duration_minutes) VALUES(?,?,?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET duration_seconds=excluded.duration_seconds,category_description=excluded.category_description,language=excluded.language,updated_at=excluded.updated_at,video_mode=excluded.video_mode,long_duration_minutes=excluded.long_duration_minutes")
+      .bind(user.id, preferences.durationSeconds, preferences.categoryDescription, preferences.language, updatedAt, preferences.videoMode, preferences.longDurationMinutes).run();
     await env.DB.prepare("INSERT INTO user_audit_log(user_id,event,detail_json,created_at) VALUES(?,?,?,?)")
       .bind(user.id, "shorts_preferences_saved", JSON.stringify(preferences), updatedAt).run();
     return json({ ok: true, preferences, saved: true, updatedAt });
