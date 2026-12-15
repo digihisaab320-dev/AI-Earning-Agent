@@ -96,7 +96,10 @@ test("rejects duplicate files, MIME mismatch, malformed CSV and repeated filler"
   assert.throws(() => validateOutput("product", filler), /PRODUCT_FILE_CONTENT_TOO_THIN/);
 });
 test("requires two distinct file formats", () => {
-  const sameFormat = productDraft(); sameFormat.files[1].name = "tracker.md"; sameFormat.files[1].mime = "text/markdown";
+  const sameFormat = productDraft(); sameFormat.files[1] = {
+    name: "tracker.md", mime: "text/markdown",
+    content: "# Task Tracker\\n\\n## Daily Tasks\\n\\nRecord each task, its due date, its priority and its current status. Review this list every morning and update completed work before adding new actions.\\n\\n## Weekly Review\\n\\nAt the end of the week, identify unfinished tasks and move them into the next planning cycle with a clear next action.\\n"
+  };
   assert.throws(() => validateOutput("product", sameFormat), /PRODUCT_REQUIRES_TWO_DISTINCT_FORMATS/);
 });
 
