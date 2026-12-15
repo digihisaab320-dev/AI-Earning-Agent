@@ -1184,10 +1184,12 @@ async function handleUserApi(request, env, url, user) {
     let replacement = null;
     let replacementReason = null;
     if (decision === "rejected") {
-      const settings = await env.DB.prepare("SELECT emergency_stop FROM user_agent_settings WHERE user_id=?").bind(user.id).first();
+      const settings = await env.DB.prepare("SELECT emergency_stop,automation_paused FROM user_agent_settings WHERE user_id=?").bind(user.id).first();
       const provider = await env.DB.prepare("SELECT provider FROM provider_credentials WHERE user_id=? AND provider='gemini'").bind(user.id).first();
       if (Number(settings?.emergency_stop || 0) !== 0) {
         replacementReason = "EMERGENCY_STOP_ACTIVE";
+      } else if (Number(settings?.automation_paused || 0) !== 0) {
+        replacementReason = "AUTOMATION_PAUSED";
       } else if (!provider) {
         replacementReason = "GEMINI_CREDENTIAL_MISSING";
       } else {
