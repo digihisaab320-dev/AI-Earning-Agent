@@ -131,7 +131,9 @@ class ShortVideoRenderer(context: Context) {
                                 return@post
                             }
 
-                            engine.setSpeechRate(1.08f)
+                            val voiceSelection = NarrationVoiceQuality.select(engine, voiceLocale)
+                            // A calmer rate reduces the rushed, synthetic impression of the old 1.08x setting.
+                            engine.setSpeechRate(0.98f)
                             engine.setPitch(1.0f)
                             engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                                 override fun onStart(utteranceId: String) = Unit
