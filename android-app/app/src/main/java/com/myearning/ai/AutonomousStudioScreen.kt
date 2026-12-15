@@ -601,15 +601,17 @@ fun ShortVideoPreview(file: File, autoPlay: Boolean = true, landscape: Boolean =
             },
             modifier = Modifier.fillMaxWidth().height(if (landscape) 230.dp else 420.dp)
         )
-        IconButton(
-            onClick = {
-                playbackPosition = inlineVideo?.currentPosition ?: 0
-                wasPlaying = inlineVideo?.isPlaying == true
-                inlineVideo?.pause()
-                fullscreen = true
-            },
-            modifier = Modifier.align(Alignment.TopEnd)
-        ) { Icon(Icons.Default.Fullscreen, contentDescription = "Open video fullscreen", tint = Color.White) }
+        if (allowFullscreen) {
+            IconButton(
+                onClick = {
+                    playbackPosition = inlineVideo?.currentPosition ?: 0
+                    wasPlaying = inlineVideo?.isPlaying == true
+                    inlineVideo?.pause()
+                    fullscreen = true
+                },
+                modifier = Modifier.align(Alignment.TopEnd)
+            ) { Icon(Icons.Default.Fullscreen, contentDescription = "Open video fullscreen", tint = Color.White) }
+        }
     }
 
     if (fullscreen) {
