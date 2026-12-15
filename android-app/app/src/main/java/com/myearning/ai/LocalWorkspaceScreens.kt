@@ -371,3 +371,80 @@ private fun addLedger(context: Context, kind: String, amount: String, note: Stri
     arr.put(JSONObject().put("id", System.currentTimeMillis().toString()).put("kind", kind).put("amount", amount.toDouble()).put("note", note.trim()))
     prefs(context).edit().putString("finance_ledger", arr.toString()).apply()
 }
+
+
+@Composable
+fun PublishedHistoryScreen(back: () -> Unit) {
+    val context = LocalContext.current
+    val store = remember { AgentConnectionStore(context) }
+    val api = remember { AgentApiClient(store) }
+    val executor = remember { Executors.newSingleThreadExecutor() }
+    var rows by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
+    var loading by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf(if (store.isConfigured()) "Loading your account's publishing history…" else "Connect your private agent account to view its publishing history.") }
+
+    fun refreshHistory() {
+        if (!store.isConfigured()) {
+            message = "Agent account is not connected on this device."
+            return
+        }
+        loading = true
+        executor.execute {
+            try {
+                val response = api.publishingHistory()
+                val array = response.optJSONArray("history") ?: JSONArray()
+                val loaded = (0 until array.length()).mapNotNull { array.optJSONObject(it) }
+                Handler(Looper.getMainLooper()).post {
+                    rows = loaded
+                    message = if (loaded.isEmpty()) "No publishing records yet. Successful uploads will appear here." else "Showing ${loaded.size} publishing record(s) for this account."
+                    loading = false
+                }
+            } catch (error: Exception) {
+                Handler(Looper.getMainLooper()).post {
+                    message = error.message ?: "Could not load publishing history."
+                    loading = false
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(Unit) { refreshHistory() }
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        item {
+            TextButton(onClick = back) { Icon(Icons.Default.ArrowBack, null); Text("  More") }
+            Text("Published History", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+            Text("Published links and failed upload records are private to the connected account.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        item {
+            Card {
+                Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    OutlinedButton(onClick = { refreshHistory() }, enabled = store.isConfigured() && !loading, modifier = Modifier.fillMaxWidth()) {
+                        Icon(Icons.Default.Refresh, null); Spacer(Modifier.width(8.dp)); Text(if (loading) "Refreshing…" else "Refresh history")
+                    }
+                }
+            }
+        }
+        items(rows, key = { it.optString("id") }) { row ->
+            val platform = row.optString("platform").uppercase()
+            val status = row.optString("status")
+            val link = row.optString("externalUrl")
+            Card {
+                Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(platform + if (status == "published") " • Published" else " • " + status.replace('_', ' '), fontWeight = FontWeight.Bold)
+                    Text("Source job: " + row.optString("sourceJobId"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Date: " + row.optString("completedAt").ifBlank { row.optString("updatedAt") }, style = MaterialTheme.typography.bodySmall)
+                    if (row.optString("errorCode").isNotBlank()) Text("Error: " + row.optString("errorCode"), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                    if (link.startsWith("https://")) {
+                        TextButton(onClick = {
+                            runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(link))) }
+                        }) { Icon(Icons.Default.OpenInNew, null); Text("  Open published link") }
+                    }
+                    if (status == "failed") {
+                        Text("This item remains available in its Studio. Open the Studio to retry after resolving the error.", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+        }
+    }
+}
