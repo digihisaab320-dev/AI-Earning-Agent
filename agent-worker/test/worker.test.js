@@ -118,7 +118,7 @@ test("authenticated readiness endpoint reports per-account setup without exposin
   assert.equal(body.account.emailVerified, true);
   assert.equal(body.backend.encryptionKeyValid, true);
   assert.equal(body.provider.configured, true);
-  assert.deepEqual(body.aiCostPolicy, { mode: "free_only", openaiApiEnabled: false, geminiFreeTierConfirmed: true });
+  assert.deepEqual(body.aiCostPolicy, { mode: "free_only", openaiApiEnabled: false, geminiFreeTierOnlyFlagSet: true, googleCloudBillingStatus: "not_verifiable_by_worker" });
   assert.equal(body.automation.paused, true);
   assert.equal(body.ownerMigration.completed, true);
   assert.equal(body.readyForGeneration, false);
