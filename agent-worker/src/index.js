@@ -20,7 +20,7 @@ function sequenceStudioAt(position) {
 function isMonthlyEbookTask(task) {
   return String(task?.reason || "").startsWith(MONTHLY_EBOOK_REASON_PREFIX);
 }
-export function shouldWaitForQuotaReset(task, localDate) {
+function shouldWaitForQuotaReset(task, localDate) {
   return task?.error_code === "WAITING_FOR_FREE_QUOTA" && String(task.local_date || "") >= String(localDate || "");
 }
 
