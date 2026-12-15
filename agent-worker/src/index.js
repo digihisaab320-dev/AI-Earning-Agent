@@ -1447,9 +1447,9 @@ export default {
   async scheduled(event, env, ctx) {
     if (!env.DB || env.GEMINI_FREE_TIER_ONLY !== "true") return;
     ctx.waitUntil(env.DB.prepare("DELETE FROM auth_rate_limits WHERE window_started_at < unixepoch()-86400").run().catch(() => undefined));
-    // Use the shared product → Shorts → eBook queue for every account.
-    // It preserves the active task across Cron runs and retries safely when
-    // Gemini's free quota is exhausted; no daily job-count cap is applied.
+    // Use the shared Product → Product → Short → Long Video sequence for every account.
+    // Two eBooks per account are queued separately every 30 days. Active work is
+    // preserved across Cron runs and quota-paused work resumes on the next local day.
     ctx.waitUntil((async () => {
       try {
         const result = await runSharedSequence(env);
