@@ -1,7 +1,7 @@
 import test from "node:test";
 import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
-import worker, { validateOutput, mergeBookCatalogEvidence, localClock, scheduledTaskResult, buildDailyReport, isBookPublishingDay, maxDemandCandidates, processNextUserScheduledTask, remainingUserDailySlots, nextStudioInSequence, nextAvailableStudio, runSharedSequence, nextSharedDailyStudio, rejectionReplacementBlockReason } from "../src/index.js";
+import worker, { validateOutput, mergeBookCatalogEvidence, localClock, scheduledTaskResult, buildDailyReport, isBookPublishingDay, maxDemandCandidates, processNextUserScheduledTask, remainingUserDailySlots, nextStudioInSequence, nextAvailableStudio, runSharedSequence, nextSharedDailyStudio, sequenceStudioAt, SEQUENCE_STEPS, rejectionReplacementBlockReason } from "../src/index.js";
 import { reserveUniqueContent } from "../src/duplicateGuard.js";
 import { trustedAccountEmails } from "../src/auth.js";
 
@@ -671,6 +671,11 @@ test("historical drafts are backfilled with content shingles before new generati
 });
 
 
+test("main automation sequence is two products, one Short, then one long video", () => {
+  assert.deepEqual(SEQUENCE_STEPS, ["product", "product", "shorts", "long"]);
+  assert.deepEqual([0, 1, 2, 3].map(sequenceStudioAt), ["product", "product", "shorts", "shorts"]);
+  assert.equal(sequenceStudioAt(4), "product");
+});
 test("continuous shared sequence cycles product, shorts, and book without quota caps", async () => {
   assert.deepEqual(
     [nextStudioInSequence("product"), nextStudioInSequence("shorts"), nextStudioInSequence("book")],
