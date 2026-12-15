@@ -2,6 +2,8 @@ package com.myearning.ai
 
 import java.io.File
 import java.io.RandomAccessFile
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.max
@@ -70,10 +72,7 @@ internal object OriginalMusicBed {
                     output.fd.sync()
                 }
             }
-            if (!temp.renameTo(wav)) {
-                wav.delete()
-                if (!temp.renameTo(wav)) error("Could not replace narration with the music-mixed audio.")
-            }
+            Files.move(temp.toPath(), wav.toPath(), StandardCopyOption.REPLACE_EXISTING)
             Result(true, "Original ambient music mixed under narration.")
         } catch (e: Exception) {
             temp.delete()
