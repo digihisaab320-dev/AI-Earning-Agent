@@ -28,7 +28,7 @@ for (const [minutes, count] of [[5, 8], [10, 12]]) {
     assert.ok(result.scenes.every(scene => scene.seconds >= 10));
     assert.ok(result.script.includes(result.scenes[0].voiceover));
     assert.equal(result.chapters.length, 4);
-    const words = result.script.trim().split(/\\s+/).filter(Boolean).length;
+    const words = result.script.trim().split(/\s+/).filter(Boolean).length;
     const bounds = longVideoScriptWordBounds(minutes);
     assert.ok(words >= bounds.min && words <= bounds.max);
     assert.ok(result.hashtags.length >= 3);
