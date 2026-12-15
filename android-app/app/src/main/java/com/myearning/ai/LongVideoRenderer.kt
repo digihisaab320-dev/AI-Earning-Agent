@@ -7,6 +7,7 @@ import android.net.Uri
 import android.os.*
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import android.speech.tts.Voice
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
@@ -87,6 +88,10 @@ class LongVideoRenderer(context: Context) {
                 main.post { finish(false, "Install the " + language + " TTS voice in Android settings and retry.") }; return@TextToSpeech
             }
             val voiceSelection = NarrationVoiceQuality.select(tts, locale)
+            if ((voiceSelection.voice?.quality ?: Voice.QUALITY_LOW) < Voice.QUALITY_HIGH) {
+                main.post { finish(false, "A high-quality " + language + " voice is not installed. Install a high-quality voice in Android Text-to-speech settings before generating a publishable long video.") }
+                return@TextToSpeech
+            }
             // Keep a natural, measured pace while using the best installed voice for this language.
             tts.setSpeechRate(0.98f)
             lateinit var next: () -> Unit
