@@ -7,6 +7,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.DisposableEffect
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import androidx.core.content.ContextCompat
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.platform.LocalContext
@@ -66,23 +72,18 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
                 preparingIds = preparingIds + job.id
                 preparationMessages = preparationMessages - job.id
                 if (studioKey == "shorts") {
-                    // All video composition runs off the Compose main thread on the device.
-                    executor.execute {
-                        val output = artifact.optJSONObject("output") ?: JSONObject()
-                        val renderer = if (output.optString("format") == "youtube_long") {
-                            LongVideoRenderer(context)
-                        } else null
-                        if (renderer != null) renderer.render(artifact) { file, result ->
-                            android.os.Handler(android.os.Looper.getMainLooper()).post {
-                                preparingIds = preparingIds - job.id
-                                preparationMessages = preparationMessages + (job.id to result)
-                                if (file != null) preparedFiles = preparedFiles + (job.id to file)
-                            }
-                        } else ShortVideoRenderer(context).render(artifact) { file, result ->
-                            android.os.Handler(android.os.Looper.getMainLooper()).post {
-                                preparingIds = preparingIds - job.id
-                                preparationMessages = preparationMessages + (job.id to result)
-                                if (file != null) preparedFiles = preparedFiles + (job.id to file)
+                    val output = artifact.optJSONObject("output") ?: JSONObject()
+                    if (output.optString("format") == "youtube_long") {
+                        // Long-form TTS and MP4 export run in a foreground service, not the Activity.
+                        LongVideoRenderService.start(context, job.id, artifact)
+                    } else {
+                        executor.execute {
+                            ShortVideoRenderer(context).render(artifact) { file, result ->
+                                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                                    preparingIds = preparingIds - job.id
+                                    preparationMessages = preparationMessages + (job.id to result)
+                                    if (file != null) preparedFiles = preparedFiles + (job.id to file)
+                                }
                             }
                         }
                     }
@@ -174,6 +175,26 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
                 }
             }
         }
+    }
+
+    DisposableEffect(context) {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                if (intent?.action != LongVideoRenderService.ACTION_RESULT) return
+                val id = intent.getStringExtra(LongVideoRenderService.EXTRA_JOB_ID) ?: return
+                val status = intent.getStringExtra(LongVideoRenderService.EXTRA_STATUS).orEmpty()
+                val result = intent.getStringExtra(LongVideoRenderService.EXTRA_MESSAGE).orEmpty()
+                val path = intent.getStringExtra(LongVideoRenderService.EXTRA_FILE_PATH).orEmpty()
+                preparingIds = preparingIds - id
+                preparationMessages = preparationMessages + (id to result)
+                if (status == "complete" && path.isNotBlank()) {
+                    val file = File(path)
+                    if (file.isFile && file.length() > 300_000L) preparedFiles = preparedFiles + (id to file)
+                }
+            }
+        }
+        ContextCompat.registerReceiver(context, receiver, IntentFilter(LongVideoRenderService.ACTION_RESULT), ContextCompat.RECEIVER_NOT_EXPORTED)
+        onDispose { context.unregisterReceiver(receiver) }
     }
 
     LaunchedEffect(studioKey) { if (connected) loadJobs() }
