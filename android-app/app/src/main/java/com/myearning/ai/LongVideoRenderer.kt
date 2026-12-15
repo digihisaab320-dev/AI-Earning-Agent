@@ -61,9 +61,18 @@ class LongVideoRenderer(context: Context) {
                 if (!ok) { images.forEach { it.delete() }; audio.forEach { it.delete() }; callback(null, message) }
                 else {
                     try {
-                        // Mix a locally generated, original ambient bed into each narrated scene.
-                        audio.forEach { OriginalMusicBed.mixInPlace(it) }
                         val sceneDurationsMs = audio.map { mediaDuration(it) }
+                        // Keep the generated music continuous across scene boundaries; fade only at video edges.
+                        var musicOffsetMs = 0L
+                        audio.forEachIndexed { index, file ->
+                            OriginalMusicBed.mixInPlace(
+                                file,
+                                startOffsetMs = musicOffsetMs,
+                                fadeInEnabled = index == 0,
+                                fadeOutEnabled = index == audio.lastIndex
+                            )
+                            musicOffsetMs += sceneDurationsMs[index]
+                        }
                         val actualDuration = sceneDurationsMs.sum()
                         if (actualDuration !in 300_000L..600_000L || actualDuration < target * 0.88 || actualDuration > target * 1.12)
                             error("Narration duration does not match the selected 5–10 minute target. Regenerate the scene voiceovers.")
