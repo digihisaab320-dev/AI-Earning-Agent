@@ -256,7 +256,7 @@ private fun MyEarningApp(
                     "Product Studio" -> AutonomousStudioScreen("Digital Product Studio", { page = "Studios" }, { page = "Approvals" }, { page = "Agent Connection" })
                     "More" -> MoreScreen { page = it }
                     "Approvals" -> ApprovalCenterScreen { page = it }
-                    "Published History" -> PublishedHistoryScreen { page = "More" }
+                    "Published History" -> PublishedHistoryScreen({ page = "More" }) { page = it }
                     "Agent Connection" -> AgentConnectionScreen({ page = "More" }, { unlocked = false }, publishingOAuthReturnCount)
                     "Finance" -> SalesFinanceScreen { page = "Agent Connection" }
                     "Trading" -> TradingAssistantScreen({ page = "Studios" }, { page = "Agent Connection" })
