@@ -951,6 +951,12 @@ async function migrateOwnerData(request, env, user) {
   });
 }
 
+function rejectionReplacementBlockReason(settings, provider) {
+  if (Number(settings?.emergency_stop || 0) !== 0) return "EMERGENCY_STOP_ACTIVE";
+  if (Number(settings?.automation_paused || 0) !== 0) return "AUTOMATION_PAUSED";
+  if (!provider) return "GEMINI_CREDENTIAL_MISSING";
+  return null;
+}
 async function handleUserApi(request, env, url, user) {
   if (url.pathname === "/v2/shorts/preferences" && request.method === "GET") {
     const preferences = await loadShortsPreferences(env, user.id);
@@ -1186,12 +1192,9 @@ async function handleUserApi(request, env, url, user) {
     if (decision === "rejected") {
       const settings = await env.DB.prepare("SELECT emergency_stop,automation_paused FROM user_agent_settings WHERE user_id=?").bind(user.id).first();
       const provider = await env.DB.prepare("SELECT provider FROM provider_credentials WHERE user_id=? AND provider='gemini'").bind(user.id).first();
-      if (Number(settings?.emergency_stop || 0) !== 0) {
-        replacementReason = "EMERGENCY_STOP_ACTIVE";
-      } else if (Number(settings?.automation_paused || 0) !== 0) {
-        replacementReason = "AUTOMATION_PAUSED";
-      } else if (!provider) {
-        replacementReason = "GEMINI_CREDENTIAL_MISSING";
+      const blockedReason = rejectionReplacementBlockReason(settings, provider);
+      if (blockedReason) {
+        replacementReason = blockedReason;
       } else {
         let rejectedArtifact = {};
         try { rejectedArtifact = JSON.parse(existing.artifact_json || "{}"); } catch {}
@@ -1327,4 +1330,4 @@ export default {
   }
 };
 
-export { mergeBookCatalogEvidence, openLibraryBookEvidence, validateOutput, normalizeShortsPreferences, loadShortsPreferences, parseShortsCategoryResearch, shortsCategoryEvidence, localClock, scheduledTaskResult, buildDailyReport, callModel, isBookPublishingDay, maxDemandCandidates, nextSharedDailyStudio, createUserJob, processNextUserScheduledTask, runSharedSequence, nextStudioInSequence, nextAvailableStudio, reserveUniqueContent };
+export { mergeBookCatalogEvidence, openLibraryBookEvidence, validateOutput, normalizeShortsPreferences, loadShortsPreferences, parseShortsCategoryResearch, shortsCategoryEvidence, localClock, scheduledTaskResult, buildDailyReport, callModel, isBookPublishingDay, maxDemandCandidates, nextSharedDailyStudio, createUserJob, processNextUserScheduledTask, runSharedSequence, nextStudioInSequence, nextAvailableStudio, reserveUniqueContent, rejectionReplacementBlockReason };
