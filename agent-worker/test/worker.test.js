@@ -126,6 +126,32 @@ test("authenticated readiness endpoint reports per-account setup without exposin
   assert.equal("token" in body, false);
 });
 
+test("dashboard metrics are aggregated only for the authenticated account", async () => {
+  const token = "dashboard-session-token";
+  const tokenHash = createHash("sha256").update(token).digest("base64");
+  const env = { DB: { prepare(sql) {
+    return { bind(value) { assert.equal(value, sql.includes("FROM user_sessions") ? tokenHash : "dashboard-user"); return this; },
+      first: async () => {
+        if (sql.includes("FROM user_sessions")) return { id: "dashboard-user", email: "dash@example.com" };
+        if (sql.includes("FROM user_sales_entries")) return { total: 7 };
+        if (sql.includes("FROM user_jobs")) return { total: 2 };
+        throw new Error("Unexpected first query: " + sql);
+      },
+      all: async () => ({ results: [{ studio: "book", total: 3 }, { studio: "product", total: 4 }, { studio: "shorts", total: 1 }] }) };
+  } } };
+  const response = await worker.fetch(new Request("https://agent.example/v2/dashboard", {
+    headers: { authorization: "Bearer " + token }
+  }), env);
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.equal(body.accountScoped, true);
+  assert.equal(body.publishedBooks, 3);
+  assert.equal(body.publishedProducts, 4);
+  assert.equal(body.publishedVideos, 1);
+  assert.equal(body.recordedSales, 7);
+  assert.equal(body.awaitingReview, 2);
+});
+
 test("Research endpoint returns fresh account-session public trend signals without using Gemini", async () => {
   const originalFetch = globalThis.fetch;
   const token = "research-session-token";
