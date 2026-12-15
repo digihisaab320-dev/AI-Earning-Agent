@@ -1,6 +1,7 @@
 package com.myearning.ai
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.background
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
@@ -14,6 +15,10 @@ import android.content.Intent
 import android.content.IntentFilter
 import androidx.core.content.ContextCompat
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -322,7 +327,13 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
                             val prepared = preparedFiles[job.id]
                             if (prepared != null) {
                                 Text("Complete deliverable ready: ${prepared.name}", fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
-                                if (studioKey == "shorts") ShortVideoPreview(prepared, landscape = job.artifact?.optJSONObject("output")?.optString("format") == "youtube_long")
+                                if (studioKey == "shorts") {
+                                    preparationMessages[job.id]?.takeIf { it.isNotBlank() }?.let {
+                                        Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    Text("Please listen to the full preview before approval. Voice quality depends on the installed Android TTS engine.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                                    ShortVideoPreview(prepared, landscape = job.artifact?.optJSONObject("output")?.optString("format") == "youtube_long")
+                                }
                                 OutlinedButton(onClick = {
                                     try { ArtifactExporter.share(context, prepared, if (studioKey == "shorts") "video/mp4" else "application/zip") }
                                     catch (e: Exception) { preparationMessages = preparationMessages + (job.id to (e.message ?: "Could not share file.")) }
@@ -561,19 +572,77 @@ private fun ResearchEvidence(artifact: JSONObject) {
 
 
 @Composable
-fun ShortVideoPreview(file: File, autoPlay: Boolean = true, landscape: Boolean = false) {
-    AndroidView(
-        factory = { ctx ->
-            val view = VideoView(ctx)
-            val controller = MediaController(ctx)
-            controller.setAnchorView(view)
-            view.setMediaController(controller)
-            view.setVideoURI(Uri.fromFile(file))
-            view.setOnPreparedListener { player -> player.isLooping = false; if (autoPlay) view.start() }
-            view
-        },
-        modifier = Modifier.fillMaxWidth().height(if (landscape) 230.dp else 420.dp)
-    )
+fun ShortVideoPreview(file: File, autoPlay: Boolean = true, landscape: Boolean = false, allowFullscreen: Boolean = true) {
+    var fullscreen by remember(file.absolutePath) { mutableStateOf(false) }
+    var inlineVideo by remember(file.absolutePath) { mutableStateOf<VideoView?>(null) }
+    var fullscreenVideo by remember(file.absolutePath) { mutableStateOf<VideoView?>(null) }
+    var playbackPosition by remember(file.absolutePath) { mutableStateOf(0) }
+    var wasPlaying by remember(file.absolutePath) { mutableStateOf(autoPlay) }
+
+    fun closeFullscreen() {
+        playbackPosition = fullscreenVideo?.currentPosition ?: playbackPosition
+        fullscreenVideo?.pause()
+        fullscreen = false
+        inlineVideo?.seekTo(playbackPosition)
+        if (wasPlaying) inlineVideo?.start()
+    }
+
+    Box(Modifier.fillMaxWidth()) {
+        AndroidView(
+            factory = { ctx ->
+                VideoView(ctx).also { view ->
+                    inlineVideo = view
+                    val controller = MediaController(ctx)
+                    controller.setAnchorView(view)
+                    view.setMediaController(controller)
+                    view.setVideoURI(Uri.fromFile(file))
+                    view.setOnPreparedListener { player -> player.isLooping = false; if (autoPlay) view.start() }
+                }
+            },
+            modifier = Modifier.fillMaxWidth().height(if (landscape) 230.dp else 420.dp)
+        )
+        if (allowFullscreen) {
+            IconButton(
+                onClick = {
+                    playbackPosition = inlineVideo?.currentPosition ?: 0
+                    wasPlaying = inlineVideo?.isPlaying == true
+                    inlineVideo?.pause()
+                    fullscreen = true
+                },
+                modifier = Modifier.align(Alignment.TopEnd)
+            ) { Icon(Icons.Default.Fullscreen, contentDescription = "Open video fullscreen", tint = Color.White) }
+        }
+    }
+
+    if (fullscreen) {
+        Dialog(
+            onDismissRequest = { closeFullscreen() },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Box(Modifier.fillMaxSize().background(Color.Black)) {
+                AndroidView(
+                    factory = { ctx ->
+                        VideoView(ctx).also { view ->
+                            fullscreenVideo = view
+                            val controller = MediaController(ctx)
+                            controller.setAnchorView(view)
+                            view.setMediaController(controller)
+                            view.setVideoURI(Uri.fromFile(file))
+                            view.setOnPreparedListener { player ->
+                                player.isLooping = false
+                                view.seekTo(playbackPosition)
+                                if (wasPlaying) view.start()
+                            }
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
+                IconButton(onClick = { closeFullscreen() }, modifier = Modifier.align(Alignment.TopEnd)) {
+                    Icon(Icons.Default.Close, contentDescription = "Close fullscreen video", tint = Color.White)
+                }
+            }
+        }
+    }
 }
 
 @Composable

@@ -16,6 +16,7 @@ import android.os.Handler
 import android.os.Looper
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import android.speech.tts.Voice
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
@@ -39,6 +40,11 @@ class ShortVideoRenderer(context: Context) {
     fun render(artifact: JSONObject, callback: (File?, String) -> Unit) {
         try {
             val output = artifact.optJSONObject("output") ?: error("Short artifact is missing.")
+            val mediaRights = MediaLicenseGate.validateArtifact(output)
+            require(mediaRights.accepted) { mediaRights.message }
+            require((output.optJSONArray("mediaAssets")?.length() ?: 0) == 0) {
+                "This renderer currently uses original illustrations only; third-party footage ingestion is not enabled."
+            }
             val title = output.optString("title").ifBlank { "Daily Knowledge Short" }
             val script = output.optString("script")
             val language = output.optString("language", "English")
@@ -131,7 +137,13 @@ class ShortVideoRenderer(context: Context) {
                                 return@post
                             }
 
-                            engine.setSpeechRate(1.08f)
+                            val voiceSelection = NarrationVoiceQuality.select(engine, voiceLocale)
+                            if ((voiceSelection.voice?.quality ?: Voice.QUALITY_LOW) < Voice.QUALITY_HIGH) {
+                                fail("A high-quality $voiceLanguage voice is not installed. Install a high-quality voice in Android Text-to-speech settings before generating a publishable Short.")
+                                return@post
+                            }
+                            // A calmer rate reduces the rushed, synthetic impression of the old 1.08x setting.
+                            engine.setSpeechRate(0.98f)
                             engine.setPitch(1.0f)
                             engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                                 override fun onStart(utteranceId: String) = Unit
@@ -150,6 +162,8 @@ class ShortVideoRenderer(context: Context) {
                                             if (duration < 5_000L || duration >= 40_000L) {
                                                 error("$voiceLanguage narration is ${duration / 1000.0}s. A Short must fit between 5 and 39 seconds; regenerate a shorter script.")
                                             }
+                                            // Add a quiet, original ambient bed; no external music or paid service is used.
+                                            OriginalMusicBed.mixInPlace(audioFile)
                                             // Keep every spoken word: adapt the five visual scene lengths to the actual
                                             // on-device TTS duration instead of rejecting valid Hindi/Urdu voices.
                                             val fittedSeconds = fitSceneDurations(seconds, ceil(duration / 1000.0).toInt())
@@ -160,7 +174,7 @@ class ShortVideoRenderer(context: Context) {
                                                     completed = true
                                                     cleanup(audioFile, images)
                                                     if (file == null) videoFile.delete()
-                                                    callback(file, result)
+                                                    callback(file, result + " Original ambient music mixed under narration. Voice: " + voiceSelection.description + ".")
                                                 }
                                             }
                                         } catch (e: Exception) {
@@ -233,7 +247,7 @@ class ShortVideoRenderer(context: Context) {
                             } else if (!hasAudio || !hasVideo) {
                                 output.delete()
                                 callback(null, "Rendered MP4 is missing its narration audio or video track.")
-                            } else callback(output, "Verified MP4 under 40 seconds with an audio track and five visual scenes.")
+                            } else callback(output, "Verified MP4 under 40 seconds with narration audio, scene captions and five original illustrated scenes.")
                         } catch (e: Exception) { output.delete(); callback(null, e.message ?: "Could not verify exported video.") }
                     }
                     override fun onError(composition: Composition, exportResult: ExportResult, exportException: ExportException) {
@@ -280,6 +294,7 @@ class ShortVideoRenderer(context: Context) {
         paint.shader = LinearGradient(0f, 0f, width.toFloat(), height.toFloat(), colors[index % colors.size][0], colors[index % colors.size][1], Shader.TileMode.CLAMP)
         canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
         paint.shader = null
+        SceneArtwork.draw(canvas, width, height, visual, index)
         paint.color = 0x22FFFFFF
         for (i in 0..5) canvas.drawCircle(120f + i * 190f, 260f + (i % 2) * 120f, 55f + (i % 3) * 22f, paint)
         paint.color = 0x44FFFFFF

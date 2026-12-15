@@ -253,7 +253,7 @@ fun ApprovalCenterScreen(openStudio: (String) -> Unit) {
                             val previewFile = if (isLongVideo) longPreviews[job.id] else shortPreviews[job.id]
                             when {
                                 previewFile != null -> Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    ShortVideoPreview(previewFile, autoPlay = false, landscape = isLongVideo)
+                                    ShortVideoPreview(previewFile, autoPlay = false, landscape = isLongVideo, allowFullscreen = false)
                                     OutlinedButton(onClick = { selectedVideoPreview = Triple(job.id, previewFile, isLongVideo) }, modifier = Modifier.fillMaxWidth()) {
                                         Icon(Icons.Default.OpenInFull, null); Spacer(Modifier.width(8.dp)); Text("Play full screen")
                                     }
@@ -341,7 +341,7 @@ fun ApprovalCenterScreen(openStudio: (String) -> Unit) {
                     }
                     Text("Job: $jobId", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = androidx.compose.ui.Alignment.Center) {
-                        ShortVideoPreview(previewFile, autoPlay = false, landscape = isLongVideo)
+                        ShortVideoPreview(previewFile, autoPlay = false, landscape = isLongVideo, allowFullscreen = false)
                     }
                     Text("Use the video controls to play, pause and review before approving.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }

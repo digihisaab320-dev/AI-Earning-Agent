@@ -7,6 +7,7 @@ import android.net.Uri
 import android.os.*
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import android.speech.tts.Voice
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
@@ -24,6 +25,11 @@ class LongVideoRenderer(context: Context) {
     fun render(artifact: JSONObject, callback: (File?, String) -> Unit) {
         try {
             val out = artifact.optJSONObject("output") ?: error("Long-video artifact is missing.")
+            val mediaRights = MediaLicenseGate.validateArtifact(out)
+            require(mediaRights.accepted) { mediaRights.message }
+            require((out.optJSONArray("mediaAssets")?.length() ?: 0) == 0) {
+                "This renderer currently uses original illustrations only; third-party footage ingestion is not enabled."
+            }
             require(out.optString("format") == "youtube_long") { "This is not a long-form video draft." }
             val scenes = out.optJSONArray("scenes") ?: error("Scene plan is missing.")
             require(scenes.length() in 8..12) { "Long videos need 8–12 scenes." }
@@ -56,11 +62,23 @@ class LongVideoRenderer(context: Context) {
                 else {
                     try {
                         val sceneDurationsMs = audio.map { mediaDuration(it) }
+                        // Keep the generated music continuous across scene boundaries; fade only at video edges.
+                        var musicOffsetMs = 0L
+                        audio.forEachIndexed { index, file ->
+                            OriginalMusicBed.mixInPlace(
+                                file,
+                                startOffsetMs = musicOffsetMs,
+                                fadeInEnabled = index == 0,
+                                fadeOutEnabled = index == audio.lastIndex
+                            )
+                            musicOffsetMs += sceneDurationsMs[index]
+                        }
                         val actualDuration = sceneDurationsMs.sum()
                         if (actualDuration !in 300_000L..600_000L || actualDuration < target * 0.88 || actualDuration > target * 1.12)
                             error("Narration duration does not match the selected 5–10 minute target. Regenerate the scene voiceovers.")
                         export(images, audio, sceneDurationsMs, actualDuration, video) { file, result ->
-                            images.forEach { it.delete() }; audio.forEach { it.delete() }; callback(file, result)
+                            images.forEach { it.delete() }; audio.forEach { it.delete() }
+                            callback(file, result + " Original ambient music mixed under narration. " + message)
                         }
                     } catch (e: Exception) {
                         images.forEach { it.delete() }; audio.forEach { it.delete() }; callback(null, e.message ?: "Narration validation failed.")
@@ -81,10 +99,16 @@ class LongVideoRenderer(context: Context) {
             if (state == TextToSpeech.LANG_MISSING_DATA || state == TextToSpeech.LANG_NOT_SUPPORTED) {
                 main.post { finish(false, "Install the " + language + " TTS voice in Android settings and retry.") }; return@TextToSpeech
             }
-            tts.setSpeechRate(0.94f)
+            val voiceSelection = NarrationVoiceQuality.select(tts, locale)
+            if ((voiceSelection.voice?.quality ?: Voice.QUALITY_LOW) < Voice.QUALITY_HIGH) {
+                main.post { finish(false, "A high-quality " + language + " voice is not installed. Install a high-quality voice in Android Text-to-speech settings before generating a publishable long video.") }
+                return@TextToSpeech
+            }
+            // Keep a natural, measured pace while using the best installed voice for this language.
+            tts.setSpeechRate(0.98f)
             lateinit var next: () -> Unit
             next = {
-                if (index == parts.size) finish(true, "Scene narration synthesized.")
+                if (index == parts.size) finish(true, "Scene narration synthesized using " + voiceSelection.description + ".")
                 else if (parts[index].length > 3500) finish(false, "A scene narration is too long for Android TTS. Regenerate shorter scene narration.")
                 else {
                     val current = index
@@ -121,7 +145,7 @@ class LongVideoRenderer(context: Context) {
                     .build())
                 .addListener(object : Transformer.Listener {
                     override fun onCompleted(composition: Composition, result: ExportResult) {
-                        if (verify(output, target)) done(output, "Verified landscape MP4 with narration audio and " + images.size + " scenes.")
+                        if (verify(output, target)) done(output, "Verified landscape MP4 with narration audio, scene captions and " + images.size + " original illustrated scenes.")
                         else { output.delete(); done(null, "Long-video export failed duration, audio/video or 16:9 verification.") }
                     }
                     override fun onError(composition: Composition, result: ExportResult, error: ExportException) {
@@ -165,6 +189,7 @@ class LongVideoRenderer(context: Context) {
         val p = Paint(Paint.ANTI_ALIAS_FLAG)
         p.shader = LinearGradient(0f, 0f, w.toFloat(), h.toFloat(), palette[index % palette.size][0], palette[index % palette.size][1], Shader.TileMode.CLAMP)
         canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), p); p.shader = null
+        SceneArtwork.draw(canvas, w, h, visual, index)
         p.color = 0x44FFFFFF; canvas.drawRoundRect(RectF(100f, 150f, 1820f, 930f), 48f, 48f, p)
         p.color = -1; p.typeface = Typeface.create("sans-serif-medium", Typeface.BOLD); p.textSize = 38f
         canvas.drawText("MYEARNING AI  •  YOUTUBE VIDEO  •  SCENE " + (index + 1), 150f, 100f, p)
