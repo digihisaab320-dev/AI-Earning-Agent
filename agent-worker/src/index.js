@@ -64,7 +64,7 @@ function localClock(date = new Date()) {
   return { date: value.year + "-" + value.month + "-" + value.day, hour: Number(value.hour), minute: Number(value.minute), weekday: value.weekday || new Intl.DateTimeFormat("en-US", { timeZone: LOCAL_TIME_ZONE, weekday: "short" }).format(date) };
 }
 export function isLongVideoScheduleDay(localDate) {
-  if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(String(localDate || ""))) return false;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(localDate || ""))) return false;
   const weekday = new Intl.DateTimeFormat("en-US", { timeZone: LOCAL_TIME_ZONE, weekday: "short" }).format(new Date(localDate + "T12:00:00+03:00"));
   return weekday === "Sat" || weekday === "Wed";
 }
@@ -843,7 +843,7 @@ async function runSharedSequence(env) {
       "UPDATE shared_automation_state SET active_task_id=?,active_user_id=?,active_studio='shorts',active_topic=?,updated_at=? WHERE id=1 AND active_task_id IS NULL RETURNING id"
     ).bind(taskId, userId, topic, now()).first();
     if (!lock) {
-      await env.DB.prepare("UPDATE user_long_video_schedule SET status='queued',task_id=NULL,updated_at=? WHERE user_id=? AND local_date=? AND status='running'").bind(now(), userId, task.local_date).run();
+      await env.DB.prepare("UPDATE user_long_video_schedule SET status='queued',task_id=NULL,updated_at=? WHERE user_id=? AND local_date=? AND status='running'").bind(now(), userId, clock.date).run();
       await env.DB.prepare("DELETE FROM user_scheduled_tasks WHERE id=? AND user_id=? AND status='queued'").bind(taskId, userId).run();
       return { status: "busy" };
     }
@@ -891,7 +891,7 @@ async function runSharedSequence(env) {
     if (job?.status === "ready_for_review") {
       await env.DB.prepare("UPDATE user_scheduled_tasks SET status='completed',job_id=?,error_code=NULL,finished_at=? WHERE id=? AND user_id=?")
         .bind(job.id, now(), task.id, userId).run();
-      if (forceLongVideo) await env.DB.prepare("UPDATE user_long_video_schedule SET status='completed',job_id=?,error_code=NULL,updated_at=? WHERE user_id=? AND local_date=?").bind(job.id, now(), userId, clock.date).run();
+      if (forceLongVideo) await env.DB.prepare("UPDATE user_long_video_schedule SET status='completed',job_id=?,error_code=NULL,updated_at=? WHERE user_id=? AND local_date=?").bind(job.id, now(), userId, task.local_date).run();
       const nextStudio = forceLongVideo ? (state.next_studio || "product") : nextStudioInSequence(studio);
       await env.DB.prepare("UPDATE shared_automation_state SET next_studio=?,last_user_id=?,active_task_id=NULL,active_user_id=NULL,active_studio=NULL,active_topic=NULL,updated_at=? WHERE id=1")
         .bind(nextStudio, userId, now()).run();
@@ -916,7 +916,7 @@ async function runSharedSequence(env) {
     await env.DB.prepare("UPDATE user_scheduled_tasks SET status='failed',job_id=?,error_code=?,finished_at=? WHERE id=? AND user_id=?")
       .bind(job?.id || task.job_id || null, errorCode, now(), task.id, userId).run();
     if (forceLongVideo) {
-      await env.DB.prepare("UPDATE user_long_video_schedule SET status='failed',job_id=?,error_code=?,updated_at=? WHERE user_id=? AND local_date=?").bind(job?.id || task.job_id || null, errorCode, now(), userId, clock.date).run();
+      await env.DB.prepare("UPDATE user_long_video_schedule SET status='failed',job_id=?,error_code=?,updated_at=? WHERE user_id=? AND local_date=?").bind(job?.id || task.job_id || null, errorCode, now(), userId, task.local_date).run();
       await env.DB.prepare("UPDATE shared_automation_state SET active_task_id=NULL,active_user_id=NULL,active_studio=NULL,active_topic=NULL,updated_at=? WHERE id=1").bind(now()).run();
       return { status: "failed", studio, taskId: task.id, errorCode };
     }
@@ -927,8 +927,13 @@ async function runSharedSequence(env) {
   } catch (error) {
     const code = safeText(error?.message || "TASK_FAILED", 220);
     if (code === "PROVIDER_QUOTA_EXCEEDED" || code.startsWith("PROVIDER_REQUEST_FAILED_")) {
-      await env.DB.prepare("UPDATE user_scheduled_tasks SET status='queued',error_code='WAITING_FOR_FREE_QUOTA',started_at=NULL,finished_at=NULL WHERE id=? AND user_id=?")
-        .bind(task.id, userId).run();
+      if (forceLongVideo) {
+        await env.DB.prepare("UPDATE user_scheduled_tasks SET status='failed',error_code='WAITING_FOR_FREE_QUOTA',finished_at=? WHERE id=? AND user_id=?").bind(now(), task.id, userId).run();
+        await env.DB.prepare("UPDATE user_long_video_schedule SET status='deferred',error_code='WAITING_FOR_FREE_QUOTA',updated_at=? WHERE user_id=? AND local_date=?").bind(now(), userId, task.local_date).run();
+        await env.DB.prepare("UPDATE shared_automation_state SET active_task_id=NULL,active_user_id=NULL,active_studio=NULL,active_topic=NULL,updated_at=? WHERE id=1").bind(now()).run();
+        return { status: "deferred", studio, taskId: task.id, reason: "WAITING_FOR_FREE_QUOTA", account: userId };
+      }
+      await env.DB.prepare("UPDATE user_scheduled_tasks SET status='queued',error_code='WAITING_FOR_FREE_QUOTA',started_at=NULL,finished_at=NULL WHERE id=? AND user_id=?").bind(task.id, userId).run();
       return { status: "deferred", studio, taskId: task.id, reason: code };
     }
     await env.DB.prepare("UPDATE user_scheduled_tasks SET status='failed',error_code=?,finished_at=? WHERE id=? AND user_id=?")
