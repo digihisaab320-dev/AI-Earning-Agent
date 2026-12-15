@@ -20,6 +20,9 @@ function sequenceStudioAt(position) {
 function isMonthlyEbookTask(task) {
   return String(task?.reason || "").startsWith(MONTHLY_EBOOK_REASON_PREFIX);
 }
+export function shouldWaitForQuotaReset(task, localDate) {
+  return task?.error_code === "WAITING_FOR_FREE_QUOTA" && String(task.local_date || "") >= String(localDate || "");
+}
 
 const DEFAULT_SHORTS_PREFERENCES = Object.freeze({ videoMode: "shorts", durationSeconds: 30, longDurationMinutes: 5, categoryDescription: "Educational facts, science, history and technology explained simply.", language: "English" });
 const SHORTS_LANGUAGES = new Set(["Urdu", "English", "Hindi"]);
@@ -807,7 +810,7 @@ async function runSharedSequence(env) {
         .bind(now()).run();
       return { status: "recovered_missing_task" };
     }
-    if (task.error_code === "WAITING_FOR_FREE_QUOTA" && task.local_date === clock.date) {
+    if (shouldWaitForQuotaReset(task, clock.date)) {
       return { status: "deferred", taskId: task.id, reason: "WAITING_FOR_FREE_QUOTA", resumeAfterLocalDate: clock.date };
     }
     if (task.error_code === "WAITING_FOR_FREE_QUOTA" && task.local_date < clock.date) {
@@ -1461,4 +1464,4 @@ export default {
   }
 };
 
-export { mergeBookCatalogEvidence, openLibraryBookEvidence, validateOutput, normalizeShortsPreferences, loadShortsPreferences, parseShortsCategoryResearch, shortsCategoryEvidence, localClock, isLongVideoScheduleDay, scheduledTaskResult, buildDailyReport, callModel, isBookPublishingDay, maxDemandCandidates, nextSharedDailyStudio, createUserJob, processNextUserScheduledTask, runSharedSequence, nextStudioInSequence, nextAvailableStudio, sequenceStudioAt, SEQUENCE_STEPS, reserveUniqueContent, rejectionReplacementBlockReason };
+export { mergeBookCatalogEvidence, openLibraryBookEvidence, validateOutput, normalizeShortsPreferences, loadShortsPreferences, parseShortsCategoryResearch, shortsCategoryEvidence, localClock, isLongVideoScheduleDay, scheduledTaskResult, buildDailyReport, callModel, isBookPublishingDay, maxDemandCandidates, nextSharedDailyStudio, createUserJob, processNextUserScheduledTask, runSharedSequence, nextStudioInSequence, nextAvailableStudio, sequenceStudioAt, SEQUENCE_STEPS, shouldWaitForQuotaReset, reserveUniqueContent, rejectionReplacementBlockReason };
