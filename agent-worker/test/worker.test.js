@@ -1,7 +1,7 @@
 import test from "node:test";
 import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
-import worker, { validateOutput, mergeBookCatalogEvidence, localClock, scheduledTaskResult, buildDailyReport, isBookPublishingDay, maxDemandCandidates, processNextUserScheduledTask, remainingUserDailySlots, nextStudioInSequence, nextAvailableStudio, runSharedSequence } from "../src/index.js";
+import worker, { validateOutput, mergeBookCatalogEvidence, localClock, scheduledTaskResult, buildDailyReport, isBookPublishingDay, maxDemandCandidates, processNextUserScheduledTask, remainingUserDailySlots, nextStudioInSequence, nextAvailableStudio, runSharedSequence, nextSharedDailyStudio } from "../src/index.js";
 import { reserveUniqueContent } from "../src/duplicateGuard.js";
 import { trustedAccountEmails } from "../src/auth.js";
 
@@ -19,6 +19,32 @@ test("ebook catalog evidence merges Google Books and Open Library without duplic
   assert.equal(merged.length, 3);
   assert.deepEqual(merged.map(item => item.catalogSource), ["Google Books", "Google Books", "Open Library"]);
   assert.equal(merged[2].query, "personal finance");
+});
+
+test("shared daily studio caps count approvals on the Saudi-local review date, not generated or rejected drafts", async () => {
+  const calls = [];
+  const env = { DB: { prepare(sql) { return { bind(...args) { this.args = args; return this; }, async all() {
+    calls.push({ sql, args: this.args });
+    if (sql.includes("review_decision='approved'")) return { results: [
+      { studio: "product", total: 1 }, { studio: "shorts", total: 1 }
+    ] };
+    return { results: [{ studio: "shorts" }] };
+  } }; } } };
+  assert.equal(await nextSharedDailyStudio(env, "account-A", "2026-12-15", "product"), "product");
+  assert.ok(calls[0].sql.includes("date(reviewed_at,'+3 hours')=?"));
+  assert.deepEqual(calls[0].args, ["account-A", "2026-12-15"]);
+  assert.ok(calls[1].sql.includes("status='ready_for_review'"));
+  assert.deepEqual(calls[1].args, ["account-A"]);
+});
+
+test("shared daily studio sequence pauses when all remaining studios hit approved caps or have pending drafts", async () => {
+  const env = { DB: { prepare(sql) { return { bind() { return this; }, async all() {
+    if (sql.includes("review_decision='approved'")) return { results: [
+      { studio: "product", total: 2 }, { studio: "shorts", total: 1 }
+    ] };
+    return { results: [{ studio: "book" }] };
+  } }; } } };
+  assert.equal(await nextSharedDailyStudio(env, "account-A", "2026-12-15", "product"), null);
 });
 
 test("health endpoint exposes status but no secret material", async () => {
