@@ -1,26 +1,39 @@
-# AI Earning Agent
+# MyEarning AI
 
-A free-to-start, mobile-friendly AI work assistant for planning ethical online earning projects. This repository is independent and separate from DigiHisaab.
+Private Android-first digital business assistant backed by a Cloudflare Worker and D1 database. This is a personal-use app for up to three separate accounts, not a public Play Store release project.
 
-## Workspaces
-- YouTube: ideas, scripts, titles and content plans.
-- Android Apps: app ideas, feature planning and launch checklists.
-- Digital Products: product outlines and practical sales plans.
-- Freelancing: service ideas, proposals and portfolio plans.
+## Components
+- `android-app/` — Android app source. Application ID: `com.digihisaab.aiearningagent`; Kotlin namespace: `com.myearning.ai`.
+- `agent-worker/` — Cloudflare Worker API, scheduler, Gemini orchestration, account isolation, research feeds, approval and publishing safeguards.
+- `.github/workflows/android-build.yml` — permanent signed release APK build and package/signature verification.
+- `.github/workflows/deploy-agent-worker.yml` — manual-only Worker deployment and additive D1 migrations.
 
-## Run locally
-Open `index.html` in a modern browser. For GitHub Pages, open this repository's **Settings → Pages**, choose **Deploy from a branch**, select **main** and **/ (root)**, then save. Wait for GitHub Pages to publish the site.
+## Current content sequence
+- Two digital products.
+- One YouTube Short.
+- One YouTube long video.
+- Repeat, one heavy task at a time.
+- Two eBooks per account every 30 days, outside the main sequence.
+- Worker Cron runs every 15 minutes; the Android app does not need to stay open for server-side scheduled work.
 
-## Connect Gemini
-1. Create an API key in Google AI Studio: https://aistudio.google.com/app/apikey
-2. Open the deployed page and enter the key in the API key field.
-3. The key is kept only in the page's in-memory variable and is not saved to local storage or this repository. Refreshing the page clears it.
-4. Never commit or share your API key. If you suspect it was exposed, revoke it in Google AI Studio and create another.
+## Research and monitoring
+- Research tab uses public Google Trends RSS signals from US, UK, Canada, Australia and India.
+- Research signals are discovery clues only; they do not prove buyer intent, competitor sales or income.
+- Gemini quota monitor distinguishes quota errors from transient 5xx errors and estimates the next daily reset at midnight Pacific, displayed in Saudi local time.
+- The Worker cannot inspect Google Cloud Billing status or guarantee free-tier eligibility. Confirm billing is disabled and the project is eligible for Free Tier in Google AI Studio before enabling generation.
 
-The app currently calls Gemini 2.5 Flash. Availability, quotas and free-tier terms are controlled by Google and may change. API access may require an eligible account or billing configuration.
+## Safety
+- Gemini Free Tier only; OpenAI generation and paid fallback are blocked.
+- Never enable Cloud Billing to solve a quota issue.
+- Each account has its own passphrase/session, Gemini key, jobs, settings and publishing connections.
+- Generated content requires human review. Approval and publishing are separate actions; no automatic public publishing.
+- No income or sales are guaranteed.
 
-## Important
-- AI suggestions are drafts; verify facts, platform rules, costs and demand before acting.
-- No income or success is guaranteed.
-- The app does not automatically publish, send messages, buy products or operate accounts.
-- Do not use it for spam, scams, fake reviews, copyright infringement or policy evasion.
+## Release and rollout
+- Keep the same application ID and permanent signing certificate for in-place Android updates.
+- Increase versionCode for each release.
+- PR CI must pass before merge. The signed release workflow then builds and verifies the APK.
+- Worker production deployment is manual-only. Merging a PR does not deploy or apply production D1 migrations.
+- Verify the deployed Worker, Cron, D1 migrations, OAuth connections and real-device media output before considering a release complete.
+
+See [Android app documentation](android-app/README.md) and [Worker documentation](agent-worker/README.md) for details.
