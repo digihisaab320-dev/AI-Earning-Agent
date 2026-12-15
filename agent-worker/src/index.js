@@ -1239,7 +1239,10 @@ async function handleUserApi(request, env, url, user) {
       .bind(user.id, "shorts_preferences_saved", JSON.stringify(preferences), updatedAt).run();
     return json({ ok: true, preferences, saved: true, updatedAt });
   }
-  if (url.pathname === "/v2/dashboard" && request.method === "GET") {\n    return json(await getDashboardSnapshot(env, user.id));\n  }\n  if (url.pathname === "/v2/research" && request.method === "GET") {
+  if (url.pathname === "/v2/dashboard" && request.method === "GET") {
+    return json(await getDashboardSnapshot(env, user.id));
+  }
+  if (url.pathname === "/v2/research" && request.method === "GET") {
     return json(await getResearchSnapshot());
   }
   if (url.pathname === "/v2/quota-monitor" && request.method === "GET") {
