@@ -505,10 +505,11 @@ async function disconnectPlatform(env, user, platform) {
 }
 async function listPublishingHistory(env, user) {
   const rows = await env.DB.prepare(
-    "SELECT id,source_job_id AS sourceJobId,platform,status,error_code AS errorCode," +
-    "external_item_id AS externalItemId,external_url AS externalUrl,created_at AS createdAt," +
-    "updated_at AS updatedAt,completed_at AS completedAt " +
-    "FROM user_publish_jobs WHERE user_id=? ORDER BY COALESCE(completed_at,updated_at,created_at) DESC LIMIT 100"
+    "SELECT published.id,published.source_job_id AS sourceJobId,published.platform,published.status,published.error_code AS errorCode," +
+    "published.external_item_id AS externalItemId,published.external_url AS externalUrl,published.created_at AS createdAt," +
+    "published.updated_at AS updatedAt,published.completed_at AS completedAt,j.title,j.studio " +
+    "FROM user_publish_jobs published LEFT JOIN user_jobs j ON j.id=published.source_job_id AND j.user_id=published.user_id " +
+    "WHERE published.user_id=? ORDER BY COALESCE(published.completed_at,published.updated_at,published.created_at) DESC LIMIT 100"
   ).bind(user.id).all();
   return json({ history: rows.results || [] });
 }
