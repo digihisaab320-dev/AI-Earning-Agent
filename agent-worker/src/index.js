@@ -834,6 +834,7 @@ async function runSharedSequence(env) {
     const dueBatch = await env.DB.prepare(
       "SELECT monthly.user_id,monthly.cycle_number FROM user_ebook_monthly_state monthly " +
       "JOIN user_agent_settings settings ON settings.user_id=monthly.user_id " +
+      "JOIN provider_credentials credentials ON credentials.user_id=settings.user_id AND credentials.provider='gemini' " +
       "WHERE monthly.remaining_count=0 AND monthly.next_due_at<=? AND settings.selected_provider='gemini' " +
       "AND settings.automation_paused=0 AND settings.emergency_stop=0 ORDER BY monthly.next_due_at ASC,settings.updated_at ASC LIMIT 1"
     ).bind(now()).first();
@@ -853,6 +854,7 @@ async function runSharedSequence(env) {
     const monthlyTask = await env.DB.prepare(
       "SELECT task.id,task.user_id,task.local_date,task.studio,task.topic,task.reason,task.status,task.job_id " +
       "FROM user_scheduled_tasks task JOIN user_agent_settings settings ON settings.user_id=task.user_id " +
+      "JOIN provider_credentials credentials ON credentials.user_id=task.user_id AND credentials.provider='gemini' " +
       "WHERE task.status='queued' AND task.reason LIKE 'MONTHLY_EBOOK_BATCH:%' " +
       "AND settings.selected_provider='gemini' AND settings.automation_paused=0 AND settings.emergency_stop=0 " +
       "ORDER BY task.created_at ASC LIMIT 1"
