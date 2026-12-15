@@ -39,6 +39,8 @@ class ShortVideoRenderer(context: Context) {
     fun render(artifact: JSONObject, callback: (File?, String) -> Unit) {
         try {
             val output = artifact.optJSONObject("output") ?: error("Short artifact is missing.")
+            val mediaRights = MediaLicenseGate.validateArtifact(output)
+            require(mediaRights.accepted) { mediaRights.message }
             val title = output.optString("title").ifBlank { "Daily Knowledge Short" }
             val script = output.optString("script")
             val language = output.optString("language", "English")
