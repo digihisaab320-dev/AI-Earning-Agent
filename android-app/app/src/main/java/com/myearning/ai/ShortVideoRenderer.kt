@@ -16,6 +16,7 @@ import android.os.Handler
 import android.os.Looper
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import android.speech.tts.Voice
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
@@ -134,6 +135,10 @@ class ShortVideoRenderer(context: Context) {
                             }
 
                             val voiceSelection = NarrationVoiceQuality.select(engine, voiceLocale)
+                            if ((voiceSelection.voice?.quality ?: Voice.QUALITY_LOW) < Voice.QUALITY_HIGH) {
+                                fail("A high-quality $voiceLanguage voice is not installed. Install a high-quality voice in Android Text-to-speech settings before generating a publishable Short.")
+                                return@post
+                            }
                             // A calmer rate reduces the rushed, synthetic impression of the old 1.08x setting.
                             engine.setSpeechRate(0.98f)
                             engine.setPitch(1.0f)
