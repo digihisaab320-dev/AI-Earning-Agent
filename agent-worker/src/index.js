@@ -1180,7 +1180,10 @@ async function handleUserApi(request, env, url, user) {
       .bind(user.id, "shorts_preferences_saved", JSON.stringify(preferences), updatedAt).run();
     return json({ ok: true, preferences, saved: true, updatedAt });
   }
-  if (url.pathname === "/v2/quota-monitor" && request.method === "GET") {\n    return json(await getGeminiQuotaMonitor(env, user.id));\n  }\n  if (url.pathname === "/v2/readiness" && request.method === "GET") {
+  if (url.pathname === "/v2/quota-monitor" && request.method === "GET") {
+    return json(await getGeminiQuotaMonitor(env, user.id));
+  }
+  if (url.pathname === "/v2/readiness" && request.method === "GET") {
     const [settings, credentials, migration] = await Promise.all([
       env.DB.prepare("SELECT automation_paused,emergency_stop,selected_provider,fallback_provider,updated_at FROM user_agent_settings WHERE user_id=?")
         .bind(user.id).first(),
