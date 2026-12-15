@@ -10,6 +10,20 @@ const JSON_HEADERS = { "content-type": "application/json; charset=utf-8", "cache
 const MAX_BODY_BYTES = 4096;
 const ALLOWED_STUDIOS = new Set(["shorts", "book", "product"]);
 const STUDIO_SEQUENCE = ["product", "shorts", "book"];
+const SEQUENCE_STEPS = Object.freeze(["product", "product", "shorts", "long"]);
+const SEQUENCE_LONG_VIDEO_REASON = "Continuous sequence long video (5-10 minutes)";
+const MONTHLY_EBOOK_REASON_PREFIX = "MONTHLY_EBOOK_BATCH:";
+function sequenceStudioAt(position) {
+  const step = SEQUENCE_STEPS[((Number(position) % SEQUENCE_STEPS.length) + SEQUENCE_STEPS.length) % SEQUENCE_STEPS.length];
+  return step === "long" ? "shorts" : step;
+}
+function isMonthlyEbookTask(task) {
+  return String(task?.reason || "").startsWith(MONTHLY_EBOOK_REASON_PREFIX);
+}
+function shouldWaitForQuotaReset(task, localDate) {
+  return task?.error_code === "WAITING_FOR_FREE_QUOTA" && String(task.local_date || "") >= String(localDate || "");
+}
+
 const DEFAULT_SHORTS_PREFERENCES = Object.freeze({ videoMode: "shorts", durationSeconds: 30, longDurationMinutes: 5, categoryDescription: "Educational facts, science, history and technology explained simply.", language: "English" });
 const SHORTS_LANGUAGES = new Set(["Urdu", "English", "Hindi"]);
 export function shortsScriptWordBounds(durationSeconds) {
@@ -68,7 +82,7 @@ function isLongVideoScheduleDay(localDate) {
   const weekday = new Intl.DateTimeFormat("en-US", { timeZone: LOCAL_TIME_ZONE, weekday: "short" }).format(new Date(localDate + "T12:00:00+03:00"));
   return weekday === "Sat" || weekday === "Wed";
 }
-const WEEKLY_LONG_VIDEO_REASON = "Weekly Long Video (5-10 minutes; Saudi schedule)";
+const WEEKLY_LONG_VIDEO_REASON = "Weekly Long Video (5-10 minutes; Saudi schedule)"; // retained for legacy schedule rows only
 
 function id() { return crypto.randomUUID(); }
 function safeText(value, max = 500) {
@@ -778,9 +792,10 @@ async function nextSharedDailyStudio(env, userId, localDate, startingStudio = "p
 }
 async function runSharedSequence(env) {
   const clock = localClock();
-  const weeklyLongVideoDay = isLongVideoScheduleDay(clock.date);
   const state = await env.DB.prepare("SELECT * FROM shared_automation_state WHERE id=1").first();
-  if (!state) return { status: "not_configured", reason: "SHARED_AUTOMATION_MIGRATION_REQUIRED" };
+  const sequenceState = await env.DB.prepare("SELECT sequence_position FROM shared_automation_sequence WHERE id=1").first();
+  if (!state || !sequenceState) return { status: "not_configured", reason: "SHARED_AUTOMATION_MIGRATION_REQUIRED" };
+  const sequencePosition = Number(sequenceState.sequence_position || 0);
 
   let task = null;
   let userId = state.active_user_id || null;
@@ -795,91 +810,103 @@ async function runSharedSequence(env) {
         .bind(now()).run();
       return { status: "recovered_missing_task" };
     }
+    if (shouldWaitForQuotaReset(task, clock.date)) {
+      return { status: "deferred", taskId: task.id, reason: "WAITING_FOR_FREE_QUOTA", resumeAfterLocalDate: clock.date };
+    }
+    if (task.error_code === "WAITING_FOR_FREE_QUOTA" && task.local_date < clock.date) {
+      await env.DB.prepare("UPDATE user_scheduled_tasks SET local_date=?,error_code=NULL WHERE id=? AND user_id=?")
+        .bind(clock.date, task.id, userId).run();
+      task.local_date = clock.date;
+      task.error_code = null;
+    }
     if (task.status === "running" && task.started_at && Date.now() - Date.parse(task.started_at) < 60 * 60 * 1000) {
       return { status: "busy", taskId: task.id };
     }
-    if (task.status === "running") {
-      await env.DB.prepare("UPDATE user_scheduled_tasks SET status='queued',started_at=NULL,error_code='WORKER_RESTART_RESUME' WHERE id=? AND user_id=?")
+    if (task.status === "running" || task.status === "failed") {
+      await env.DB.prepare("UPDATE user_scheduled_tasks SET status='queued',started_at=NULL,error_code=CASE WHEN status='failed' THEN error_code ELSE 'WORKER_RESTART_RESUME' END WHERE id=? AND user_id=?")
         .bind(task.id, userId).run();
     }
     topic = task.topic || topic;
     studio = task.studio || studio;
-    forceLongVideo = task.reason === WEEKLY_LONG_VIDEO_REASON;
-    if (weeklyLongVideoDay && !forceLongVideo) {
-      await env.DB.prepare("UPDATE user_scheduled_tasks SET status='queued',started_at=NULL,error_code='PAUSED_FOR_WEEKLY_LONG_VIDEO' WHERE id=? AND user_id=?").bind(task.id, userId).run();
-      await env.DB.prepare("UPDATE shared_automation_state SET active_task_id=NULL,active_user_id=NULL,active_studio=NULL,active_topic=NULL,updated_at=? WHERE id=1").bind(now()).run();
-      return { status: "paused", reason: "WEEKLY_LONG_VIDEO_PRIORITY", localDate: clock.date };
-    }
-  } else if (weeklyLongVideoDay) {
-    await env.DB.prepare(
-      "INSERT OR IGNORE INTO user_long_video_schedule(user_id,local_date,status,created_at,updated_at) " +
-      "SELECT settings.user_id,?,'queued',?,? FROM user_agent_settings settings " +
-      "JOIN provider_credentials credentials ON credentials.user_id=settings.user_id AND credentials.provider='gemini' " +
-      "WHERE settings.selected_provider='gemini' AND settings.automation_paused=0 AND settings.emergency_stop=0"
-    ).bind(clock.date, now(), now()).run();
-    const scheduled = await env.DB.prepare(
-      "SELECT schedule.user_id FROM user_long_video_schedule schedule JOIN user_agent_settings settings ON settings.user_id=schedule.user_id " +
-      "WHERE schedule.local_date=? AND schedule.status='queued' AND settings.selected_provider='gemini' AND settings.automation_paused=0 AND settings.emergency_stop=0 " +
-      "ORDER BY settings.updated_at ASC LIMIT 1"
-    ).bind(clock.date).first();
-    if (!scheduled) return { status: "idle", reason: "WEEKLY_LONG_VIDEO_SCHEDULE_COMPLETE", localDate: clock.date, timezone: LOCAL_TIME_ZONE };
-    userId = scheduled.user_id;
-    studio = "shorts";
-    forceLongVideo = true;
-    topic = WEEKLY_LONG_VIDEO_REASON;
-    const taskId = id();
-    const inserted = await env.DB.prepare(
-      "INSERT INTO user_scheduled_tasks(id,user_id,local_date,studio,topic,reason,priority,status,created_at) VALUES(?,?,?,'shorts',?,?,100,'queued',?)"
-    ).bind(taskId, userId, clock.date, topic, WEEKLY_LONG_VIDEO_REASON, now()).run();
-    if (Number(inserted.meta?.changes || 0) !== 1) return { status: "deferred", reason: "LONG_VIDEO_TASK_INSERT_NOT_CONFIRMED" };
-    const scheduleLock = await env.DB.prepare(
-      "UPDATE user_long_video_schedule SET status='running',task_id=?,updated_at=? WHERE user_id=? AND local_date=? AND status='queued' RETURNING user_id"
-    ).bind(taskId, now(), userId, clock.date).first();
-    if (!scheduleLock) {
-      await env.DB.prepare("DELETE FROM user_scheduled_tasks WHERE id=? AND user_id=? AND status='queued'").bind(taskId, userId).run();
-      return { status: "busy" };
-    }
-    const lock = await env.DB.prepare(
-      "UPDATE shared_automation_state SET active_task_id=?,active_user_id=?,active_studio='shorts',active_topic=?,updated_at=? WHERE id=1 AND active_task_id IS NULL RETURNING id"
-    ).bind(taskId, userId, topic, now()).first();
-    if (!lock) {
-      await env.DB.prepare("UPDATE user_long_video_schedule SET status='queued',task_id=NULL,updated_at=? WHERE user_id=? AND local_date=? AND status='running'").bind(now(), userId, clock.date).run();
-      await env.DB.prepare("DELETE FROM user_scheduled_tasks WHERE id=? AND user_id=? AND status='queued'").bind(taskId, userId).run();
-      return { status: "busy" };
-    }
-    task = { id: taskId, user_id: userId, local_date: clock.date, studio, topic, reason: WEEKLY_LONG_VIDEO_REASON, status: "queued", job_id: null };
+    forceLongVideo = task.reason === SEQUENCE_LONG_VIDEO_REASON || task.reason === WEEKLY_LONG_VIDEO_REASON;
   } else {
-    const account = await env.DB.prepare(
-      "SELECT settings.user_id FROM user_agent_settings settings " +
+    // Create monthly eBook batches independently for each active Gemini account.
+    await env.DB.prepare(
+      "INSERT OR IGNORE INTO user_ebook_monthly_state(user_id,next_due_at,remaining_count,cycle_number,updated_at) " +
+      "SELECT settings.user_id,strftime('%Y-%m-%dT%H:%M:%SZ','now','+30 days'),0,0,? FROM user_agent_settings settings " +
+      "JOIN users ON users.id=settings.user_id WHERE settings.selected_provider='gemini'"
+    ).bind(now()).run();
+    const dueBatch = await env.DB.prepare(
+      "SELECT monthly.user_id,monthly.cycle_number FROM user_ebook_monthly_state monthly " +
+      "JOIN user_agent_settings settings ON settings.user_id=monthly.user_id " +
       "JOIN provider_credentials credentials ON credentials.user_id=settings.user_id AND credentials.provider='gemini' " +
-      "WHERE settings.selected_provider='gemini' AND settings.automation_paused=0 AND settings.emergency_stop=0 " +
-      "ORDER BY CASE WHEN settings.user_id=? THEN 1 ELSE 0 END, settings.updated_at ASC LIMIT 1"
-    ).bind(state.last_user_id || "").first();
-    if (!account) return { status: "idle", reason: "NO_ACTIVE_GEMINI_ACCOUNTS" };
-    userId = account.user_id;
-    studio = await nextSharedDailyStudio(env, userId, clock.date, state.next_studio || "product");
-    if (!studio) return { status: "idle", reason: "DAILY_STUDIO_LIMITS_REACHED", dailyLimits: SHARED_DAILY_STUDIO_LIMITS };
-
-    let evidence;
-    try { evidence = await trendEvidence(); }
-    catch (error) { return { status: "deferred", reason: safeText(error?.message || "TREND_SOURCE_UNAVAILABLE", 180) }; }
-    const topics = evidence.filter(item => ["trend_feed", "broad_research_feed", "evergreen_fallback"].includes(item.kind)).flatMap(feed => feed.topics || []);
-    if (!topics.length) return { status: "deferred", reason: "NO_RESEARCH_TOPICS_AVAILABLE" };
-    const topicBase = safeText(topics[0], 120);
-    topic = topicBase + " — " + studio;
-    const taskId = id();
-    const inserted = await env.DB.prepare(
-      "INSERT INTO user_scheduled_tasks(id,user_id,local_date,studio,topic,reason,priority,status,created_at) VALUES(?,?,?,?,?,'Shared continuous sequence',50,'queued',?)"
-    ).bind(taskId, userId, clock.date, studio, topic, now()).run();
-    if (Number(inserted.meta?.changes || 0) !== 1) return { status: "deferred", reason: "TASK_INSERT_NOT_CONFIRMED" };
-    const lock = await env.DB.prepare(
-      "UPDATE shared_automation_state SET active_task_id=?,active_user_id=?,active_studio=?,active_topic=?,updated_at=? WHERE id=1 AND active_task_id IS NULL RETURNING id"
-    ).bind(taskId, userId, studio, topic, now()).first();
-    if (!lock) {
-      await env.DB.prepare("DELETE FROM user_scheduled_tasks WHERE id=? AND user_id=? AND status='queued'").bind(taskId, userId).run();
-      return { status: "busy" };
+      "WHERE monthly.remaining_count=0 AND monthly.next_due_at<=? AND settings.selected_provider='gemini' " +
+      "AND settings.automation_paused=0 AND settings.emergency_stop=0 ORDER BY monthly.next_due_at ASC,settings.updated_at ASC LIMIT 1"
+    ).bind(now()).first();
+    if (dueBatch) {
+      const cycle = Number(dueBatch.cycle_number || 0) + 1;
+      const firstId = id(), secondId = id();
+      for (const [taskId, ordinal] of [[firstId, 1], [secondId, 2]]) {
+        await env.DB.prepare(
+          "INSERT INTO user_scheduled_tasks(id,user_id,local_date,studio,topic,reason,priority,status,created_at) VALUES(?,?,?,'book',?,?,90,'queued',?)"
+        ).bind(taskId, dueBatch.user_id, clock.date, "Monthly eBook " + ordinal + " of 2", MONTHLY_EBOOK_REASON_PREFIX + cycle + ":" + ordinal, now()).run();
+      }
+      await env.DB.prepare(
+        "UPDATE user_ebook_monthly_state SET remaining_count=2,cycle_number=?,task_one_id=?,task_two_id=?,updated_at=? WHERE user_id=? AND remaining_count=0"
+      ).bind(cycle, firstId, secondId, now(), dueBatch.user_id).run();
     }
-    task = { id: taskId, user_id: userId, studio, topic, status: "queued", job_id: null };
+    // A monthly eBook batch is serviced before the next main-sequence item.
+    const monthlyTask = await env.DB.prepare(
+      "SELECT task.id,task.user_id,task.local_date,task.studio,task.topic,task.reason,task.status,task.job_id " +
+      "FROM user_scheduled_tasks task JOIN user_agent_settings settings ON settings.user_id=task.user_id " +
+      "JOIN provider_credentials credentials ON credentials.user_id=task.user_id AND credentials.provider='gemini' " +
+      "WHERE task.status='queued' AND task.reason LIKE 'MONTHLY_EBOOK_BATCH:%' " +
+      "AND settings.selected_provider='gemini' AND settings.automation_paused=0 AND settings.emergency_stop=0 " +
+      "ORDER BY task.created_at ASC LIMIT 1"
+    ).first();
+    if (monthlyTask) {
+      userId = monthlyTask.user_id;
+      studio = "book";
+      topic = monthlyTask.topic || "";
+      task = monthlyTask;
+      const lock = await env.DB.prepare(
+        "UPDATE shared_automation_state SET active_task_id=?,active_user_id=?,active_studio='book',active_topic=?,updated_at=? WHERE id=1 AND active_task_id IS NULL RETURNING id"
+      ).bind(task.id, userId, topic, now()).first();
+      if (!lock) return { status: "busy" };
+    } else {
+      const account = await env.DB.prepare(
+        "SELECT settings.user_id FROM user_agent_settings settings " +
+        "JOIN provider_credentials credentials ON credentials.user_id=settings.user_id AND credentials.provider='gemini' " +
+        "WHERE settings.selected_provider='gemini' AND settings.automation_paused=0 AND settings.emergency_stop=0 " +
+        "ORDER BY CASE WHEN settings.user_id=? THEN 1 ELSE 0 END, settings.updated_at ASC LIMIT 1"
+      ).bind(state.last_user_id || "").first();
+      if (!account) return { status: "idle", reason: "NO_ACTIVE_GEMINI_ACCOUNTS" };
+      userId = account.user_id;
+      const position = sequencePosition;
+      const sequenceStep = SEQUENCE_STEPS[position] || "product";
+      studio = sequenceStep === "long" ? "shorts" : sequenceStep;
+      forceLongVideo = sequenceStep === "long";
+      let evidence;
+      try { evidence = await trendEvidence(); }
+      catch (error) { return { status: "deferred", reason: safeText(error?.message || "TREND_SOURCE_UNAVAILABLE", 180) }; }
+      const topics = evidence.filter(item => ["trend_feed", "broad_research_feed", "evergreen_fallback"].includes(item.kind)).flatMap(feed => feed.topics || []);
+      if (!topics.length) return { status: "deferred", reason: "NO_RESEARCH_TOPICS_AVAILABLE" };
+      topic = safeText(topics[0], 120) + (forceLongVideo ? " — long video" : " — " + studio);
+      const taskId = id();
+      const reason = forceLongVideo ? SEQUENCE_LONG_VIDEO_REASON : "Shared continuous sequence";
+      const inserted = await env.DB.prepare(
+        "INSERT INTO user_scheduled_tasks(id,user_id,local_date,studio,topic,reason,priority,status,created_at) VALUES(?,?,?,?,?,?,50,'queued',?)"
+      ).bind(taskId, userId, clock.date, studio, topic, reason, now()).run();
+      if (Number(inserted.meta?.changes || 0) !== 1) return { status: "deferred", reason: "TASK_INSERT_NOT_CONFIRMED" };
+      const lock = await env.DB.prepare(
+        "UPDATE shared_automation_state SET active_task_id=?,active_user_id=?,active_studio=?,active_topic=?,updated_at=? WHERE id=1 AND active_task_id IS NULL RETURNING id"
+      ).bind(taskId, userId, studio, topic, now()).first();
+      if (!lock) {
+        await env.DB.prepare("DELETE FROM user_scheduled_tasks WHERE id=? AND user_id=? AND status='queued'").bind(taskId, userId).run();
+        return { status: "busy" };
+      }
+      task = { id: taskId, user_id: userId, local_date: clock.date, studio, topic, reason, status: "queued", job_id: null };
+    }
   }
 
   await env.DB.prepare("UPDATE user_scheduled_tasks SET status='running',started_at=?,error_code=NULL WHERE id=? AND user_id=?")
@@ -891,62 +918,49 @@ async function runSharedSequence(env) {
     if (job?.status === "ready_for_review") {
       await env.DB.prepare("UPDATE user_scheduled_tasks SET status='completed',job_id=?,error_code=NULL,finished_at=? WHERE id=? AND user_id=?")
         .bind(job.id, now(), task.id, userId).run();
-      if (forceLongVideo) await env.DB.prepare("UPDATE user_long_video_schedule SET status='completed',job_id=?,error_code=NULL,updated_at=? WHERE user_id=? AND local_date=?").bind(job.id, now(), userId, task.local_date).run();
-      const nextStudio = forceLongVideo ? (state.next_studio || "product") : nextStudioInSequence(studio);
+      const monthlyTask = isMonthlyEbookTask(task);
+      if (monthlyTask) {
+        await env.DB.prepare(
+          "UPDATE user_ebook_monthly_state SET remaining_count=MAX(0,remaining_count-1), " +
+          "next_due_at=CASE WHEN remaining_count<=1 THEN datetime('now','+30 days') ELSE next_due_at END, " +
+          "task_one_id=CASE WHEN remaining_count<=1 THEN NULL ELSE task_one_id END, " +
+          "task_two_id=CASE WHEN remaining_count<=1 THEN NULL ELSE task_two_id END, updated_at=? WHERE user_id=?"
+        ).bind(now(), userId).run();
+      }
+      const nextPosition = monthlyTask ? sequencePosition : (sequencePosition + 1) % SEQUENCE_STEPS.length;
+      const nextStudio = sequenceStudioAt(nextPosition);
+      await env.DB.prepare("UPDATE shared_automation_sequence SET sequence_position=?,updated_at=? WHERE id=1")
+        .bind(nextPosition, now()).run();
       await env.DB.prepare("UPDATE shared_automation_state SET next_studio=?,last_user_id=?,active_task_id=NULL,active_user_id=NULL,active_studio=NULL,active_topic=NULL,updated_at=? WHERE id=1")
         .bind(nextStudio, userId, now()).run();
       await env.DB.prepare("UPDATE user_agent_settings SET updated_at=? WHERE user_id=?").bind(now(), userId).run();
       await env.DB.prepare("INSERT INTO user_audit_log(user_id,job_id,event,detail_json,created_at) VALUES(?,?,?,?,?)")
-        .bind(userId, job.id, "shared_sequence_deliverable_ready", JSON.stringify({ studio, sequence: STUDIO_SEQUENCE }), now()).run();
+        .bind(userId, job.id, "shared_sequence_deliverable_ready", JSON.stringify({ studio, sequence: SEQUENCE_STEPS }), now()).run();
       return { status: "completed", studio, jobId: job.id, nextStudio };
     }
 
     const errorCode = safeText(job?.errorCode || "GENERATION_DID_NOT_COMPLETE", 220);
     if (errorCode === "PROVIDER_QUOTA_EXCEEDED" || errorCode === "WAITING_FOR_FREE_QUOTA" || errorCode.startsWith("PROVIDER_REQUEST_FAILED_")) {
-      if (forceLongVideo) {
-        await env.DB.prepare("UPDATE user_scheduled_tasks SET status='failed',job_id=?,error_code='WAITING_FOR_FREE_QUOTA',finished_at=? WHERE id=? AND user_id=?").bind(job?.id || task.job_id || null, now(), task.id, userId).run();
-        await env.DB.prepare("UPDATE user_long_video_schedule SET status='deferred',job_id=?,error_code='WAITING_FOR_FREE_QUOTA',updated_at=? WHERE user_id=? AND local_date=?").bind(job?.id || task.job_id || null, now(), userId, task.local_date).run();
-        await env.DB.prepare("UPDATE shared_automation_state SET active_task_id=NULL,active_user_id=NULL,active_studio=NULL,active_topic=NULL,updated_at=? WHERE id=1").bind(now()).run();
-        return { status: "deferred", studio, taskId: task.id, reason: "WAITING_FOR_FREE_QUOTA", account: userId };
-      }
       await env.DB.prepare("UPDATE user_scheduled_tasks SET status='queued',job_id=?,error_code='WAITING_FOR_FREE_QUOTA',started_at=NULL,finished_at=NULL WHERE id=? AND user_id=?")
         .bind(job?.id || task.job_id || null, task.id, userId).run();
       return { status: "deferred", studio, taskId: task.id, reason: errorCode };
     }
     await env.DB.prepare("UPDATE user_scheduled_tasks SET status='failed',job_id=?,error_code=?,finished_at=? WHERE id=? AND user_id=?")
       .bind(job?.id || task.job_id || null, errorCode, now(), task.id, userId).run();
-    if (forceLongVideo) {
-      await env.DB.prepare("UPDATE user_long_video_schedule SET status='failed',job_id=?,error_code=?,updated_at=? WHERE user_id=? AND local_date=?").bind(job?.id || task.job_id || null, errorCode, now(), userId, task.local_date).run();
-      await env.DB.prepare("UPDATE shared_automation_state SET active_task_id=NULL,active_user_id=NULL,active_studio=NULL,active_topic=NULL,updated_at=? WHERE id=1").bind(now()).run();
-      return { status: "failed", studio, taskId: task.id, errorCode };
-    }
-    const nextStudio = nextStudioInSequence(studio);
-    await env.DB.prepare("UPDATE shared_automation_state SET next_studio=?,last_user_id=?,active_task_id=NULL,active_user_id=NULL,active_studio=NULL,active_topic=NULL,updated_at=? WHERE id=1")
-      .bind(nextStudio, userId, now()).run();
-    return { status: "failed", studio, taskId: task.id, errorCode, nextStudio };
+    await env.DB.prepare("UPDATE user_scheduled_tasks SET status='queued',started_at=NULL,error_code=?,finished_at=NULL WHERE id=? AND user_id=?")
+      .bind(errorCode, task.id, userId).run();
+    return { status: "blocked", studio, taskId: task.id, errorCode, sequenceHeld: true };
   } catch (error) {
     const code = safeText(error?.message || "TASK_FAILED", 220);
     if (code === "PROVIDER_QUOTA_EXCEEDED" || code.startsWith("PROVIDER_REQUEST_FAILED_")) {
-      if (forceLongVideo) {
-        await env.DB.prepare("UPDATE user_scheduled_tasks SET status='failed',error_code='WAITING_FOR_FREE_QUOTA',finished_at=? WHERE id=? AND user_id=?").bind(now(), task.id, userId).run();
-        await env.DB.prepare("UPDATE user_long_video_schedule SET status='deferred',error_code='WAITING_FOR_FREE_QUOTA',updated_at=? WHERE user_id=? AND local_date=?").bind(now(), userId, task.local_date).run();
-        await env.DB.prepare("UPDATE shared_automation_state SET active_task_id=NULL,active_user_id=NULL,active_studio=NULL,active_topic=NULL,updated_at=? WHERE id=1").bind(now()).run();
-        return { status: "deferred", studio, taskId: task.id, reason: "WAITING_FOR_FREE_QUOTA", account: userId };
-      }
       await env.DB.prepare("UPDATE user_scheduled_tasks SET status='queued',error_code='WAITING_FOR_FREE_QUOTA',started_at=NULL,finished_at=NULL WHERE id=? AND user_id=?").bind(task.id, userId).run();
       return { status: "deferred", studio, taskId: task.id, reason: code };
     }
     await env.DB.prepare("UPDATE user_scheduled_tasks SET status='failed',error_code=?,finished_at=? WHERE id=? AND user_id=?")
       .bind(code, now(), task.id, userId).run();
-    if (forceLongVideo) {
-      await env.DB.prepare("UPDATE user_long_video_schedule SET status='failed',error_code=?,updated_at=? WHERE user_id=? AND local_date=?").bind(code, now(), userId, task.local_date).run();
-      await env.DB.prepare("UPDATE shared_automation_state SET active_task_id=NULL,active_user_id=NULL,active_studio=NULL,active_topic=NULL,updated_at=? WHERE id=1").bind(now()).run();
-      return { status: "failed", studio, taskId: task.id, errorCode: code };
-    }
-    const nextStudio = nextStudioInSequence(studio);
-    await env.DB.prepare("UPDATE shared_automation_state SET next_studio=?,last_user_id=?,active_task_id=NULL,active_user_id=NULL,active_studio=NULL,active_topic=NULL,updated_at=? WHERE id=1")
-      .bind(nextStudio, userId, now()).run();
-    return { status: "failed", studio, taskId: task.id, errorCode: code };
+    await env.DB.prepare("UPDATE user_scheduled_tasks SET status='queued',started_at=NULL,error_code=?,finished_at=NULL WHERE id=? AND user_id=?")
+      .bind(code, task.id, userId).run();
+    return { status: "blocked", studio, taskId: task.id, errorCode: code, sequenceHeld: true };
   }
 }
 async function finalizeUserDays(env, localDate) {
@@ -1232,9 +1246,14 @@ async function handleUserApi(request, env, url, user) {
   }
   if (url.pathname === "/v2/jobs" && request.method === "GET") {
     const studio = url.searchParams.get("studio");
+    const visibleJobsSql = "SELECT id,studio,status,title,summary,review_decision AS reviewDecision,error_code AS errorCode,created_at AS createdAt,updated_at AS updatedAt " +
+      "FROM user_jobs WHERE user_id=? AND NOT EXISTS (" +
+      "SELECT 1 FROM user_publish_jobs published WHERE published.user_id=user_jobs.user_id " +
+      "AND published.source_job_id=user_jobs.id AND published.status='published' " +
+      "AND ((user_jobs.studio='product' AND published.platform='gumroad') OR (user_jobs.studio='shorts' AND published.platform='youtube'))) ";
     const rows = studio && ALLOWED_STUDIOS.has(studio)
-      ? await env.DB.prepare("SELECT id,studio,status,title,summary,review_decision AS reviewDecision,error_code AS errorCode,created_at AS createdAt,updated_at AS updatedAt FROM user_jobs WHERE user_id=? AND studio=? ORDER BY created_at DESC LIMIT 30").bind(user.id, studio).all()
-      : await env.DB.prepare("SELECT id,studio,status,title,summary,review_decision AS reviewDecision,error_code AS errorCode,created_at AS createdAt,updated_at AS updatedAt FROM user_jobs WHERE user_id=? ORDER BY created_at DESC LIMIT 30").bind(user.id).all();
+      ? await env.DB.prepare(visibleJobsSql + "AND studio=? ORDER BY created_at DESC LIMIT 30").bind(user.id, studio).all()
+      : await env.DB.prepare(visibleJobsSql + "ORDER BY created_at DESC LIMIT 30").bind(user.id).all();
     if (url.searchParams.get("summary") === "1") return json({ jobs: rows.results || [] });
     const jobs = [];
     for (const row of rows.results || []) jobs.push(await getJob(env, row.id, user.id));
@@ -1431,9 +1450,9 @@ export default {
   async scheduled(event, env, ctx) {
     if (!env.DB || env.GEMINI_FREE_TIER_ONLY !== "true") return;
     ctx.waitUntil(env.DB.prepare("DELETE FROM auth_rate_limits WHERE window_started_at < unixepoch()-86400").run().catch(() => undefined));
-    // Use the shared product → Shorts → eBook queue for every account.
-    // It preserves the active task across Cron runs and retries safely when
-    // Gemini's free quota is exhausted; no daily job-count cap is applied.
+    // Use the shared Product → Product → Short → Long Video sequence for every account.
+    // Two eBooks per account are queued separately every 30 days. Active work is
+    // preserved across Cron runs and quota-paused work resumes on the next local day.
     ctx.waitUntil((async () => {
       try {
         const result = await runSharedSequence(env);
@@ -1445,4 +1464,4 @@ export default {
   }
 };
 
-export { mergeBookCatalogEvidence, openLibraryBookEvidence, validateOutput, normalizeShortsPreferences, loadShortsPreferences, parseShortsCategoryResearch, shortsCategoryEvidence, localClock, isLongVideoScheduleDay, scheduledTaskResult, buildDailyReport, callModel, isBookPublishingDay, maxDemandCandidates, nextSharedDailyStudio, createUserJob, processNextUserScheduledTask, runSharedSequence, nextStudioInSequence, nextAvailableStudio, reserveUniqueContent, rejectionReplacementBlockReason };
+export { mergeBookCatalogEvidence, openLibraryBookEvidence, validateOutput, normalizeShortsPreferences, loadShortsPreferences, parseShortsCategoryResearch, shortsCategoryEvidence, localClock, isLongVideoScheduleDay, scheduledTaskResult, buildDailyReport, callModel, isBookPublishingDay, maxDemandCandidates, nextSharedDailyStudio, createUserJob, processNextUserScheduledTask, runSharedSequence, nextStudioInSequence, nextAvailableStudio, sequenceStudioAt, SEQUENCE_STEPS, shouldWaitForQuotaReset, reserveUniqueContent, rejectionReplacementBlockReason };

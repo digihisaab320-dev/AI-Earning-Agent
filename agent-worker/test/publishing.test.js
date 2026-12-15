@@ -464,3 +464,57 @@ test("Gumroad publish cannot access a draft owned by another account", async () 
     globalThis.fetch = originalFetch;
   }
 });
+
+test("publishing history returns only the authenticated account's records", async () => {
+  let owner = null;
+  const env = { DB: { prepare(sql) {
+    assert.match(sql, /FROM user_publish_jobs published/);
+    assert.match(sql, /WHERE published.user_id=\?/);
+    return { bind(userId) {
+      owner = userId;
+      return { all: async () => ({ results: [
+        { id: "pub-A", sourceJobId: "job-A", platform: "youtube", status: "published", externalUrl: "https://youtube.com/watch?v=abc" }
+      ] }) };
+    } };
+  } } };
+  const response = await routePublishing(
+    new Request("https://agent.example/v2/publishing/history"),
+    env, new URL("https://agent.example/v2/publishing/history"), { id: "user-A" }
+  );
+  assert.equal(response.status, 200);
+  assert.equal(owner, "user-A");
+  const body = await response.json();
+  assert.equal(body.history.length, 1);
+  assert.equal(body.history[0].id, "pub-A");
+});
+
+test("publishing history rejects unauthenticated access", async () => {
+  const response = await routePublishing(
+    new Request("https://agent.example/v2/publishing/history"),
+    {}, new URL("https://agent.example/v2/publishing/history"), null
+  );
+  assert.equal(response.status, 401);
+});
+
+test("Gumroad publish refuses a concurrent attempt for the same account and source job", async () => {
+  const env = { DB: { prepare(sql) {
+    return { bind() {
+      return { first: async () => {
+        if (sql.includes("FROM user_gumroad_drafts")) return {
+          id: "draft-A", source_job_id: "job-A", status: "draft", external_product_id: "product-A",
+          external_url: "https://gumroad.com/l/product-A", created_at: "2026-12-15T00:00:00Z"
+        };
+        if (sql.includes("FROM user_publish_jobs")) return { status: "uploading", external_url: null };
+        throw new Error("Unexpected SQL: " + sql);
+      } };
+    } };
+  } } };
+  const response = await routePublishing(
+    new Request("https://agent.example/v2/publishing/gumroad/drafts/draft-A/publish", {
+      method: "POST", headers: { "x-publish-confirmed": "true" }
+    }),
+    env, new URL("https://agent.example/v2/publishing/gumroad/drafts/draft-A/publish"), { id: "user-A" }
+  );
+  assert.equal(response.status, 409);
+  assert.equal((await response.json()).error, "PUBLISH_ALREADY_IN_PROGRESS");
+});

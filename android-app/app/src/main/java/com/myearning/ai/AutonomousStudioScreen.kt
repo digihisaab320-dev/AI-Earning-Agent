@@ -453,7 +453,9 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
                     runAsync {
                         val result = api.publishGumroadDraft(draftId)
                         val updated = JSONObject(selectedGumroadDraft.toString()).put("status", "published")
+                        val refreshedJobs = api.listJobs(studioKey)
                         android.os.Handler(android.os.Looper.getMainLooper()).post {
+                            jobs = refreshedJobs
                             gumroadDrafts = gumroadDrafts + (updated.optString("source_job_id") to updated)
                             message = if (result.optString("productUrl").isNotBlank()) "Gumroad product published: " + result.optString("productUrl") else "Gumroad product published."
                             busy = false
@@ -495,7 +497,9 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
                         val description = if (hashtagLine.isBlank()) baseDescription else baseDescription + "\n\n" + hashtagLine
                         val result = api.uploadYouTubeVideo(selectedPublishJob.id, file, selectedPublishJob.title, description, privacy)
                         val url = result.optString("videoUrl")
+                        val refreshedJobs = api.listJobs(studioKey)
                         android.os.Handler(android.os.Looper.getMainLooper()).post {
+                            jobs = refreshedJobs
                             message = if (url.isNotBlank()) "Published successfully: $url" else "YouTube upload completed."
                             busy = false
                         }

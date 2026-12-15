@@ -326,26 +326,43 @@ async function publishGumroadDraft(request, env, user, draftId) {
   const draft = await env.DB.prepare("SELECT * FROM user_gumroad_drafts WHERE id=? AND user_id=?").bind(draftId, user.id).first();
   if (!draft) return json({ error: "GUMROAD_DRAFT_NOT_FOUND" }, 404);
   if (draft.status === "published") return json({ ok: true, alreadyPublished: true, productUrl: draft.external_url });
+  const existingPublish = await env.DB.prepare(
+    "SELECT status,external_url FROM user_publish_jobs WHERE user_id=? AND source_job_id=? AND platform='gumroad'"
+  ).bind(user.id, draft.source_job_id).first();
+  if (existingPublish?.status === "published") return json({ ok: true, alreadyPublished: true, productUrl: existingPublish.external_url });
+  if (existingPublish && ["queued", "uploading"].includes(existingPublish.status)) return json({ error: "PUBLISH_ALREADY_IN_PROGRESS" }, 409);
   let token;
   try { token = await gumroadToken(env, user.id); }
   catch (error) { return json({ error: safe(error.message, 120) }, 409); }
+  const timestamp = new Date().toISOString();
+  const publishId = crypto.randomUUID();
+  await env.DB.prepare(
+    "INSERT OR IGNORE INTO user_publish_jobs(id,user_id,source_job_id,platform,status,idempotency_key,content_approved_at,publish_confirmed_at,external_item_id,external_url,request_metadata_json,created_at,updated_at) " +
+    "VALUES(?,?,?,'gumroad','uploading',?,?,?,?,?,?,?,?)"
+  ).bind(publishId, user.id, draft.source_job_id, user.id + ':' + draft.source_job_id + ':gumroad',
+    draft.created_at, timestamp, draft.external_product_id, draft.external_url,
+    JSON.stringify({ productName: draft.product_name, priceMinor: draft.price_minor, currency: draft.currency }), timestamp, timestamp).run();
+  await env.DB.prepare(
+    "UPDATE user_publish_jobs SET status='uploading',error_code=NULL,publish_confirmed_at=?,updated_at=? " +
+    "WHERE user_id=? AND source_job_id=? AND platform='gumroad' AND status<>'published'"
+  ).bind(timestamp, timestamp, user.id, draft.source_job_id).run();
   try {
     const enabled = await gumroadApi("/products/" + encodeURIComponent(draft.external_product_id) + "/enable", token, "PUT", null);
-    const timestamp = new Date().toISOString();
     await env.DB.prepare("UPDATE user_gumroad_drafts SET status='published',publish_confirmed_at=?,updated_at=? WHERE id=? AND user_id=?")
       .bind(timestamp, timestamp, draftId, user.id).run();
     await env.DB.prepare(
-      "INSERT INTO user_publish_jobs(id,user_id,source_job_id,platform,status,idempotency_key,content_approved_at,publish_confirmed_at,external_item_id,external_url,request_metadata_json,result_metadata_json,created_at,updated_at,completed_at) " +
-      "VALUES(?,?,?,'gumroad','published',?,?,?,?,?,?,?,?,?,?)"
-    ).bind(crypto.randomUUID(), user.id, draft.source_job_id, user.id + ':' + draft.source_job_id + ':gumroad',
-      draft.created_at, timestamp, draft.external_product_id, draft.external_url,
-      JSON.stringify({ priceMinor: draft.price_minor, currency: draft.currency }),
-      JSON.stringify({ success: enabled.success !== false }), timestamp, timestamp, timestamp).run();
+      "UPDATE user_publish_jobs SET status='published',external_item_id=?,external_url=?,result_metadata_json=?,completed_at=?,updated_at=? " +
+      "WHERE user_id=? AND source_job_id=? AND platform='gumroad'"
+    ).bind(draft.external_product_id, draft.external_url, JSON.stringify({ success: enabled.success !== false }),
+      timestamp, timestamp, user.id, draft.source_job_id).run();
     await env.DB.prepare("INSERT INTO user_audit_log(user_id,job_id,event,detail_json,created_at) VALUES(?,?,?,?,?)")
       .bind(user.id, draft.source_job_id, "gumroad_product_published", JSON.stringify({ productId: draft.external_product_id }), timestamp).run();
     return json({ ok: true, productUrl: draft.external_url, status: "published" });
   } catch (error) {
-    return json({ error: safe(error?.message || "GUMROAD_PUBLISH_FAILED", 120) }, 502);
+    const code = safe(error?.message || "GUMROAD_PUBLISH_FAILED", 120);
+    await env.DB.prepare("UPDATE user_publish_jobs SET status='failed',error_code=?,updated_at=? WHERE user_id=? AND source_job_id=? AND platform='gumroad'")
+      .bind(code, new Date().toISOString(), user.id, draft.source_job_id).run();
+    return json({ error: code }, 502);
   }
 }
 async function freshYouTubeAccessToken(env, userId) {
@@ -491,6 +508,16 @@ async function disconnectPlatform(env, user, platform) {
     .bind(user.id, "publishing_account_disconnected", JSON.stringify({ platform }), new Date().toISOString()).run();
   return json({ ok: true, disconnected: true });
 }
+async function listPublishingHistory(env, user) {
+  const rows = await env.DB.prepare(
+    "SELECT published.id,published.source_job_id AS sourceJobId,published.platform,published.status,published.error_code AS errorCode," +
+    "published.external_item_id AS externalItemId,published.external_url AS externalUrl,published.created_at AS createdAt," +
+    "published.updated_at AS updatedAt,published.completed_at AS completedAt,j.title,j.studio " +
+    "FROM user_publish_jobs published LEFT JOIN user_jobs j ON j.id=published.source_job_id AND j.user_id=published.user_id " +
+    "WHERE published.user_id=? ORDER BY COALESCE(published.completed_at,published.updated_at,published.created_at) DESC LIMIT 100"
+  ).bind(user.id).all();
+  return json({ history: rows.results || [] });
+}
 export async function routePublishing(request, env, url, user = null) {
   if (url.pathname === "/v1/publishing/youtube/callback" && request.method === "GET") return callbackYouTube(request, env, url);
   if (url.pathname === "/v1/publishing/gumroad/callback" && request.method === "GET") return callbackGumroad(request, env, url);
@@ -512,6 +539,7 @@ export async function routePublishing(request, env, url, user = null) {
       gumroadMissing, encryptionConfigured
     });
   }
+  if (url.pathname === "/v2/publishing/history" && request.method === "GET") return listPublishingHistory(env, user);
   if (url.pathname === "/v2/publishing/connections" && request.method === "GET") return json({ connections: await listConnections(env, user) });
   if (url.pathname === "/v2/publishing/youtube/connect" && request.method === "POST") return startYouTube(request, env, user);
   if (url.pathname === "/v2/publishing/gumroad/connect" && request.method === "POST") return startGumroad(request, env, user);
