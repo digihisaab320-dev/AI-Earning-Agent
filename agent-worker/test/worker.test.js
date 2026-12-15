@@ -1,7 +1,7 @@
 import test from "node:test";
 import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
-import worker, { validateOutput, mergeBookCatalogEvidence, localClock, scheduledTaskResult, buildDailyReport, isBookPublishingDay, maxDemandCandidates, processNextUserScheduledTask, remainingUserDailySlots, nextStudioInSequence, nextAvailableStudio, runSharedSequence, nextSharedDailyStudio } from "../src/index.js";
+import worker, { validateOutput, mergeBookCatalogEvidence, localClock, scheduledTaskResult, buildDailyReport, isBookPublishingDay, maxDemandCandidates, processNextUserScheduledTask, remainingUserDailySlots, nextStudioInSequence, nextAvailableStudio, runSharedSequence, nextSharedDailyStudio, rejectionReplacementBlockReason } from "../src/index.js";
 import { reserveUniqueContent } from "../src/duplicateGuard.js";
 import { trustedAccountEmails } from "../src/auth.js";
 
@@ -19,6 +19,13 @@ test("ebook catalog evidence merges Google Books and Open Library without duplic
   assert.equal(merged.length, 3);
   assert.deepEqual(merged.map(item => item.catalogSource), ["Google Books", "Google Books", "Open Library"]);
   assert.equal(merged[2].query, "personal finance");
+});
+
+test("rejection replacement respects emergency stop, paused automation, and Gemini configuration", () => {
+  assert.equal(rejectionReplacementBlockReason({ emergency_stop: 1, automation_paused: 0 }, { provider: "gemini" }), "EMERGENCY_STOP_ACTIVE");
+  assert.equal(rejectionReplacementBlockReason({ emergency_stop: 0, automation_paused: 1 }, { provider: "gemini" }), "AUTOMATION_PAUSED");
+  assert.equal(rejectionReplacementBlockReason({ emergency_stop: 0, automation_paused: 0 }, null), "GEMINI_CREDENTIAL_MISSING");
+  assert.equal(rejectionReplacementBlockReason({ emergency_stop: 0, automation_paused: 0 }, { provider: "gemini" }), null);
 });
 
 test("shared daily studio caps count approvals on the Saudi-local review date, not generated or rejected drafts", async () => {
