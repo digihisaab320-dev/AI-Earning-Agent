@@ -20,3 +20,7 @@ JOIN user_agent_settings settings ON settings.user_id=users.id
 WHERE settings.selected_provider='gemini';
 CREATE INDEX IF NOT EXISTS idx_user_ebook_monthly_due
   ON user_ebook_monthly_state(next_due_at,remaining_count);
+
+-- Prevent duplicate monthly eBook task rows if Cron invocations overlap.
+CREATE UNIQUE INDEX IF NOT EXISTS idx_user_monthly_ebook_task_dedupe
+  ON user_scheduled_tasks(user_id,reason) WHERE reason LIKE 'MONTHLY_EBOOK_BATCH:%';
