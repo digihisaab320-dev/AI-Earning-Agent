@@ -169,8 +169,9 @@ private fun MyEarningApp(
     var unlocked by remember { mutableStateOf(connectionStore.isDeviceTrusted()) }
     var pendingTradingDestination by remember { mutableStateOf(openTradingFromNotification) }
     var pendingPublishingDestination by remember { mutableStateOf(openPublishingFromOAuth) }
-    var ideas by remember { mutableStateOf(readIdeas(context)) }
-    var paused by rememberSaveable { mutableStateOf(accountPrefs(context).getBoolean("paused", true)) }
+    var ideas by remember(connectionStore.userId()) { mutableStateOf(readIdeas(context)) }
+    val agentApi = remember { AgentApiClient(connectionStore) }
+    var paused by rememberSaveable(connectionStore.userId()) { mutableStateOf(accountPrefs(context).getBoolean("paused", true)) }
 
     LaunchedEffect(openTradingFromNotification) {
         if (openTradingFromNotification) {
@@ -248,8 +249,13 @@ private fun MyEarningApp(
         ) { padding ->
             Box(Modifier.fillMaxSize().padding(padding)) {
                 when (page) {
-                    "Home" -> HomeScreen(ideas.size, paused, { page = "Research" }, { page = "Studios" }, { page = "Approvals" })
-                    "Research" -> ResearchScreen(ideas)
+                    "Home" -> HomeScreen(ideas.size, paused, agentApi, connectionStore.isConfigured(), { page = "Research" }, { page = "Studios" }, { page = "Approvals" })
+                    "Research" -> ResearchScreen(ideas, agentApi, connectionStore.isConfigured()) { idea ->
+                        if (ideas.none { it.title.equals(idea.title, ignoreCase = true) }) {
+                            ideas = ideas + idea
+                            writeIdeas(context, ideas)
+                        }
+                    }
                     "Studios" -> StudiosScreen({ page = "Book Studio" }, { page = "Product Studio" }, { page = "Shorts Studio" }, { page = "Trading" })
                     "Shorts Studio" -> AutonomousStudioScreen("YouTube Shorts Studio", { page = "Studios" }, { page = "Approvals" }, { page = "Agent Connection" })
                     "Book Studio" -> AutonomousStudioScreen("Book Publishing Studio", { page = "Studios" }, { page = "Approvals" }, { page = "Agent Connection" })
@@ -273,20 +279,70 @@ private fun MyEarningApp(
 }
 
 @Composable
-private fun HomeScreen(count: Int, paused: Boolean, research: () -> Unit, studios: () -> Unit, approvals: () -> Unit) {
+private fun HomeScreen(count: Int, paused: Boolean, api: AgentApiClient, connected: Boolean, research: () -> Unit, studios: () -> Unit, approvals: () -> Unit) {
+    var metrics by remember { mutableStateOf<JSONObject?>(null) }
+    var metricsLoading by remember { mutableStateOf(false) }
+    var metricsMessage by remember { mutableStateOf("Dashboard metrics have not been loaded.") }
+    val executor = remember { java.util.concurrent.Executors.newSingleThreadExecutor() }
+
+    fun refreshMetrics() {
+        if (!connected || metricsLoading) {
+            if (!connected) metricsMessage = "Connect your account to load private dashboard metrics."
+            return
+        }
+        metricsLoading = true
+        executor.execute {
+            try {
+                val result = api.dashboardSnapshot()
+                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                    metrics = result
+                    metricsMessage = "Updated " + result.optString("updatedAt", "")
+                    metricsLoading = false
+                }
+            } catch (error: Exception) {
+                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                    metricsMessage = error.message ?: "Dashboard metrics unavailable. Tap refresh to retry."
+                    metricsLoading = false
+                }
+            }
+        }
+    }
+    DisposableEffect(executor) { onDispose { executor.shutdownNow() } }
+    LaunchedEffect(connected) { refreshMetrics() }
+
+    val books = metrics?.optInt("publishedBooks")?.toString() ?: "—"
+    val products = metrics?.optInt("publishedProducts")?.toString() ?: "—"
+    val sales = metrics?.optInt("recordedSales")?.toString() ?: "—"
+    val awaiting = metrics?.optInt("awaitingReview") ?: 0
+
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item {
             Text("Build your publishing business", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
             Text("Research opportunities, create useful products and manage your workflow in one place.", color = Muted)
         }
         item { Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Metric("Books published", "0", Icons.Default.MenuBook, Modifier.weight(1f))
-            Metric("Products published", "0", Icons.Default.Inventory2, Modifier.weight(1f))
+            Metric("Books published", books, Icons.Default.MenuBook, Modifier.weight(1f))
+            Metric("Products published", products, Icons.Default.Inventory2, Modifier.weight(1f))
         } }
         item { Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Metric("Recorded sales", "0", Icons.Default.Payments, Modifier.weight(1f))
+            Metric("Recorded sales", sales, Icons.Default.Payments, Modifier.weight(1f))
             Metric("Research ideas", count.toString(), Icons.Default.Lightbulb, Modifier.weight(1f))
         } }
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                    Text(metricsMessage, style = MaterialTheme.typography.bodySmall, color = Muted)
+                    Text("Published counts and sales entries are read from this account only. Sales count means actual recorded ledger entries, not estimated income.", style = MaterialTheme.typography.bodySmall, color = Muted)
+                    OutlinedButton(onClick = { refreshMetrics() }, enabled = connected && !metricsLoading, modifier = Modifier.fillMaxWidth()) {
+                        if (metricsLoading) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                        else Icon(Icons.Default.Refresh, null)
+                        Spacer(Modifier.width(8.dp))
+                        Text(if (metricsLoading) "Refreshing…" else "Refresh dashboard")
+                    }
+                    if (awaiting > 0) Text("$awaiting draft(s) waiting for your review in Approval Center.", color = Purple, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
         item {
             Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -310,7 +366,7 @@ private fun HomeScreen(count: Int, paused: Boolean, research: () -> Unit, studio
                     Icon(Icons.Default.VerifiedUser, null, tint = Purple); Spacer(Modifier.width(10.dp))
                     Column(Modifier.weight(1f)) {
                         Text("Approval Center", fontWeight = FontWeight.SemiBold)
-                        Text("No public action can run without your approval.", color = Muted, style = MaterialTheme.typography.bodySmall)
+                        Text(if (awaiting > 0) "$awaiting item(s) awaiting your decision." else "No public action can run without your approval.", color = Muted, style = MaterialTheme.typography.bodySmall)
                     }
                     Icon(Icons.Default.ChevronRight, null)
                 }
@@ -336,32 +392,107 @@ private fun Metric(title: String, value: String, icon: ImageVector, modifier: Mo
 }
 
 @Composable
-private fun ResearchScreen(ideas: List<Idea>) {
-    Column(Modifier.fillMaxSize().padding(16.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("Opportunity Research", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                Text("Save ideas and compare evidence before creating.", color = Muted)
+private fun ResearchScreen(ideas: List<Idea>, api: AgentApiClient, connected: Boolean, saveIdea: (Idea) -> Unit) {
+    var researchItems by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
+    var researchStatus by remember { mutableStateOf("Research signals have not been loaded yet.") }
+    var refreshedAt by remember { mutableStateOf("") }
+    var loading by remember { mutableStateOf(false) }
+    val executor = remember { java.util.concurrent.Executors.newSingleThreadExecutor() }
+
+    fun refreshResearch() {
+        if (!connected) {
+            researchStatus = "Connect your private agent account in More → Account & AI to load live research."
+            return
+        }
+        if (loading) return
+        loading = true
+        researchStatus = "Fetching public research signals…"
+        executor.execute {
+            try {
+                val response = api.researchSnapshot()
+                val array = response.optJSONArray("ideas") ?: JSONArray()
+                val loaded = (0 until array.length()).mapNotNull { array.optJSONObject(it) }
+                val status = response.optString("status", "unknown")
+                val time = response.optString("retrievedAt", "")
+                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                    researchItems = loaded
+                    refreshedAt = time
+                    researchStatus = when (status) {
+                        "live_signals" -> "Live public trend signals loaded. These are discovery clues, not verified sales demand."
+                        "evergreen_fallback" -> "Live trend feeds were unavailable. Showing clearly labelled evergreen ideas instead."
+                        else -> "Research status: $status"
+                    }
+                    loading = false
+                }
+            } catch (error: Exception) {
+                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                    researchStatus = error.message ?: "Could not load research. Please retry."
+                    loading = false
+                }
             }
         }
-        Spacer(Modifier.height(14.dp))
-        if (ideas.isEmpty()) {
-            EmptyScreen(Icons.Default.Search, "Agent research will appear here", "No manual idea entry is needed. Demand research will appear after the secure agent backend is deployed and enabled.")
-        } else {
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                items(ideas) { idea ->
-                    Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
-                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                            Text(idea.title, fontWeight = FontWeight.Bold)
-                            Text(idea.category, color = Purple, style = MaterialTheme.typography.labelMedium)
-                            Text("Demand: ${idea.demand.ifBlank { "Not researched" }}", color = Muted, style = MaterialTheme.typography.bodySmall)
-                            Text("Competition: ${idea.competition.ifBlank { "Not researched" }}", color = Muted, style = MaterialTheme.typography.bodySmall)
-                            if (idea.source.isNotBlank()) Text("Source: ${idea.source}", color = Blue, style = MaterialTheme.typography.bodySmall)
-                            Text("Research draft • Not validated", color = Color(0xFF9A6700), style = MaterialTheme.typography.labelSmall)
-                        }
+    }
+
+    DisposableEffect(executor) {
+        onDispose { executor.shutdownNow() }
+    }
+    LaunchedEffect(connected) { refreshResearch() }
+
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        item {
+            Text("Opportunity Research", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+            Text("Fresh public signals for topic discovery across five regions. No paid research API or Gemini call is used here.", color = Muted)
+        }
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
+                Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(researchStatus, style = MaterialTheme.typography.bodyMedium)
+                    if (refreshedAt.isNotBlank()) Text("Last checked: $refreshedAt", style = MaterialTheme.typography.labelSmall, color = Muted)
+                    Button(onClick = { refreshResearch() }, enabled = connected && !loading, modifier = Modifier.fillMaxWidth()) {
+                        if (loading) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                        else Icon(Icons.Default.Refresh, null)
+                        Spacer(Modifier.width(8.dp))
+                        Text(if (loading) "Refreshing…" else "Refresh research")
                     }
                 }
             }
+        }
+        if (researchItems.isEmpty() && !loading) {
+            item {
+                EmptyScreen(Icons.Default.Search, "No live research signals yet", if (connected) "Tap Refresh research to try the public feeds again. If feeds are unavailable, the app will show an evergreen fallback when available." else "Connect the agent account to load account-scoped research.")
+            }
+        }
+        items(researchItems) { item ->
+            Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
+                Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Text(item.optString("title"), fontWeight = FontWeight.Bold)
+                    Text(item.optString("category"), color = Purple, style = MaterialTheme.typography.labelMedium)
+                    Text("Region: " + item.optString("region", "General"), style = MaterialTheme.typography.bodySmall, color = Muted)
+                    Text(item.optString("signal"), style = MaterialTheme.typography.bodySmall)
+                    Text("Competition: " + item.optString("competition"), style = MaterialTheme.typography.bodySmall, color = Muted)
+                    val source = item.optString("source")
+                    if (source.isNotBlank()) Text("Source: $source", style = MaterialTheme.typography.labelSmall, color = Blue)
+                    Text("Research only • Not verified sales demand", color = Color(0xFF9A6700), style = MaterialTheme.typography.labelSmall)
+                    OutlinedButton(onClick = { saveIdea(Idea(item.optString("title"), item.optString("category"), item.optString("signal"), item.optString("competition"), source)) }) { Text(if (ideas.any { it.title.equals(item.optString("title"), ignoreCase = true) }) "Saved" else "Save idea") }
+                }
+            }
+        }
+        if (ideas.isNotEmpty()) {
+            item { Text("Your saved ideas", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold) }
+            items(ideas) { idea ->
+                Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
+                    Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Text(idea.title, fontWeight = FontWeight.Bold)
+                        Text(idea.category, color = Purple, style = MaterialTheme.typography.labelMedium)
+                        Text("Demand: ${idea.demand.ifBlank { "Not researched" }}", color = Muted, style = MaterialTheme.typography.bodySmall)
+                        Text("Competition: ${idea.competition.ifBlank { "Not researched" }}", color = Muted, style = MaterialTheme.typography.bodySmall)
+                        if (idea.source.isNotBlank()) Text("Source: ${idea.source}", color = Blue, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+        }
+        item {
+            Text("How to read this research: Google Trends and public RSS topics are discovery signals only. MyEarning AI does not claim verified buyer intent, competitor sales, conversion rates or guaranteed income.", style = MaterialTheme.typography.bodySmall, color = Muted)
         }
     }
 }

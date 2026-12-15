@@ -1,9 +1,18 @@
 import test from "node:test";
 import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
-import worker, { validateOutput, mergeBookCatalogEvidence, localClock, scheduledTaskResult, buildDailyReport, isBookPublishingDay, maxDemandCandidates, processNextUserScheduledTask, remainingUserDailySlots, nextStudioInSequence, nextAvailableStudio, runSharedSequence, nextSharedDailyStudio, sequenceStudioAt, SEQUENCE_STEPS, shouldWaitForQuotaReset, isTransientProviderError, sequencePositionForTask, isSequenceLongVideoTask, rejectionReplacementBlockReason } from "../src/index.js";
+import worker, { validateOutput, mergeBookCatalogEvidence, localClock, scheduledTaskResult, buildDailyReport, isBookPublishingDay, maxDemandCandidates, processNextUserScheduledTask, remainingUserDailySlots, nextStudioInSequence, nextAvailableStudio, runSharedSequence, nextSharedDailyStudio, sequenceStudioAt, SEQUENCE_STEPS, shouldWaitForQuotaReset, isTransientProviderError, nextGeminiDailyReset, sequencePositionForTask, isSequenceLongVideoTask, rejectionReplacementBlockReason } from "../src/index.js";
 import { reserveUniqueContent } from "../src/duplicateGuard.js";
 import { trustedAccountEmails } from "../src/auth.js";
+
+
+test("Gemini daily reset estimate uses Pacific local midnight and handles DST transitions", () => {
+  assert.equal(nextGeminiDailyReset(new Date("2026-12-15T12:00:00Z")), "2026-12-16T08:00:00.000Z");
+  assert.equal(nextGeminiDailyReset(new Date("2026-03-07T20:00:00Z")), "2026-03-08T08:00:00.000Z");
+  assert.equal(nextGeminiDailyReset(new Date("2026-03-08T09:30:00Z")), "2026-03-09T07:00:00.000Z");
+  assert.equal(nextGeminiDailyReset(new Date("2026-10-31T19:00:00Z")), "2026-11-01T07:00:00.000Z");
+  assert.equal(nextGeminiDailyReset(new Date("2026-11-01T09:30:00Z")), "2026-11-02T08:00:00.000Z");
+});
 
 test("ebook catalog evidence merges Google Books and Open Library without duplicate titles", () => {
   const merged = mergeBookCatalogEvidence([
@@ -109,12 +118,70 @@ test("authenticated readiness endpoint reports per-account setup without exposin
   assert.equal(body.account.emailVerified, true);
   assert.equal(body.backend.encryptionKeyValid, true);
   assert.equal(body.provider.configured, true);
-  assert.deepEqual(body.aiCostPolicy, { mode: "free_only", openaiApiEnabled: false, geminiFreeTierConfirmed: true });
+  assert.deepEqual(body.aiCostPolicy, { mode: "free_only", openaiApiEnabled: false, geminiFreeTierOnlyFlagSet: true, googleCloudBillingStatus: "not_verifiable_by_worker" });
   assert.equal(body.automation.paused, true);
   assert.equal(body.ownerMigration.completed, true);
   assert.equal(body.readyForGeneration, false);
   assert.equal("apiKey" in body, false);
   assert.equal("token" in body, false);
+});
+
+test("dashboard metrics are aggregated only for the authenticated account", async () => {
+  const token = "dashboard-session-token";
+  const tokenHash = createHash("sha256").update(token).digest("base64");
+  const env = { DB: { prepare(sql) {
+    return { bind(value) { assert.equal(value, sql.includes("FROM user_sessions") ? tokenHash : "dashboard-user"); return this; },
+      first: async () => {
+        if (sql.includes("FROM user_sessions")) return { id: "dashboard-user", email: "dash@example.com" };
+        if (sql.includes("FROM user_sales_entries")) return { total: 7 };
+        if (sql.includes("FROM user_jobs")) return { total: 2 };
+        throw new Error("Unexpected first query: " + sql);
+      },
+      all: async () => ({ results: [{ studio: "book", total: 3 }, { studio: "product", total: 4 }, { studio: "shorts", total: 1 }] }) };
+  } } };
+  const response = await worker.fetch(new Request("https://agent.example/v2/dashboard", {
+    headers: { authorization: "Bearer " + token }
+  }), env);
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.equal(body.accountScoped, true);
+  assert.equal(body.publishedBooks, 3);
+  assert.equal(body.publishedProducts, 4);
+  assert.equal(body.publishedVideos, 1);
+  assert.equal(body.recordedSales, 7);
+  assert.equal(body.awaitingReview, 2);
+});
+
+test("Research endpoint returns fresh account-session public trend signals without using Gemini", async () => {
+  const originalFetch = globalThis.fetch;
+  const token = "research-session-token";
+  const tokenHash = createHash("sha256").update(token).digest("base64");
+  let feedCalls = 0;
+  globalThis.fetch = async () => {
+    feedCalls += 1;
+    return new Response("<rss><channel><title>Daily Search Trends</title><item><title>Useful new topic</title></item></channel></rss>", {
+      status: 200, headers: { "content-type": "application/rss+xml" }
+    });
+  };
+  try {
+    const env = { DB: { prepare(sql) {
+      return { bind(value) { assert.equal(value, tokenHash); return this; },
+        first: async () => sql.includes("FROM user_sessions") ? { id: "research-user", email: "research@example.com" } : null };
+    } } };
+    const response = await worker.fetch(new Request("https://agent.example/v2/research", {
+      headers: { authorization: "Bearer " + token }
+    }), env);
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.equal(body.status, "live_signals");
+    assert.equal(body.sourceCount, 5);
+    assert.equal(body.ideas.length, 1);
+    assert.equal(body.ideas[0].title, "Useful new topic");
+    assert.match(body.ideas[0].signal, /not proof of buyer intent/);
+    assert.equal(feedCalls, 5);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });
 
 test("private jobs endpoint rejects requests without bearer token", async () => {

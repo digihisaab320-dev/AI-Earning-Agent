@@ -1114,6 +1114,107 @@ function rejectionReplacementBlockReason(settings, provider) {
   if (!provider) return "GEMINI_CREDENTIAL_MISSING";
   return null;
 }
+async function getDashboardSnapshot(env, userId) {
+  const [published, sales, review] = await Promise.all([
+    env.DB.prepare(
+      "SELECT j.studio AS studio,COUNT(*) AS total FROM user_publish_jobs p " +
+      "JOIN user_jobs j ON j.id=p.source_job_id AND j.user_id=p.user_id " +
+      "WHERE p.user_id=? AND p.status='published' GROUP BY j.studio"
+    ).bind(userId).all(),
+    env.DB.prepare("SELECT COUNT(*) AS total FROM user_sales_entries WHERE user_id=?").bind(userId).first(),
+    env.DB.prepare("SELECT COUNT(*) AS total FROM user_jobs WHERE user_id=? AND status='ready_for_review'").bind(userId).first()
+  ]);
+  const counts = Object.fromEntries((published.results || []).map(row => [row.studio, Number(row.total || 0)]));
+  return {
+    publishedBooks: counts.book || 0,
+    publishedProducts: counts.product || 0,
+    publishedVideos: counts.shorts || 0,
+    recordedSales: Number(sales?.total || 0),
+    awaitingReview: Number(review?.total || 0),
+    updatedAt: now(),
+    accountScoped: true,
+    salesNote: "Recorded sales means actual ledger entries, not estimated revenue."
+  };
+}
+async function getResearchSnapshot() {
+  const feeds = await trendEvidence();
+  const ideas = [];
+  const seen = new Set();
+  for (const feed of feeds) {
+    for (const topic of feed.topics || []) {
+      const normalized = String(topic).trim().toLowerCase();
+      if (!normalized || seen.has(normalized)) continue;
+      seen.add(normalized);
+      const fallback = feed.kind === "evergreen_fallback";
+      ideas.push({
+        title: safeText(topic, 160),
+        category: fallback ? "Evergreen idea" : "Live trend signal",
+        region: feed.region || "General",
+        geo: feed.geo || null,
+        signal: fallback ? "Not a live trend; evergreen discovery idea only." : "Appears in a public Google Trends RSS feed; this is not proof of buyer intent or sales demand.",
+        competition: "Competition and verified sales are not measured by this feed.",
+        source: feed.source || null,
+        retrievedAt: feed.retrievedAt || now(),
+        kind: feed.kind || "trend_feed"
+      });
+    }
+  }
+  return {
+    status: feeds.some(feed => feed.kind === "trend_feed") ? "live_signals" : "evergreen_fallback",
+    retrievedAt: now(),
+    sourceCount: feeds.filter(feed => feed.kind === "trend_feed").length,
+    ideas: ideas.slice(0, 40),
+    limitations: [
+      "Google Trends is a discovery signal, not verified purchase intent or sales demand.",
+      "Public RSS coverage can be incomplete or temporarily unavailable.",
+      "Competition, pricing and conversion data are not verified by this research feed."
+    ]
+  };
+}
+function nextGeminiDailyReset(nowDate = new Date()) {
+  const zone = "America/Los_Angeles";
+  const parts = Object.fromEntries(new Intl.DateTimeFormat("en-US", {
+    timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit"
+  }).formatToParts(nowDate).map(part => [part.type, part.value]));
+  const nextDay = new Date(Date.UTC(Number(parts.year), Number(parts.month) - 1, Number(parts.day) + 1));
+  const localMidnightAsUtc = Date.UTC(nextDay.getUTCFullYear(), nextDay.getUTCMonth(), nextDay.getUTCDate());
+  // Determine the Pacific offset at the target local midnight, not "now";
+  // this handles a daylight-saving transition between now and the reset.
+  const offsetLabel = new Intl.DateTimeFormat("en-US", { timeZone: zone, timeZoneName: "shortOffset" })
+    .formatToParts(new Date(localMidnightAsUtc)).find(part => part.type === "timeZoneName")?.value || "GMT-8";
+  const offset = /^GMT([+-])(\d{1,2})(?::(\d{2}))?$/.exec(offsetLabel);
+  const offsetMinutes = offset ? (offset[1] === "-" ? -1 : 1) * (Number(offset[2]) * 60 + Number(offset[3] || 0)) : -480;
+  return new Date(localMidnightAsUtc - offsetMinutes * 60000).toISOString();
+}
+async function getGeminiQuotaMonitor(env, userId) {
+  const row = await env.DB.prepare(
+    "SELECT t.error_code AS task_error,j.error_code AS job_error,t.created_at AS task_created,t.finished_at AS task_finished,j.updated_at AS job_updated " +
+    "FROM user_scheduled_tasks t LEFT JOIN user_jobs j ON j.id=t.job_id AND j.user_id=t.user_id " +
+    "WHERE t.user_id=? AND (t.error_code IS NOT NULL OR j.error_code IS NOT NULL) " +
+    "ORDER BY COALESCE(j.updated_at,t.finished_at,t.created_at) DESC LIMIT 1"
+  ).bind(userId).first();
+  const errorCode = safeText(row?.job_error || row?.task_error || "", 120);
+  const isQuota = errorCode === "PROVIDER_QUOTA_EXCEEDED" || errorCode === "WAITING_FOR_FREE_QUOTA";
+  const transient = isTransientProviderError(errorCode);
+  const status = isQuota ? "quota_exhausted" : transient ? "temporary_server_error" :
+    errorCode === "PROVIDER_AUTH_FAILED" ? "authentication_error" : errorCode ? "other_error" : "no_recent_error";
+  const resetAt = nextGeminiDailyReset();
+  return {
+    provider: "gemini",
+    status,
+    lastErrorCode: errorCode || null,
+    lastErrorAt: row?.job_updated || row?.task_finished || row?.task_created || null,
+    resetAt,
+    resetTimeZone: "America/Los_Angeles",
+    resetConfidence: "estimated",
+    resetExplanation: "Gemini daily request quota is generally reset at midnight Pacific Time. Exact account/project reset metadata is not exposed by this monitor.",
+    quotaMetric: isQuota ? "not_identified_by_api_response" : null,
+    retryAfter: transient ? "Next scheduled retry (15-minute Worker Cron); this is not a quota reset." : null,
+    billingStatus: "not_verifiable_by_worker",
+    billingNote: "The Worker cannot inspect Google Cloud Billing or project eligibility. Verify billing is disabled in Google Cloud and the project is Free Tier in AI Studio before enabling generation.",
+    note: "Quota is shared by API keys belonging to the same Google Cloud project; this endpoint cannot identify whether different accounts use separate projects."
+  };
+}
 async function handleUserApi(request, env, url, user) {
   if (url.pathname === "/v2/shorts/preferences" && request.method === "GET") {
     const preferences = await loadShortsPreferences(env, user.id);
@@ -1139,6 +1240,15 @@ async function handleUserApi(request, env, url, user) {
       .bind(user.id, "shorts_preferences_saved", JSON.stringify(preferences), updatedAt).run();
     return json({ ok: true, preferences, saved: true, updatedAt });
   }
+  if (url.pathname === "/v2/dashboard" && request.method === "GET") {
+    return json(await getDashboardSnapshot(env, user.id));
+  }
+  if (url.pathname === "/v2/research" && request.method === "GET") {
+    return json(await getResearchSnapshot());
+  }
+  if (url.pathname === "/v2/quota-monitor" && request.method === "GET") {
+    return json(await getGeminiQuotaMonitor(env, user.id));
+  }
   if (url.pathname === "/v2/readiness" && request.method === "GET") {
     const [settings, credentials, migration] = await Promise.all([
       env.DB.prepare("SELECT automation_paused,emergency_stop,selected_provider,fallback_provider,updated_at FROM user_agent_settings WHERE user_id=?")
@@ -1158,7 +1268,7 @@ async function handleUserApi(request, env, url, user) {
       ok: true,
       account: { id: user.id, email: user.email, emailVerified: true },
       backend: { databaseBound: Boolean(env.DB), encryptionKeyValid },
-      aiCostPolicy: { mode: "free_only", openaiApiEnabled: false, geminiFreeTierConfirmed: env.GEMINI_FREE_TIER_ONLY === "true" },
+      aiCostPolicy: { mode: "free_only", openaiApiEnabled: false, geminiFreeTierOnlyFlagSet: env.GEMINI_FREE_TIER_ONLY === "true", googleCloudBillingStatus: "not_verifiable_by_worker" },
       provider: {
         selected: selectedProvider,
         fallback: settings?.fallback_provider || null,
@@ -1494,4 +1604,4 @@ export default {
   }
 };
 
-export { mergeBookCatalogEvidence, openLibraryBookEvidence, validateOutput, normalizeShortsPreferences, loadShortsPreferences, parseShortsCategoryResearch, shortsCategoryEvidence, localClock, isLongVideoScheduleDay, scheduledTaskResult, buildDailyReport, callModel, isBookPublishingDay, maxDemandCandidates, nextSharedDailyStudio, createUserJob, processNextUserScheduledTask, runSharedSequence, nextStudioInSequence, nextAvailableStudio, sequenceStudioAt, SEQUENCE_STEPS, shouldWaitForQuotaReset, isTransientProviderError, sequencePositionForTask, isSequenceLongVideoTask, reserveUniqueContent, rejectionReplacementBlockReason };
+export { mergeBookCatalogEvidence, openLibraryBookEvidence, validateOutput, normalizeShortsPreferences, loadShortsPreferences, parseShortsCategoryResearch, shortsCategoryEvidence, localClock, isLongVideoScheduleDay, scheduledTaskResult, buildDailyReport, callModel, isBookPublishingDay, maxDemandCandidates, nextSharedDailyStudio, createUserJob, processNextUserScheduledTask, runSharedSequence, nextStudioInSequence, nextAvailableStudio, sequenceStudioAt, SEQUENCE_STEPS, shouldWaitForQuotaReset, isTransientProviderError, nextGeminiDailyReset, sequencePositionForTask, isSequenceLongVideoTask, reserveUniqueContent, rejectionReplacementBlockReason };

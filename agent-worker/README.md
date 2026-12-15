@@ -4,13 +4,13 @@ A Cloudflare Worker + D1 orchestration service for autonomous draft generation. 
 
 ## Safety and operating model
 
-- New accounts use verified email/password registration and opaque 30-day sessions. Passwords are PBKDF2-hashed; session tokens are stored hashed in D1 and revoked on logout or password reset. Unverified accounts cannot sign in or call authenticated APIs.
+- The personal Android app uses the private passphrase-account flow. Successful sign-in issues an opaque session token; Android protects it with Keystore. User data and provider credentials remain scoped to the authenticated account. Legacy email/password verification routes are retained only where applicable; do not treat the old email-registration description as the current setup flow.
 - Every user's jobs, schedules, limits, audit records, controls and provider credentials are scoped by their account ID. Android local workspaces, finance records, ideas, trade journal, pause settings and sync notification history use a per-account preference namespace.
 - Strict zero-cost generation policy: Gemini Free Tier only. OpenAI API generation is blocked, OpenAI keys cannot be saved or selected, and there is no paid fallback, auto-recharge or paid-credit path. Each account can save its own Gemini key, encrypted with a Worker Secret; keys are never returned to Android and are never shared with another account.
 - Gemini generation and provider connection tests remain fail-closed unless `GEMINI_FREE_TIER_ONLY=true`. Set that flag only after verifying the key belongs to a Google project with Cloud Billing disabled and free-tier-only access. If the free quota is exhausted or the provider returns a quota error, work pauses/queues; it must not switch to a paid tier. Cloudflare/Brevo infrastructure still has separate service limits and may have costs, so the entire ecosystem is not guaranteed permanently free.
-- Generation creates drafts only. Approving a draft does not publish it. Publishing adapters are intentionally absent; uploads, account changes, price changes and payments require separate explicit user approval and supported official APIs.
+- Generation creates drafts only. Approval Center decisions do not automatically publish. YouTube upload and Gumroad draft/publish adapters exist, but each account must complete its own OAuth connection and every public/publishing action requires a separate explicit confirmation. No automatic publishing is permitted.
 - Trend RSS and Google Books catalog metadata are discovery signals, not verified sales demand. Output remains non-publishable until human fact, rights and final media checks pass.
-- The user queue schedules one 40-second five-scene Short daily, books on a three-day cadence, and demand-based digital product opportunities. Each user has a daily job ceiling (MAX_DAILY_JOBS, default 20); a shared sequential queue and fair account rotation avoid concurrent heavy jobs. Actual output depends on evidence, provider quota and free Worker capacity.
+- Main generation sequence: two digital products, then one YouTube Short, then one YouTube long video, repeating. Only one heavy generation task runs at a time; the next task waits until the current task completes or reaches review-ready. Two eBooks per account are scheduled every 30 days outside the main sequence. Cron runs every 15 minutes; quota exhaustion waits for the next eligible reset/retry. Actual output depends on evidence, provider quota and free Worker capacity.
 - The server-side automation pause defaults to paused. The user must configure a provider and explicitly unpause from Android. Emergency stop blocks scheduled generation; clearing it leaves automation paused until separately resumed.
 - The legacy owner queue and data remain in place until the owner migration is explicitly run. The migration copies data into the owner's account, preserves legacy rows, preserves the existing Gemini key, and pauses legacy automation to prevent duplicate processing. The migration is idempotent and requires a private one-time token.
 - Android renders Short slide visuals plus device TTS to MP4. Books are exported as Markdown, PDF and EPUB in a ZIP; digital product files are packaged in a ZIP. This is not photorealistic AI video or stock footage.
@@ -42,7 +42,7 @@ Also required:
 - Cloudflare API token with minimum Workers Scripts Edit and D1 Edit permissions; never use the Global API Key.
 - Cron Trigger */15 * * * *.
 
-The deployment workflow applies schema.sql and all additive migrations 0002 through 0005 before deploying. Do not manually run the deployment workflow or apply production migrations until the feature branch is reviewed and the owner has explicitly approved the rollout.
+The deployment workflow applies schema.sql and additive migrations 0002 through 0014 before deploying. It is manual-only; do not run it until the owner approves the reviewed rollout. Do not manually run the deployment workflow or apply production migrations until the feature branch is reviewed and the owner has explicitly approved the rollout.
 
 ## Current rollout status
 
@@ -50,7 +50,7 @@ The deployment workflow applies schema.sql and all additive migrations 0002 thro
 - Android local workspaces and history are namespaced by account; first sign-in claims existing local-only preferences once, then clears the unscoped preference file so another account cannot inherit them.
 - Automated checks cover schema and migration isolation, repeat-safe owner migration, authentication/rate limits, provider-key privacy, Gemini free-tier gating, OpenAI blocking, user job isolation and scheduler fairness.
 - Email ownership verification and password recovery are implemented on the feature branch. New registrations require a verified Brevo transactional sender; password reset uses one-time, expiring links and revokes existing sessions. Do not advertise unrestricted public registration until the email provider is configured and end-to-end delivery and security checks pass.
-- The feature branch has not been merged or deployed. Production D1 data and the live Worker have not been changed. Do not publish the APK until Android tests/build and deployed end-to-end checks pass.
+- Treat every new feature branch as unshipped until its PR is merged, the manual Worker deployment succeeds, production D1 migrations are confirmed, and the Android release build is verified. CI success alone does not prove production configuration or OAuth connectivity.
 
 ## API
 

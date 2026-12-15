@@ -1,6 +1,9 @@
 package com.myearning.ai
 
 import android.content.Context
+import android.content.BroadcastReceiver
+import android.content.Intent
+import android.content.IntentFilter
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -8,6 +11,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.core.content.ContextCompat
 import android.os.Handler
 import android.os.Looper
 import java.util.concurrent.Executors
@@ -83,7 +87,67 @@ fun ApprovalCenterScreen(openStudio: (String) -> Unit) {
     var reviewingId by remember { mutableStateOf<String?>(null) }
     var shortPreviews by remember { mutableStateOf<Map<String, File>>(emptyMap()) }
     var preparingShorts by remember { mutableStateOf<Set<String>>(emptySet()) }
-    var selectedShortPreview by remember { mutableStateOf<Pair<String, File>?>(null) }
+    var longPreviews by remember { mutableStateOf<Map<String, File>>(emptyMap()) }
+    var preparingLongVideos by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var selectedVideoPreview by remember { mutableStateOf<Triple<String, File, Boolean>?>(null) }
+
+    fun prepareJobPreview(job: AgentJob) {
+        val artifact = job.artifact ?: return
+        val isLongVideo = artifact.optJSONObject("output")?.optString("format") == "youtube_long"
+        if (isLongVideo) {
+            val saved = try {
+                context.getSharedPreferences(LongVideoRenderService.PREFS, Context.MODE_PRIVATE)
+                    .getString(LongVideoRenderService.RESULT_PREFIX + job.id, null)?.let { JSONObject(it) }
+            } catch (_: Exception) { null }
+            val savedFile = saved?.optString("filePath").orEmpty().takeIf { it.isNotBlank() }?.let(::File)
+            if (saved?.optString("status") == "complete" && savedFile?.isFile == true && savedFile.length() > 300_000L) {
+                longPreviews = longPreviews + (job.id to savedFile)
+                preparingLongVideos = preparingLongVideos - job.id
+                return
+            }
+            if (job.id in longPreviews || job.id in preparingLongVideos) return
+            preparingLongVideos = preparingLongVideos + job.id
+            try {
+                LongVideoRenderService.start(context, job.id, artifact)
+            } catch (error: Exception) {
+                preparingLongVideos = preparingLongVideos - job.id
+                serverMessage = error.message ?: "Long-video preview could not start."
+            }
+        } else {
+            if (job.id in shortPreviews || job.id in preparingShorts) return
+            preparingShorts = preparingShorts + job.id
+            executor.execute {
+                ShortVideoRenderer(context).render(artifact) { file, result ->
+                    Handler(Looper.getMainLooper()).post {
+                        preparingShorts = preparingShorts - job.id
+                        if (file != null) shortPreviews = shortPreviews + (job.id to file)
+                        else serverMessage = "Short preview preparation: $result"
+                    }
+                }
+            }
+        }
+    }
+
+    DisposableEffect(context) {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                if (intent?.action != LongVideoRenderService.ACTION_RESULT) return
+                val jobId = intent.getStringExtra(LongVideoRenderService.EXTRA_JOB_ID) ?: return
+                val status = intent.getStringExtra(LongVideoRenderService.EXTRA_STATUS).orEmpty()
+                val message = intent.getStringExtra(LongVideoRenderService.EXTRA_MESSAGE).orEmpty()
+                val path = intent.getStringExtra(LongVideoRenderService.EXTRA_FILE_PATH).orEmpty()
+                preparingLongVideos = preparingLongVideos - jobId
+                val file = path.takeIf { it.isNotBlank() }?.let(::File)
+                if (status == "complete" && file?.isFile == true && file.length() > 300_000L) {
+                    longPreviews = longPreviews + (jobId to file)
+                } else {
+                    serverMessage = "Long-video preview: " + message
+                }
+            }
+        }
+        ContextCompat.registerReceiver(context, receiver, IntentFilter(LongVideoRenderService.ACTION_RESULT), ContextCompat.RECEIVER_NOT_EXPORTED)
+        onDispose { context.unregisterReceiver(receiver) }
+    }
 
     fun loadServerReviews() {
         if (!store.isConfigured()) {
@@ -103,19 +167,7 @@ fun ApprovalCenterScreen(openStudio: (String) -> Unit) {
                     val approvedCount = allJobs.count { it.reviewDecision == "approved" }
                     serverMessage = "$pendingCount draft(s) waiting for review • $approvedCount approved and awaiting next step."
                     serverLoading = false
-                    allJobs.filter { it.studio == "shorts" && it.artifact != null && it.id !in shortPreviews && it.id !in preparingShorts }
-                        .forEach { job ->
-                            preparingShorts = preparingShorts + job.id
-                            executor.execute {
-                                ShortVideoRenderer(context).render(job.artifact!!) { file, result ->
-                                    Handler(Looper.getMainLooper()).post {
-                                        preparingShorts = preparingShorts - job.id
-                                        if (file != null) shortPreviews = shortPreviews + (job.id to file)
-                                        else serverMessage = "Short preview preparation: $result"
-                                    }
-                                }
-                            }
-                        }
+                    allJobs.filter { it.studio == "shorts" && it.artifact != null }.forEach { prepareJobPreview(it) }
                 }
             } catch (error: Exception) {
                 Handler(Looper.getMainLooper()).post {
@@ -144,19 +196,7 @@ fun ApprovalCenterScreen(openStudio: (String) -> Unit) {
                     } else {
                         "Draft rejected. Replacement was not generated: " + reviewResult.optString("replacementReason", "check agent connection and provider settings")
                     }
-                    allJobs.filter { it.studio == "shorts" && it.artifact != null && it.id !in shortPreviews && it.id !in preparingShorts }
-                        .forEach { replacementJob ->
-                            preparingShorts = preparingShorts + replacementJob.id
-                            executor.execute {
-                                ShortVideoRenderer(context).render(replacementJob.artifact!!) { file, result ->
-                                    Handler(Looper.getMainLooper()).post {
-                                        preparingShorts = preparingShorts - replacementJob.id
-                                        if (file != null) shortPreviews = shortPreviews + (replacementJob.id to file)
-                                        else serverMessage = "Replacement Short preview: $result"
-                                    }
-                                }
-                            }
-                        }
+                    allJobs.filter { it.studio == "shorts" && it.artifact != null }.forEach { prepareJobPreview(it) }
                 }
             } catch (error: Exception) {
                 Handler(Looper.getMainLooper()).post {
@@ -209,17 +249,22 @@ fun ApprovalCenterScreen(openStudio: (String) -> Unit) {
                     Text("Status: Waiting for content review", fontWeight = FontWeight.SemiBold)
                     job.artifact?.let { artifact ->
                         if (job.studio == "shorts") {
-                            val previewFile = shortPreviews[job.id]
+                            val isLongVideo = artifact.optJSONObject("output")?.optString("format") == "youtube_long"
+                            val previewFile = if (isLongVideo) longPreviews[job.id] else shortPreviews[job.id]
                             when {
                                 previewFile != null -> Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    ShortVideoPreview(previewFile, autoPlay = false)
-                                    OutlinedButton(onClick = { selectedShortPreview = job.id to previewFile }, modifier = Modifier.fillMaxWidth()) {
+                                    ShortVideoPreview(previewFile, autoPlay = false, landscape = isLongVideo)
+                                    OutlinedButton(onClick = { selectedVideoPreview = Triple(job.id, previewFile, isLongVideo) }, modifier = Modifier.fillMaxWidth()) {
                                         Icon(Icons.Default.OpenInFull, null); Spacer(Modifier.width(8.dp)); Text("Play full screen")
                                     }
                                 }
-                                job.id in preparingShorts -> {
+                                isLongVideo && job.id in preparingLongVideos -> {
                                     LinearProgressIndicator(Modifier.fillMaxWidth())
-                                    Text("Preparing playable video preview…", style = MaterialTheme.typography.bodySmall)
+                                    Text("Preparing long-video preview in the background…", style = MaterialTheme.typography.bodySmall)
+                                }
+                                !isLongVideo && job.id in preparingShorts -> {
+                                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                                    Text("Preparing playable Short preview…", style = MaterialTheme.typography.bodySmall)
                                 }
                                 else -> Text("Video preview is not available yet. Refresh to retry.", style = MaterialTheme.typography.bodySmall)
                             }
@@ -286,17 +331,17 @@ fun ApprovalCenterScreen(openStudio: (String) -> Unit) {
             }
         }
     }
-    selectedShortPreview?.let { (jobId, previewFile) ->
-        androidx.compose.ui.window.Dialog(onDismissRequest = { selectedShortPreview = null }, properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+    selectedVideoPreview?.let { (jobId, previewFile, isLongVideo) ->
+        androidx.compose.ui.window.Dialog(onDismissRequest = { selectedVideoPreview = null }, properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
             Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
                 Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("YouTube Short preview", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                        IconButton(onClick = { selectedShortPreview = null }) { Icon(Icons.Default.Close, contentDescription = "Close full-screen preview") }
+                        Text(if (isLongVideo) "YouTube Long Video preview" else "YouTube Short preview", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                        IconButton(onClick = { selectedVideoPreview = null }) { Icon(Icons.Default.Close, contentDescription = "Close full-screen preview") }
                     }
                     Text("Job: $jobId", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = androidx.compose.ui.Alignment.Center) {
-                        ShortVideoPreview(previewFile, autoPlay = false)
+                        ShortVideoPreview(previewFile, autoPlay = false, landscape = isLongVideo)
                     }
                     Text("Use the video controls to play, pause and review before approving.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
