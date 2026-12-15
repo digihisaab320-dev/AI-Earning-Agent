@@ -819,7 +819,7 @@ async function runSharedSequence(env) {
     // Create monthly eBook batches independently for each active Gemini account.
     await env.DB.prepare(
       "INSERT OR IGNORE INTO user_ebook_monthly_state(user_id,next_due_at,remaining_count,cycle_number,updated_at) " +
-      "SELECT settings.user_id,datetime('now','+30 days'),0,0,? FROM user_agent_settings settings " +
+      "SELECT settings.user_id,strftime('%Y-%m-%dT%H:%M:%SZ','now','+30 days'),0,0,? FROM user_agent_settings settings " +
       "JOIN users ON users.id=settings.user_id WHERE settings.selected_provider='gemini'"
     ).bind(now()).run();
     const dueBatch = await env.DB.prepare(
@@ -917,7 +917,7 @@ async function runSharedSequence(env) {
         .bind(nextPosition, nextStudio, userId, now()).run();
       await env.DB.prepare("UPDATE user_agent_settings SET updated_at=? WHERE user_id=?").bind(now(), userId).run();
       await env.DB.prepare("INSERT INTO user_audit_log(user_id,job_id,event,detail_json,created_at) VALUES(?,?,?,?,?)")
-        .bind(userId, job.id, "shared_sequence_deliverable_ready", JSON.stringify({ studio, sequence: STUDIO_SEQUENCE }), now()).run();
+        .bind(userId, job.id, "shared_sequence_deliverable_ready", JSON.stringify({ studio, sequence: SEQUENCE_STEPS }), now()).run();
       return { status: "completed", studio, jobId: job.id, nextStudio };
     }
 
