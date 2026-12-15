@@ -17,6 +17,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 
 private fun prefs(context: Context) = accountPrefs(context)
 
@@ -80,6 +81,9 @@ fun ApprovalCenterScreen(openStudio: (String) -> Unit) {
     var serverLoading by remember { mutableStateOf(false) }
     var serverMessage by remember { mutableStateOf(if (connected) "Loading generated content for review…" else "Connect your existing agent account to see generated content reviews here.") }
     var reviewingId by remember { mutableStateOf<String?>(null) }
+    var shortPreviews by remember { mutableStateOf<Map<String, File>>(emptyMap()) }
+    var preparingShorts by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var selectedShortPreview by remember { mutableStateOf<Pair<String, File>?>(null) }
 
     fun loadServerReviews() {
         if (!store.isConfigured()) {
@@ -99,6 +103,19 @@ fun ApprovalCenterScreen(openStudio: (String) -> Unit) {
                     val approvedCount = allJobs.count { it.reviewDecision == "approved" }
                     serverMessage = "$pendingCount draft(s) waiting for review • $approvedCount approved and awaiting next step."
                     serverLoading = false
+                    allJobs.filter { it.studio == "shorts" && it.artifact != null && it.id !in shortPreviews && it.id !in preparingShorts }
+                        .forEach { job ->
+                            preparingShorts = preparingShorts + job.id
+                            executor.execute {
+                                ShortVideoRenderer(context).render(job.artifact!!) { file, result ->
+                                    Handler(Looper.getMainLooper()).post {
+                                        preparingShorts = preparingShorts - job.id
+                                        if (file != null) shortPreviews = shortPreviews + (job.id to file)
+                                        else serverMessage = "Short preview preparation: $result"
+                                    }
+                                }
+                            }
+                        }
                 }
             } catch (error: Exception) {
                 Handler(Looper.getMainLooper()).post {
@@ -113,14 +130,33 @@ fun ApprovalCenterScreen(openStudio: (String) -> Unit) {
         reviewingId = job.id
         executor.execute {
             try {
-                api.review(job.id, approve)
+                val reviewResult = api.review(job.id, approve)
                 val allJobs = listOf("book", "product", "shorts").flatMap { api.listJobs(it) }
                     .filter { it.status == "ready_for_review" && it.reviewDecision != "rejected" }
                     .sortedByDescending { it.id }
                 Handler(Looper.getMainLooper()).post {
                     serverJobs = allJobs
                     reviewingId = null
-                    serverMessage = if (approve) "Draft approved for the next step. Publishing still requires a separate confirmation." else "Draft rejected."
+                    serverMessage = if (approve) {
+                        "Draft approved. Today's studio limit is now consumed; publishing still requires separate confirmation."
+                    } else if (reviewResult.optBoolean("replacementQueued")) {
+                        "Draft rejected. A fresh replacement draft has been generated and added to Approval Center."
+                    } else {
+                        "Draft rejected. Replacement was not generated: " + reviewResult.optString("replacementReason", "check agent connection and provider settings")
+                    }
+                    allJobs.filter { it.studio == "shorts" && it.artifact != null && it.id !in shortPreviews && it.id !in preparingShorts }
+                        .forEach { replacementJob ->
+                            preparingShorts = preparingShorts + replacementJob.id
+                            executor.execute {
+                                ShortVideoRenderer(context).render(replacementJob.artifact!!) { file, result ->
+                                    Handler(Looper.getMainLooper()).post {
+                                        preparingShorts = preparingShorts - replacementJob.id
+                                        if (file != null) shortPreviews = shortPreviews + (replacementJob.id to file)
+                                        else serverMessage = "Replacement Short preview: $result"
+                                    }
+                                }
+                            }
+                        }
                 }
             } catch (error: Exception) {
                 Handler(Looper.getMainLooper()).post {
@@ -171,6 +207,26 @@ fun ApprovalCenterScreen(openStudio: (String) -> Unit) {
                     Text(job.studio.replace('_', ' ').uppercase(), color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelSmall)
                     if (job.summary.isNotBlank()) Text(job.summary, style = MaterialTheme.typography.bodySmall)
                     Text("Status: Waiting for content review", fontWeight = FontWeight.SemiBold)
+                    job.artifact?.let { artifact ->
+                        if (job.studio == "shorts") {
+                            val previewFile = shortPreviews[job.id]
+                            when {
+                                previewFile != null -> Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    ShortVideoPreview(previewFile, autoPlay = false)
+                                    OutlinedButton(onClick = { selectedShortPreview = job.id to previewFile }, modifier = Modifier.fillMaxWidth()) {
+                                        Icon(Icons.Default.OpenInFull, null); Spacer(Modifier.width(8.dp)); Text("Play full screen")
+                                    }
+                                }
+                                job.id in preparingShorts -> {
+                                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                                    Text("Preparing playable video preview…", style = MaterialTheme.typography.bodySmall)
+                                }
+                                else -> Text("Video preview is not available yet. Refresh to retry.", style = MaterialTheme.typography.bodySmall)
+                            }
+                        } else {
+                            ArtifactPreview(job.studio, artifact)
+                        }
+                    } ?: Text("Full content preview is not available for this draft.", style = MaterialTheme.typography.bodySmall)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(onClick = { reviewServerJob(job, true) }, enabled = reviewingId == null, modifier = Modifier.weight(1f)) { Text(if (reviewingId == job.id) "Saving…" else "Approve draft") }
                         OutlinedButton(onClick = { reviewServerJob(job, false) }, enabled = reviewingId == null, modifier = Modifier.weight(1f)) { Text("Reject") }
@@ -226,6 +282,23 @@ fun ApprovalCenterScreen(openStudio: (String) -> Unit) {
                         Button(onClick = { updateApproval(context, item.optString("id"), "Approved for next-step review"); refresh++ }) { Text("Approve note") }
                         OutlinedButton(onClick = { updateApproval(context, item.optString("id"), "Rejected"); refresh++ }) { Text("Reject note") }
                     }
+                }
+            }
+        }
+    }
+    selectedShortPreview?.let { (jobId, previewFile) ->
+        androidx.compose.ui.window.Dialog(onDismissRequest = { selectedShortPreview = null }, properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+            Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
+                Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("YouTube Short preview", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                        IconButton(onClick = { selectedShortPreview = null }) { Icon(Icons.Default.Close, contentDescription = "Close full-screen preview") }
+                    }
+                    Text("Job: $jobId", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = androidx.compose.ui.Alignment.Center) {
+                        ShortVideoPreview(previewFile, autoPlay = false)
+                    }
+                    Text("Use the video controls to play, pause and review before approving.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }

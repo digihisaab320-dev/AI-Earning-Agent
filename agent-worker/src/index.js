@@ -383,6 +383,9 @@ async function generateJob(env, job) {
     } else {
       prompt = common + `\nCreate a practical digital product for this selected opportunity: "${topic}". Regional trends, if present, are limited discovery signals; broader news is not regional trend evidence. If only evergreen fallback ideas are available, clearly label the workflow evergreen and disclose that live trend evidence was unavailable. It must address a specific problem. Do not claim proven demand. Create complete usable source files, not merely an idea. Provide at least 2 files with file names and full contents; prefer CSV/Markdown/HTML templates that are genuinely usable. JSON fields: title,summary,customerProblem,audience,files(array name/mime/content),instructions,listingDescription,keywords(array),qaChecklist(array),limitations(array).`;
     }
+    if (job.avoidPrevious) {
+      prompt += "\nIMPORTANT REJECTION FEEDBACK: The previous draft was rejected. Do NOT reuse or lightly rephrase this concept, title, hook, audience angle, or structure. Choose a clearly different topic and deliverable. Rejected draft context (avoid, do not reproduce): " + safeText(job.avoidPrevious, 1200);
+    }
     let generated = null;
     let duplicateCheck = null;
     for (let attempt = 0; attempt < 3; attempt++) {
@@ -714,13 +717,19 @@ async function retryUserJob(env, userId, jobId, topic) {
 }
 const SHARED_DAILY_STUDIO_LIMITS = Object.freeze({ product: 2, shorts: 1, book: 1 });
 async function nextSharedDailyStudio(env, userId, localDate, startingStudio = "product") {
-  const rows = await env.DB.prepare(
-    "SELECT studio,COUNT(*) AS total FROM user_scheduled_tasks WHERE user_id=? AND local_date=? GROUP BY studio"
+  // Daily caps are consumed by approvals, not by rejected drafts. Keep one
+  // unreviewed draft per studio in flight so the scheduler cannot flood the inbox.
+  const approvedRows = await env.DB.prepare(
+    "SELECT studio,COUNT(*) AS total FROM user_jobs WHERE user_id=? AND review_decision='approved' AND date(reviewed_at,'+3 hours')=? GROUP BY studio"
   ).bind(userId, localDate).all();
-  const counts = new Map((rows.results || []).map(row => [row.studio, Number(row.total || 0)]));
+  const approved = new Map((approvedRows.results || []).map(row => [row.studio, Number(row.total || 0)]));
+  const pendingRows = await env.DB.prepare(
+    "SELECT DISTINCT studio FROM user_jobs WHERE user_id=? AND status='ready_for_review' AND COALESCE(review_decision,'')=''"
+  ).bind(userId).all();
+  const pending = new Set((pendingRows.results || []).map(row => row.studio));
   const start = STUDIO_SEQUENCE.indexOf(startingStudio);
   const ordered = STUDIO_SEQUENCE.map((_, index) => STUDIO_SEQUENCE[(Math.max(0, start) + index) % STUDIO_SEQUENCE.length]);
-  return ordered.find(name => Number(counts.get(name) || 0) < SHARED_DAILY_STUDIO_LIMITS[name]) || null;
+  return ordered.find(name => Number(approved.get(name) || 0) < SHARED_DAILY_STUDIO_LIMITS[name] && !pending.has(name)) || null;
 }
 async function runSharedSequence(env) {
   const clock = localClock(); // Date stamp only; generation is not restricted by local time.
@@ -942,6 +951,12 @@ async function migrateOwnerData(request, env, user) {
   });
 }
 
+function rejectionReplacementBlockReason(settings, provider) {
+  if (Number(settings?.emergency_stop || 0) !== 0) return "EMERGENCY_STOP_ACTIVE";
+  if (Number(settings?.automation_paused || 0) !== 0) return "AUTOMATION_PAUSED";
+  if (!provider) return "GEMINI_CREDENTIAL_MISSING";
+  return null;
+}
 async function handleUserApi(request, env, url, user) {
   if (url.pathname === "/v2/shorts/preferences" && request.method === "GET") {
     const preferences = await loadShortsPreferences(env, user.id);
@@ -1164,13 +1179,41 @@ async function handleUserApi(request, env, url, user) {
     } catch { return json({ error: "INVALID_JSON" }, 400); }
     const decision = body?.decision === "approve" ? "approved" : body?.decision === "reject" ? "rejected" : "";
     if (!decision) return json({ error: "INVALID_REVIEW_DECISION" }, 400);
-    const existing = await env.DB.prepare("SELECT status FROM user_jobs WHERE id=? AND user_id=?").bind(match[1], user.id).first();
-    if (!existing || existing.status !== "ready_for_review") return json({ error: "JOB_NOT_READY_FOR_REVIEW" }, 409);
-    await env.DB.prepare("UPDATE user_jobs SET status=?,review_decision=?,reviewed_at=?,updated_at=? WHERE id=? AND user_id=?")
-      .bind(decision === "approved" ? "ready_for_review" : "rejected", decision, now(), now(), match[1], user.id).run();
+    const existing = await env.DB.prepare("SELECT status,studio,title,summary,artifact_json,review_decision FROM user_jobs WHERE id=? AND user_id=?").bind(match[1], user.id).first();
+    if (!existing || existing.status !== "ready_for_review" || existing.review_decision) return json({ error: "JOB_NOT_READY_FOR_REVIEW" }, 409);
+    const reviewedAt = now();
+    const reviewUpdate = await env.DB.prepare("UPDATE user_jobs SET status=?,review_decision=?,reviewed_at=?,updated_at=? WHERE id=? AND user_id=? AND status='ready_for_review' AND review_decision IS NULL")
+      .bind(decision === "approved" ? "ready_for_review" : "rejected", decision, reviewedAt, reviewedAt, match[1], user.id).run();
+    if (Number(reviewUpdate.meta?.changes || 0) !== 1) return json({ error: "JOB_ALREADY_REVIEWED" }, 409);
     await env.DB.prepare("INSERT INTO user_audit_log(user_id,job_id,event,detail_json,created_at) VALUES(?,?,?,?,?)")
       .bind(user.id, match[1], "content_reviewed", JSON.stringify({ decision, note: "Approval covers content review only; it does not authorize publishing." }), now()).run();
-    return json({ ok: true, decision, publishingAuthorized: false });
+    let replacement = null;
+    let replacementReason = null;
+    if (decision === "rejected") {
+      const settings = await env.DB.prepare("SELECT emergency_stop,automation_paused FROM user_agent_settings WHERE user_id=?").bind(user.id).first();
+      const provider = await env.DB.prepare("SELECT provider FROM provider_credentials WHERE user_id=? AND provider='gemini'").bind(user.id).first();
+      const blockedReason = rejectionReplacementBlockReason(settings, provider);
+      if (blockedReason) {
+        replacementReason = blockedReason;
+      } else {
+        let rejectedArtifact = {};
+        try { rejectedArtifact = JSON.parse(existing.artifact_json || "{}"); } catch {}
+        const rejectedOutput = rejectedArtifact.output || {};
+        const avoidPrevious = JSON.stringify({ title: existing.title, summary: existing.summary, topic: rejectedOutput.topic || rejectedOutput.title || "" });
+        const replacementJob = {
+          id: id(), user_id: user.id, studio: existing.studio,
+          triggerType: "daily_schedule", topicHint: "", avoidPrevious, status: "queued", title: "", summary: ""
+        };
+        await env.DB.prepare("INSERT INTO user_jobs(id,user_id,studio,trigger_type,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?)")
+          .bind(replacementJob.id, user.id, replacementJob.studio, "daily_schedule", "queued", now(), now()).run();
+        await auditJob(env, replacementJob, "rejection_replacement_created", { rejectedJobId: match[1], studio: existing.studio });
+        await generateJob(env, replacementJob);
+        replacement = await getJob(env, replacementJob.id, user.id);
+        if (replacement?.status !== "ready_for_review") replacementReason = replacement?.errorCode || "REPLACEMENT_GENERATION_FAILED";
+      }
+    }
+    const replacementQueued = replacement?.status === "ready_for_review";
+    return json({ ok: true, decision, replacementQueued, replacement, replacementReason, publishingAuthorized: false });
   }
   return json({ error: "NOT_FOUND" }, 404);
 }
@@ -1287,4 +1330,4 @@ export default {
   }
 };
 
-export { mergeBookCatalogEvidence, openLibraryBookEvidence, validateOutput, normalizeShortsPreferences, loadShortsPreferences, parseShortsCategoryResearch, shortsCategoryEvidence, localClock, scheduledTaskResult, buildDailyReport, callModel, isBookPublishingDay, maxDemandCandidates, nextSharedDailyStudio, createUserJob, processNextUserScheduledTask, runSharedSequence, nextStudioInSequence, nextAvailableStudio, reserveUniqueContent };
+export { mergeBookCatalogEvidence, openLibraryBookEvidence, validateOutput, normalizeShortsPreferences, loadShortsPreferences, parseShortsCategoryResearch, shortsCategoryEvidence, localClock, scheduledTaskResult, buildDailyReport, callModel, isBookPublishingDay, maxDemandCandidates, nextSharedDailyStudio, createUserJob, processNextUserScheduledTask, runSharedSequence, nextStudioInSequence, nextAvailableStudio, reserveUniqueContent, rejectionReplacementBlockReason };

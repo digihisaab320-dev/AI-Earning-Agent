@@ -499,7 +499,7 @@ private fun ResearchEvidence(artifact: JSONObject) {
 
 
 @Composable
-private fun ShortVideoPreview(file: File) {
+fun ShortVideoPreview(file: File, autoPlay: Boolean = true) {
     AndroidView(
         factory = { ctx ->
             val view = VideoView(ctx)
@@ -507,7 +507,7 @@ private fun ShortVideoPreview(file: File) {
             controller.setAnchorView(view)
             view.setMediaController(controller)
             view.setVideoURI(Uri.fromFile(file))
-            view.setOnPreparedListener { player -> player.isLooping = false; view.start() }
+            view.setOnPreparedListener { player -> player.isLooping = false; if (autoPlay) view.start() }
             view
         },
         modifier = Modifier.fillMaxWidth().height(420.dp)
@@ -515,7 +515,7 @@ private fun ShortVideoPreview(file: File) {
 }
 
 @Composable
-private fun ArtifactPreview(studio: String, artifact: JSONObject) {
+fun ArtifactPreview(studio: String, artifact: JSONObject) {
     val output = artifact.optJSONObject("output") ?: return
     Text("Generated preview", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
     when (studio) {
@@ -553,7 +553,7 @@ private fun ArtifactPreview(studio: String, artifact: JSONObject) {
             for (i in 0 until files.length()) {
                 val file = files.optJSONObject(i) ?: continue
                 Text("File: " + file.optString("name"), fontWeight = FontWeight.SemiBold)
-                Text(file.optString("content").take(3500), style = MaterialTheme.typography.bodySmall)
+                Text(file.optString("content"), style = MaterialTheme.typography.bodySmall)
             }
             Text(output.optString("instructions"), style = MaterialTheme.typography.bodySmall)
             Text("Listing description", fontWeight = FontWeight.SemiBold)
