@@ -166,7 +166,9 @@ class LongVideoRenderer(context: Context) {
                 val video = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_VIDEO) == "yes"
                 val width = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
                 val height = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
-                duration in (target - 1500L)..(target + 1500L) && audio && video && width > height
+                val aspectRatio = if (height > 0) width.toDouble() / height.toDouble() else 0.0
+                duration in (target - 1500L)..(target + 1500L) && audio && video &&
+                    aspectRatio in 1.75..1.82 && width >= 1280 && height >= 720
             } finally { r.release() }
         }
     } catch (_: Exception) { false }
