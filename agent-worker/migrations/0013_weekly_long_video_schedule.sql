@@ -1,3 +1,4 @@
+PRAGMA foreign_keys = ON;
 -- One weekly long-video run per account and Saudi local date.
 -- A unique primary key prevents duplicate videos even if Cron overlaps or retries.
 CREATE TABLE IF NOT EXISTS user_long_video_schedule (
