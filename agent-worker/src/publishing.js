@@ -326,6 +326,11 @@ async function publishGumroadDraft(request, env, user, draftId) {
   const draft = await env.DB.prepare("SELECT * FROM user_gumroad_drafts WHERE id=? AND user_id=?").bind(draftId, user.id).first();
   if (!draft) return json({ error: "GUMROAD_DRAFT_NOT_FOUND" }, 404);
   if (draft.status === "published") return json({ ok: true, alreadyPublished: true, productUrl: draft.external_url });
+  const existingPublish = await env.DB.prepare(
+    "SELECT status,external_url FROM user_publish_jobs WHERE user_id=? AND source_job_id=? AND platform='gumroad'"
+  ).bind(user.id, draft.source_job_id).first();
+  if (existingPublish?.status === "published") return json({ ok: true, alreadyPublished: true, productUrl: existingPublish.external_url });
+  if (existingPublish && ["queued", "uploading"].includes(existingPublish.status)) return json({ error: "PUBLISH_ALREADY_IN_PROGRESS" }, 409);
   let token;
   try { token = await gumroadToken(env, user.id); }
   catch (error) { return json({ error: safe(error.message, 120) }, 409); }
