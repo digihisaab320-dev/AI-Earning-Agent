@@ -38,8 +38,8 @@ function normalizeShortsPreferences(value) {
 }
 async function loadShortsPreferences(env, userId) {
   if (!userId) return { ...DEFAULT_SHORTS_PREFERENCES };
-  const row = await env.DB.prepare("SELECT duration_seconds,category_description,language,video_mode,long_duration_minutes FROM user_shorts_preferences WHERE user_id=?").bind(userId).first();
-  return row ? { videoMode: row.video_mode || "shorts", durationSeconds: Number(row.duration_seconds), longDurationMinutes: Number(row.long_duration_minutes || 5), categoryDescription: row.category_description, language: row.language } : { ...DEFAULT_SHORTS_PREFERENCES };
+  const row = await env.DB.prepare("SELECT s.duration_seconds,s.category_description,s.language,COALESCE(v.video_mode,'shorts') AS video_mode,COALESCE(v.long_duration_minutes,5) AS long_duration_minutes FROM user_shorts_preferences s LEFT JOIN user_youtube_video_preferences v ON v.user_id=s.user_id WHERE s.user_id=?").bind(userId).first();
+  return row ? { videoMode: row.video_mode, durationSeconds: Number(row.duration_seconds), longDurationMinutes: Number(row.long_duration_minutes), categoryDescription: row.category_description, language: row.language } : { ...DEFAULT_SHORTS_PREFERENCES };
 }
 
 function nextStudioInSequence(current) {
@@ -1011,8 +1011,10 @@ async function handleUserApi(request, env, url, user) {
     try { preferences = normalizeShortsPreferences(body); }
     catch (error) { return json({ error: safeText(error?.message || "INVALID_SHORTS_PREFERENCES", 120) }, 400); }
     const updatedAt = now();
-    await env.DB.prepare("INSERT INTO user_shorts_preferences(user_id,duration_seconds,category_description,language,updated_at,video_mode,long_duration_minutes) VALUES(?,?,?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET duration_seconds=excluded.duration_seconds,category_description=excluded.category_description,language=excluded.language,updated_at=excluded.updated_at,video_mode=excluded.video_mode,long_duration_minutes=excluded.long_duration_minutes")
-      .bind(user.id, preferences.durationSeconds, preferences.categoryDescription, preferences.language, updatedAt, preferences.videoMode, preferences.longDurationMinutes).run();
+    await env.DB.prepare("INSERT INTO user_shorts_preferences(user_id,duration_seconds,category_description,language,updated_at) VALUES(?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET duration_seconds=excluded.duration_seconds,category_description=excluded.category_description,language=excluded.language,updated_at=excluded.updated_at")
+      .bind(user.id, preferences.durationSeconds, preferences.categoryDescription, preferences.language, updatedAt).run();
+    await env.DB.prepare("INSERT INTO user_youtube_video_preferences(user_id,video_mode,long_duration_minutes,updated_at) VALUES(?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET video_mode=excluded.video_mode,long_duration_minutes=excluded.long_duration_minutes,updated_at=excluded.updated_at")
+      .bind(user.id, preferences.videoMode, preferences.longDurationMinutes, updatedAt).run();
     await env.DB.prepare("INSERT INTO user_audit_log(user_id,event,detail_json,created_at) VALUES(?,?,?,?)")
       .bind(user.id, "shorts_preferences_saved", JSON.stringify(preferences), updatedAt).run();
     return json({ ok: true, preferences, saved: true, updatedAt });
