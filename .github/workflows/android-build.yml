@@ -43,7 +43,7 @@ jobs:
           [ -n "$MYEAR_KEY_ALIAS" ] || missing+=("MYEAR_KEY_ALIAS")
           [ -n "$MYEAR_KEY_PASSWORD" ] || missing+=("MYEAR_KEY_PASSWORD")
           if [ "${#missing[@]}" -gt 0 ]; then
-            printf 'Missing required GitHub Actions secret(s): %s\n' "${missing[*]}"
+            printf 'Missing required GitHub Actions secret(s): %s\\n' "${missing[*]}"
             exit 1
           fi
           printf '%s' "$MYEAR_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/myearning-upload.jks"
@@ -78,7 +78,8 @@ jobs:
           package_info="$(sed -n '1p' "$RUNNER_TEMP/apk-badging.txt")"
           echo "$package_info"
           echo "$package_info" | grep -q "name='com.digihisaab.aiearningagent'"
-          echo "$package_info" | grep -q "versionCode='15'"
+          echo "$package_info" | grep -q "versionCode='16'"
+          echo "$package_info" | grep -q "versionName='0.10.6'"
           "$apksigner" verify --print-certs "$apk" > "$RUNNER_TEMP/apk-cert.txt" 2>&1
           echo "apksigner certificate report:"
           cat "$RUNNER_TEMP/apk-cert.txt"
@@ -88,6 +89,7 @@ jobs:
           echo "APK signer SHA-256: $apk_digest"
           echo "Permanent keystore SHA-256: $key_digest"
           test "$apk_digest" = "$key_digest"
+          test "$apk_digest" = "f3428d5ae4eb3e61837206e8eb57b3a59e9e389840364ab5d11838846769e6c9"
       - uses: actions/upload-artifact@v4
         with:
           name: MyEarning-AI-Permanent-Signed-APK
