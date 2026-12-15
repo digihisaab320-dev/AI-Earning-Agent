@@ -90,7 +90,7 @@ test("rejects duplicate files, MIME mismatch, malformed CSV and repeated filler"
   assert.throws(() => validateOutput("product", duplicate), /PRODUCT_FILES_NOT_DISTINCT/);
   const mime = productDraft(); mime.files[0].mime = "text/plain";
   assert.throws(() => validateOutput("product", mime), /PRODUCT_OUTPUT_INCOMPLETE/);
-  const csv = productDraft(); csv.files[1].content = "one,two\na,b\nc,d\ne,f\n";
+  const csv = productDraft(); csv.files[1].content = "one,two,three,four,five\na,b,c,d,e\nthis row has a long but deliberately malformed entry with enough distinct words to exceed the normal content threshold,another column,third,fourth\nlast,row,with,five,columns\n";
   assert.throws(() => validateOutput("product", csv), /PRODUCT_CSV_STRUCTURE_INVALID/);
   const filler = productDraft(); filler.files[0].content = Array(50).fill("same same same same").join(" ");
   assert.throws(() => validateOutput("product", filler), /PRODUCT_FILE_CONTENT_TOO_THIN/);
