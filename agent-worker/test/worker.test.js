@@ -222,13 +222,24 @@ test("Book validator rejects incomplete chapter bodies", () => {
   assert.throws(() => validateOutput("book", { ...valid, chapters: valid.chapters.map((chapter, i) => i === 0 ? { ...chapter, body: "Too short" } : chapter) }), /BOOK_OUTPUT_INCOMPLETE/);
 });
 
-test("Digital product validator requires at least two usable files", () => {
-  const valid = { title: "Shop toolkit", summary: "A shop toolkit", customerProblem: "A clear customer problem", audience: "Small shop owners", instructions: "Use the guide and tracker every week.", listingDescription: "A useful small shop toolkit.", qaChecklist: ["Review the guide", "Check the tracker"], files: [
-    { name: "guide.md", content: "A".repeat(120) },
-    { name: "tracker.csv", content: "B".repeat(120) }
-  ] };
+test("Digital product validator requires two usable files in distinct formats", () => {
+  const markdown = "# Shop Guide\\n\\n## Daily Workflow\\n\\nUse this guide to plan shop tasks, assign priorities, and record a clear next action for every important activity. Review the list each morning and update completed work before adding new tasks.\\n\\n## Weekly Review\\n\\nAt the end of the week, check unfinished work, identify blockers, and move only relevant tasks into the next planning period.\\n";
+  const csv = "date,task,priority,status,notes\\n2026-01-01,Review stock,high,open,Check quantities and note items that need replenishment before the next order.\\n2026-01-02,Update prices,medium,open,Compare current costs and record the reason for each price adjustment.\\n2026-01-03,Plan display,low,open,Prepare a simple display checklist and assign one person to verify it.\\n";
+  const valid = {
+    title: "Shop Toolkit", summary: "A practical shop toolkit.",
+    customerProblem: "Small shop owners need a simple system to plan routine work and track important tasks.",
+    audience: "Small independent shop owners",
+    instructions: "Open the guide to plan daily and weekly tasks. Add each action to the CSV tracker, assign a priority and date, then update its status. Review unfinished work at the end of each week.",
+    listingDescription: "A practical shop toolkit for small independent shop owners. Includes a structured Markdown workflow guide and a CSV task tracker with date, task, priority, status and notes fields. Edit the files in any text editor or spreadsheet application.",
+    keywords: ["shop", "tasks", "workflow"],
+    qaChecklist: ["Check task dates", "Review priority labels", "Update task status", "Open the tracker in a spreadsheet"],
+    files: [
+      { name: "guide.md", mime: "text/markdown", content: markdown },
+      { name: "tracker.csv", mime: "text/csv", content: csv }
+    ]
+  };
   assert.equal(validateOutput("product", valid).files.length, 2);
-  assert.throws(() => validateOutput("product", { ...valid, files: valid.files.slice(0, 1) }), /PRODUCT_OUTPUT_INCOMPLETE/);
+  assert.throws(() => validateOutput("product", { ...valid, files: valid.files.slice(0, 1) }), /PRODUCT_REQUIRES_TWO_DISTINCT_FORMATS/);
 });
 
 test("server control reports emergency stop state", async () => {
