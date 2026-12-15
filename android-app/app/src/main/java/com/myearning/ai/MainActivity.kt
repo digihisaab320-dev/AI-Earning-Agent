@@ -249,7 +249,7 @@ private fun MyEarningApp(
         ) { padding ->
             Box(Modifier.fillMaxSize().padding(padding)) {
                 when (page) {
-                    "Home" -> HomeScreen(ideas.size, paused, { page = "Research" }, { page = "Studios" }, { page = "Approvals" })
+                    "Home" -> HomeScreen(ideas.size, paused, agentApi, connectionStore.isConfigured(), { page = "Research" }, { page = "Studios" }, { page = "Approvals" })
                     "Research" -> ResearchScreen(ideas, agentApi, connectionStore.isConfigured()) { idea ->
                         if (ideas.none { it.title.equals(idea.title, ignoreCase = true) }) {
                             ideas = ideas + idea
@@ -279,20 +279,70 @@ private fun MyEarningApp(
 }
 
 @Composable
-private fun HomeScreen(count: Int, paused: Boolean, research: () -> Unit, studios: () -> Unit, approvals: () -> Unit) {
+private fun HomeScreen(count: Int, paused: Boolean, api: AgentApiClient, connected: Boolean, research: () -> Unit, studios: () -> Unit, approvals: () -> Unit) {
+    var metrics by remember { mutableStateOf<JSONObject?>(null) }
+    var metricsLoading by remember { mutableStateOf(false) }
+    var metricsMessage by remember { mutableStateOf("Dashboard metrics have not been loaded.") }
+    val executor = remember { java.util.concurrent.Executors.newSingleThreadExecutor() }
+
+    fun refreshMetrics() {
+        if (!connected || metricsLoading) {
+            if (!connected) metricsMessage = "Connect your account to load private dashboard metrics."
+            return
+        }
+        metricsLoading = true
+        executor.execute {
+            try {
+                val result = api.dashboardSnapshot()
+                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                    metrics = result
+                    metricsMessage = "Updated " + result.optString("updatedAt", "")
+                    metricsLoading = false
+                }
+            } catch (error: Exception) {
+                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                    metricsMessage = error.message ?: "Dashboard metrics unavailable. Tap refresh to retry."
+                    metricsLoading = false
+                }
+            }
+        }
+    }
+    DisposableEffect(executor) { onDispose { executor.shutdownNow() } }
+    LaunchedEffect(connected) { refreshMetrics() }
+
+    val books = metrics?.optInt("publishedBooks")?.toString() ?: "—"
+    val products = metrics?.optInt("publishedProducts")?.toString() ?: "—"
+    val sales = metrics?.optInt("recordedSales")?.toString() ?: "—"
+    val awaiting = metrics?.optInt("awaitingReview") ?: 0
+
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item {
             Text("Build your publishing business", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
             Text("Research opportunities, create useful products and manage your workflow in one place.", color = Muted)
         }
         item { Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Metric("Books published", "0", Icons.Default.MenuBook, Modifier.weight(1f))
-            Metric("Products published", "0", Icons.Default.Inventory2, Modifier.weight(1f))
+            Metric("Books published", books, Icons.Default.MenuBook, Modifier.weight(1f))
+            Metric("Products published", products, Icons.Default.Inventory2, Modifier.weight(1f))
         } }
         item { Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Metric("Recorded sales", "0", Icons.Default.Payments, Modifier.weight(1f))
+            Metric("Recorded sales", sales, Icons.Default.Payments, Modifier.weight(1f))
             Metric("Research ideas", count.toString(), Icons.Default.Lightbulb, Modifier.weight(1f))
         } }
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                    Text(metricsMessage, style = MaterialTheme.typography.bodySmall, color = Muted)
+                    Text("Published counts and sales entries are read from this account only. Sales count means actual recorded ledger entries, not estimated income.", style = MaterialTheme.typography.bodySmall, color = Muted)
+                    OutlinedButton(onClick = { refreshMetrics() }, enabled = connected && !metricsLoading, modifier = Modifier.fillMaxWidth()) {
+                        if (metricsLoading) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                        else Icon(Icons.Default.Refresh, null)
+                        Spacer(Modifier.width(8.dp))
+                        Text(if (metricsLoading) "Refreshing…" else "Refresh dashboard")
+                    }
+                    if (awaiting > 0) Text("$awaiting draft(s) waiting for your review in Approval Center.", color = Purple, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
         item {
             Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -316,7 +366,7 @@ private fun HomeScreen(count: Int, paused: Boolean, research: () -> Unit, studio
                     Icon(Icons.Default.VerifiedUser, null, tint = Purple); Spacer(Modifier.width(10.dp))
                     Column(Modifier.weight(1f)) {
                         Text("Approval Center", fontWeight = FontWeight.SemiBold)
-                        Text("No public action can run without your approval.", color = Muted, style = MaterialTheme.typography.bodySmall)
+                        Text(if (awaiting > 0) "$awaiting item(s) awaiting your decision." else "No public action can run without your approval.", color = Muted, style = MaterialTheme.typography.bodySmall)
                     }
                     Icon(Icons.Default.ChevronRight, null)
                 }
