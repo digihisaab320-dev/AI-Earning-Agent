@@ -152,6 +152,8 @@ class ShortVideoRenderer(context: Context) {
                                             if (duration < 5_000L || duration >= 40_000L) {
                                                 error("$voiceLanguage narration is ${duration / 1000.0}s. A Short must fit between 5 and 39 seconds; regenerate a shorter script.")
                                             }
+                                            // Add a quiet, original ambient bed; no external music or paid service is used.
+                                            OriginalMusicBed.mixInPlace(audioFile)
                                             // Keep every spoken word: adapt the five visual scene lengths to the actual
                                             // on-device TTS duration instead of rejecting valid Hindi/Urdu voices.
                                             val fittedSeconds = fitSceneDurations(seconds, ceil(duration / 1000.0).toInt())
@@ -162,7 +164,7 @@ class ShortVideoRenderer(context: Context) {
                                                     completed = true
                                                     cleanup(audioFile, images)
                                                     if (file == null) videoFile.delete()
-                                                    callback(file, result)
+                                                    callback(file, result + " Original ambient music mixed under narration. Voice: " + voiceSelection.description + ".")
                                                 }
                                             }
                                         } catch (e: Exception) {
