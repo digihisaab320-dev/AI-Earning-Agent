@@ -293,10 +293,15 @@ function validateOutput(studio, value, shortPreferences = null, topicHint = "") 
   if (studio === "shorts" && shortPreferences?.videoMode === "long") {
     const words = safeText(value.script, 24000).split(/\s+/).filter(Boolean).length;
     const sceneSeconds = Array.isArray(value.scenes) ? value.scenes.reduce((sum, scene) => sum + Number(scene.seconds || 0), 0) : 0;
+    const sceneVoiceoverWords = Array.isArray(value.scenes) ? value.scenes.reduce((sum, scene) => sum + safeText(scene.voiceover, 5000).split(/\s+/).filter(Boolean).length, 0) : 0;
     const expectedSeconds = shortPreferences.longDurationMinutes * 60;
     const bounds = longVideoScriptWordBounds(shortPreferences.longDurationMinutes);
+    const chaptersValid = Array.isArray(value.chapters) && value.chapters.length >= 4 && value.chapters.length <= 8 &&
+      value.chapters.every(chapter => safeText(chapter.title, 160) && Number.isInteger(Number(chapter.startSeconds)) &&
+        Number(chapter.startSeconds) >= 0 && Number(chapter.startSeconds) < expectedSeconds);
     if (value.format !== "youtube_long" || words < bounds.min || words > bounds.max ||
-        !safeText(value.description, 4500) || !safeText(value.thumbnailBrief, 500) ||
+        Math.abs(sceneVoiceoverWords - words) > Math.max(20, Math.ceil(words * 0.1)) ||
+        !safeText(value.description, 4500) || !safeText(value.thumbnailBrief, 500) || !chaptersValid ||
         !Array.isArray(value.hashtags) || value.hashtags.length < 3 ||
         !Array.isArray(value.scenes) || value.scenes.length < 8 || value.scenes.length > 12 ||
         sceneSeconds !== expectedSeconds ||
@@ -424,7 +429,7 @@ async function generateJob(env, job) {
       }
       const retryInstruction = attempt === 0 ? "" : "\nThe previous draft was rejected by the private cross-account originality guard. Create a substantially different topic angle, title, hook and complete body. Do not paraphrase the rejected concept. Choose another evidence-supported topic or return a genuinely distinct evergreen angle.";
       const candidate = validateOutput(job.studio,
-        await callModel(env, prompt + retryInstruction, job.studio === "book" ? 12000 : 7000, job.user_id || null), shortPreferences, topic);
+        await callModel(env, prompt + retryInstruction, job.studio === "book" ? 12000 : (job.studio === "shorts" && shortPreferences?.videoMode === "long" ? 14000 : 7000), job.user_id || null), shortPreferences, topic);
       if (job.studio === "shorts" && shortPreferences) {
         candidate.language = shortPreferences.language;
         candidate.videoMode = shortPreferences.videoMode;
