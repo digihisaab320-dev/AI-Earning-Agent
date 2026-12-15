@@ -172,6 +172,7 @@ class LongVideoRenderer(context: Context) {
         val p = Paint(Paint.ANTI_ALIAS_FLAG)
         p.shader = LinearGradient(0f, 0f, w.toFloat(), h.toFloat(), palette[index % palette.size][0], palette[index % palette.size][1], Shader.TileMode.CLAMP)
         canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), p); p.shader = null
+        SceneArtwork.draw(canvas, w, h, visual, index)
         p.color = 0x44FFFFFF; canvas.drawRoundRect(RectF(100f, 150f, 1820f, 930f), 48f, 48f, p)
         p.color = -1; p.typeface = Typeface.create("sans-serif-medium", Typeface.BOLD); p.textSize = 38f
         canvas.drawText("MYEARNING AI  •  YOUTUBE VIDEO  •  SCENE " + (index + 1), 150f, 100f, p)
