@@ -501,8 +501,22 @@ async function generateJob(env, job) {
           .bind(job.user_id, localClock().date).run();
       }
       const retryInstruction = attempt === 0 ? "" : "\nThe previous draft was rejected by the private cross-account originality guard. Create a substantially different topic angle, title, hook and complete body. Do not paraphrase the rejected concept. Choose another evidence-supported topic or return a genuinely distinct evergreen angle.";
-      const candidate = validateOutput(job.studio,
-        await callModel(env, prompt + retryInstruction, job.studio === "book" ? 12000 : (job.studio === "shorts" && shortPreferences?.videoMode === "long" ? 14000 : 7000), job.user_id || null), shortPreferences, topic);
+      let modelOutput = await callModel(env, prompt + retryInstruction, job.studio === "book" ? 12000 : (job.studio === "shorts" && shortPreferences?.videoMode === "long" ? 16000 : 7000), job.user_id || null);
+      let candidate;
+      try {
+        candidate = validateOutput(job.studio, modelOutput, shortPreferences, topic);
+      } catch (validationError) {
+        const isLongVideo = job.studio === "shorts" && shortPreferences?.videoMode === "long";
+        if (!isLongVideo || validationError?.message !== "LONG_VIDEO_OUTPUT_INCOMPLETE_OR_INVALID_DURATION") throw validationError;
+        if (job.user_id) {
+          await env.DB.prepare("UPDATE user_daily_limits SET model_calls=model_calls+1 WHERE user_id=? AND day_local=?")
+            .bind(job.user_id, localClock().date).run();
+        }
+        const bounds = longVideoScriptWordBounds(shortPreferences.longDurationMinutes);
+        const repairPrompt = prompt + "\nCORRECTION REQUIRED: Return a complete corrected JSON object only. Include 8–12 scenes, each with at least 20 words of natural voiceover, valid captions and visualBriefs, 4–8 chapters, and narration within " + bounds.min + "–" + bounds.max + " words. Scene voiceovers are the authoritative narration. Scene seconds may be approximate; the system normalizes them to exactly " + (shortPreferences.longDurationMinutes * 60) + " seconds. Language: " + shortPreferences.language + ". Previous validation error: " + safeText(validationError.message, 180) + ". Correct this output: " + JSON.stringify(modelOutput).slice(0, 48000);
+        modelOutput = await callModel(env, repairPrompt, 16000, job.user_id || null);
+        candidate = validateOutput(job.studio, modelOutput, shortPreferences, topic);
+      }
       if (job.studio === "shorts" && shortPreferences) {
         candidate.language = shortPreferences.language;
         candidate.videoMode = shortPreferences.videoMode;
