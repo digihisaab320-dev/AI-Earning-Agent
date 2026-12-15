@@ -84,18 +84,18 @@ object ArtifactExporter {
         files.forEach { (name, mime, contentRaw) ->
             val content = contentRaw.trim()
             val extension = name.substringAfterLast('.', "").lowercase()
-            require(name.isNotBlank() && !name.contains('/') && !name.contains('\\\\') &&
+            require(name.isNotBlank() && !name.contains('/') && !name.contains('\\') &&
                 names.add(name.lowercase()) && allowed[extension] == mime.lowercase() &&
                 content.length in 200..30000) { "Product file name, MIME type or content is invalid." }
             formats.add(extension)
-            val normalized = content.lowercase().replace(Regex("[^\\\\p{L}\\\\p{N}]+"), " ").trim()
+            val normalized = content.lowercase().replace(Regex("[^\p{L}\p{N}]+"), " ").trim()
             require(normalized.isNotBlank() && contents.add(normalized)) { "Product files must contain distinct content." }
-            val words = normalized.split(Regex("\\\\s+")).filter { it.isNotBlank() }
+            val words = normalized.split(Regex("\s+")).filter { it.isNotBlank() }
             require(words.size >= 35 && words.distinct().size.toDouble() / words.size >= 0.3) {
                 "Product file content is too short or repetitive."
             }
             when (extension) {
-                "md" -> require(Regex("(?m)^#{1,3}\\\\s+.+$").findAll(content).count() >= 2) {
+                "md" -> require(Regex("(?m)^#{1,3}\s+.+$").findAll(content).count() >= 2) {
                     "Product Markdown file needs at least two section headings."
                 }
                 "csv" -> {
@@ -109,9 +109,9 @@ object ArtifactExporter {
                         "Product CSV header fields must be unique."
                     }
                 }
-                "html" -> require(Regex("<html\\\\b", RegexOption.IGNORE_CASE).containsMatchIn(content) &&
-                    Regex("<body\\\\b", RegexOption.IGNORE_CASE).containsMatchIn(content) &&
-                    Regex("</body\\\\s*>", RegexOption.IGNORE_CASE).containsMatchIn(content)) {
+                "html" -> require(Regex("<html\b", RegexOption.IGNORE_CASE).containsMatchIn(content) &&
+                    Regex("<body\b", RegexOption.IGNORE_CASE).containsMatchIn(content) &&
+                    Regex("</body\s*>", RegexOption.IGNORE_CASE).containsMatchIn(content)) {
                     "Product HTML file is missing its document structure."
                 }
                 "json" -> {
