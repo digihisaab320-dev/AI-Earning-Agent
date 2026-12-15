@@ -790,7 +790,9 @@ async function nextSharedDailyStudio(env, userId, localDate, startingStudio = "p
 async function runSharedSequence(env) {
   const clock = localClock();
   const state = await env.DB.prepare("SELECT * FROM shared_automation_state WHERE id=1").first();
-  if (!state) return { status: "not_configured", reason: "SHARED_AUTOMATION_MIGRATION_REQUIRED" };
+  const sequenceState = await env.DB.prepare("SELECT sequence_position FROM shared_automation_sequence WHERE id=1").first();
+  if (!state || !sequenceState) return { status: "not_configured", reason: "SHARED_AUTOMATION_MIGRATION_REQUIRED" };
+  const sequencePosition = Number(sequenceState.sequence_position || 0);
 
   let task = null;
   let userId = state.active_user_id || null;
@@ -877,7 +879,7 @@ async function runSharedSequence(env) {
       ).bind(state.last_user_id || "").first();
       if (!account) return { status: "idle", reason: "NO_ACTIVE_GEMINI_ACCOUNTS" };
       userId = account.user_id;
-      const position = Number(state.sequence_position || 0);
+      const position = sequencePosition;
       const sequenceStep = SEQUENCE_STEPS[position] || "product";
       studio = sequenceStep === "long" ? "shorts" : sequenceStep;
       forceLongVideo = sequenceStep === "long";
@@ -924,8 +926,10 @@ async function runSharedSequence(env) {
       }
       const nextPosition = monthlyTask ? Number(state.sequence_position || 0) : (Number(state.sequence_position || 0) + 1) % SEQUENCE_STEPS.length;
       const nextStudio = sequenceStudioAt(nextPosition);
-      await env.DB.prepare("UPDATE shared_automation_state SET sequence_position=?,next_studio=?,last_user_id=?,active_task_id=NULL,active_user_id=NULL,active_studio=NULL,active_topic=NULL,updated_at=? WHERE id=1")
-        .bind(nextPosition, nextStudio, userId, now()).run();
+      await env.DB.prepare("UPDATE shared_automation_sequence SET sequence_position=?,updated_at=? WHERE id=1")
+        .bind(nextPosition, now()).run();
+      await env.DB.prepare("UPDATE shared_automation_state SET next_studio=?,last_user_id=?,active_task_id=NULL,active_user_id=NULL,active_studio=NULL,active_topic=NULL,updated_at=? WHERE id=1")
+        .bind(nextStudio, userId, now()).run();
       await env.DB.prepare("UPDATE user_agent_settings SET updated_at=? WHERE user_id=?").bind(now(), userId).run();
       await env.DB.prepare("INSERT INTO user_audit_log(user_id,job_id,event,detail_json,created_at) VALUES(?,?,?,?,?)")
         .bind(userId, job.id, "shared_sequence_deliverable_ready", JSON.stringify({ studio, sequence: SEQUENCE_STEPS }), now()).run();
