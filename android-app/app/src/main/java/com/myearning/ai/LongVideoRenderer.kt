@@ -116,7 +116,9 @@ class LongVideoRenderer(context: Context) {
             val transformer = Transformer.Builder(app)
                 .setVideoMimeType(MimeTypes.VIDEO_H264)
                 .setAudioMimeType(MimeTypes.AUDIO_AAC)
-                .setVideoEncoderSettings(VideoEncoderSettings.Builder().setBitrate(800_000).build())
+                .setEncoderFactory(DefaultEncoderFactory.Builder(app)
+                    .setRequestedVideoEncoderSettings(VideoEncoderSettings.Builder().setBitrate(800_000).build())
+                    .build())
                 .addListener(object : Transformer.Listener {
                     override fun onCompleted(composition: Composition, result: ExportResult) {
                         if (verify(output, target)) done(output, "Verified landscape MP4 with narration audio and " + images.size + " scenes.")
