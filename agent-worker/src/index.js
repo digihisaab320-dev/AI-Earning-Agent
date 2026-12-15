@@ -30,7 +30,7 @@ function isSequenceLongVideoTask(task) {
   return task?.reason === SEQUENCE_LONG_VIDEO_REASON || task?.reason === WEEKLY_LONG_VIDEO_REASON;
 }
 function isTransientProviderError(code) {
-  const match = /^PROVIDER_REQUEST_FAILED_(\\d{3})$/.exec(String(code || ""));
+  const match = /^PROVIDER_REQUEST_FAILED_(\d{3})$/.exec(String(code || ""));
   return Boolean(match && Number(match[1]) >= 500 && Number(match[1]) <= 599);
 }
 function shouldWaitForQuotaReset(task, localDate) {
@@ -1494,4 +1494,4 @@ export default {
   }
 };
 
-export { mergeBookCatalogEvidence, openLibraryBookEvidence, validateOutput, normalizeShortsPreferences, loadShortsPreferences, parseShortsCategoryResearch, shortsCategoryEvidence, localClock, isLongVideoScheduleDay, scheduledTaskResult, buildDailyReport, callModel, isBookPublishingDay, maxDemandCandidates, nextSharedDailyStudio, createUserJob, processNextUserScheduledTask, runSharedSequence, nextStudioInSequence, nextAvailableStudio, sequenceStudioAt, SEQUENCE_STEPS, shouldWaitForQuotaReset, sequencePositionForTask, isSequenceLongVideoTask, reserveUniqueContent, rejectionReplacementBlockReason };
+export { mergeBookCatalogEvidence, openLibraryBookEvidence, validateOutput, normalizeShortsPreferences, loadShortsPreferences, parseShortsCategoryResearch, shortsCategoryEvidence, localClock, isLongVideoScheduleDay, scheduledTaskResult, buildDailyReport, callModel, isBookPublishingDay, maxDemandCandidates, nextSharedDailyStudio, createUserJob, processNextUserScheduledTask, runSharedSequence, nextStudioInSequence, nextAvailableStudio, sequenceStudioAt, SEQUENCE_STEPS, shouldWaitForQuotaReset, isTransientProviderError, sequencePositionForTask, isSequenceLongVideoTask, reserveUniqueContent, rejectionReplacementBlockReason };
