@@ -223,8 +223,8 @@ test("Book validator rejects incomplete chapter bodies", () => {
 });
 
 test("Digital product validator requires two usable files in distinct formats", () => {
-  const markdown = "# Shop Guide\\n\\n## Daily Workflow\\n\\nUse this guide to plan shop tasks, assign priorities, and record a clear next action for every important activity. Review the list each morning and update completed work before adding new tasks.\\n\\n## Weekly Review\\n\\nAt the end of the week, check unfinished work, identify blockers, and move only relevant tasks into the next planning period.\\n";
-  const csv = "date,task,priority,status,notes\\n2026-01-01,Review stock,high,open,Check quantities and note items that need replenishment before the next order.\\n2026-01-02,Update prices,medium,open,Compare current costs and record the reason for each price adjustment.\\n2026-01-03,Plan display,low,open,Prepare a simple display checklist and assign one person to verify it.\\n";
+  const markdown = "# Shop Guide\n\n## Daily Workflow\n\nUse this guide to plan shop tasks, assign priorities, and record a clear next action for every important activity. Review the list each morning and update completed work before adding new tasks.\n\n## Weekly Review\n\nAt the end of the week, check unfinished work, identify blockers, and move only relevant tasks into the next planning period.\n";
+  const csv = "date,task,priority,status,notes\n2026-01-01,Review stock,high,open,Check quantities and note items that need replenishment before the next order.\n2026-01-02,Update prices,medium,open,Compare current costs and record the reason for each price adjustment.\n2026-01-03,Plan display,low,open,Prepare a simple display checklist and assign one person to verify it.\n";
   const valid = {
     title: "Shop Toolkit", summary: "A practical shop toolkit.",
     customerProblem: "Small shop owners need a simple system to plan routine work and track important tasks.",
@@ -840,9 +840,9 @@ test("authenticated product export verification binds the uploaded ZIP to the ow
   };
   const zip = makeVerifiedProductZip([
     ["product/cover.jpg", Buffer.alloc(1200, 7)],
-    ["product/guide.md", Buffer.from("# Guide\\n\\n".padEnd(180, "g"))],
-    ["product/tracker.csv", Buffer.from("date,value\\n".padEnd(180, "t"))],
-    ["README.md", Buffer.from("# Toolkit\\n\\nCustomer instructions and listing information.\\n".padEnd(100, "r"))]
+    ["product/guide.md", Buffer.from("# Guide\n\n".padEnd(180, "g"))],
+    ["product/tracker.csv", Buffer.from("date,value\n".padEnd(180, "t"))],
+    ["README.md", Buffer.from("# Toolkit\n\nCustomer instructions and listing information.\n".padEnd(100, "r"))]
   ]);
   let savedArtifact = null, savedQa = null, auditWritten = false;
   const env = { DB: { prepare(sql) {
