@@ -572,7 +572,7 @@ private fun ResearchEvidence(artifact: JSONObject) {
 
 
 @Composable
-fun ShortVideoPreview(file: File, autoPlay: Boolean = true, landscape: Boolean = false) {
+fun ShortVideoPreview(file: File, autoPlay: Boolean = true, landscape: Boolean = false, allowFullscreen: Boolean = true) {
     var fullscreen by remember(file.absolutePath) { mutableStateOf(false) }
     var inlineVideo by remember(file.absolutePath) { mutableStateOf<VideoView?>(null) }
     var fullscreenVideo by remember(file.absolutePath) { mutableStateOf<VideoView?>(null) }
