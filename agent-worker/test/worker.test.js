@@ -126,6 +126,38 @@ test("authenticated readiness endpoint reports per-account setup without exposin
   assert.equal("token" in body, false);
 });
 
+test("Research endpoint returns fresh account-session public trend signals without using Gemini", async () => {
+  const originalFetch = globalThis.fetch;
+  const token = "research-session-token";
+  const tokenHash = createHash("sha256").update(token).digest("base64");
+  let feedCalls = 0;
+  globalThis.fetch = async () => {
+    feedCalls += 1;
+    return new Response("<rss><channel><title>Daily Search Trends</title><item><title>Useful new topic</title></item></channel></rss>", {
+      status: 200, headers: { "content-type": "application/rss+xml" }
+    });
+  };
+  try {
+    const env = { DB: { prepare(sql) {
+      return { bind(value) { assert.equal(value, tokenHash); return this; },
+        first: async () => sql.includes("FROM user_sessions") ? { id: "research-user", email: "research@example.com" } : null };
+    } } };
+    const response = await worker.fetch(new Request("https://agent.example/v2/research", {
+      headers: { authorization: "Bearer " + token }
+    }), env);
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.equal(body.status, "live_signals");
+    assert.equal(body.sourceCount, 5);
+    assert.equal(body.ideas.length, 1);
+    assert.equal(body.ideas[0].title, "Useful new topic");
+    assert.match(body.ideas[0].signal, /not proof of buyer intent/);
+    assert.equal(feedCalls, 5);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("private jobs endpoint rejects requests without bearer token", async () => {
   const response = await worker.fetch(new Request("https://agent.example/v1/jobs"), {});
   assert.equal(response.status, 401);
