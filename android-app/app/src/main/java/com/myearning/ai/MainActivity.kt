@@ -231,7 +231,7 @@ private fun MyEarningApp(
                 NavigationBar(containerColor = Color.White) {
                     nav.forEachIndexed { i, label ->
                         NavigationBarItem(
-                            selected = page == label || (label == "Studios" && page in listOf("Book Studio", "Product Studio", "Shorts Studio")),
+                            selected = page == label || (label == "Studios" && page in listOf("Book Studio", "Product Studio", "Shorts Studio", "Long Video Studio")),
                             onClick = { page = label },
                             icon = { Icon(navIcons[i], null) },
                             label = { Text(label, fontWeight = if (page == label) FontWeight.SemiBold else FontWeight.Normal) },
@@ -256,8 +256,9 @@ private fun MyEarningApp(
                             writeIdeas(context, ideas)
                         }
                     }
-                    "Studios" -> StudiosScreen({ page = "Book Studio" }, { page = "Product Studio" }, { page = "Shorts Studio" }, { page = "Trading" })
+                    "Studios" -> StudiosScreen({ page = "Book Studio" }, { page = "Product Studio" }, { page = "Shorts Studio" }, { page = "Long Video Studio" }, { page = "Trading" })
                     "Shorts Studio" -> AutonomousStudioScreen("YouTube Shorts Studio", { page = "Studios" }, { page = "Approvals" }, { page = "Agent Connection" })
+                    "Long Video Studio" -> AutonomousStudioScreen("YouTube Long Video Studio", { page = "Studios" }, { page = "Approvals" }, { page = "Agent Connection" })
                     "Book Studio" -> AutonomousStudioScreen("Book Publishing Studio", { page = "Studios" }, { page = "Approvals" }, { page = "Agent Connection" })
                     "Product Studio" -> AutonomousStudioScreen("Digital Product Studio", { page = "Studios" }, { page = "Approvals" }, { page = "Agent Connection" })
                     "More" -> MoreScreen { page = it }
@@ -498,12 +499,13 @@ private fun ResearchScreen(ideas: List<Idea>, api: AgentApiClient, connected: Bo
 }
 
 @Composable
-private fun StudiosScreen(books: () -> Unit, products: () -> Unit, shorts: () -> Unit, trading: () -> Unit) {
+private fun StudiosScreen(books: () -> Unit, products: () -> Unit, shorts: () -> Unit, longVideos: () -> Unit, trading: () -> Unit) {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item { Text("Creation Studios", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold); Text("Choose what you want to create. Nothing is published automatically.", color = Muted) }
         item { StudioCard("Book Publishing Studio", "Two quality-checked eBooks are scheduled every 30 days, separately from the product and YouTube sequence.", Icons.Default.MenuBook, books) }
         item { StudioCard("Digital Product Studio", "Demand-led templates, printables, educational kits and other useful downloads. No fixed per-studio quantity cap.", Icons.Default.Inventory2, products) }
-        item { StudioCard("YouTube Shorts Studio", "One Short follows two completed digital-product tasks; one long video follows the Short.", Icons.Default.SmartDisplay, shorts) }
+        item { StudioCard("YouTube Shorts Studio", "Vertical 9:16 videos, short narration and captions. Shorts always use the Shorts workflow.", Icons.Default.SmartDisplay, shorts) }
+        item { StudioCard("YouTube Long Video Studio", "Separate 5–10 minute landscape videos with full narration, chapters, 8–12 scenes and independent quality checks.", Icons.Default.VideoLibrary, longVideos) }
     }
 }
 
