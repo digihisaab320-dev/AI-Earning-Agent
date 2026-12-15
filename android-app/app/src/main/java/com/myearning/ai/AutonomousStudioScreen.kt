@@ -36,6 +36,7 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
     val context = LocalContext.current
     val store = remember { AgentConnectionStore(context) }
     val api = remember { AgentApiClient(store) }
+    val isLongVideoStudio = studio == "YouTube Long Video Studio"
     val studioKey = when (studio) { "Book Publishing Studio" -> "book"; "Digital Product Studio" -> "product"; else -> "shorts" }
     val executor = remember { Executors.newSingleThreadExecutor() }
     var connected by remember { mutableStateOf(store.isConfigured()) }
@@ -54,7 +55,7 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
     var confirmPublishJob by remember { mutableStateOf<AgentJob?>(null) }
     var publishPrivacy by remember { mutableStateOf("private") }
     var shortsDuration by remember { mutableStateOf(30) }
-    var youtubeVideoMode by remember { mutableStateOf("shorts") }
+    val youtubeVideoMode = "shorts"
     var longVideoDurationMinutes by remember { mutableStateOf(5) }
     var shortsCategory by remember { mutableStateOf("Educational facts, science, history and technology explained simply.") }
     var shortsLanguage by remember { mutableStateOf("English") }
@@ -119,7 +120,10 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
     fun loadJobs() {
         if (!store.isConfigured()) { connected = false; message = "Agent service is not configured yet."; return }
         runAsync {
-            val result = api.listJobs(studioKey)
+            val result = api.listJobs(studioKey).filter { job ->
+                val format = job.artifact?.optJSONObject("output")?.optString("format")
+                if (isLongVideoStudio) format == "youtube_long" else (studioKey != "shorts" || format != "youtube_long")
+            }
             val shortsPrefs = if (studioKey == "shorts") api.shortsPreferences() else null
             val schedule = api.scheduleStatus()
             val connections = api.publishingConnections().optJSONArray("connections") ?: JSONArray()
@@ -147,7 +151,7 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
                     shortsDuration = prefs.optInt("durationSeconds", 30).coerceIn(5, 39)
                     shortsCategory = prefs.optString("categoryDescription", "Educational facts, science, history and technology explained simply.")
                     shortsLanguage = prefs.optString("language", "English")
-                    youtubeVideoMode = prefs.optString("videoMode", "shorts")
+                    
                     longVideoDurationMinutes = prefs.optInt("longDurationMinutes", 5).coerceIn(5, 10)
                     shortsPreferencesSaved = shortsPrefs.optBoolean("saved", false)
                 }
@@ -171,7 +175,7 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
                 android.os.Handler(android.os.Looper.getMainLooper()).post {
                     shortsPreferencesSaved = response.optBoolean("saved", true)
                     savingShortsPreferences = false
-                    message = if (youtubeVideoMode == "long") "Long-video preferences saved. Future YouTube drafts will target " + longVideoDurationMinutes + " minutes in 16:9." else "Shorts preferences saved. Future Shorts will follow this topic, language and duration."
+                    message = if (isLongVideoStudio) "Long Video preferences saved. Scheduled long-form tasks will target " + longVideoDurationMinutes + " minutes in 16:9." else "Shorts preferences saved. Future Shorts will follow this topic, language and duration."
                 }
             } catch (e: Exception) {
                 android.os.Handler(android.os.Looper.getMainLooper()).post {
@@ -202,7 +206,7 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
         onDispose { context.unregisterReceiver(receiver) }
     }
 
-    LaunchedEffect(studioKey) { if (connected) loadJobs() }
+    LaunchedEffect(studioKey, isLongVideoStudio) { if (connected) loadJobs() }
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
@@ -214,73 +218,32 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
             item {
                 Card {
                     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("YouTube Studio • Video Mode", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                        Text("Choose the format the agent should research and prepare for this private channel.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                            OutlinedButton(onClick = { youtubeVideoMode = "shorts"; shortsPreferencesSaved = false }, modifier = Modifier.weight(1f)) {
-                                Text(if (youtubeVideoMode == "shorts") "✓ Shorts" else "Shorts")
-                            }
-                            OutlinedButton(onClick = { youtubeVideoMode = "long"; shortsPreferencesSaved = false }, modifier = Modifier.weight(1f)) {
-                                Text(if (youtubeVideoMode == "long") "✓ Long Video" else "Long Video")
-                            }
-                        }
-                        if (youtubeVideoMode == "long") {
-                            Text("Target duration: $longVideoDurationMinutes minutes (5–10 minutes)", fontWeight = FontWeight.SemiBold)
-                            Slider(
-                                value = longVideoDurationMinutes.toFloat(),
-                                onValueChange = { longVideoDurationMinutes = it.toInt().coerceIn(5, 10); shortsPreferencesSaved = false },
-                                valueRange = 5f..10f,
-                                steps = 4
-                            )
-                            Text("Landscape 16:9 • Full narration • 8–12 scenes • thumbnail brief • chapters", style = MaterialTheme.typography.bodySmall)
+                        Text(if (isLongVideoStudio) "Long Video preferences" else "Shorts preferences", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Text(if (isLongVideoStudio) "These settings apply only to Long Video tasks. Shorts remain independent." else "These settings apply only to Shorts tasks. Long videos use their separate Studio.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (isLongVideoStudio) {
+                            Text("Target duration: $longVideoDurationMinutes minutes", fontWeight = FontWeight.SemiBold)
+                            Slider(value = longVideoDurationMinutes.toFloat(), onValueChange = { longVideoDurationMinutes = it.toInt().coerceIn(5, 10); shortsPreferencesSaved = false }, valueRange = 5f..10f, steps = 4)
+                            Text("Landscape 16:9 • Full natural narration • 8–12 scenes • chapters • thumbnail brief", style = MaterialTheme.typography.bodySmall)
                         } else {
-                            Text("Target duration: $shortsDuration seconds (5–39 seconds)", fontWeight = FontWeight.SemiBold)
-                            Slider(
-                                value = shortsDuration.toFloat(),
-                                onValueChange = { shortsDuration = it.toInt().coerceIn(5, 39); shortsPreferencesSaved = false },
-                                valueRange = 5f..39f,
-                                steps = 33
-                            )
+                            Text("Target duration: $shortsDuration seconds", fontWeight = FontWeight.SemiBold)
+                            Slider(value = shortsDuration.toFloat(), onValueChange = { shortsDuration = it.toInt().coerceIn(5, 39); shortsPreferencesSaved = false }, valueRange = 5f..39f, steps = 33)
                             Text("Vertical 9:16 • Short script • captions • quick hook", style = MaterialTheme.typography.bodySmall)
                         }
-                        OutlinedTextField(
-                            value = shortsCategory,
-                            onValueChange = { shortsCategory = it.take(1000); shortsPreferencesSaved = false },
-                            modifier = Modifier.fillMaxWidth(),
-                            label = { Text("Category / channel description") },
-                            placeholder = { Text("Example: Urdu science facts, history mysteries, simple technology explainers…") },
-                            minLines = 3,
-                            maxLines = 5
-                        )
+                        OutlinedTextField(value = shortsCategory, onValueChange = { shortsCategory = it.take(1000); shortsPreferencesSaved = false }, modifier = Modifier.fillMaxWidth(), label = { Text("Category / channel description") }, placeholder = { Text("Example: Urdu science facts, history mysteries, simple technology explainers…") }, minLines = 3, maxLines = 5)
                         Text("Video language", fontWeight = FontWeight.SemiBold)
                         Box {
-                            OutlinedButton(onClick = { shortsLanguageExpanded = true }, modifier = Modifier.fillMaxWidth()) {
-                                Text(shortsLanguage)
-                            }
+                            OutlinedButton(onClick = { shortsLanguageExpanded = true }, modifier = Modifier.fillMaxWidth()) { Text(shortsLanguage) }
                             DropdownMenu(expanded = shortsLanguageExpanded, onDismissRequest = { shortsLanguageExpanded = false }) {
                                 listOf("Urdu", "English", "Hindi").forEach { language ->
-                                    DropdownMenuItem(
-                                        text = { Text(language) },
-                                        onClick = { shortsLanguage = language; shortsLanguageExpanded = false; shortsPreferencesSaved = false }
-                                    )
+                                    DropdownMenuItem(text = { Text(language) }, onClick = { shortsLanguage = language; shortsLanguageExpanded = false; shortsPreferencesSaved = false })
                                 }
                             }
                         }
-                        Button(
-                            onClick = { saveShortsPreferences() },
-                            enabled = connected && !savingShortsPreferences && !busy,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            if (savingShortsPreferences) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                            else Icon(Icons.Default.Save, null)
-                            Spacer(Modifier.width(8.dp))
-                            Text(if (savingShortsPreferences) "Saving…" else "Save YouTube Preferences")
+                        Button(onClick = { saveShortsPreferences() }, enabled = connected && !savingShortsPreferences && !busy, modifier = Modifier.fillMaxWidth()) {
+                            if (savingShortsPreferences) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) else Icon(Icons.Default.Save, null)
+                            Spacer(Modifier.width(8.dp)); Text(if (savingShortsPreferences) "Saving…" else if (isLongVideoStudio) "Save Long Video Preferences" else "Save Shorts Preferences")
                         }
-                        Text(
-                            if (shortsPreferencesSaved) "Saved to your private account. New Shorts will use these settings." else "Not saved yet — press Save to apply these settings to future Shorts.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (shortsPreferencesSaved) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        Text(if (shortsPreferencesSaved) "Saved to your private account." else "Not saved yet — press Save to apply these settings.", style = MaterialTheme.typography.bodySmall, color = if (shortsPreferencesSaved) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
@@ -340,7 +303,7 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
                                 }, modifier = Modifier.fillMaxWidth()) { Icon(Icons.Default.Share, null); Spacer(Modifier.width(8.dp)); Text("Share finished file") }
                             } else if (job.id in preparingIds) {
                                 LinearProgressIndicator(Modifier.fillMaxWidth())
-                                Text(if (studioKey == "shorts") { if (job.artifact?.optJSONObject("output")?.optString("format") == "youtube_long") "Creating your 5–10 minute narrated 16:9 video on this device…" else "Creating your saved-duration narrated Short automatically…" } else "Packaging the complete files automatically…", style = MaterialTheme.typography.bodySmall)
+                                Text(if (studioKey == "shorts") { if (isLongVideoStudio) "Creating your 5–10 minute narrated 16:9 video on this device…" else "Creating your saved-duration narrated Short automatically…" } else "Packaging the complete files automatically…", style = MaterialTheme.typography.bodySmall)
                             } else {
                                 Text(preparationMessages[job.id] ?: "Preparing the final deliverable…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                                 OutlinedButton(onClick = { prepareDeliverables(listOf(job)) }, modifier = Modifier.fillMaxWidth()) { Text("Retry file preparation") }
