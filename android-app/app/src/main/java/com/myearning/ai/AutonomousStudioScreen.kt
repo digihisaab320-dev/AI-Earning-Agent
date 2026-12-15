@@ -100,7 +100,7 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
                             if (studioKey == "product") {
                                 api.recordProductExportVerification(job.id, file)
                             }
-                            val refreshedJobs = if (studioKey == "product") api.listJobs(studioKey) else null
+                            val refreshedJobs = if (studioKey == "product") visibleStudioJobs() else null
                             android.os.Handler(android.os.Looper.getMainLooper()).post {
                                 preparedFiles = preparedFiles + (job.id to file)
                                 if (refreshedJobs != null) jobs = refreshedJobs
@@ -117,13 +117,15 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
                 }
             }
     }
+    fun visibleStudioJobs(): List<AgentJob> = api.listJobs(studioKey).filter { job ->
+        val format = job.artifact?.optJSONObject("output")?.optString("format")
+        if (isLongVideoStudio) format == "youtube_long" else (studioKey != "shorts" || format != "youtube_long")
+    }
+
     fun loadJobs() {
         if (!store.isConfigured()) { connected = false; message = "Agent service is not configured yet."; return }
         runAsync {
-            val result = api.listJobs(studioKey).filter { job ->
-                val format = job.artifact?.optJSONObject("output")?.optString("format")
-                if (isLongVideoStudio) format == "youtube_long" else (studioKey != "shorts" || format != "youtube_long")
-            }
+            val result = visibleStudioJobs()
             val shortsPrefs = if (studioKey == "shorts") api.shortsPreferences() else null
             val schedule = api.scheduleStatus()
             val connections = api.publishingConnections().optJSONArray("connections") ?: JSONArray()
