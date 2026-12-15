@@ -28,8 +28,8 @@ function bookDraft() {
   };
 }
 function productDraft() {
-  const markdown = "# Weekly Planner\\n\\n## Plan\\n\\nUse this page to set three weekly priorities, assign each task a due date, and review progress at the end of each day. Write one task per line and keep the next action small and specific.\\n\\n## Review\\n\\nAt the end of the week, mark completed tasks, move unfinished work to the next week, and note one improvement for the next planning cycle.\\n";
-  const csv = "date,priority,task,status,notes\\n2026-01-01,high,Plan weekly goals,not started,Write three measurable goals and choose the most important first action for Monday morning.\\n2026-01-02,medium,Review progress,in progress,Check completed work and record any blockers before changing the remaining task priorities.\\n2026-01-03,low,Prepare next week,not started,Move unfinished tasks forward and write one practical improvement for the next planning cycle.\\n";
+  const markdown = "# Weekly Planner\n\n## Plan\n\nUse this page to set three weekly priorities, assign each task a due date, and review progress at the end of each day. Write one task per line and keep the next action small and specific.\n\n## Review\n\nAt the end of the week, mark completed tasks, move unfinished work to the next week, and note one improvement for the next planning cycle.\n";
+  const csv = "date,priority,task,status,notes\n2026-01-01,high,Plan weekly goals,not started,Write three measurable goals and choose the most important first action for Monday morning.\n2026-01-02,medium,Review progress,in progress,Check completed work and record any blockers before changing the remaining task priorities.\n2026-01-03,low,Prepare next week,not started,Move unfinished tasks forward and write one practical improvement for the next planning cycle.\n";
   return {
     title: "Weekly Planner Kit", summary: "A practical planning kit.",
     customerProblem: "Busy people need a clear weekly planning system to organize priorities and track their next actions.",
@@ -90,7 +90,7 @@ test("rejects duplicate files, MIME mismatch, malformed CSV and repeated filler"
   assert.throws(() => validateOutput("product", duplicate), /PRODUCT_FILES_NOT_DISTINCT/);
   const mime = productDraft(); mime.files[0].mime = "text/plain";
   assert.throws(() => validateOutput("product", mime), /PRODUCT_OUTPUT_INCOMPLETE/);
-  const csv = productDraft(); csv.files[1].content = "one,two\\na,b\\nc,d\\ne,f\\n";
+  const csv = productDraft(); csv.files[1].content = "one,two\na,b\nc,d\ne,f\n";
   assert.throws(() => validateOutput("product", csv), /PRODUCT_CSV_STRUCTURE_INVALID/);
   const filler = productDraft(); filler.files[0].content = Array(50).fill("same same same same").join(" ");
   assert.throws(() => validateOutput("product", filler), /PRODUCT_FILE_CONTENT_TOO_THIN/);
