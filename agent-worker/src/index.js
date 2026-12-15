@@ -63,7 +63,7 @@ function localClock(date = new Date()) {
   const value = Object.fromEntries(parts.map(part => [part.type, part.value]));
   return { date: value.year + "-" + value.month + "-" + value.day, hour: Number(value.hour), minute: Number(value.minute), weekday: value.weekday || new Intl.DateTimeFormat("en-US", { timeZone: LOCAL_TIME_ZONE, weekday: "short" }).format(date) };
 }
-export function isLongVideoScheduleDay(localDate) {
+function isLongVideoScheduleDay(localDate) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(String(localDate || ""))) return false;
   const weekday = new Intl.DateTimeFormat("en-US", { timeZone: LOCAL_TIME_ZONE, weekday: "short" }).format(new Date(localDate + "T12:00:00+03:00"));
   return weekday === "Sat" || weekday === "Wed";
@@ -938,6 +938,11 @@ async function runSharedSequence(env) {
     }
     await env.DB.prepare("UPDATE user_scheduled_tasks SET status='failed',error_code=?,finished_at=? WHERE id=? AND user_id=?")
       .bind(code, now(), task.id, userId).run();
+    if (forceLongVideo) {
+      await env.DB.prepare("UPDATE user_long_video_schedule SET status='failed',error_code=?,updated_at=? WHERE user_id=? AND local_date=?").bind(code, now(), userId, task.local_date).run();
+      await env.DB.prepare("UPDATE shared_automation_state SET active_task_id=NULL,active_user_id=NULL,active_studio=NULL,active_topic=NULL,updated_at=? WHERE id=1").bind(now()).run();
+      return { status: "failed", studio, taskId: task.id, errorCode: code };
+    }
     const nextStudio = nextStudioInSequence(studio);
     await env.DB.prepare("UPDATE shared_automation_state SET next_studio=?,last_user_id=?,active_task_id=NULL,active_user_id=NULL,active_studio=NULL,active_topic=NULL,updated_at=? WHERE id=1")
       .bind(nextStudio, userId, now()).run();
