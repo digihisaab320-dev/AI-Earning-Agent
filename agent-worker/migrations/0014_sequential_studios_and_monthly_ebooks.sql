@@ -19,7 +19,7 @@ CREATE TABLE IF NOT EXISTS user_ebook_monthly_state (
   FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 );
 INSERT OR IGNORE INTO user_ebook_monthly_state(user_id,next_due_at,remaining_count,cycle_number,updated_at)
-SELECT users.id, datetime('now','+30 days'), 0, 0, datetime('now')
+SELECT users.id, strftime('%Y-%m-%dT%H:%M:%SZ','now','+30 days'), 0, 0, datetime('now')
 FROM users
 JOIN user_agent_settings settings ON settings.user_id=users.id
 WHERE settings.selected_provider='gemini';
