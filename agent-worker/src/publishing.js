@@ -491,6 +491,15 @@ async function disconnectPlatform(env, user, platform) {
     .bind(user.id, "publishing_account_disconnected", JSON.stringify({ platform }), new Date().toISOString()).run();
   return json({ ok: true, disconnected: true });
 }
+async function listPublishingHistory(env, user) {
+  const rows = await env.DB.prepare(
+    "SELECT id,source_job_id AS sourceJobId,platform,status,error_code AS errorCode," +
+    "external_item_id AS externalItemId,external_url AS externalUrl,created_at AS createdAt," +
+    "updated_at AS updatedAt,completed_at AS completedAt " +
+    "FROM user_publish_jobs WHERE user_id=? ORDER BY COALESCE(completed_at,updated_at,created_at) DESC LIMIT 100"
+  ).bind(user.id).all();
+  return json({ history: rows.results || [] });
+}
 export async function routePublishing(request, env, url, user = null) {
   if (url.pathname === "/v1/publishing/youtube/callback" && request.method === "GET") return callbackYouTube(request, env, url);
   if (url.pathname === "/v1/publishing/gumroad/callback" && request.method === "GET") return callbackGumroad(request, env, url);
@@ -512,6 +521,7 @@ export async function routePublishing(request, env, url, user = null) {
       gumroadMissing, encryptionConfigured
     });
   }
+  if (url.pathname === "/v2/publishing/history" && request.method === "GET") return listPublishingHistory(env, user);
   if (url.pathname === "/v2/publishing/connections" && request.method === "GET") return json({ connections: await listConnections(env, user) });
   if (url.pathname === "/v2/publishing/youtube/connect" && request.method === "POST") return startYouTube(request, env, user);
   if (url.pathname === "/v2/publishing/gumroad/connect" && request.method === "POST") return startGumroad(request, env, user);
