@@ -29,6 +29,10 @@ function sequencePositionForTask(task) {
 function isSequenceLongVideoTask(task) {
   return task?.reason === SEQUENCE_LONG_VIDEO_REASON || task?.reason === WEEKLY_LONG_VIDEO_REASON;
 }
+function isTransientProviderError(code) {
+  const match = /^PROVIDER_REQUEST_FAILED_(\\d{3})$/.exec(String(code || ""));
+  return Boolean(match && Number(match[1]) >= 500 && Number(match[1]) <= 599);
+}
 function shouldWaitForQuotaReset(task, localDate) {
   return task?.error_code === "WAITING_FOR_FREE_QUOTA" && String(task.local_date || "") >= String(localDate || "");
 }
@@ -957,10 +961,15 @@ async function runSharedSequence(env) {
     }
 
     const errorCode = safeText(job?.errorCode || "GENERATION_DID_NOT_COMPLETE", 220);
-    if (errorCode === "PROVIDER_QUOTA_EXCEEDED" || errorCode === "WAITING_FOR_FREE_QUOTA" || errorCode.startsWith("PROVIDER_REQUEST_FAILED_")) {
+    if (errorCode === "PROVIDER_QUOTA_EXCEEDED" || errorCode === "WAITING_FOR_FREE_QUOTA") {
       await env.DB.prepare("UPDATE user_scheduled_tasks SET status='queued',job_id=?,error_code='WAITING_FOR_FREE_QUOTA',started_at=NULL,finished_at=NULL WHERE id=? AND user_id=?")
         .bind(job?.id || task.job_id || null, task.id, userId).run();
-      return { status: "deferred", studio, taskId: task.id, reason: errorCode };
+      return { status: "deferred", studio, taskId: task.id, reason: "WAITING_FOR_FREE_QUOTA" };
+    }
+    if (isTransientProviderError(errorCode)) {
+      await env.DB.prepare("UPDATE user_scheduled_tasks SET status='queued',job_id=?,error_code=?,started_at=NULL,finished_at=NULL WHERE id=? AND user_id=?")
+        .bind(job?.id || task.job_id || null, errorCode, task.id, userId).run();
+      return { status: "deferred", studio, taskId: task.id, reason: errorCode, retryOnNextCron: true };
     }
     await env.DB.prepare("UPDATE user_scheduled_tasks SET status='failed',job_id=?,error_code=?,finished_at=? WHERE id=? AND user_id=?")
       .bind(job?.id || task.job_id || null, errorCode, now(), task.id, userId).run();
@@ -969,9 +978,13 @@ async function runSharedSequence(env) {
     return { status: "blocked", studio, taskId: task.id, errorCode, sequenceHeld: true };
   } catch (error) {
     const code = safeText(error?.message || "TASK_FAILED", 220);
-    if (code === "PROVIDER_QUOTA_EXCEEDED" || code.startsWith("PROVIDER_REQUEST_FAILED_")) {
+    if (code === "PROVIDER_QUOTA_EXCEEDED") {
       await env.DB.prepare("UPDATE user_scheduled_tasks SET status='queued',error_code='WAITING_FOR_FREE_QUOTA',started_at=NULL,finished_at=NULL WHERE id=? AND user_id=?").bind(task.id, userId).run();
-      return { status: "deferred", studio, taskId: task.id, reason: code };
+      return { status: "deferred", studio, taskId: task.id, reason: "WAITING_FOR_FREE_QUOTA" };
+    }
+    if (isTransientProviderError(code)) {
+      await env.DB.prepare("UPDATE user_scheduled_tasks SET status='queued',error_code=?,started_at=NULL,finished_at=NULL WHERE id=? AND user_id=?").bind(code, task.id, userId).run();
+      return { status: "deferred", studio, taskId: task.id, reason: code, retryOnNextCron: true };
     }
     await env.DB.prepare("UPDATE user_scheduled_tasks SET status='failed',error_code=?,finished_at=? WHERE id=? AND user_id=?")
       .bind(code, now(), task.id, userId).run();
