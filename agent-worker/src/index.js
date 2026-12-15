@@ -1120,54 +1120,21 @@ function nextGeminiDailyReset(nowDate = new Date()) {
     timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit"
   }).formatToParts(nowDate).map(part => [part.type, part.value]));
   const nextDay = new Date(Date.UTC(Number(parts.year), Number(parts.month) - 1, Number(parts.day) + 1));
+  const localMidnightAsUtc = Date.UTC(nextDay.getUTCFullYear(), nextDay.getUTCMonth(), nextDay.getUTCDate());
+  // Determine the Pacific offset at the target local midnight, not "now";
+  // this handles a daylight-saving transition between now and the reset.
   const offsetLabel = new Intl.DateTimeFormat("en-US", { timeZone: zone, timeZoneName: "shortOffset" })
-    .formatToParts(nowDate).find(part => part.type === "timeZoneName")?.value || "GMT-8";
-  const offset = /^GMT([+-])(\d{1,2})(?::(\d{2}))?$/.exec(offsetLabel);
+    .formatToParts(new Date(localMidnightAsUtc)).find(part => part.type === "timeZoneName")?.value || "GMT-8";
+  const offset = /^GMT([+-])(\\d{1,2})(?::(\\d{2}))?$/.exec(offsetLabel);
   const offsetMinutes = offset ? (offset[1] === "-" ? -1 : 1) * (Number(offset[2]) * 60 + Number(offset[3] || 0)) : -480;
-  const resetAt = Date.UTC(nextDay.getUTCFullYear(), nextDay.getUTCMonth(), nextDay.getUTCDate()) - offsetMinutes * 60000;
-  return new Date(resetAt).toISOString();
-}
-async function getResearchSnapshot() {
-  const feeds = await trendEvidence();
-  const ideas = [];
-  const seen = new Set();
-  for (const feed of feeds) {
-    for (const topic of feed.topics || []) {
-      const normalized = String(topic).trim().toLowerCase();
-      if (!normalized || seen.has(normalized)) continue;
-      seen.add(normalized);
-      const fallback = feed.kind === "evergreen_fallback";
-      ideas.push({
-        title: safeText(topic, 160),
-        category: fallback ? "Evergreen idea" : "Live trend signal",
-        region: feed.region || "General",
-        geo: feed.geo || null,
-        signal: fallback ? "Not a live trend; evergreen discovery idea only." : "Appears in a public Google Trends RSS feed; this is not proof of buyer intent or sales demand.",
-        competition: "Competition and verified sales are not measured by this feed.",
-        source: feed.source || null,
-        retrievedAt: feed.retrievedAt || now(),
-        kind: feed.kind || "trend_feed"
-      });
-    }
-  }
-  return {
-    status: feeds.some(feed => feed.kind === "trend_feed") ? "live_signals" : "evergreen_fallback",
-    retrievedAt: now(),
-    sourceCount: feeds.filter(feed => feed.kind === "trend_feed").length,
-    ideas: ideas.slice(0, 40),
-    limitations: [
-      "Google Trends is a discovery signal, not verified purchase intent or sales demand.",
-      "Public RSS coverage can be incomplete or temporarily unavailable.",
-      "Competition, pricing and conversion data are not verified by this research feed."
-    ]
-  };
+  return new Date(localMidnightAsUtc - offsetMinutes * 60000).toISOString();
 }
 async function getGeminiQuotaMonitor(env, userId) {
   const row = await env.DB.prepare(
-    "SELECT t.error_code AS task_error,j.error_code AS job_error,t.created_at AS task_created,j.updated_at AS job_updated " +
+    "SELECT t.error_code AS task_error,j.error_code AS job_error,t.created_at AS task_created,t.finished_at AS task_finished,j.updated_at AS job_updated " +
     "FROM user_scheduled_tasks t LEFT JOIN user_jobs j ON j.id=t.job_id AND j.user_id=t.user_id " +
     "WHERE t.user_id=? AND (t.error_code IS NOT NULL OR j.error_code IS NOT NULL) " +
-    "ORDER BY COALESCE(j.updated_at,t.created_at) DESC LIMIT 1"
+    "ORDER BY COALESCE(j.updated_at,t.finished_at,t.created_at) DESC LIMIT 1"
   ).bind(userId).first();
   const errorCode = safeText(row?.job_error || row?.task_error || "", 120);
   const isQuota = errorCode === "PROVIDER_QUOTA_EXCEEDED" || errorCode === "WAITING_FOR_FREE_QUOTA";
@@ -1179,7 +1146,7 @@ async function getGeminiQuotaMonitor(env, userId) {
     provider: "gemini",
     status,
     lastErrorCode: errorCode || null,
-    lastErrorAt: row?.job_updated || row?.task_created || null,
+    lastErrorAt: row?.job_updated || row?.task_finished || row?.task_created || null,
     resetAt,
     resetTimeZone: "America/Los_Angeles",
     resetConfidence: "estimated",
@@ -1573,4 +1540,4 @@ export default {
   }
 };
 
-export { mergeBookCatalogEvidence, openLibraryBookEvidence, validateOutput, normalizeShortsPreferences, loadShortsPreferences, parseShortsCategoryResearch, shortsCategoryEvidence, localClock, isLongVideoScheduleDay, scheduledTaskResult, buildDailyReport, callModel, isBookPublishingDay, maxDemandCandidates, nextSharedDailyStudio, createUserJob, processNextUserScheduledTask, runSharedSequence, nextStudioInSequence, nextAvailableStudio, sequenceStudioAt, SEQUENCE_STEPS, shouldWaitForQuotaReset, isTransientProviderError, sequencePositionForTask, isSequenceLongVideoTask, reserveUniqueContent, rejectionReplacementBlockReason };
+export { mergeBookCatalogEvidence, openLibraryBookEvidence, validateOutput, normalizeShortsPreferences, loadShortsPreferences, parseShortsCategoryResearch, shortsCategoryEvidence, localClock, isLongVideoScheduleDay, scheduledTaskResult, buildDailyReport, callModel, isBookPublishingDay, maxDemandCandidates, nextSharedDailyStudio, createUserJob, processNextUserScheduledTask, runSharedSequence, nextStudioInSequence, nextAvailableStudio, sequenceStudioAt, SEQUENCE_STEPS, shouldWaitForQuotaReset, isTransientProviderError, nextGeminiDailyReset, sequencePositionForTask, isSequenceLongVideoTask, reserveUniqueContent, rejectionReplacementBlockReason };
