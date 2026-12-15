@@ -347,6 +347,48 @@ export function normalizeLongVideoOutput(value, durationMinutes) {
     hashtags, chapters: normalizedChapters, scenes: normalizedScenes };
 }
 
+function validateDigitalProduct(value) {
+  const files = Array.isArray(value.files) ? value.files : [];
+  const allowed = new Map([[".md","text/markdown"],[".csv","text/csv"],[".html","text/html"],[".txt","text/plain"],[".json","application/json"]]);
+  const names = new Set(), formats = new Set(), contents = new Set(), fileChecks = [];
+  for (const file of files) {
+    const name = safeText(file?.name, 100), content = String(file?.content ?? "").trim();
+    const mime = safeText(file?.mime, 80).toLowerCase().split(";")[0].trim();
+    const extension = name.slice(name.lastIndexOf(".")).toLowerCase();
+    if (!name || name.includes("/") || name.includes("\\") || name === "." || name === ".." ||
+        names.has(name.toLowerCase()) || !allowed.has(extension) || allowed.get(extension) !== mime ||
+        content.length < 200 || content.length > 30000) throw new Error("PRODUCT_OUTPUT_INCOMPLETE");
+    names.add(name.toLowerCase()); formats.add(extension);
+    const normalized = content.toLowerCase().replace(/[^\\p{L}\\p{N}]+/gu, " ").trim();
+    if (!normalized || contents.has(normalized)) throw new Error("PRODUCT_FILES_NOT_DISTINCT");
+    contents.add(normalized);
+    const words = normalized.split(/\\s+/).filter(Boolean);
+    if (words.length < 35 || new Set(words).size / Math.max(1, words.length) < 0.3) throw new Error("PRODUCT_FILE_CONTENT_TOO_THIN");
+    if (extension === ".md" && (content.match(/^#{1,3}\\s+.+$/gm) || []).length < 2) throw new Error("PRODUCT_MARKDOWN_STRUCTURE_INVALID");
+    if (extension === ".csv") {
+      const rows = content.split(/\\r?\\n/).map(row => row.trim()).filter(Boolean), columns = rows.map(row => row.split(",").length);
+      if (rows.length < 4 || columns[0] < 2 || columns.some(count => count !== columns[0])) throw new Error("PRODUCT_CSV_STRUCTURE_INVALID");
+      const header = rows[0].split(",").map(item => item.trim().toLowerCase());
+      if (header.some(item => !item) || new Set(header).size !== header.length) throw new Error("PRODUCT_CSV_HEADER_INVALID");
+    }
+    if (extension === ".html" && (!/<html\\b/i.test(content) || !/<body\\b/i.test(content) || !/<\\/body\\s*>/i.test(content))) throw new Error("PRODUCT_HTML_STRUCTURE_INVALID");
+    if (extension === ".json") {
+      let parsed; try { parsed = JSON.parse(content); } catch { throw new Error("PRODUCT_JSON_INVALID"); }
+      if (!parsed || typeof parsed !== "object" || (Array.isArray(parsed) && parsed.length === 0)) throw new Error("PRODUCT_JSON_EMPTY");
+    }
+    fileChecks.push({ name, format: extension.slice(1), characters: content.length, words: words.length, passed: true });
+  }
+  const keywords = Array.isArray(value.keywords) ? [...new Set(value.keywords.map(item => safeText(item, 60).toLowerCase()).filter(Boolean))] : [];
+  const qaChecklist = Array.isArray(value.qaChecklist) ? [...new Set(value.qaChecklist.map(item => safeText(item, 180)).filter(Boolean))] : [];
+  if (files.length < 2 || formats.size < 2) throw new Error("PRODUCT_REQUIRES_TWO_DISTINCT_FORMATS");
+  if (safeText(value.customerProblem, 1000).length < 30 || safeText(value.audience, 500).length < 15 ||
+      safeText(value.instructions, 5000).length < 100 || safeText(value.listingDescription, 5000).length < 180 ||
+      keywords.length < 3 || qaChecklist.length < 4) throw new Error("PRODUCT_LISTING_INCOMPLETE");
+  return { ...value, keywords, qaChecklist, productQuality: { status: "structurally_validated", fileCount: files.length,
+    distinctFormats: [...formats].map(item => item.slice(1)), fileChecks,
+    listingFields: ["customerProblem","audience","instructions","listingDescription","keywords","qaChecklist"] } };
+}
+
 function validateOutput(studio, value, shortPreferences = null, topicHint = "") {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("INVALID_OUTPUT");
   // Gemini may omit display metadata while still returning the requested payload.
@@ -403,13 +445,7 @@ function validateOutput(studio, value, shortPreferences = null, topicHint = "") 
       !Array.isArray(value.sourceNotes) || value.sourceNotes.length < 1)) {
     throw new Error("BOOK_OUTPUT_INCOMPLETE");
   }
-  if (studio === "product" && (!safeText(value.customerProblem, 1000) || !safeText(value.audience, 500) ||
-      !safeText(value.instructions, 5000) || !safeText(value.listingDescription, 5000) ||
-      !Array.isArray(value.files) || value.files.length < 2 ||
-      value.files.some(file => !safeText(file.name, 100) || safeText(file.content, 30000).length < 100) ||
-      !Array.isArray(value.qaChecklist) || value.qaChecklist.length < 2)) {
-    throw new Error("PRODUCT_OUTPUT_INCOMPLETE");
-  }
+  if (studio === "product") value = validateDigitalProduct(value);
   return { ...value, title, summary };
 }
 async function updateJobRow(env, job, assignments, values) {
@@ -488,7 +524,7 @@ async function generateJob(env, job) {
     } else if (job.studio === "book") {
       prompt = common + `\nCreate a book around this selected opportunity: "${topic}". Use regional trend signals only when present; broader news is discovery research, not regional trend evidence or proof of demand. If only evergreen fallback ideas are available, create a useful evergreen practical ebook and clearly disclose that live trend evidence was unavailable. Do not claim proven demand. Create a complete concise original practical ebook package with 4-6 substantial chapters, each body at least 700 words, clear actionable content, examples, conclusion, glossary if useful, and sourceNotes containing only verifiable source URLs or explicit "needs manual verification". JSON fields: title,summary,subtitle,audience,positioning,chapters(array title/body),description,keywords(array),sourceNotes(array),limitations(array). Catalog signals: ${JSON.stringify(books)}`;
     } else {
-      prompt = common + `\nCreate a practical digital product for this selected opportunity: "${topic}". Regional trends, if present, are limited discovery signals; broader news is not regional trend evidence. If only evergreen fallback ideas are available, clearly label the workflow evergreen and disclose that live trend evidence was unavailable. It must address a specific problem. Do not claim proven demand. Create complete usable source files, not merely an idea. Provide at least 2 files with file names and full contents; prefer CSV/Markdown/HTML templates that are genuinely usable. JSON fields: title,summary,customerProblem,audience,files(array name/mime/content),instructions,listingDescription,keywords(array),qaChecklist(array),limitations(array).`;
+      prompt = common + `\nCreate a practical, customer-ready digital product for this selected opportunity: "${topic}". Regional trends are discovery signals only; broader news is not regional trend evidence. If live trends are unavailable, label the idea evergreen. Never claim verified sales, buyer intent, revenue or proven demand. Create a genuinely usable mini-toolkit, not a concept or generic essay. Include at least TWO meaningfully different deliverables in at least TWO different supported text formats: .md (mime text/markdown), .csv (text/csv), .html (text/html), .txt (text/plain), or .json (application/json). Each file must contain at least 200 characters and 35 meaningful words (CSV must have a unique header, at least two columns and three data rows; Markdown must have at least two section headings; HTML must contain html/body elements; JSON must be valid non-empty JSON). Files must not repeat content or use filler. Instructions must be at least 100 characters and explain how to use each file. Listing description must be at least 180 characters and state the problem, audience, included deliverables and practical benefit without unsupported promises. Provide at least 3 distinct keywords and 4 actionable QA checklist items. JSON fields: title,summary,customerProblem,audience,files(array name/mime/content),instructions,listingDescription,keywords(array),qaChecklist(array),limitations(array). Return valid JSON only.`;
     }
     if (job.avoidPrevious) {
       prompt += "\nIMPORTANT REJECTION FEEDBACK: The previous draft was rejected. Do NOT reuse or lightly rephrase this concept, title, hook, audience angle, or structure. Choose a clearly different topic and deliverable. Rejected draft context (avoid, do not reproduce): " + safeText(job.avoidPrevious, 1200);
@@ -507,7 +543,8 @@ async function generateJob(env, job) {
         candidate = validateOutput(job.studio, modelOutput, shortPreferences, topic);
       } catch (validationError) {
         const isLongVideo = job.studio === "shorts" && shortPreferences?.videoMode === "long";
-        if (!isLongVideo || validationError?.message !== "LONG_VIDEO_OUTPUT_INCOMPLETE_OR_INVALID_DURATION") throw validationError;
+        const isProduct = job.studio === "product" && /^PRODUCT_/.test(String(validationError?.message || ""));
+        if (!isProduct && (!isLongVideo || validationError?.message !== "LONG_VIDEO_OUTPUT_INCOMPLETE_OR_INVALID_DURATION")) throw validationError;
         if (job.user_id) {
           await env.DB.prepare("UPDATE user_daily_limits SET model_calls=model_calls+1 WHERE user_id=? AND day_local=?")
             .bind(job.user_id, localClock().date).run();
@@ -516,6 +553,11 @@ async function generateJob(env, job) {
         const repairPrompt = prompt + "\nCORRECTION REQUIRED: Return a complete corrected JSON object only. Include 8–12 scenes, each with at least 20 words of natural voiceover, valid captions and visualBriefs, 4–8 chapters, and narration within " + bounds.min + "–" + bounds.max + " words. Scene voiceovers are the authoritative narration. Scene seconds may be approximate; the system normalizes them to exactly " + (shortPreferences.longDurationMinutes * 60) + " seconds. Language: " + shortPreferences.language + ". Previous validation error: " + safeText(validationError.message, 180) + ". Correct this output: " + JSON.stringify(modelOutput).slice(0, 48000);
         modelOutput = await callModel(env, repairPrompt, 16000, job.user_id || null);
         candidate = validateOutput(job.studio, modelOutput, shortPreferences, topic);
+        } else if (isProduct) {
+          const repairPrompt = prompt + "\\nCORRECTION REQUIRED: Return a complete corrected JSON object only. Fix all PRODUCT validation issues. Supply two genuinely different files in two distinct supported formats, each with 200+ characters and 35+ meaningful words; valid CSV/Markdown/HTML/JSON structure; unique non-filler content; instructions of 100+ characters; listing description of 180+ characters; at least 3 distinct keywords and 4 actionable QA checks. Previous validation error: " + safeText(validationError.message, 180) + ". Previous output to correct: " + JSON.stringify(modelOutput).slice(0, 24000);
+          modelOutput = await callModel(env, repairPrompt, 9000, job.user_id || null);
+          candidate = validateOutput(job.studio, modelOutput, shortPreferences, topic);
+        }
       }
       if (job.studio === "shorts" && shortPreferences) {
         candidate.language = shortPreferences.language;
@@ -532,10 +574,15 @@ async function generateJob(env, job) {
       { check: "required_structure", passed: true, detail: "Required fields and minimum content structure are present." },
       { check: "cross_account_uniqueness", passed: true, detail: "Private hash-based registry checked recent content across all accounts; raw drafts are not shared." },
       { check: "source_traceability", passed: evidence.some(item => ["trend_feed", "broad_research_feed", "evergreen_fallback"].includes(item.kind)) && (job.studio !== "book" || books.length >= 3), detail: regionCount >= 2 ? "Regional trend feeds are timestamped; they are discovery signals, not verified sales demand." : broadTopics.length ? "Regional coverage was limited; broader news research is timestamped and is not represented as regional trend evidence or proof of demand." : "Live trend feeds were unavailable; an explicitly labelled evergreen fallback was used. No trend or demand claim is made." },
+      ...(job.studio === "product" ? [
+        { check: "product_file_integrity", passed: true, detail: generated.productQuality.fileCount + " distinct deliverables passed file-specific structure and content checks across " + generated.productQuality.distinctFormats.join(", ") + "." },
+        { check: "listing_completeness", passed: true, detail: "Customer problem, audience, usage instructions, listing description, keywords and actionable QA checklist are complete." },
+        { check: "customer_value_clarity", passed: true, detail: "Deliverables address a stated customer problem; real-world usefulness still requires human review." }
+      ] : []),
       { check: "competitive_demand_validation", passed: false, detail: "No verified competitor sales, conversion or purchase-intent data is available from these public sources." },
       { check: "human_fact_review", passed: false, detail: "Independent human fact and source review is still required." },
       { check: "copyright_review", passed: false, detail: "Automated originality checks cannot guarantee non-infringement; human review is required." },
-      { check: "final_deliverable_export", passed: false, detail: job.studio === "shorts" ? "Playable MP4 has not yet been rendered on the Android device." : "Final EPUB/PDF or packaged product files have not yet been exported and tested on the Android device." }
+      { check: "final_deliverable_export", passed: false, detail: job.studio === "shorts" ? "Playable MP4 has not yet been rendered on the Android device." : job.studio === "product" ? "Android ZIP export and Worker manifest/digest verification have not yet completed." : "Final EPUB/PDF has not yet been exported and tested on the Android device." }
     ];
     const artifact = { schemaVersion: 1, jobId: job.id, studio: job.studio, generatedAt: now(), research: evidence, output: generated, qualityChecks: qa, publishable: false };
     const artifactJson = JSON.stringify(artifact);
