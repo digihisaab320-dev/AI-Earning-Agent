@@ -24,6 +24,8 @@ class LongVideoRenderer(context: Context) {
     fun render(artifact: JSONObject, callback: (File?, String) -> Unit) {
         try {
             val out = artifact.optJSONObject("output") ?: error("Long-video artifact is missing.")
+            val mediaRights = MediaLicenseGate.validateArtifact(out)
+            require(mediaRights.accepted) { mediaRights.message }
             require(out.optString("format") == "youtube_long") { "This is not a long-form video draft." }
             val scenes = out.optJSONArray("scenes") ?: error("Scene plan is missing.")
             require(scenes.length() in 8..12) { "Long videos need 8–12 scenes." }
