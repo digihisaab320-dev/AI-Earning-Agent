@@ -359,19 +359,19 @@ function validateDigitalProduct(value) {
         names.has(name.toLowerCase()) || !allowed.has(extension) || allowed.get(extension) !== mime ||
         content.length < 200 || content.length > 30000) throw new Error("PRODUCT_OUTPUT_INCOMPLETE");
     names.add(name.toLowerCase()); formats.add(extension);
-    const normalized = content.toLowerCase().replace(/[^\\p{L}\\p{N}]+/gu, " ").trim();
+    const normalized = content.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
     if (!normalized || contents.has(normalized)) throw new Error("PRODUCT_FILES_NOT_DISTINCT");
     contents.add(normalized);
-    const words = normalized.split(/\\s+/).filter(Boolean);
+    const words = normalized.split(/\s+/).filter(Boolean);
     if (words.length < 35 || new Set(words).size / Math.max(1, words.length) < 0.3) throw new Error("PRODUCT_FILE_CONTENT_TOO_THIN");
-    if (extension === ".md" && (content.match(/^#{1,3}\\s+.+$/gm) || []).length < 2) throw new Error("PRODUCT_MARKDOWN_STRUCTURE_INVALID");
+    if (extension === ".md" && (content.match(/^#{1,3}\s+.+$/gm) || []).length < 2) throw new Error("PRODUCT_MARKDOWN_STRUCTURE_INVALID");
     if (extension === ".csv") {
-      const rows = content.split(/\\r?\\n/).map(row => row.trim()).filter(Boolean), columns = rows.map(row => row.split(",").length);
+      const rows = content.split(/\r?\n/).map(row => row.trim()).filter(Boolean), columns = rows.map(row => row.split(",").length);
       if (rows.length < 4 || columns[0] < 2 || columns.some(count => count !== columns[0])) throw new Error("PRODUCT_CSV_STRUCTURE_INVALID");
       const header = rows[0].split(",").map(item => item.trim().toLowerCase());
       if (header.some(item => !item) || new Set(header).size !== header.length) throw new Error("PRODUCT_CSV_HEADER_INVALID");
     }
-    if (extension === ".html" && (!/<html\\b/i.test(content) || !/<body\\b/i.test(content) || !/<\\/body\\s*>/i.test(content))) throw new Error("PRODUCT_HTML_STRUCTURE_INVALID");
+    if (extension === ".html" && (!/<html\b/i.test(content) || !/<body\b/i.test(content) || !/<\/body\s*>/i.test(content))) throw new Error("PRODUCT_HTML_STRUCTURE_INVALID");
     if (extension === ".json") {
       let parsed; try { parsed = JSON.parse(content); } catch { throw new Error("PRODUCT_JSON_INVALID"); }
       if (!parsed || typeof parsed !== "object" || (Array.isArray(parsed) && parsed.length === 0)) throw new Error("PRODUCT_JSON_EMPTY");
