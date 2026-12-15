@@ -924,7 +924,7 @@ async function runSharedSequence(env) {
           "task_two_id=CASE WHEN remaining_count<=1 THEN NULL ELSE task_two_id END, updated_at=? WHERE user_id=?"
         ).bind(now(), userId).run();
       }
-      const nextPosition = monthlyTask ? Number(state.sequence_position || 0) : (Number(state.sequence_position || 0) + 1) % SEQUENCE_STEPS.length;
+      const nextPosition = monthlyTask ? sequencePosition : (sequencePosition + 1) % SEQUENCE_STEPS.length;
       const nextStudio = sequenceStudioAt(nextPosition);
       await env.DB.prepare("UPDATE shared_automation_sequence SET sequence_position=?,updated_at=? WHERE id=1")
         .bind(nextPosition, now()).run();
