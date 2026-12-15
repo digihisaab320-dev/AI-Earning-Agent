@@ -55,9 +55,11 @@ class LongVideoRenderer(context: Context) {
                 if (!ok) { images.forEach { it.delete() }; audio.forEach { it.delete() }; callback(null, message) }
                 else {
                     try {
-                        val duration = audio.sumOf { mediaDuration(it) }
-                        if (duration < target * 0.88 || duration > target * 1.12) error("Narration duration does not match the selected video length. Regenerate the scene voiceovers.")
-                        export(images, audio, data.map { it.optInt("seconds") }, target, video) { file, result ->
+                        val sceneDurationsMs = audio.map { mediaDuration(it) }
+                        val actualDuration = sceneDurationsMs.sum()
+                        if (actualDuration !in 300_000L..600_000L || actualDuration < target * 0.88 || actualDuration > target * 1.12)
+                            error("Narration duration does not match the selected 5–10 minute target. Regenerate the scene voiceovers.")
+                        export(images, audio, sceneDurationsMs, actualDuration, video) { file, result ->
                             images.forEach { it.delete() }; audio.forEach { it.delete() }; callback(file, result)
                         }
                     } catch (e: Exception) {
@@ -103,10 +105,10 @@ class LongVideoRenderer(context: Context) {
     }
 
     @OptIn(UnstableApi::class)
-    private fun export(images: List<File>, audio: List<File>, seconds: List<Int>, target: Long, output: File, done: (File?, String) -> Unit) {
+    private fun export(images: List<File>, audio: List<File>, sceneDurationsMs: List<Long>, target: Long, output: File, done: (File?, String) -> Unit) {
         try {
             val videoItems = images.mapIndexed { i, file ->
-                val item = MediaItem.Builder().setUri(Uri.fromFile(file)).setImageDurationMs(seconds[i] * 1000L).build()
+                val item = MediaItem.Builder().setUri(Uri.fromFile(file)).setImageDurationMs(sceneDurationsMs[i]).build()
                 EditedMediaItem.Builder(item).setFrameRate(30).build()
             }
             val audioItems = audio.map { EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(it))).build() }
