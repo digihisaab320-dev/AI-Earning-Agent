@@ -1210,7 +1210,8 @@ async function getGeminiQuotaMonitor(env, userId) {
     resetExplanation: "Gemini daily request quota is generally reset at midnight Pacific Time. Exact account/project reset metadata is not exposed by this monitor.",
     quotaMetric: isQuota ? "not_identified_by_api_response" : null,
     retryAfter: transient ? "Next scheduled retry (15-minute Worker Cron); this is not a quota reset." : null,
-    billingEnabled: false,
+    billingStatus: "not_verifiable_by_worker",
+    billingNote: "The Worker cannot inspect Google Cloud Billing or project eligibility. Verify billing is disabled in Google Cloud and the project is Free Tier in AI Studio before enabling generation.",
     note: "Quota is shared by API keys belonging to the same Google Cloud project; this endpoint cannot identify whether different accounts use separate projects."
   };
 }
@@ -1267,7 +1268,7 @@ async function handleUserApi(request, env, url, user) {
       ok: true,
       account: { id: user.id, email: user.email, emailVerified: true },
       backend: { databaseBound: Boolean(env.DB), encryptionKeyValid },
-      aiCostPolicy: { mode: "free_only", openaiApiEnabled: false, geminiFreeTierConfirmed: env.GEMINI_FREE_TIER_ONLY === "true" },
+      aiCostPolicy: { mode: "free_only", openaiApiEnabled: false, geminiFreeTierOnlyFlagSet: env.GEMINI_FREE_TIER_ONLY === "true", googleCloudBillingStatus: "not_verifiable_by_worker" },
       provider: {
         selected: selectedProvider,
         fallback: settings?.fallback_provider || null,
