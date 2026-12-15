@@ -83,6 +83,7 @@ fun ApprovalCenterScreen(openStudio: (String) -> Unit) {
     var reviewingId by remember { mutableStateOf<String?>(null) }
     var shortPreviews by remember { mutableStateOf<Map<String, File>>(emptyMap()) }
     var preparingShorts by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var selectedShortPreview by remember { mutableStateOf<Pair<String, File>?>(null) }
 
     fun loadServerReviews() {
         if (!store.isConfigured()) {
@@ -210,7 +211,12 @@ fun ApprovalCenterScreen(openStudio: (String) -> Unit) {
                         if (job.studio == "shorts") {
                             val previewFile = shortPreviews[job.id]
                             when {
-                                previewFile != null -> ShortVideoPreview(previewFile, autoPlay = false)
+                                previewFile != null -> Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    ShortVideoPreview(previewFile, autoPlay = false)
+                                    OutlinedButton(onClick = { selectedShortPreview = job.id to previewFile }, modifier = Modifier.fillMaxWidth()) {
+                                        Icon(Icons.Default.OpenInFull, null); Spacer(Modifier.width(8.dp)); Text("Play full screen")
+                                    }
+                                }
                                 job.id in preparingShorts -> {
                                     LinearProgressIndicator(Modifier.fillMaxWidth())
                                     Text("Preparing playable video preview…", style = MaterialTheme.typography.bodySmall)
@@ -276,6 +282,23 @@ fun ApprovalCenterScreen(openStudio: (String) -> Unit) {
                         Button(onClick = { updateApproval(context, item.optString("id"), "Approved for next-step review"); refresh++ }) { Text("Approve note") }
                         OutlinedButton(onClick = { updateApproval(context, item.optString("id"), "Rejected"); refresh++ }) { Text("Reject note") }
                     }
+                }
+            }
+        }
+    }
+    selectedShortPreview?.let { (jobId, previewFile) ->
+        androidx.compose.ui.window.Dialog(onDismissRequest = { selectedShortPreview = null }, properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+            Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
+                Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("YouTube Short preview", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                        IconButton(onClick = { selectedShortPreview = null }) { Icon(Icons.Default.Close, contentDescription = "Close full-screen preview") }
+                    }
+                    Text("Job: $jobId", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = androidx.compose.ui.Alignment.Center) {
+                        ShortVideoPreview(previewFile, autoPlay = false)
+                    }
+                    Text("Use the video controls to play, pause and review before approving.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }
