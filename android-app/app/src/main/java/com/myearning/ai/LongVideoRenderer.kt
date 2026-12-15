@@ -1,0 +1,181 @@
+package com.myearning.ai
+
+import android.content.Context
+import android.graphics.*
+import android.media.MediaMetadataRetriever
+import android.net.Uri
+import android.os.*
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.transformer.*
+import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
+import java.util.Locale
+
+/** Local 16:9 narrated MP4 renderer. Narration is synthesized per scene to stay within Android TTS limits. */
+class LongVideoRenderer(context: Context) {
+    private val app = context.applicationContext
+    private val main = Handler(Looper.getMainLooper())
+
+    fun render(artifact: JSONObject, callback: (File?, String) -> Unit) {
+        try {
+            val out = artifact.optJSONObject("output") ?: error("Long-video artifact is missing.")
+            require(out.optString("format") == "youtube_long") { "This is not a long-form video draft." }
+            val scenes = out.optJSONArray("scenes") ?: error("Scene plan is missing.")
+            require(scenes.length() in 8..12) { "Long videos need 8–12 scenes." }
+            val data = (0 until scenes.length()).map { scenes.getJSONObject(it) }
+            require(data.all { it.optInt("seconds") >= 10 && it.optString("caption").isNotBlank() &&
+                it.optString("visualBrief").isNotBlank() && it.optString("voiceover").trim().split(Regex("\\s+")).size >= 20 }) {
+                "Every scene needs timing, visual brief, caption and narration."
+            }
+            val target = data.sumOf { it.optInt("seconds").toLong() } * 1000L
+            require(target in 300_000L..600_000L) { "Long video must be 5–10 minutes." }
+            val words = out.optString("script").trim().split(Regex("\\s+")).size
+            require(words in (target / 1000L * 1.5).toInt()..(target / 1000L * 3.0).toInt()) { "Script length does not match the 5–10 minute target." }
+            val lang = out.optString("language", "English")
+            val locale = when (lang) { "Urdu" -> Locale.forLanguageTag("ur-PK"); "Hindi" -> Locale.forLanguageTag("hi-IN"); else -> Locale.US }
+            val dir = File(app.getExternalFilesDir(Environment.DIRECTORY_MOVIES) ?: app.filesDir, "MyEarningLongVideos").apply { mkdirs() }
+            val suffix = artifact.optString("jobId").filter { it.isLetterOrDigit() || it == '-' }.take(16).ifBlank { System.currentTimeMillis().toString() }
+            val video = File(dir, "MyEarning_Long_" + suffix + ".mp4")
+            if (video.exists() && verify(video, target)) { callback(video, "Verified 16:9 narrated long-form MP4."); return }
+            video.delete()
+            val images = data.mapIndexed { i, scene ->
+                val file = File(dir, "scene_" + suffix + "_" + i + ".png")
+                val bitmap = makeScene(out.optString("title"), scene.optString("caption"), scene.optString("visualBrief"), i)
+                FileOutputStream(file).use { bitmap.compress(Bitmap.CompressFormat.PNG, 92, it) }
+                bitmap.recycle()
+                file
+            }
+            val audio = data.indices.map { File(dir, "voice_" + suffix + "_" + it + ".wav") }
+            synthesize(data.map { it.optString("voiceover").trim() }, audio, locale, lang) { ok, message ->
+                if (!ok) { images.forEach { it.delete() }; audio.forEach { it.delete() }; callback(null, message) }
+                else {
+                    try {
+                        val duration = audio.sumOf { mediaDuration(it) }
+                        if (duration < target * 0.88 || duration > target * 1.12) error("Narration duration does not match the selected video length. Regenerate the scene voiceovers.")
+                        export(images, audio, data.map { it.optInt("seconds") }, target, video) { file, result ->
+                            images.forEach { it.delete() }; audio.forEach { it.delete() }; callback(file, result)
+                        }
+                    } catch (e: Exception) {
+                        images.forEach { it.delete() }; audio.forEach { it.delete() }; callback(null, e.message ?: "Narration validation failed.")
+                    }
+                }
+            }
+        } catch (e: Exception) { callback(null, e.message ?: "Could not prepare long video.") }
+    }
+
+    private fun synthesize(parts: List<String>, files: List<File>, locale: Locale, language: String, done: (Boolean, String) -> Unit) {
+        lateinit var tts: TextToSpeech
+        var index = 0
+        var finished = false
+        fun finish(ok: Boolean, message: String) { if (!finished) { finished = true; tts.shutdown(); done(ok, message) } }
+        tts = TextToSpeech(app) { status ->
+            if (status != TextToSpeech.SUCCESS) { main.post { finish(false, "Android text-to-speech is unavailable.") }; return@TextToSpeech }
+            val state = tts.setLanguage(locale)
+            if (state == TextToSpeech.LANG_MISSING_DATA || state == TextToSpeech.LANG_NOT_SUPPORTED) {
+                main.post { finish(false, "Install the " + language + " TTS voice in Android settings and retry.") }; return@TextToSpeech
+            }
+            tts.setSpeechRate(0.94f)
+            lateinit var next: () -> Unit
+            next = {
+                if (index == parts.size) finish(true, "Scene narration synthesized.")
+                else if (parts[index].length > 3500) finish(false, "A scene narration is too long for Android TTS. Regenerate shorter scene narration.")
+                else {
+                    val current = index
+                    tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                        override fun onStart(id: String) = Unit
+                        override fun onDone(id: String) { main.post {
+                            if (!files[current].exists() || files[current].length() < 512) finish(false, "Narration audio missing for scene " + (current + 1))
+                            else { index++; next() }
+                        } }
+                        override fun onError(id: String) { main.post { finish(false, "TTS failed in scene " + (current + 1)) } }
+                    })
+                    if (tts.synthesizeToFile(parts[current], Bundle(), files[current], "long_scene_" + current) == TextToSpeech.ERROR)
+                        finish(false, "Could not synthesize scene " + (current + 1))
+                }
+            }
+            main.post { next() }
+        }
+    }
+
+    @OptIn(UnstableApi::class)
+    private fun export(images: List<File>, audio: List<File>, seconds: List<Int>, target: Long, output: File, done: (File?, String) -> Unit) {
+        try {
+            val videoItems = images.mapIndexed { i, file ->
+                val item = MediaItem.Builder().setUri(Uri.fromFile(file)).setImageDurationMs(seconds[i] * 1000L).build()
+                EditedMediaItem.Builder(item).setFrameRate(30).build()
+            }
+            val audioItems = audio.map { EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(it))).build() }
+            val composition = Composition.Builder(listOf(EditedMediaItemSequence.withVideoFrom(videoItems), EditedMediaItemSequence.withAudioFrom(audioItems))).build()
+            val transformer = Transformer.Builder(app).setVideoMimeType(MimeTypes.VIDEO_H264).setAudioMimeType(MimeTypes.AUDIO_AAC)
+                .addListener(object : Transformer.Listener {
+                    override fun onCompleted(composition: Composition, result: ExportResult) {
+                        if (verify(output, target)) done(output, "Verified landscape MP4 with narration audio and " + images.size + " scenes.")
+                        else { output.delete(); done(null, "Long-video export failed duration, audio/video or 16:9 verification.") }
+                    }
+                    override fun onError(composition: Composition, result: ExportResult, error: ExportException) {
+                        output.delete(); done(null, "Long-video rendering failed: " + (error.message ?: "device encoder error"))
+                    }
+                }).build()
+            transformer.start(composition, output.absolutePath)
+        } catch (e: Exception) { output.delete(); done(null, e.message ?: "Long-video export failed.") }
+    }
+
+    private fun verify(file: File, target: Long): Boolean = try {
+        if (!file.isFile || file.length() < 300_000L) false else {
+            val r = MediaMetadataRetriever()
+            try {
+                r.setDataSource(file.absolutePath)
+                val duration = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+                val audio = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO) == "yes"
+                val video = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_VIDEO) == "yes"
+                val width = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
+                val height = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
+                duration in (target - 1500L)..(target + 1500L) && audio && video && width > height
+            } finally { r.release() }
+        }
+    } catch (_: Exception) { false }
+
+    private fun mediaDuration(file: File): Long {
+        val r = MediaMetadataRetriever()
+        return try { r.setDataSource(file.absolutePath); r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L }
+        finally { r.release() }
+    }
+
+    private fun makeScene(title: String, caption: String, visual: String, index: Int): Bitmap {
+        val w = 1920; val h = 1080
+        val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        val palette = arrayOf(
+            intArrayOf(0xFF10213D.toInt(), 0xFF3B477D.toInt()), intArrayOf(0xFF073B4C.toInt(), 0xFF167D9A.toInt()),
+            intArrayOf(0xFF34213D.toInt(), 0xFF8D4E73.toInt()), intArrayOf(0xFF183A37.toInt(), 0xFF39785D.toInt()),
+            intArrayOf(0xFF252B48.toInt(), 0xFF6A5B9A.toInt())
+        )
+        val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        p.shader = LinearGradient(0f, 0f, w.toFloat(), h.toFloat(), palette[index % palette.size][0], palette[index % palette.size][1], Shader.TileMode.CLAMP)
+        canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), p); p.shader = null
+        p.color = 0x44FFFFFF; canvas.drawRoundRect(RectF(100f, 150f, 1820f, 930f), 48f, 48f, p)
+        p.color = -1; p.typeface = Typeface.create("sans-serif-medium", Typeface.BOLD); p.textSize = 38f
+        canvas.drawText("MYEARNING AI  •  YOUTUBE VIDEO  •  SCENE " + (index + 1), 150f, 100f, p)
+        p.textSize = 68f; drawLines(canvas, title, 160f, 350f, 1580f, p, 82f, 2)
+        p.color = 0xFFFFD166.toInt(); p.textSize = 56f; drawLines(canvas, caption, 160f, 600f, 1580f, p, 68f, 3)
+        p.color = 0xFFE6EAF5.toInt(); p.textSize = 32f; drawLines(canvas, visual, 160f, 820f, 1580f, p, 44f, 2)
+        return bitmap
+    }
+
+    private fun drawLines(canvas: Canvas, text: String, x: Float, start: Float, max: Float, p: Paint, lineHeight: Float, limit: Int) {
+        var line = ""; var y = start; var count = 0
+        for (word in text.split(Regex("\\s+"))) {
+            val next = if (line.isEmpty()) word else line + " " + word
+            if (p.measureText(next) > max && line.isNotEmpty()) {
+                canvas.drawText(line, x, y, p); y += lineHeight; count++; line = word
+                if (count >= limit) break
+            } else line = next
+        }
+        if (count < limit && line.isNotBlank()) canvas.drawText(line, x, y, p)
+    }
+}
