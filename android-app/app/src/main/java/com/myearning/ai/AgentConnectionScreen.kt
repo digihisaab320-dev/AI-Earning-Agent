@@ -292,6 +292,7 @@ fun AgentConnectionScreen(back: () -> Unit, reconnect: () -> Unit = {}, refreshP
                         Text("Gemini quota monitor", fontWeight = FontWeight.Bold)
                         Text(quotaMonitorSummary, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text("Daily reset is estimated from midnight Pacific Time and converted to Saudi time. Gemini does not reliably expose exact remaining RPM/TPM/RPD usage. API keys in the same Google Cloud project share quota.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("Important: the Worker cannot verify Google Cloud Billing status. Before enabling generation, confirm the selected Google project has no billing account and AI Studio shows Free Tier. The app never enables billing.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                         OutlinedButton(enabled = !busy, onClick = { runTask { quotaMonitorSummary = formatQuotaMonitor(api.quotaMonitor()); "Gemini quota monitor refreshed." } }, modifier = Modifier.fillMaxWidth()) { Text("Refresh quota status") }
                     }
                 }
