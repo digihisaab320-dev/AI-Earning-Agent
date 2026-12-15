@@ -805,6 +805,15 @@ async function runSharedSequence(env) {
         .bind(now()).run();
       return { status: "recovered_missing_task" };
     }
+    if (task.error_code === "WAITING_FOR_FREE_QUOTA" && task.local_date === clock.date) {
+      return { status: "deferred", taskId: task.id, reason: "WAITING_FOR_FREE_QUOTA", resumeAfterLocalDate: clock.date };
+    }
+    if (task.error_code === "WAITING_FOR_FREE_QUOTA" && task.local_date < clock.date) {
+      await env.DB.prepare("UPDATE user_scheduled_tasks SET local_date=?,error_code=NULL WHERE id=? AND user_id=?")
+        .bind(clock.date, task.id, userId).run();
+      task.local_date = clock.date;
+      task.error_code = null;
+    }
     if (task.status === "running" && task.started_at && Date.now() - Date.parse(task.started_at) < 60 * 60 * 1000) {
       return { status: "busy", taskId: task.id };
     }
