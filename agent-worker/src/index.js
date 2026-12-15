@@ -549,15 +549,15 @@ async function generateJob(env, job) {
           await env.DB.prepare("UPDATE user_daily_limits SET model_calls=model_calls+1 WHERE user_id=? AND day_local=?")
             .bind(job.user_id, localClock().date).run();
         }
-        const bounds = longVideoScriptWordBounds(shortPreferences.longDurationMinutes);
-        const repairPrompt = prompt + "\nCORRECTION REQUIRED: Return a complete corrected JSON object only. Include 8–12 scenes, each with at least 20 words of natural voiceover, valid captions and visualBriefs, 4–8 chapters, and narration within " + bounds.min + "–" + bounds.max + " words. Scene voiceovers are the authoritative narration. Scene seconds may be approximate; the system normalizes them to exactly " + (shortPreferences.longDurationMinutes * 60) + " seconds. Language: " + shortPreferences.language + ". Previous validation error: " + safeText(validationError.message, 180) + ". Correct this output: " + JSON.stringify(modelOutput).slice(0, 48000);
-        modelOutput = await callModel(env, repairPrompt, 16000, job.user_id || null);
-        candidate = validateOutput(job.studio, modelOutput, shortPreferences, topic);
-        } else if (isProduct) {
+        if (isLongVideo) {
+          const bounds = longVideoScriptWordBounds(shortPreferences.longDurationMinutes);
+          const repairPrompt = prompt + "\\nCORRECTION REQUIRED: Return a complete corrected JSON object only. Include 8–12 scenes, each with at least 20 words of natural voiceover, valid captions and visualBriefs, 4–8 chapters, and narration within " + bounds.min + "–" + bounds.max + " words. Scene voiceovers are the authoritative narration. Scene seconds may be approximate; the system normalizes them to exactly " + (shortPreferences.longDurationMinutes * 60) + " seconds. Language: " + shortPreferences.language + ". Previous validation error: " + safeText(validationError.message, 180) + ". Correct this output: " + JSON.stringify(modelOutput).slice(0, 48000);
+          modelOutput = await callModel(env, repairPrompt, 16000, job.user_id || null);
+        } else {
           const repairPrompt = prompt + "\\nCORRECTION REQUIRED: Return a complete corrected JSON object only. Fix all PRODUCT validation issues. Supply two genuinely different files in two distinct supported formats, each with 200+ characters and 35+ meaningful words; valid CSV/Markdown/HTML/JSON structure; unique non-filler content; instructions of 100+ characters; listing description of 180+ characters; at least 3 distinct keywords and 4 actionable QA checks. Previous validation error: " + safeText(validationError.message, 180) + ". Previous output to correct: " + JSON.stringify(modelOutput).slice(0, 24000);
           modelOutput = await callModel(env, repairPrompt, 9000, job.user_id || null);
-          candidate = validateOutput(job.studio, modelOutput, shortPreferences, topic);
         }
+        candidate = validateOutput(job.studio, modelOutput, shortPreferences, topic);
       }
       if (job.studio === "shorts" && shortPreferences) {
         candidate.language = shortPreferences.language;
