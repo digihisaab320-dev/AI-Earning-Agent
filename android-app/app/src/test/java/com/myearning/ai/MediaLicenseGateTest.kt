@@ -1,51 +1,58 @@
 package com.myearning.ai
 
-import org.json.JSONArray
-import org.json.JSONObject
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MediaLicenseGateTest {
     @Test fun noThirdPartyAssetsAllowsOriginalGraphics() {
-        val result = MediaLicenseGate.validate(null)
+        val result = MediaLicenseGate.validateAssets(emptyList())
         assertTrue(result.accepted)
         assertTrue(result.checkedAssets == 0)
     }
 
     @Test fun rejectsMissingProvenance() {
-        val result = MediaLicenseGate.validate(JSONArray().put(JSONObject().put("sourceUrl", "https://example.com/a.mp4")))
+        val result = MediaLicenseGate.validateAssets(listOf(asset(sourceUrl = "https://example.com/a.mp4", creator = "")))
         assertFalse(result.accepted)
     }
 
     @Test fun rejectsUnverifiedOrNonCommercialLicense() {
-        val asset = JSONObject()
-            .put("sourceUrl", "https://example.com/a.mp4")
-            .put("creator", "Creator")
-            .put("provider", "Provider")
-            .put("assetId", "asset-1")
-            .put("retrievedAt", "2026-12-16")
-            .put("licenseName", "Example License")
-            .put("licenseVersion", "1")
-            .put("commercialUse", false)
-            .put("modificationsAllowed", true)
-            .put("licenseVerified", true)
-        assertFalse(MediaLicenseGate.validate(JSONArray().put(asset)).accepted)
+        val result = MediaLicenseGate.validateAssets(listOf(asset(commercialUse = false)))
+        assertFalse(result.accepted)
+        val unverified = MediaLicenseGate.validateAssets(listOf(asset(licenseVerified = false)))
+        assertFalse(unverified.accepted)
+    }
+
+    @Test fun rejectsMissingRequiredAttribution() {
+        val result = MediaLicenseGate.validateAssets(listOf(asset(attributionRequired = true, attributionText = "")))
+        assertFalse(result.accepted)
     }
 
     @Test fun acceptsCompleteVerifiedCommercialAssetManifest() {
-        val asset = JSONObject()
-            .put("sourceUrl", "https://example.com/a.mp4")
-            .put("creator", "Creator")
-            .put("provider", "Provider")
-            .put("assetId", "asset-1")
-            .put("retrievedAt", "2026-12-16")
-            .put("licenseName", "Example License")
-            .put("licenseVersion", "1")
-            .put("commercialUse", true)
-            .put("modificationsAllowed", true)
-            .put("licenseVerified", true)
-            .put("attributionRequired", false)
-        assertTrue(MediaLicenseGate.validate(JSONArray().put(asset)).accepted)
+        val result = MediaLicenseGate.validateAssets(listOf(asset(attributionRequired = false)))
+        assertTrue(result.accepted)
+        assertTrue(result.checkedAssets == 1)
     }
+
+    private fun asset(
+        sourceUrl: String = "https://example.com/a.mp4",
+        creator: String = "Creator",
+        commercialUse: Boolean = true,
+        licenseVerified: Boolean = true,
+        attributionRequired: Boolean = false,
+        attributionText: String = ""
+    ) = MediaLicenseGate.Asset(
+        sourceUrl = sourceUrl,
+        creator = creator,
+        provider = "Provider",
+        assetId = "asset-1",
+        retrievedAt = "2026-12-16",
+        licenseName = "Example License",
+        licenseVersion = "1",
+        commercialUse = commercialUse,
+        modificationsAllowed = true,
+        attributionRequired = attributionRequired,
+        attributionText = attributionText,
+        licenseVerified = licenseVerified
+    )
 }
