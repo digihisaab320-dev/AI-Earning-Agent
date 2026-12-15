@@ -1,7 +1,7 @@
 import test from "node:test";
 import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
-import worker, { validateOutput, mergeBookCatalogEvidence, localClock, scheduledTaskResult, buildDailyReport, isBookPublishingDay, maxDemandCandidates, processNextUserScheduledTask, remainingUserDailySlots, nextStudioInSequence, nextAvailableStudio, runSharedSequence, nextSharedDailyStudio, sequenceStudioAt, SEQUENCE_STEPS, shouldWaitForQuotaReset, rejectionReplacementBlockReason } from "../src/index.js";
+import worker, { validateOutput, mergeBookCatalogEvidence, localClock, scheduledTaskResult, buildDailyReport, isBookPublishingDay, maxDemandCandidates, processNextUserScheduledTask, remainingUserDailySlots, nextStudioInSequence, nextAvailableStudio, runSharedSequence, nextSharedDailyStudio, sequenceStudioAt, SEQUENCE_STEPS, shouldWaitForQuotaReset, sequencePositionForTask, isSequenceLongVideoTask, rejectionReplacementBlockReason } from "../src/index.js";
 import { reserveUniqueContent } from "../src/duplicateGuard.js";
 import { trustedAccountEmails } from "../src/auth.js";
 
@@ -671,6 +671,14 @@ test("historical drafts are backfilled with content shingles before new generati
 });
 
 
+test("completed sequence task retains its original step across a Worker restart", () => {
+  assert.equal(sequencePositionForTask({ reason: "SEQUENCE_STEP:0" }), 0);
+  assert.equal(sequencePositionForTask({ reason: "SEQUENCE_STEP:1" }), 1);
+  assert.equal(sequencePositionForTask({ reason: "SEQUENCE_STEP:2" }), 2);
+  assert.equal(sequencePositionForTask({ reason: "SEQUENCE_STEP:3:LONG_VIDEO" }), 3);
+  assert.equal(sequencePositionForTask({ reason: "Shared continuous sequence" }), null);
+  assert.equal(isSequenceLongVideoTask({ reason: "SEQUENCE_STEP:3:LONG_VIDEO" }), true);
+});
 test("quota-paused sequence task waits until the next Saudi local date before retry", () => {
   const task = { error_code: "WAITING_FOR_FREE_QUOTA", local_date: "2026-12-15" };
   assert.equal(shouldWaitForQuotaReset(task, "2026-12-15"), true);

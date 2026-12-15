@@ -11,7 +11,7 @@ const MAX_BODY_BYTES = 4096;
 const ALLOWED_STUDIOS = new Set(["shorts", "book", "product"]);
 const STUDIO_SEQUENCE = ["product", "shorts", "book"];
 const SEQUENCE_STEPS = Object.freeze(["product", "product", "shorts", "long"]);
-const SEQUENCE_LONG_VIDEO_REASON = "Continuous sequence long video (5-10 minutes)";
+const SEQUENCE_LONG_VIDEO_REASON = "SEQUENCE_STEP:3:LONG_VIDEO";
 const MONTHLY_EBOOK_REASON_PREFIX = "MONTHLY_EBOOK_BATCH:";
 function sequenceStudioAt(position) {
   const step = SEQUENCE_STEPS[((Number(position) % SEQUENCE_STEPS.length) + SEQUENCE_STEPS.length) % SEQUENCE_STEPS.length];
@@ -19,6 +19,15 @@ function sequenceStudioAt(position) {
 }
 function isMonthlyEbookTask(task) {
   return String(task?.reason || "").startsWith(MONTHLY_EBOOK_REASON_PREFIX);
+}
+function sequencePositionForTask(task) {
+  const match = /^SEQUENCE_STEP:(\d+)(?::LONG_VIDEO)?$/.exec(String(task?.reason || ""));
+  if (!match) return null;
+  const position = Number(match[1]);
+  return Number.isInteger(position) && position >= 0 && position < SEQUENCE_STEPS.length ? position : null;
+}
+function isSequenceLongVideoTask(task) {
+  return task?.reason === SEQUENCE_LONG_VIDEO_REASON || task?.reason === WEEKLY_LONG_VIDEO_REASON;
 }
 function shouldWaitForQuotaReset(task, localDate) {
   return task?.error_code === "WAITING_FOR_FREE_QUOTA" && String(task.local_date || "") >= String(localDate || "");
@@ -828,7 +837,7 @@ async function runSharedSequence(env) {
     }
     topic = task.topic || topic;
     studio = task.studio || studio;
-    forceLongVideo = task.reason === SEQUENCE_LONG_VIDEO_REASON || task.reason === WEEKLY_LONG_VIDEO_REASON;
+    forceLongVideo = isSequenceLongVideoTask(task);
   } else {
     // Create monthly eBook batches independently for each active Gemini account.
     await env.DB.prepare(
@@ -845,15 +854,21 @@ async function runSharedSequence(env) {
     ).bind(now()).first();
     if (dueBatch) {
       const cycle = Number(dueBatch.cycle_number || 0) + 1;
-      const firstId = id(), secondId = id();
-      for (const [taskId, ordinal] of [[firstId, 1], [secondId, 2]]) {
+      const batchTaskIds = [];
+      for (const ordinal of [1, 2]) {
+        const reason = MONTHLY_EBOOK_REASON_PREFIX + cycle + ":" + ordinal;
+        const proposedId = id();
         await env.DB.prepare(
-          "INSERT INTO user_scheduled_tasks(id,user_id,local_date,studio,topic,reason,priority,status,created_at) VALUES(?,?,?,'book',?,?,90,'queued',?)"
-        ).bind(taskId, dueBatch.user_id, clock.date, "Monthly eBook " + ordinal + " of 2", MONTHLY_EBOOK_REASON_PREFIX + cycle + ":" + ordinal, now()).run();
+          "INSERT OR IGNORE INTO user_scheduled_tasks(id,user_id,local_date,studio,topic,reason,priority,status,created_at) VALUES(?,?,?,'book',?,?,90,'queued',?)"
+        ).bind(proposedId, dueBatch.user_id, clock.date, "Monthly eBook " + ordinal + " of 2", reason, now()).run();
+        const actualTask = await env.DB.prepare("SELECT id FROM user_scheduled_tasks WHERE user_id=? AND reason=?")
+          .bind(dueBatch.user_id, reason).first();
+        if (!actualTask?.id) return { status: "deferred", reason: "MONTHLY_EBOOK_TASK_INSERT_NOT_CONFIRMED" };
+        batchTaskIds.push(actualTask.id);
       }
       await env.DB.prepare(
         "UPDATE user_ebook_monthly_state SET remaining_count=2,cycle_number=?,task_one_id=?,task_two_id=?,updated_at=? WHERE user_id=? AND remaining_count=0"
-      ).bind(cycle, firstId, secondId, now(), dueBatch.user_id).run();
+      ).bind(cycle, batchTaskIds[0], batchTaskIds[1], now(), dueBatch.user_id).run();
     }
     // A monthly eBook batch is serviced before the next main-sequence item.
     const monthlyTask = await env.DB.prepare(
@@ -893,7 +908,7 @@ async function runSharedSequence(env) {
       if (!topics.length) return { status: "deferred", reason: "NO_RESEARCH_TOPICS_AVAILABLE" };
       topic = safeText(topics[0], 120) + (forceLongVideo ? " — long video" : " — " + studio);
       const taskId = id();
-      const reason = forceLongVideo ? SEQUENCE_LONG_VIDEO_REASON : "Shared continuous sequence";
+      const reason = "SEQUENCE_STEP:" + position + (forceLongVideo ? ":LONG_VIDEO" : "");
       const inserted = await env.DB.prepare(
         "INSERT INTO user_scheduled_tasks(id,user_id,local_date,studio,topic,reason,priority,status,created_at) VALUES(?,?,?,?,?,?,50,'queued',?)"
       ).bind(taskId, userId, clock.date, studio, topic, reason, now()).run();
@@ -922,12 +937,14 @@ async function runSharedSequence(env) {
       if (monthlyTask) {
         await env.DB.prepare(
           "UPDATE user_ebook_monthly_state SET remaining_count=MAX(0,remaining_count-1), " +
-          "next_due_at=CASE WHEN remaining_count<=1 THEN datetime('now','+30 days') ELSE next_due_at END, " +
-          "task_one_id=CASE WHEN remaining_count<=1 THEN NULL ELSE task_one_id END, " +
-          "task_two_id=CASE WHEN remaining_count<=1 THEN NULL ELSE task_two_id END, updated_at=? WHERE user_id=?"
-        ).bind(now(), userId).run();
+          "next_due_at=CASE WHEN remaining_count<=1 THEN strftime('%Y-%m-%dT%H:%M:%SZ','now','+30 days') ELSE next_due_at END, " +
+          "task_one_id=CASE WHEN task_one_id=? THEN NULL ELSE task_one_id END, " +
+          "task_two_id=CASE WHEN task_two_id=? THEN NULL ELSE task_two_id END, updated_at=? " +
+          "WHERE user_id=? AND (task_one_id=? OR task_two_id=?)"
+        ).bind(task.id, task.id, now(), userId, task.id, task.id).run();
       }
-      const nextPosition = monthlyTask ? sequencePosition : (sequencePosition + 1) % SEQUENCE_STEPS.length;
+      const taskPosition = sequencePositionForTask(task);
+      const nextPosition = monthlyTask ? sequencePosition : ((taskPosition === null ? sequencePosition : taskPosition) + 1) % SEQUENCE_STEPS.length;
       const nextStudio = sequenceStudioAt(nextPosition);
       await env.DB.prepare("UPDATE shared_automation_sequence SET sequence_position=?,updated_at=? WHERE id=1")
         .bind(nextPosition, now()).run();
@@ -1464,4 +1481,4 @@ export default {
   }
 };
 
-export { mergeBookCatalogEvidence, openLibraryBookEvidence, validateOutput, normalizeShortsPreferences, loadShortsPreferences, parseShortsCategoryResearch, shortsCategoryEvidence, localClock, isLongVideoScheduleDay, scheduledTaskResult, buildDailyReport, callModel, isBookPublishingDay, maxDemandCandidates, nextSharedDailyStudio, createUserJob, processNextUserScheduledTask, runSharedSequence, nextStudioInSequence, nextAvailableStudio, sequenceStudioAt, SEQUENCE_STEPS, shouldWaitForQuotaReset, reserveUniqueContent, rejectionReplacementBlockReason };
+export { mergeBookCatalogEvidence, openLibraryBookEvidence, validateOutput, normalizeShortsPreferences, loadShortsPreferences, parseShortsCategoryResearch, shortsCategoryEvidence, localClock, isLongVideoScheduleDay, scheduledTaskResult, buildDailyReport, callModel, isBookPublishingDay, maxDemandCandidates, nextSharedDailyStudio, createUserJob, processNextUserScheduledTask, runSharedSequence, nextStudioInSequence, nextAvailableStudio, sequenceStudioAt, SEQUENCE_STEPS, shouldWaitForQuotaReset, sequencePositionForTask, isSequenceLongVideoTask, reserveUniqueContent, rejectionReplacementBlockReason };
