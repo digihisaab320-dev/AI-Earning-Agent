@@ -1182,7 +1182,10 @@ async function handleUserApi(request, env, url, user) {
       .bind(user.id, "shorts_preferences_saved", JSON.stringify(preferences), updatedAt).run();
     return json({ ok: true, preferences, saved: true, updatedAt });
   }
-  if (url.pathname === "/v2/research" && request.method === "GET") {\n    return json(await getResearchSnapshot());\n  }\n  if (url.pathname === "/v2/quota-monitor" && request.method === "GET") {
+  if (url.pathname === "/v2/research" && request.method === "GET") {
+    return json(await getResearchSnapshot());
+  }
+  if (url.pathname === "/v2/quota-monitor" && request.method === "GET") {
     return json(await getGeminiQuotaMonitor(env, user.id));
   }
   if (url.pathname === "/v2/readiness" && request.method === "GET") {
