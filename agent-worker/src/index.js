@@ -577,7 +577,8 @@ async function generateJob(env, job) {
       ...(job.studio === "product" ? [
         { check: "product_file_integrity", passed: true, detail: generated.productQuality.fileCount + " distinct deliverables passed file-specific structure and content checks across " + generated.productQuality.distinctFormats.join(", ") + "." },
         { check: "listing_completeness", passed: true, detail: "Customer problem, audience, usage instructions, listing description, keywords and actionable QA checklist are complete." },
-        { check: "customer_value_clarity", passed: true, detail: "Deliverables address a stated customer problem; real-world usefulness still requires human review." }
+        { check: "customer_value_clarity", passed: true, detail: "Deliverables address a stated customer problem; real-world usefulness still requires human review." },
+        { check: "competitor_price_research", passed: false, detail: "No reliable free competitor listing, sales or price feed is connected. Compare similar public products manually before choosing a Gumroad price." }
       ] : []),
       { check: "competitive_demand_validation", passed: false, detail: "No verified competitor sales, conversion or purchase-intent data is available from these public sources." },
       { check: "human_fact_review", passed: false, detail: "Independent human fact and source review is still required." },
