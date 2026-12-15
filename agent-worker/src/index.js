@@ -819,7 +819,7 @@ async function runSharedSequence(env) {
     // Create monthly eBook batches independently for each active Gemini account.
     await env.DB.prepare(
       "INSERT OR IGNORE INTO user_ebook_monthly_state(user_id,next_due_at,remaining_count,cycle_number,updated_at) " +
-      "SELECT settings.user_id,datetime(users.created_at,'+30 days'),0,0,? FROM user_agent_settings settings " +
+      "SELECT settings.user_id,datetime('now','+30 days'),0,0,? FROM user_agent_settings settings " +
       "JOIN users ON users.id=settings.user_id WHERE settings.selected_provider='gemini'"
     ).bind(now()).run();
     const dueBatch = await env.DB.prepare(
@@ -906,7 +906,7 @@ async function runSharedSequence(env) {
       if (monthlyTask) {
         await env.DB.prepare(
           "UPDATE user_ebook_monthly_state SET remaining_count=MAX(0,remaining_count-1), " +
-          "next_due_at=CASE WHEN remaining_count<=1 THEN datetime(next_due_at,'+30 days') ELSE next_due_at END, " +
+          "next_due_at=CASE WHEN remaining_count<=1 THEN datetime('now','+30 days') ELSE next_due_at END, " +
           "task_one_id=CASE WHEN remaining_count<=1 THEN NULL ELSE task_one_id END, " +
           "task_two_id=CASE WHEN remaining_count<=1 THEN NULL ELSE task_two_id END, updated_at=? WHERE user_id=?"
         ).bind(now(), userId).run();
