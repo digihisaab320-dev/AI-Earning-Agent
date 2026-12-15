@@ -1,0 +1,110 @@
+package com.myearning.ai
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.Service
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.Build
+import android.os.IBinder
+import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
+import org.json.JSONObject
+
+/**
+ * Keeps long-form TTS + Media3 export alive when the Activity is backgrounded.
+ * Android may still stop work after force-stop, reboot, or severe resource pressure.
+ */
+class LongVideoRenderService : Service() {
+    private var activeJobId: String? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        val manager = getSystemService(NotificationManager::class.java)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            manager.createNotificationChannel(
+                NotificationChannel(CHANNEL_ID, "Long video rendering", NotificationManager.IMPORTANCE_LOW)
+            )
+        }
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val artifactJson = intent?.getStringExtra(EXTRA_ARTIFACT)
+        val jobId = intent?.getStringExtra(EXTRA_JOB_ID)?.take(100)
+        if (artifactJson.isNullOrBlank() || jobId.isNullOrBlank()) {
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
+        if (activeJobId == jobId) return START_NOT_STICKY
+        activeJobId = jobId
+        val notification = notification("Preparing narration and rendering your long video…")
+        if (Build.VERSION.SDK_INT >= 35) {
+            startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROCESSING)
+        } else {
+            startForeground(NOTIFICATION_ID, notification)
+        }
+        try {
+            val artifact = JSONObject(artifactJson)
+            LongVideoRenderer(applicationContext).render(artifact) { file, message ->
+                val status = if (file != null) "complete" else "failed"
+                val result = JSONObject().put("status", status)
+                    .put("message", message)
+                    .put("filePath", file?.absolutePath ?: "")
+                getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                    .putString(RESULT_PREFIX + jobId, result.toString()).apply()
+                sendBroadcast(Intent(ACTION_RESULT).setPackage(packageName)
+                    .putExtra(EXTRA_JOB_ID, jobId)
+                    .putExtra(EXTRA_STATUS, status)
+                    .putExtra(EXTRA_MESSAGE, message)
+                    .putExtra(EXTRA_FILE_PATH, file?.absolutePath ?: ""))
+                activeJobId = null
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf(startId)
+            }
+        } catch (error: Exception) {
+            val message = error.message ?: "Long-video rendering could not start."
+            val result = JSONObject().put("status", "failed").put("message", message).put("filePath", "")
+            getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString(RESULT_PREFIX + jobId, result.toString()).apply()
+            sendBroadcast(Intent(ACTION_RESULT).setPackage(packageName)
+                .putExtra(EXTRA_JOB_ID, jobId).putExtra(EXTRA_STATUS, "failed")
+                .putExtra(EXTRA_MESSAGE, message).putExtra(EXTRA_FILE_PATH, ""))
+            activeJobId = null
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf(startId)
+        }
+        return START_NOT_STICKY
+    }
+
+    private fun notification(message: String): Notification =
+        NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.stat_sys_upload)
+            .setContentTitle("MyEarning AI • Long video")
+            .setContentText(message)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .build()
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    companion object {
+        const val ACTION_RESULT = "com.myearning.ai.LONG_VIDEO_RENDER_RESULT"
+        const val EXTRA_JOB_ID = "job_id"
+        const val EXTRA_STATUS = "status"
+        const val EXTRA_MESSAGE = "message"
+        const val EXTRA_FILE_PATH = "file_path"
+        private const val EXTRA_ARTIFACT = "artifact_json"
+        private const val CHANNEL_ID = "long_video_render"
+        private const val NOTIFICATION_ID = 4207
+        const val PREFS = "long_video_render_state"
+        const val RESULT_PREFIX = "result_"
+
+        fun start(context: android.content.Context, jobId: String, artifact: JSONObject) {
+            val intent = Intent(context, LongVideoRenderService::class.java)
+                .putExtra(EXTRA_JOB_ID, jobId)
+                .putExtra(EXTRA_ARTIFACT, artifact.toString())
+            ContextCompat.startForegroundService(context, intent)
+        }
+    }
+}
