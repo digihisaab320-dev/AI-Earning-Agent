@@ -136,7 +136,7 @@ class LongVideoRenderer(context: Context) {
                     .build())
                 .addListener(object : Transformer.Listener {
                     override fun onCompleted(composition: Composition, result: ExportResult) {
-                        if (verify(output, target)) done(output, "Verified landscape MP4 with narration audio and " + images.size + " scenes.")
+                        if (verify(output, target)) done(output, "Verified landscape MP4 with narration audio, scene captions and " + images.size + " original illustrated scenes.")
                         else { output.delete(); done(null, "Long-video export failed duration, audio/video or 16:9 verification.") }
                     }
                     override fun onError(composition: Composition, result: ExportResult, error: ExportException) {
