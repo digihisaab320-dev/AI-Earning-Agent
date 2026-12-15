@@ -468,7 +468,8 @@ test("Gumroad publish cannot access a draft owned by another account", async () 
 test("publishing history returns only the authenticated account's records", async () => {
   let owner = null;
   const env = { DB: { prepare(sql) {
-    assert.match(sql, /FROM user_publish_jobs WHERE user_id=\?/);
+    assert.match(sql, /FROM user_publish_jobs published/);
+    assert.match(sql, /WHERE published.user_id=\?/);
     return { bind(userId) {
       owner = userId;
       return { all: async () => ({ results: [
