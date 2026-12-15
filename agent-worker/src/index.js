@@ -21,7 +21,7 @@ export function longVideoScriptWordBounds(durationMinutes) {
   const minutes = Number(durationMinutes);
   if (!Number.isInteger(minutes) || minutes < 5 || minutes > 10) throw new Error("LONG_VIDEO_DURATION_MUST_BE_5_TO_10_MINUTES");
   const seconds = minutes * 60;
-  return { min: Math.ceil(seconds * 1.5), max: Math.floor(seconds * 3.0) };
+  return { min: Math.ceil(seconds * 2.0), max: Math.floor(seconds * 3.0) };
 }
 function normalizeShortsPreferences(value) {
   const durationSeconds = Number(value?.durationSeconds);
