@@ -331,6 +331,7 @@ class AgentApiClient(private val store: AgentConnectionStore) {
             .put("language", language)
             .put("videoMode", videoMode)
             .put("longDurationMinutes", longDurationMinutes), true)
+    fun publishingHistory(): JSONObject = request("/v2/publishing/history", "GET", null, true)
     fun listJobSummaries(studio: String): List<AgentJob> = parseJobs(request("/v2/jobs?studio=$studio&summary=1", "GET", null, true))
     fun listJobs(studio: String): List<AgentJob> = parseJobs(request("/v2/jobs?studio=$studio", "GET", null, true))
     private fun parseJobs(response: JSONObject): List<AgentJob> {
