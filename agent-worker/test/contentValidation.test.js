@@ -28,19 +28,18 @@ function bookDraft() {
   };
 }
 function productDraft() {
+  const markdown = "# Weekly Planner\n\n## Plan\n\nUse this page to set three weekly priorities, assign each task a due date, and review progress at the end of each day. Write one task per line and keep the next action small and specific.\n\n## Review\n\nAt the end of the week, mark completed tasks, move unfinished work to the next week, and note one improvement for the next planning cycle.\n";
+  const csv = "date,priority,task,status,notes\n2026-01-01,high,Plan weekly goals,not started,Write three measurable goals and choose the most important first action for Monday morning.\n2026-01-02,medium,Review progress,in progress,Check completed work and record any blockers before changing the remaining task priorities.\n2026-01-03,low,Prepare next week,not started,Move unfinished tasks forward and write one practical improvement for the next planning cycle.\n";
   return {
-    title: "Weekly Planner Kit",
-    summary: "A practical planning kit.",
-    customerProblem: "People need a simple weekly planning system.",
-    audience: "Busy individuals",
-    files: [
-      { name: "planner.md", mime: "text/markdown", content: words(120) },
-      { name: "tracker.csv", mime: "text/csv", content: words(120) }
-    ],
-    instructions: "Use the weekly planner and update the tracker every day.",
-    listingDescription: "A simple weekly planning kit with a planner and tracker.",
+    title: "Weekly Planner Kit", summary: "A practical planning kit.",
+    customerProblem: "Busy people need a clear weekly planning system to organize priorities and track their next actions.",
+    audience: "Busy individuals and independent learners",
+    files: [{ name: "planner.md", mime: "text/markdown", content: markdown }, { name: "tracker.csv", mime: "text/csv", content: csv }],
+    instructions: "Open planner.md and write your weekly priorities in the Plan section. Add each task to tracker.csv, set its date and priority, then update the status as you work. Review unfinished tasks at the end of the week.",
+    listingDescription: "A simple weekly planning kit for busy people who want to organize priorities and follow through. Includes a Markdown planning worksheet and a structured CSV task tracker with date, priority, task, status and notes columns. Edit the files with any text editor or spreadsheet app.",
     keywords: ["planner", "weekly", "productivity"],
-    qaChecklist: ["Check all fields", "Review formatting"]
+    qaChecklist: ["Confirm dates use the expected format", "Check task status values", "Review weekly priorities", "Verify the tracker opens in a spreadsheet app"],
+    limitations: ["This is a manual planning template; it does not sync calendars or send reminders."]
   };
 }
 
@@ -74,13 +73,34 @@ test("rejects ebooks with short chapters or missing verification notes", () => {
   noSources.sourceNotes = [];
   assert.throws(() => validateOutput("book", noSources), /BOOK_OUTPUT_INCOMPLETE/);
 });
-test("accepts a usable digital product with instructions and QA checklist", () => {
-  assert.equal(validateOutput("product", productDraft()).files.length, 2);
+test("accepts digital products with two distinct formats and validated files", () => {
+  const result = validateOutput("product", productDraft());
+  assert.equal(result.files.length, 2);
+  assert.deepEqual(result.productQuality.distinctFormats, ["md", "csv"]);
+  assert.equal(result.productQuality.fileChecks.every(file => file.passed), true);
 });
-test("rejects incomplete digital product packages", () => {
-  const product = productDraft();
-  product.instructions = "";
-  assert.throws(() => validateOutput("product", product), /PRODUCT_OUTPUT_INCOMPLETE/);
+test("rejects incomplete listing metadata", () => {
+  const product = productDraft(); product.instructions = "";
+  assert.throws(() => validateOutput("product", product), /PRODUCT_LISTING_INCOMPLETE/);
+  const weak = productDraft(); weak.listingDescription = "A planner.";
+  assert.throws(() => validateOutput("product", weak), /PRODUCT_LISTING_INCOMPLETE/);
+});
+test("rejects duplicate files, MIME mismatch, malformed CSV and repeated filler", () => {
+  const duplicate = productDraft(); duplicate.files[1].content = duplicate.files[0].content;
+  assert.throws(() => validateOutput("product", duplicate), /PRODUCT_FILES_NOT_DISTINCT/);
+  const mime = productDraft(); mime.files[0].mime = "text/plain";
+  assert.throws(() => validateOutput("product", mime), /PRODUCT_OUTPUT_INCOMPLETE/);
+  const csv = productDraft(); csv.files[1].content = "one,two,three,four,five\na,b,c,d,e\nthis row has a long but deliberately malformed entry with enough distinct words to exceed the normal content threshold,another column,third,fourth\nlast,row,with,five,columns\n";
+  assert.throws(() => validateOutput("product", csv), /PRODUCT_CSV_STRUCTURE_INVALID/);
+  const filler = productDraft(); filler.files[0].content = Array(50).fill("same same same same").join(" ");
+  assert.throws(() => validateOutput("product", filler), /PRODUCT_FILE_CONTENT_TOO_THIN/);
+});
+test("requires two distinct file formats", () => {
+  const sameFormat = productDraft(); sameFormat.files[1] = {
+    name: "tracker.md", mime: "text/markdown",
+    content: "# Task Tracker\n\n## Daily Tasks\n\nRecord each task, its due date, its priority and its current status. Review this list every morning and update completed work before adding new actions.\n\n## Weekly Review\n\nAt the end of the week, identify unfinished tasks and move them into the next planning cycle with a clear next action.\n"
+  };
+  assert.throws(() => validateOutput("product", sameFormat), /PRODUCT_REQUIRES_TWO_DISTINCT_FORMATS/);
 });
 
 test("Shorts preferences accept only supported languages and durations below 40 seconds", () => {
