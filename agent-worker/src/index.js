@@ -1125,7 +1125,7 @@ function nextGeminiDailyReset(nowDate = new Date()) {
   // this handles a daylight-saving transition between now and the reset.
   const offsetLabel = new Intl.DateTimeFormat("en-US", { timeZone: zone, timeZoneName: "shortOffset" })
     .formatToParts(new Date(localMidnightAsUtc)).find(part => part.type === "timeZoneName")?.value || "GMT-8";
-  const offset = /^GMT([+-])(\\d{1,2})(?::(\\d{2}))?$/.exec(offsetLabel);
+  const offset = /^GMT([+-])(\d{1,2})(?::(\d{2}))?$/.exec(offsetLabel);
   const offsetMinutes = offset ? (offset[1] === "-" ? -1 : 1) * (Number(offset[2]) * 60 + Number(offset[3] || 0)) : -480;
   return new Date(localMidnightAsUtc - offsetMinutes * 60000).toISOString();
 }
