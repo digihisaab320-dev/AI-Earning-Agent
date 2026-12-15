@@ -843,7 +843,7 @@ async function runSharedSequence(env) {
       "UPDATE shared_automation_state SET active_task_id=?,active_user_id=?,active_studio='shorts',active_topic=?,updated_at=? WHERE id=1 AND active_task_id IS NULL RETURNING id"
     ).bind(taskId, userId, topic, now()).first();
     if (!lock) {
-      await env.DB.prepare("UPDATE user_long_video_schedule SET status='queued',task_id=NULL,updated_at=? WHERE user_id=? AND local_date=? AND status='running'").bind(now(), userId, clock.date).run();
+      await env.DB.prepare("UPDATE user_long_video_schedule SET status='queued',task_id=NULL,updated_at=? WHERE user_id=? AND local_date=? AND status='running'").bind(now(), userId, task.local_date).run();
       await env.DB.prepare("DELETE FROM user_scheduled_tasks WHERE id=? AND user_id=? AND status='queued'").bind(taskId, userId).run();
       return { status: "busy" };
     }
@@ -905,7 +905,7 @@ async function runSharedSequence(env) {
     if (errorCode === "PROVIDER_QUOTA_EXCEEDED" || errorCode === "WAITING_FOR_FREE_QUOTA" || errorCode.startsWith("PROVIDER_REQUEST_FAILED_")) {
       if (forceLongVideo) {
         await env.DB.prepare("UPDATE user_scheduled_tasks SET status='failed',job_id=?,error_code='WAITING_FOR_FREE_QUOTA',finished_at=? WHERE id=? AND user_id=?").bind(job?.id || task.job_id || null, now(), task.id, userId).run();
-        await env.DB.prepare("UPDATE user_long_video_schedule SET status='deferred',job_id=?,error_code='WAITING_FOR_FREE_QUOTA',updated_at=? WHERE user_id=? AND local_date=?").bind(job?.id || task.job_id || null, now(), userId, clock.date).run();
+        await env.DB.prepare("UPDATE user_long_video_schedule SET status='deferred',job_id=?,error_code='WAITING_FOR_FREE_QUOTA',updated_at=? WHERE user_id=? AND local_date=?").bind(job?.id || task.job_id || null, now(), userId, task.local_date).run();
         await env.DB.prepare("UPDATE shared_automation_state SET active_task_id=NULL,active_user_id=NULL,active_studio=NULL,active_topic=NULL,updated_at=? WHERE id=1").bind(now()).run();
         return { status: "deferred", studio, taskId: task.id, reason: "WAITING_FOR_FREE_QUOTA", account: userId };
       }
