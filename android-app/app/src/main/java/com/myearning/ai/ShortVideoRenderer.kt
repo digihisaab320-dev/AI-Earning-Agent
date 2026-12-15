@@ -42,6 +42,9 @@ class ShortVideoRenderer(context: Context) {
             val output = artifact.optJSONObject("output") ?: error("Short artifact is missing.")
             val mediaRights = MediaLicenseGate.validateArtifact(output)
             require(mediaRights.accepted) { mediaRights.message }
+            require((output.optJSONArray("mediaAssets")?.length() ?: 0) == 0) {
+                "This renderer currently uses original illustrations only; third-party footage ingestion is not enabled."
+            }
             val title = output.optString("title").ifBlank { "Daily Knowledge Short" }
             val script = output.optString("script")
             val language = output.optString("language", "English")
