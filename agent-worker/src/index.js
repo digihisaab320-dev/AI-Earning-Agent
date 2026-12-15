@@ -1114,6 +1114,41 @@ function rejectionReplacementBlockReason(settings, provider) {
   if (!provider) return "GEMINI_CREDENTIAL_MISSING";
   return null;
 }
+async function getResearchSnapshot() {
+  const feeds = await trendEvidence();
+  const ideas = [];
+  const seen = new Set();
+  for (const feed of feeds) {
+    for (const topic of feed.topics || []) {
+      const normalized = String(topic).trim().toLowerCase();
+      if (!normalized || seen.has(normalized)) continue;
+      seen.add(normalized);
+      const fallback = feed.kind === "evergreen_fallback";
+      ideas.push({
+        title: safeText(topic, 160),
+        category: fallback ? "Evergreen idea" : "Live trend signal",
+        region: feed.region || "General",
+        geo: feed.geo || null,
+        signal: fallback ? "Not a live trend; evergreen discovery idea only." : "Appears in a public Google Trends RSS feed; this is not proof of buyer intent or sales demand.",
+        competition: "Competition and verified sales are not measured by this feed.",
+        source: feed.source || null,
+        retrievedAt: feed.retrievedAt || now(),
+        kind: feed.kind || "trend_feed"
+      });
+    }
+  }
+  return {
+    status: feeds.some(feed => feed.kind === "trend_feed") ? "live_signals" : "evergreen_fallback",
+    retrievedAt: now(),
+    sourceCount: feeds.filter(feed => feed.kind === "trend_feed").length,
+    ideas: ideas.slice(0, 40),
+    limitations: [
+      "Google Trends is a discovery signal, not verified purchase intent or sales demand.",
+      "Public RSS coverage can be incomplete or temporarily unavailable.",
+      "Competition, pricing and conversion data are not verified by this research feed."
+    ]
+  };
+}
 function nextGeminiDailyReset(nowDate = new Date()) {
   const zone = "America/Los_Angeles";
   const parts = Object.fromEntries(new Intl.DateTimeFormat("en-US", {
