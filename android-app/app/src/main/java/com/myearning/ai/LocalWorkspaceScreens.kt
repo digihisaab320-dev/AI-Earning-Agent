@@ -374,7 +374,7 @@ private fun addLedger(context: Context, kind: String, amount: String, note: Stri
 
 
 @Composable
-fun PublishedHistoryScreen(back: () -> Unit) {
+fun PublishedHistoryScreen(back: () -> Unit, openStudio: (String) -> Unit) {
     val context = LocalContext.current
     val store = remember { AgentConnectionStore(context) }
     val api = remember { AgentApiClient(store) }
@@ -446,7 +446,12 @@ fun PublishedHistoryScreen(back: () -> Unit) {
                         }) { Icon(Icons.Default.OpenInNew, null); Text("  Open published link") }
                     }
                     if (status == "failed") {
-                        Text("This item remains available in its Studio. Open the Studio to retry after resolving the error.", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                        Text("This item remains available in its Studio. Resolve the error, then retry it there.", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                        OutlinedButton(onClick = {
+                            openStudio(if (platform == "GUMROAD") "Product Studio" else "Shorts Studio")
+                        }, modifier = Modifier.fillMaxWidth()) {
+                            Icon(Icons.Default.Refresh, null); Spacer(Modifier.width(8.dp)); Text("Retry in Studio")
+                        }
                     }
                 }
             }
