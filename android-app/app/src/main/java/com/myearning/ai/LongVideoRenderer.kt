@@ -55,12 +55,15 @@ class LongVideoRenderer(context: Context) {
                 if (!ok) { images.forEach { it.delete() }; audio.forEach { it.delete() }; callback(null, message) }
                 else {
                     try {
+                        // Mix a locally generated, original ambient bed into each narrated scene.
+                        audio.forEach { OriginalMusicBed.mixInPlace(it) }
                         val sceneDurationsMs = audio.map { mediaDuration(it) }
                         val actualDuration = sceneDurationsMs.sum()
                         if (actualDuration !in 300_000L..600_000L || actualDuration < target * 0.88 || actualDuration > target * 1.12)
                             error("Narration duration does not match the selected 5–10 minute target. Regenerate the scene voiceovers.")
                         export(images, audio, sceneDurationsMs, actualDuration, video) { file, result ->
-                            images.forEach { it.delete() }; audio.forEach { it.delete() }; callback(file, result)
+                            images.forEach { it.delete() }; audio.forEach { it.delete() }
+                            callback(file, result + " Original ambient music mixed under narration. " + message)
                         }
                     } catch (e: Exception) {
                         images.forEach { it.delete() }; audio.forEach { it.delete() }; callback(null, e.message ?: "Narration validation failed.")
@@ -81,12 +84,12 @@ class LongVideoRenderer(context: Context) {
             if (state == TextToSpeech.LANG_MISSING_DATA || state == TextToSpeech.LANG_NOT_SUPPORTED) {
                 main.post { finish(false, "Install the " + language + " TTS voice in Android settings and retry.") }; return@TextToSpeech
             }
-            NarrationVoiceQuality.select(tts, locale)
+            val voiceSelection = NarrationVoiceQuality.select(tts, locale)
             // Keep a natural, measured pace while using the best installed voice for this language.
             tts.setSpeechRate(0.98f)
             lateinit var next: () -> Unit
             next = {
-                if (index == parts.size) finish(true, "Scene narration synthesized.")
+                if (index == parts.size) finish(true, "Scene narration synthesized using " + voiceSelection.description + ".")
                 else if (parts[index].length > 3500) finish(false, "A scene narration is too long for Android TTS. Regenerate shorter scene narration.")
                 else {
                     val current = index
