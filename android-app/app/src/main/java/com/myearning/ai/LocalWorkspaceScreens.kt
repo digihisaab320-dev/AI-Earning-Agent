@@ -244,7 +244,7 @@ fun ApprovalCenterScreen(openStudio: (String) -> Unit) {
             Card {
                 Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
                     Text(job.title.ifBlank { "Untitled generated draft" }, fontWeight = FontWeight.Bold)
-                    Text(job.studio.replace('_', ' ').uppercase(), color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelSmall)
+                    Text(if (isLongVideo) "YOUTUBE LONG VIDEO" else job.studio.replace('_', ' ').uppercase(), color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelSmall)
                     if (job.summary.isNotBlank()) Text(job.summary, style = MaterialTheme.typography.bodySmall)
                     Text("Status: Waiting for content review", fontWeight = FontWeight.SemiBold)
                     job.artifact?.let { artifact ->
@@ -285,14 +285,17 @@ fun ApprovalCenterScreen(openStudio: (String) -> Unit) {
             Text("These drafts stay here after approval. Open the matching studio to prepare and publish them with a separate confirmation.", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
         }
         items(approvedJobs, key = { "approved_" + it.id }) { job ->
-            val studioPage = when (job.studio) {
-                "product" -> "Product Studio"
-                "shorts" -> "Shorts Studio"
+            val isLongVideo = job.artifact?.optJSONObject("output")?.optString("format") == "youtube_long"
+            val studioPage = when {
+                job.studio == "product" -> "Product Studio"
+                isLongVideo -> "Long Video Studio"
+                job.studio == "shorts" -> "Shorts Studio"
                 else -> "Book Studio"
             }
-            val studioLabel = when (job.studio) {
-                "product" -> "Continue to Digital Product Studio"
-                "shorts" -> "Continue to Shorts Studio"
+            val studioLabel = when {
+                job.studio == "product" -> "Continue to Digital Product Studio"
+                isLongVideo -> "Continue to Long Video Studio"
+                job.studio == "shorts" -> "Continue to Shorts Studio"
                 else -> "Continue to eBook Studio"
             }
             Card {
