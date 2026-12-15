@@ -9,7 +9,18 @@ import { getPersonalTwelveDataSnapshot } from "./xauTwelveData.js";
 const JSON_HEADERS = { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" };
 const MAX_BODY_BYTES = 4096;
 const ALLOWED_STUDIOS = new Set(["shorts", "book", "product"]);
-const STUDIO_SEQUENCE = ["product", "shorts", "book"];
+const STUDIO_SEQUENCE = ["product", "shorts", "long"];
+const SEQUENCE_STEPS = Object.freeze(["product", "product", "shorts", "long"]);
+const SEQUENCE_LONG_VIDEO_REASON = "Continuous sequence long video (5-10 minutes)";
+const MONTHLY_EBOOK_REASON_PREFIX = "MONTHLY_EBOOK_BATCH:";
+function sequenceStudioAt(position) {
+  const step = SEQUENCE_STEPS[((Number(position) % SEQUENCE_STEPS.length) + SEQUENCE_STEPS.length) % SEQUENCE_STEPS.length];
+  return step === "long" ? "shorts" : step;
+}
+function isMonthlyEbookTask(task) {
+  return String(task?.reason || "").startsWith(MONTHLY_EBOOK_REASON_PREFIX);
+}
+
 const DEFAULT_SHORTS_PREFERENCES = Object.freeze({ videoMode: "shorts", durationSeconds: 30, longDurationMinutes: 5, categoryDescription: "Educational facts, science, history and technology explained simply.", language: "English" });
 const SHORTS_LANGUAGES = new Set(["Urdu", "English", "Hindi"]);
 export function shortsScriptWordBounds(durationSeconds) {
@@ -68,7 +79,7 @@ function isLongVideoScheduleDay(localDate) {
   const weekday = new Intl.DateTimeFormat("en-US", { timeZone: LOCAL_TIME_ZONE, weekday: "short" }).format(new Date(localDate + "T12:00:00+03:00"));
   return weekday === "Sat" || weekday === "Wed";
 }
-const WEEKLY_LONG_VIDEO_REASON = "Weekly Long Video (5-10 minutes; Saudi schedule)";
+const WEEKLY_LONG_VIDEO_REASON = "Weekly Long Video (5-10 minutes; Saudi schedule)"; // retained for legacy schedule rows only
 
 function id() { return crypto.randomUUID(); }
 function safeText(value, max = 500) {
@@ -891,10 +902,19 @@ async function runSharedSequence(env) {
     if (job?.status === "ready_for_review") {
       await env.DB.prepare("UPDATE user_scheduled_tasks SET status='completed',job_id=?,error_code=NULL,finished_at=? WHERE id=? AND user_id=?")
         .bind(job.id, now(), task.id, userId).run();
-      if (forceLongVideo) await env.DB.prepare("UPDATE user_long_video_schedule SET status='completed',job_id=?,error_code=NULL,updated_at=? WHERE user_id=? AND local_date=?").bind(job.id, now(), userId, task.local_date).run();
-      const nextStudio = forceLongVideo ? (state.next_studio || "product") : nextStudioInSequence(studio);
-      await env.DB.prepare("UPDATE shared_automation_state SET next_studio=?,last_user_id=?,active_task_id=NULL,active_user_id=NULL,active_studio=NULL,active_topic=NULL,updated_at=? WHERE id=1")
-        .bind(nextStudio, userId, now()).run();
+      const monthlyTask = isMonthlyEbookTask(task);
+      if (monthlyTask) {
+        await env.DB.prepare(
+          "UPDATE user_ebook_monthly_state SET remaining_count=MAX(0,remaining_count-1), " +
+          "next_due_at=CASE WHEN remaining_count<=1 THEN datetime(next_due_at,'+30 days') ELSE next_due_at END, " +
+          "task_one_id=CASE WHEN remaining_count<=1 THEN NULL ELSE task_one_id END, " +
+          "task_two_id=CASE WHEN remaining_count<=1 THEN NULL ELSE task_two_id END, updated_at=? WHERE user_id=?"
+        ).bind(now(), userId).run();
+      }
+      const nextPosition = monthlyTask ? Number(state.sequence_position || 0) : (Number(state.sequence_position || 0) + 1) % SEQUENCE_STEPS.length;
+      const nextStudio = sequenceStudioAt(nextPosition);
+      await env.DB.prepare("UPDATE shared_automation_state SET sequence_position=?,next_studio=?,last_user_id=?,active_task_id=NULL,active_user_id=NULL,active_studio=NULL,active_topic=NULL,updated_at=? WHERE id=1")
+        .bind(nextPosition, nextStudio, userId, now()).run();
       await env.DB.prepare("UPDATE user_agent_settings SET updated_at=? WHERE user_id=?").bind(now(), userId).run();
       await env.DB.prepare("INSERT INTO user_audit_log(user_id,job_id,event,detail_json,created_at) VALUES(?,?,?,?,?)")
         .bind(userId, job.id, "shared_sequence_deliverable_ready", JSON.stringify({ studio, sequence: STUDIO_SEQUENCE }), now()).run();
@@ -1445,4 +1465,4 @@ export default {
   }
 };
 
-export { mergeBookCatalogEvidence, openLibraryBookEvidence, validateOutput, normalizeShortsPreferences, loadShortsPreferences, parseShortsCategoryResearch, shortsCategoryEvidence, localClock, isLongVideoScheduleDay, scheduledTaskResult, buildDailyReport, callModel, isBookPublishingDay, maxDemandCandidates, nextSharedDailyStudio, createUserJob, processNextUserScheduledTask, runSharedSequence, nextStudioInSequence, nextAvailableStudio, reserveUniqueContent, rejectionReplacementBlockReason };
+export { mergeBookCatalogEvidence, openLibraryBookEvidence, validateOutput, normalizeShortsPreferences, loadShortsPreferences, parseShortsCategoryResearch, shortsCategoryEvidence, localClock, isLongVideoScheduleDay, scheduledTaskResult, buildDailyReport, callModel, isBookPublishingDay, maxDemandCandidates, nextSharedDailyStudio, createUserJob, processNextUserScheduledTask, runSharedSequence, nextStudioInSequence, nextAvailableStudio, sequenceStudioAt, SEQUENCE_STEPS, reserveUniqueContent, rejectionReplacementBlockReason };
