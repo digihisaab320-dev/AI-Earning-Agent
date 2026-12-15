@@ -17,7 +17,12 @@ import kotlin.math.sin
 internal object OriginalMusicBed {
     data class Result(val mixed: Boolean, val message: String)
 
-    fun mixInPlace(wav: File): Result {
+    fun mixInPlace(
+        wav: File,
+        startOffsetMs: Long = 0L,
+        fadeInEnabled: Boolean = true,
+        fadeOutEnabled: Boolean = true
+    ): Result {
         val temp = File(wav.parentFile, wav.nameWithoutExtension + "_music_mix.wav")
         return try {
             val format = inspect(wav)
@@ -53,10 +58,11 @@ internal object OriginalMusicBed {
                             voiceMagnitude /= format.channels
                             val elapsedSeconds = (frame + i).toDouble() / format.sampleRate
                             val remainingSeconds = (frameCount - frame - i).toDouble() / format.sampleRate
-                            val fadeIn = min(1.0, elapsedSeconds / 2.0)
-                            val fadeOut = min(1.0, remainingSeconds / 2.0)
+                            val fadeIn = if (fadeInEnabled) min(1.0, elapsedSeconds / 2.0) else 1.0
+                            val fadeOut = if (fadeOutEnabled) min(1.0, remainingSeconds / 2.0) else 1.0
                             val duck = if (voiceMagnitude > 1050) 0.42 else 1.0
-                            val bed = cycle[((frame + i) % cycle.size).toInt()] * fadeIn * fadeOut * duck
+                            val absoluteFrame = startOffsetMs * format.sampleRate / 1000L + frame + i
+                            val bed = cycle[(absoluteFrame % cycle.size).toInt()] * fadeIn * fadeOut * duck
                             for (channel in 0 until format.channels) {
                                 val p = offset + channel * 2
                                 val voice = ((inputBuffer[p].toInt() and 0xff) or (inputBuffer[p + 1].toInt() shl 8)).toShort().toInt()
@@ -124,12 +130,16 @@ internal object OriginalMusicBed {
     }
 
     private fun makeMusicCycle(sampleRate: Int): IntArray {
-        val frames = sampleRate * 16
+        val frames = sampleRate * 32
         val notes = arrayOf(
             doubleArrayOf(130.81, 164.81, 196.00),
             doubleArrayOf(110.00, 146.83, 174.61),
             doubleArrayOf(123.47, 155.56, 185.00),
-            doubleArrayOf(98.00, 130.81, 164.81)
+            doubleArrayOf(98.00, 130.81, 164.81),
+            doubleArrayOf(146.83, 174.61, 220.00),
+            doubleArrayOf(116.54, 146.83, 174.61),
+            doubleArrayOf(138.59, 164.81, 207.65),
+            doubleArrayOf(103.83, 130.81, 155.56)
         )
         return IntArray(frames) { index ->
             val t = index.toDouble() / sampleRate
