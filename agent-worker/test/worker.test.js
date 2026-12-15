@@ -1,7 +1,7 @@
 import test from "node:test";
 import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
-import worker, { validateOutput, mergeBookCatalogEvidence, localClock, scheduledTaskResult, buildDailyReport, isBookPublishingDay, maxDemandCandidates, processNextUserScheduledTask, remainingUserDailySlots, nextStudioInSequence, nextAvailableStudio, runSharedSequence, nextSharedDailyStudio, sequenceStudioAt, SEQUENCE_STEPS, rejectionReplacementBlockReason } from "../src/index.js";
+import worker, { validateOutput, mergeBookCatalogEvidence, localClock, scheduledTaskResult, buildDailyReport, isBookPublishingDay, maxDemandCandidates, processNextUserScheduledTask, remainingUserDailySlots, nextStudioInSequence, nextAvailableStudio, runSharedSequence, nextSharedDailyStudio, sequenceStudioAt, SEQUENCE_STEPS, shouldWaitForQuotaReset, rejectionReplacementBlockReason } from "../src/index.js";
 import { reserveUniqueContent } from "../src/duplicateGuard.js";
 import { trustedAccountEmails } from "../src/auth.js";
 
@@ -671,6 +671,12 @@ test("historical drafts are backfilled with content shingles before new generati
 });
 
 
+test("quota-paused sequence task waits until the next Saudi local date before retry", () => {
+  const task = { error_code: "WAITING_FOR_FREE_QUOTA", local_date: "2026-12-15" };
+  assert.equal(shouldWaitForQuotaReset(task, "2026-12-15"), true);
+  assert.equal(shouldWaitForQuotaReset(task, "2026-12-16"), false);
+  assert.equal(shouldWaitForQuotaReset({ ...task, error_code: "OTHER_ERROR" }, "2026-12-15"), false);
+});
 test("main automation sequence is two products, one Short, then one long video", () => {
   assert.deepEqual(SEQUENCE_STEPS, ["product", "product", "shorts", "long"]);
   assert.deepEqual([0, 1, 2, 3].map(sequenceStudioAt), ["product", "product", "shorts", "shorts"]);
