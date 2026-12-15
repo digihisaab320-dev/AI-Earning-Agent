@@ -43,6 +43,8 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
     var confirmPublishJob by remember { mutableStateOf<AgentJob?>(null) }
     var publishPrivacy by remember { mutableStateOf("private") }
     var shortsDuration by remember { mutableStateOf(30) }
+    var youtubeVideoMode by remember { mutableStateOf("shorts") }
+    var longVideoDurationMinutes by remember { mutableStateOf(5) }
     var shortsCategory by remember { mutableStateOf("Educational facts, science, history and technology explained simply.") }
     var shortsLanguage by remember { mutableStateOf("English") }
     var shortsLanguageExpanded by remember { mutableStateOf(false) }
@@ -64,9 +66,19 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
                 preparingIds = preparingIds + job.id
                 preparationMessages = preparationMessages - job.id
                 if (studioKey == "shorts") {
-                    // Bitmap composition and video preparation must not run on the Compose main thread.
+                    // All video composition runs off the Compose main thread on the device.
                     executor.execute {
-                        ShortVideoRenderer(context).render(artifact) { file, result ->
+                        val output = artifact.optJSONObject("output") ?: JSONObject()
+                        val renderer = if (output.optString("format") == "youtube_long") {
+                            LongVideoRenderer(context)
+                        } else null
+                        if (renderer != null) renderer.render(artifact) { file, result ->
+                            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                                preparingIds = preparingIds - job.id
+                                preparationMessages = preparationMessages + (job.id to result)
+                                if (file != null) preparedFiles = preparedFiles + (job.id to file)
+                            }
+                        } else ShortVideoRenderer(context).render(artifact) { file, result ->
                             android.os.Handler(android.os.Looper.getMainLooper()).post {
                                 preparingIds = preparingIds - job.id
                                 preparationMessages = preparationMessages + (job.id to result)
@@ -129,6 +141,8 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
                     shortsDuration = prefs.optInt("durationSeconds", 30).coerceIn(5, 39)
                     shortsCategory = prefs.optString("categoryDescription", "Educational facts, science, history and technology explained simply.")
                     shortsLanguage = prefs.optString("language", "English")
+                    youtubeVideoMode = prefs.optString("videoMode", "shorts")
+                    longVideoDurationMinutes = prefs.optInt("longDurationMinutes", 5).coerceIn(5, 10)
                     shortsPreferencesSaved = shortsPrefs.optBoolean("saved", false)
                 }
                 scheduleInfo = schedule
@@ -147,11 +161,11 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
         savingShortsPreferences = true
         executor.execute {
             try {
-                val response = api.saveShortsPreferences(shortsDuration, shortsCategory.trim(), shortsLanguage)
+                val response = api.saveShortsPreferences(shortsDuration, shortsCategory.trim(), shortsLanguage, youtubeVideoMode, longVideoDurationMinutes)
                 android.os.Handler(android.os.Looper.getMainLooper()).post {
                     shortsPreferencesSaved = response.optBoolean("saved", true)
                     savingShortsPreferences = false
-                    message = "Shorts preferences saved. Future Shorts will follow this topic, language and duration."
+                    message = if (youtubeVideoMode == "long") "Long-video preferences saved. Future YouTube drafts will target " + longVideoDurationMinutes + " minutes in 16:9." else "Shorts preferences saved. Future Shorts will follow this topic, language and duration."
                 }
             } catch (e: Exception) {
                 android.os.Handler(android.os.Looper.getMainLooper()).post {
@@ -174,15 +188,35 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
             item {
                 Card {
                     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("Shorts Preferences", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                        Text("Save your channel style once. The agent will research and prepare future Shorts using these settings.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text("Target duration: $shortsDuration seconds (5–39 seconds)", fontWeight = FontWeight.SemiBold)
-                        Slider(
-                            value = shortsDuration.toFloat(),
-                            onValueChange = { shortsDuration = it.toInt().coerceIn(5, 39); shortsPreferencesSaved = false },
-                            valueRange = 5f..39f,
-                            steps = 33
-                        )
+                        Text("YouTube Studio • Video Mode", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Text("Choose the format the agent should research and prepare for this private channel.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            OutlinedButton(onClick = { youtubeVideoMode = "shorts"; shortsPreferencesSaved = false }, modifier = Modifier.weight(1f)) {
+                                Text(if (youtubeVideoMode == "shorts") "✓ Shorts" else "Shorts")
+                            }
+                            OutlinedButton(onClick = { youtubeVideoMode = "long"; shortsPreferencesSaved = false }, modifier = Modifier.weight(1f)) {
+                                Text(if (youtubeVideoMode == "long") "✓ Long Video" else "Long Video")
+                            }
+                        }
+                        if (youtubeVideoMode == "long") {
+                            Text("Target duration: $longVideoDurationMinutes minutes (5–10 minutes)", fontWeight = FontWeight.SemiBold)
+                            Slider(
+                                value = longVideoDurationMinutes.toFloat(),
+                                onValueChange = { longVideoDurationMinutes = it.toInt().coerceIn(5, 10); shortsPreferencesSaved = false },
+                                valueRange = 5f..10f,
+                                steps = 4
+                            )
+                            Text("Landscape 16:9 • Full narration • 8–12 scenes • thumbnail brief • chapters", style = MaterialTheme.typography.bodySmall)
+                        } else {
+                            Text("Target duration: $shortsDuration seconds (5–39 seconds)", fontWeight = FontWeight.SemiBold)
+                            Slider(
+                                value = shortsDuration.toFloat(),
+                                onValueChange = { shortsDuration = it.toInt().coerceIn(5, 39); shortsPreferencesSaved = false },
+                                valueRange = 5f..39f,
+                                steps = 33
+                            )
+                            Text("Vertical 9:16 • Short script • captions • quick hook", style = MaterialTheme.typography.bodySmall)
+                        }
                         OutlinedTextField(
                             value = shortsCategory,
                             onValueChange = { shortsCategory = it.take(1000); shortsPreferencesSaved = false },
@@ -214,7 +248,7 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
                             if (savingShortsPreferences) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
                             else Icon(Icons.Default.Save, null)
                             Spacer(Modifier.width(8.dp))
-                            Text(if (savingShortsPreferences) "Saving…" else "Save Shorts Preferences")
+                            Text(if (savingShortsPreferences) "Saving…" else "Save YouTube Preferences")
                         }
                         Text(
                             if (shortsPreferencesSaved) "Saved to your private account. New Shorts will use these settings." else "Not saved yet — press Save to apply these settings to future Shorts.",
@@ -267,14 +301,14 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
                             val prepared = preparedFiles[job.id]
                             if (prepared != null) {
                                 Text("Complete deliverable ready: ${prepared.name}", fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
-                                if (studioKey == "shorts") ShortVideoPreview(prepared)
+                                if (studioKey == "shorts") ShortVideoPreview(prepared, landscape = job.artifact?.optJSONObject("output")?.optString("format") == "youtube_long")
                                 OutlinedButton(onClick = {
                                     try { ArtifactExporter.share(context, prepared, if (studioKey == "shorts") "video/mp4" else "application/zip") }
                                     catch (e: Exception) { preparationMessages = preparationMessages + (job.id to (e.message ?: "Could not share file.")) }
                                 }, modifier = Modifier.fillMaxWidth()) { Icon(Icons.Default.Share, null); Spacer(Modifier.width(8.dp)); Text("Share finished file") }
                             } else if (job.id in preparingIds) {
                                 LinearProgressIndicator(Modifier.fillMaxWidth())
-                                Text(if (studioKey == "shorts") "Creating your saved-duration narrated Short automatically…" else "Packaging the complete files automatically…", style = MaterialTheme.typography.bodySmall)
+                                Text(if (studioKey == "shorts") { if (job.artifact?.optJSONObject("output")?.optString("format") == "youtube_long") "Creating your 5–10 minute narrated 16:9 video on this device…" else "Creating your saved-duration narrated Short automatically…" } else "Packaging the complete files automatically…", style = MaterialTheme.typography.bodySmall)
                             } else {
                                 Text(preparationMessages[job.id] ?: "Preparing the final deliverable…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                                 OutlinedButton(onClick = { prepareDeliverables(listOf(job)) }, modifier = Modifier.fillMaxWidth()) { Text("Retry file preparation") }
@@ -416,7 +450,7 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
             title = { Text("Confirm YouTube upload") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("This is a separate publishing authorization. The approved Short (under 40 seconds) will be uploaded to the YouTube channel connected to this MyEarning AI account.")
+                    Text("This is a separate publishing authorization. The approved video (Short or 5–10 minute long-form) will be uploaded to the YouTube channel connected to this MyEarning AI account.")
                     Text("Visibility", fontWeight = FontWeight.SemiBold)
                     listOf("private" to "Private (recommended)", "unlisted" to "Unlisted", "public" to "Public").forEach { (value, label) ->
                         Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
@@ -499,7 +533,7 @@ private fun ResearchEvidence(artifact: JSONObject) {
 
 
 @Composable
-fun ShortVideoPreview(file: File, autoPlay: Boolean = true) {
+fun ShortVideoPreview(file: File, autoPlay: Boolean = true, landscape: Boolean = false) {
     AndroidView(
         factory = { ctx ->
             val view = VideoView(ctx)
@@ -510,7 +544,7 @@ fun ShortVideoPreview(file: File, autoPlay: Boolean = true) {
             view.setOnPreparedListener { player -> player.isLooping = false; if (autoPlay) view.start() }
             view
         },
-        modifier = Modifier.fillMaxWidth().height(420.dp)
+        modifier = Modifier.fillMaxWidth().height(if (landscape) 230.dp else 420.dp)
     )
 }
 
@@ -520,16 +554,30 @@ fun ArtifactPreview(studio: String, artifact: JSONObject) {
     Text("Generated preview", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
     when (studio) {
         "shorts" -> {
+            val longForm = output.optString("format") == "youtube_long"
             Text("Topic: " + output.optString("topic"), fontWeight = FontWeight.SemiBold)
-            Text("Language: " + output.optString("language", "English") + " • Target duration: " + output.optInt("targetDurationSeconds", 0) + " sec", style = MaterialTheme.typography.bodySmall)
-            Text("Hook: " + output.optString("hook"))
-            Text(output.optString("script"))
+            if (longForm) {
+                Text("Long-form • 16:9 landscape • " + ((output.optJSONArray("scenes")?.let { scenes -> (0 until scenes.length()).sumOf { scenes.optJSONObject(it)?.optInt("seconds") ?: 0 } } ?: 0) / 60) + " minutes", style = MaterialTheme.typography.bodySmall)
+                Text("Thumbnail concept: " + output.optString("thumbnailBrief"), style = MaterialTheme.typography.bodySmall)
+                Text("Full narration script", fontWeight = FontWeight.SemiBold)
+                Text(output.optString("script"))
+                val chapters = output.optJSONArray("chapters") ?: JSONArray()
+                for (i in 0 until chapters.length()) {
+                    val chapter = chapters.optJSONObject(i) ?: continue
+                    Text("Chapter: " + chapter.optString("title") + " • " + chapter.optInt("startSeconds") + " sec", fontWeight = FontWeight.SemiBold)
+                }
+            } else {
+                Text("Language: " + output.optString("language", "English") + " • Target duration: " + output.optInt("targetDurationSeconds", 0) + " sec", style = MaterialTheme.typography.bodySmall)
+                Text("Hook: " + output.optString("hook"))
+                Text(output.optString("script"))
+            }
             Text("Description: " + output.optString("description"), style = MaterialTheme.typography.bodySmall)
             val scenes = output.optJSONArray("scenes") ?: JSONArray()
             for (i in 0 until scenes.length()) {
                 val scene = scenes.optJSONObject(i) ?: continue
-                Text("Scene ${i + 1} • ${scene.optString("seconds")} sec", fontWeight = FontWeight.SemiBold)
+                Text("Scene " + (i + 1) + " • " + scene.optString("seconds") + " sec", fontWeight = FontWeight.SemiBold)
                 Text(scene.optString("visualBrief") + " | Caption: " + scene.optString("caption"), style = MaterialTheme.typography.bodySmall)
+                if (longForm) Text("Narration: " + scene.optString("voiceover"), style = MaterialTheme.typography.bodySmall)
             }
         }
         "book" -> {
