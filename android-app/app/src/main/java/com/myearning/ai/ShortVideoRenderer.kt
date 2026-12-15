@@ -286,6 +286,7 @@ class ShortVideoRenderer(context: Context) {
         paint.shader = LinearGradient(0f, 0f, width.toFloat(), height.toFloat(), colors[index % colors.size][0], colors[index % colors.size][1], Shader.TileMode.CLAMP)
         canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
         paint.shader = null
+        SceneArtwork.draw(canvas, width, height, visual, index)
         paint.color = 0x22FFFFFF
         for (i in 0..5) canvas.drawCircle(120f + i * 190f, 260f + (i % 2) * 120f, 55f + (i % 3) * 22f, paint)
         paint.color = 0x44FFFFFF
