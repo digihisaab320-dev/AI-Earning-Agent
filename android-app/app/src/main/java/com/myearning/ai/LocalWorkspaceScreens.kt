@@ -429,12 +429,17 @@ fun PublishedHistoryScreen(back: () -> Unit) {
             val platform = row.optString("platform").uppercase()
             val status = row.optString("status")
             val link = row.optString("externalUrl")
+            val title = row.optString("title").takeUnless { it.isBlank() || it.equals("null", true) } ?: "Generated content"
+            val date = row.optString("completedAt").takeUnless { it.isBlank() || it.equals("null", true) }
+                ?: row.optString("updatedAt").takeUnless { it.isBlank() || it.equals("null", true) }.orEmpty()
+            val errorCode = row.optString("errorCode").takeUnless { it.isBlank() || it.equals("null", true) }
             Card {
                 Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(platform + if (status == "published") " • Published" else " • " + status.replace('_', ' '), fontWeight = FontWeight.Bold)
+                    Text(title, fontWeight = FontWeight.SemiBold)
                     Text("Source job: " + row.optString("sourceJobId"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text("Date: " + row.optString("completedAt").ifBlank { row.optString("updatedAt") }, style = MaterialTheme.typography.bodySmall)
-                    if (row.optString("errorCode").isNotBlank()) Text("Error: " + row.optString("errorCode"), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                    Text("Date: " + date, style = MaterialTheme.typography.bodySmall)
+                    if (errorCode != null) Text("Error: " + errorCode, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                     if (link.startsWith("https://")) {
                         TextButton(onClick = {
                             runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(link))) }
