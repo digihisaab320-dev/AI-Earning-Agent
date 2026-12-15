@@ -9,7 +9,7 @@ import { getPersonalTwelveDataSnapshot } from "./xauTwelveData.js";
 const JSON_HEADERS = { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" };
 const MAX_BODY_BYTES = 4096;
 const ALLOWED_STUDIOS = new Set(["shorts", "book", "product"]);
-const STUDIO_SEQUENCE = ["product", "shorts", "long"];
+const STUDIO_SEQUENCE = ["product", "shorts", "book"];
 const SEQUENCE_STEPS = Object.freeze(["product", "product", "shorts", "long"]);
 const SEQUENCE_LONG_VIDEO_REASON = "Continuous sequence long video (5-10 minutes)";
 const MONTHLY_EBOOK_REASON_PREFIX = "MONTHLY_EBOOK_BATCH:";
@@ -1252,9 +1252,14 @@ async function handleUserApi(request, env, url, user) {
   }
   if (url.pathname === "/v2/jobs" && request.method === "GET") {
     const studio = url.searchParams.get("studio");
+    const visibleJobsSql = "SELECT id,studio,status,title,summary,review_decision AS reviewDecision,error_code AS errorCode,created_at AS createdAt,updated_at AS updatedAt " +
+      "FROM user_jobs WHERE user_id=? AND NOT EXISTS (" +
+      "SELECT 1 FROM user_publish_jobs published WHERE published.user_id=user_jobs.user_id " +
+      "AND published.source_job_id=user_jobs.id AND published.status='published' " +
+      "AND ((user_jobs.studio='product' AND published.platform='gumroad') OR (user_jobs.studio='shorts' AND published.platform='youtube'))) ";
     const rows = studio && ALLOWED_STUDIOS.has(studio)
-      ? await env.DB.prepare("SELECT id,studio,status,title,summary,review_decision AS reviewDecision,error_code AS errorCode,created_at AS createdAt,updated_at AS updatedAt FROM user_jobs WHERE user_id=? AND studio=? ORDER BY created_at DESC LIMIT 30").bind(user.id, studio).all()
-      : await env.DB.prepare("SELECT id,studio,status,title,summary,review_decision AS reviewDecision,error_code AS errorCode,created_at AS createdAt,updated_at AS updatedAt FROM user_jobs WHERE user_id=? ORDER BY created_at DESC LIMIT 30").bind(user.id).all();
+      ? await env.DB.prepare(visibleJobsSql + "AND studio=? ORDER BY created_at DESC LIMIT 30").bind(user.id, studio).all()
+      : await env.DB.prepare(visibleJobsSql + "ORDER BY created_at DESC LIMIT 30").bind(user.id).all();
     if (url.searchParams.get("summary") === "1") return json({ jobs: rows.results || [] });
     const jobs = [];
     for (const row of rows.results || []) jobs.push(await getJob(env, row.id, user.id));
