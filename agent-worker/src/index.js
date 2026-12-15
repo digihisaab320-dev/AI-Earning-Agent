@@ -1127,6 +1127,41 @@ function nextGeminiDailyReset(nowDate = new Date()) {
   const resetAt = Date.UTC(nextDay.getUTCFullYear(), nextDay.getUTCMonth(), nextDay.getUTCDate()) - offsetMinutes * 60000;
   return new Date(resetAt).toISOString();
 }
+async function getResearchSnapshot() {
+  const feeds = await trendEvidence();
+  const ideas = [];
+  const seen = new Set();
+  for (const feed of feeds) {
+    for (const topic of feed.topics || []) {
+      const normalized = String(topic).trim().toLowerCase();
+      if (!normalized || seen.has(normalized)) continue;
+      seen.add(normalized);
+      const fallback = feed.kind === "evergreen_fallback";
+      ideas.push({
+        title: safeText(topic, 160),
+        category: fallback ? "Evergreen idea" : "Live trend signal",
+        region: feed.region || "General",
+        geo: feed.geo || null,
+        signal: fallback ? "Not a live trend; evergreen discovery idea only." : "Appears in a public Google Trends RSS feed; this is not proof of buyer intent or sales demand.",
+        competition: "Competition and verified sales are not measured by this feed.",
+        source: feed.source || null,
+        retrievedAt: feed.retrievedAt || now(),
+        kind: feed.kind || "trend_feed"
+      });
+    }
+  }
+  return {
+    status: feeds.some(feed => feed.kind === "trend_feed") ? "live_signals" : "evergreen_fallback",
+    retrievedAt: now(),
+    sourceCount: feeds.filter(feed => feed.kind === "trend_feed").length,
+    ideas: ideas.slice(0, 40),
+    limitations: [
+      "Google Trends is a discovery signal, not verified purchase intent or sales demand.",
+      "Public RSS coverage can be incomplete or temporarily unavailable.",
+      "Competition, pricing and conversion data are not verified by this research feed."
+    ]
+  };
+}
 async function getGeminiQuotaMonitor(env, userId) {
   const row = await env.DB.prepare(
     "SELECT t.error_code AS task_error,j.error_code AS job_error,t.created_at AS task_created,j.updated_at AS job_updated " +
@@ -1180,7 +1215,7 @@ async function handleUserApi(request, env, url, user) {
       .bind(user.id, "shorts_preferences_saved", JSON.stringify(preferences), updatedAt).run();
     return json({ ok: true, preferences, saved: true, updatedAt });
   }
-  if (url.pathname === "/v2/quota-monitor" && request.method === "GET") {
+  if (url.pathname === "/v2/research" && request.method === "GET") {\n    return json(await getResearchSnapshot());\n  }\n  if (url.pathname === "/v2/quota-monitor" && request.method === "GET") {
     return json(await getGeminiQuotaMonitor(env, user.id));
   }
   if (url.pathname === "/v2/readiness" && request.method === "GET") {
