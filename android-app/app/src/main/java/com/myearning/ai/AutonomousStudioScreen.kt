@@ -327,7 +327,13 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
                             val prepared = preparedFiles[job.id]
                             if (prepared != null) {
                                 Text("Complete deliverable ready: ${prepared.name}", fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
-                                if (studioKey == "shorts") ShortVideoPreview(prepared, landscape = job.artifact?.optJSONObject("output")?.optString("format") == "youtube_long")
+                                if (studioKey == "shorts") {
+                                    preparationMessages[job.id]?.takeIf { it.isNotBlank() }?.let {
+                                        Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    Text("Please listen to the full preview before approval. Voice quality depends on the installed Android TTS engine.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                                    ShortVideoPreview(prepared, landscape = job.artifact?.optJSONObject("output")?.optString("format") == "youtube_long")
+                                }
                                 OutlinedButton(onClick = {
                                     try { ArtifactExporter.share(context, prepared, if (studioKey == "shorts") "video/mp4" else "application/zip") }
                                     catch (e: Exception) { preparationMessages = preparationMessages + (job.id to (e.message ?: "Could not share file.")) }
