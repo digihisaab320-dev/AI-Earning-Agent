@@ -39,6 +39,7 @@ fun AgentConnectionScreen(back: () -> Unit, reconnect: () -> Unit = {}, refreshP
     var configured by remember { mutableStateOf(false) }
     var backendReady by remember { mutableStateOf(false) }
     var readinessSummary by remember { mutableStateOf("Readiness will be checked after sign-in.") }
+    var quotaMonitorSummary by remember { mutableStateOf("Quota status will appear after sign-in.") }
     var providerReadyForGeneration by remember { mutableStateOf(false) }
     var emergencyStopActive by remember { mutableStateOf(false) }
     var automationReady by remember { mutableStateOf(false) }
@@ -61,6 +62,16 @@ fun AgentConnectionScreen(back: () -> Unit, reconnect: () -> Unit = {}, refreshP
     // Refresh server-derived status; never cache or display provider key material.
     fun refreshReadiness() {
         val readiness = api.readiness()
+        val quota = api.quotaMonitor()
+        val quotaStatus = quota.optString("status", "unknown")
+        val quotaReset = quota.optString("resetAt", "").replace("T", " ").replace("Z", " UTC")
+        quotaMonitorSummary = when (quotaStatus) {
+            "quota_exhausted" -> "Quota limit response detected. Estimated next daily reset: $quotaReset. Reset time is an estimate, not a provider-confirmed countdown."
+            "temporary_server_error" -> "Temporary Gemini server error (${quota.optString("lastErrorCode")}). This is not proof of quota exhaustion. Retry: ${quota.optString("retryAfter")}."
+            "authentication_error" -> "Gemini API key or project authorization error. Check the key in AI Studio."
+            "no_recent_error" -> "No recent quota or provider error recorded. Next daily reset estimate: $quotaReset."
+            else -> "Last provider error: ${quota.optString("lastErrorCode", "unknown")}. Daily reset estimate: $quotaReset."
+        }
         accountId = readiness.optJSONObject("account")?.optString("id").orEmpty()
         val providerReady = readiness.optJSONObject("provider")?.optBoolean("configured") == true
         val automation = readiness.optJSONObject("automation")
@@ -254,6 +265,16 @@ fun AgentConnectionScreen(back: () -> Unit, reconnect: () -> Unit = {}, refreshP
                         if (!backendReady) {
                             Text("Server-side API-key encryption is not configured yet. You can sign in, but provider keys cannot be saved until the backend administrator completes setup.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                         }
+                    }
+                }
+            }
+            item {
+                Card {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Gemini quota monitor", fontWeight = FontWeight.Bold)
+                        Text(quotaMonitorSummary, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("Daily reset estimate uses midnight America/Los_Angeles (Pacific Time). Exact reset and RPM/TPM/RPD usage are not exposed reliably by the Gemini API. API keys in the same Google Cloud project share quota.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        OutlinedButton(enabled = !busy, onClick = { runTask { val q = api.quotaMonitor(); quotaMonitorSummary = "Status: " + q.optString("status") + " • Estimated reset: " + q.optString("resetAt"); "Gemini quota monitor refreshed." } }, modifier = Modifier.fillMaxWidth()) { Text("Refresh quota status") }
                     }
                 }
             }
