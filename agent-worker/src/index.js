@@ -1114,6 +1114,47 @@ function rejectionReplacementBlockReason(settings, provider) {
   if (!provider) return "GEMINI_CREDENTIAL_MISSING";
   return null;
 }
+function nextGeminiDailyReset(nowDate = new Date()) {
+  const zone = "America/Los_Angeles";
+  const parts = Object.fromEntries(new Intl.DateTimeFormat("en-US", {
+    timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit"
+  }).formatToParts(nowDate).map(part => [part.type, part.value]));
+  const nextDay = new Date(Date.UTC(Number(parts.year), Number(parts.month) - 1, Number(parts.day) + 1));
+  const offsetLabel = new Intl.DateTimeFormat("en-US", { timeZone: zone, timeZoneName: "shortOffset" })
+    .formatToParts(nowDate).find(part => part.type === "timeZoneName")?.value || "GMT-8";
+  const offset = /^GMT([+-])(\d{1,2})(?::(\d{2}))?$/.exec(offsetLabel);
+  const offsetMinutes = offset ? (offset[1] === "-" ? -1 : 1) * (Number(offset[2]) * 60 + Number(offset[3] || 0)) : -480;
+  const resetAt = Date.UTC(nextDay.getUTCFullYear(), nextDay.getUTCMonth(), nextDay.getUTCDate()) - offsetMinutes * 60000;
+  return new Date(resetAt).toISOString();
+}
+async function getGeminiQuotaMonitor(env, userId) {
+  const row = await env.DB.prepare(
+    "SELECT t.error_code AS task_error,j.error_code AS job_error,t.created_at AS task_created,j.updated_at AS job_updated " +
+    "FROM user_scheduled_tasks t LEFT JOIN user_jobs j ON j.id=t.job_id AND j.user_id=t.user_id " +
+    "WHERE t.user_id=? AND (t.error_code IS NOT NULL OR j.error_code IS NOT NULL) " +
+    "ORDER BY COALESCE(j.updated_at,t.created_at) DESC LIMIT 1"
+  ).bind(userId).first();
+  const errorCode = safeText(row?.job_error || row?.task_error || "", 120);
+  const isQuota = errorCode === "PROVIDER_QUOTA_EXCEEDED" || errorCode === "WAITING_FOR_FREE_QUOTA";
+  const transient = isTransientProviderError(errorCode);
+  const status = isQuota ? "quota_exhausted" : transient ? "temporary_server_error" :
+    errorCode === "PROVIDER_AUTH_FAILED" ? "authentication_error" : errorCode ? "other_error" : "no_recent_error";
+  const resetAt = nextGeminiDailyReset();
+  return {
+    provider: "gemini",
+    status,
+    lastErrorCode: errorCode || null,
+    lastErrorAt: row?.job_updated || row?.task_created || null,
+    resetAt,
+    resetTimeZone: "America/Los_Angeles",
+    resetConfidence: "estimated",
+    resetExplanation: "Gemini daily request quota is generally reset at midnight Pacific Time. Exact account/project reset metadata is not exposed by this monitor.",
+    quotaMetric: isQuota ? "not_identified_by_api_response" : null,
+    retryAfter: transient ? "Next scheduled retry (15-minute Worker Cron); this is not a quota reset." : null,
+    billingEnabled: false,
+    note: "Quota is shared by API keys belonging to the same Google Cloud project; this endpoint cannot identify whether different accounts use separate projects."
+  };
+}
 async function handleUserApi(request, env, url, user) {
   if (url.pathname === "/v2/shorts/preferences" && request.method === "GET") {
     const preferences = await loadShortsPreferences(env, user.id);
@@ -1139,7 +1180,7 @@ async function handleUserApi(request, env, url, user) {
       .bind(user.id, "shorts_preferences_saved", JSON.stringify(preferences), updatedAt).run();
     return json({ ok: true, preferences, saved: true, updatedAt });
   }
-  if (url.pathname === "/v2/readiness" && request.method === "GET") {
+  if (url.pathname === "/v2/quota-monitor" && request.method === "GET") {\n    return json(await getGeminiQuotaMonitor(env, user.id));\n  }\n  if (url.pathname === "/v2/readiness" && request.method === "GET") {
     const [settings, credentials, migration] = await Promise.all([
       env.DB.prepare("SELECT automation_paused,emergency_stop,selected_provider,fallback_provider,updated_at FROM user_agent_settings WHERE user_id=?")
         .bind(user.id).first(),
