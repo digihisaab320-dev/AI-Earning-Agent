@@ -61,7 +61,7 @@ function localClock(date = new Date()) {
     hour: "2-digit", minute: "2-digit", hourCycle: "h23"
   }).formatToParts(date);
   const value = Object.fromEntries(parts.map(part => [part.type, part.value]));
-  return { date: value.year + "-" + value.month + "-" + value.day, hour: Number(value.hour), minute: Number(value.minute), weekday: value.weekday || new Intl.DateTimeFormat("en-US", { timeZone: LOCAL_TIME_ZONE, weekday: "short" }).format(date) };
+  return { date: value.year + "-" + value.month + "-" + value.day, hour: Number(value.hour), minute: Number(value.minute) };
 }
 function isLongVideoScheduleDay(localDate) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(String(localDate || ""))) return false;
