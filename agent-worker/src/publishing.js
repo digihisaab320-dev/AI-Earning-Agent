@@ -234,6 +234,38 @@ async function gumroadApi(path, token, method, form) {
   if (!response.ok || body.success === false) throw new Error("GUMROAD_API_" + response.status);
   return body;
 }
+async function loadGumroadIdentity(env, userId) {
+  const connection = await env.DB.prepare(
+    "SELECT external_account_id,account_label,connection_status,metadata_json FROM user_platform_connections WHERE user_id=? AND platform='gumroad'"
+  ).bind(userId).first();
+  if (!connection) return { connected: false, verified: false, error: "GUMROAD_NOT_CONNECTED" };
+  if (connection.connection_status !== "active") {
+    return { connected: true, verified: false, label: safe(connection.account_label), error: "GUMROAD_REAUTHORIZATION_REQUIRED" };
+  }
+  try {
+    const accessToken = await gumroadToken(env, userId);
+    const profile = await gumroadApi("/user", accessToken, "GET", null);
+    const seller = profile.user || profile;
+    const accountId = safe(seller.user_id || seller.id || seller.email, 180);
+    if (profile.success === false || !accountId) {
+      return { connected: true, verified: false, error: "GUMROAD_IDENTITY_UNAVAILABLE" };
+    }
+    if (accountId !== String(connection.external_account_id || "")) {
+      return { connected: true, verified: false, error: "GUMROAD_IDENTITY_MISMATCH" };
+    }
+    const metadata = (() => { try { return JSON.parse(connection.metadata_json || "{}"); } catch { return {}; } })();
+    return {
+      connected: true, verified: true, accessToken, accountId,
+      name: safe(seller.name || seller.username || connection.account_label, 180),
+      username: safe(seller.username, 100),
+      email: safe(seller.email, 180),
+      profileUrl: safe(seller.url || seller.profile_url || seller.user_url || metadata.profileUrl || "", 500),
+      currency: safe(seller.currency || seller.default_currency || metadata.currency || "", 12).toUpperCase()
+    };
+  } catch (error) {
+    return { connected: true, verified: false, label: safe(connection.account_label), error: safe(error?.message || "GUMROAD_IDENTITY_LOOKUP_FAILED", 120) };
+  }
+}
 async function createGumroadDraft(request, env, user) {
   const jobId = safe(request.headers.get("x-source-job-id"), 80);
   const decodeProductHeader = value => { try { return decodeURIComponent(String(value || "")); } catch { return ""; } };
@@ -266,12 +298,10 @@ async function createGumroadDraft(request, env, user) {
   const existing = await env.DB.prepare("SELECT id,external_product_id,external_url,status,product_name,price_minor FROM user_gumroad_drafts WHERE user_id=? AND source_job_id=?")
     .bind(user.id, jobId).first();
   if (existing) return json({ ok: true, alreadyCreated: true, draftId: existing.id, productId: existing.external_product_id, productUrl: existing.external_url, status: existing.status });
-  let token;
-  try { token = await gumroadToken(env, user.id); }
-  catch (error) { return json({ error: safe(error.message, 120) }, 409); }
-  const connection = await env.DB.prepare("SELECT metadata_json FROM user_platform_connections WHERE user_id=? AND platform='gumroad'").bind(user.id).first();
-  let currency = "ACCOUNT_DEFAULT";
-  try { currency = safe(JSON.parse(connection?.metadata_json || "{}").currency || "ACCOUNT_DEFAULT", 8).toUpperCase(); } catch {}
+  const identity = await loadGumroadIdentity(env, user.id);
+  if (!identity.verified) return json({ error: identity.error || "GUMROAD_IDENTITY_NOT_VERIFIED" }, 409);
+  const token = identity.accessToken;
+  const currency = identity.currency || "ACCOUNT_DEFAULT";
   try {
     const presignForm = new URLSearchParams({ filename: "myearning-product.zip", file_size: String(bytes.byteLength) });
     const presign = await gumroadApi("/files/presign", token, "POST", presignForm);
@@ -331,9 +361,9 @@ async function publishGumroadDraft(request, env, user, draftId) {
   ).bind(user.id, draft.source_job_id).first();
   if (existingPublish?.status === "published") return json({ ok: true, alreadyPublished: true, productUrl: existingPublish.external_url });
   if (existingPublish && ["queued", "uploading"].includes(existingPublish.status)) return json({ error: "PUBLISH_ALREADY_IN_PROGRESS" }, 409);
-  let token;
-  try { token = await gumroadToken(env, user.id); }
-  catch (error) { return json({ error: safe(error.message, 120) }, 409); }
+  const identity = await loadGumroadIdentity(env, user.id);
+  if (!identity.verified) return json({ error: identity.error || "GUMROAD_IDENTITY_NOT_VERIFIED" }, 409);
+  const token = identity.accessToken;
   const timestamp = new Date().toISOString();
   const publishId = crypto.randomUUID();
   await env.DB.prepare(
@@ -541,6 +571,11 @@ export async function routePublishing(request, env, url, user = null) {
   }
   if (url.pathname === "/v2/publishing/history" && request.method === "GET") return listPublishingHistory(env, user);
   if (url.pathname === "/v2/publishing/connections" && request.method === "GET") return json({ connections: await listConnections(env, user) });
+  if (url.pathname === "/v2/publishing/gumroad/identity" && request.method === "GET") {
+    const identity = await loadGumroadIdentity(env, user.id);
+    const { accessToken, ...publicIdentity } = identity;
+    return json(publicIdentity);
+  }
   if (url.pathname === "/v2/publishing/youtube/connect" && request.method === "POST") return startYouTube(request, env, user);
   if (url.pathname === "/v2/publishing/gumroad/connect" && request.method === "POST") return startGumroad(request, env, user);
   if (url.pathname === "/v2/publishing/gumroad/drafts" && request.method === "GET") return listGumroadDrafts(env, user);
