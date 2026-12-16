@@ -52,7 +52,7 @@ export function longVideoScriptWordBounds(durationMinutes) {
   return { min: Math.ceil(seconds * 2.0), max: Math.floor(seconds * 3.0) };
 }
 
-export function longVideoRepairTargets(durationMinutes, sceneCount, currentWords) {
+function longVideoRepairTargets(durationMinutes, sceneCount, currentWords) {
   const bounds = longVideoScriptWordBounds(durationMinutes);
   const count = Math.max(8, Math.min(12, Number.isInteger(Number(sceneCount)) ? Number(sceneCount) : 10));
   const words = Math.max(0, Number(currentWords) || 0);
