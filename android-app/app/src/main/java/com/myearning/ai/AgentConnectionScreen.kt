@@ -146,8 +146,8 @@ fun AgentConnectionScreen(back: () -> Unit, reconnect: () -> Unit = {}, refreshP
                     val profileUrl = identity.optString("profileUrl")
                     buildString {
                         append("Verified account: ").append(name)
-                        if (emailAddress.isNotBlank()) append("\\nEmail: ").append(emailAddress)
-                        if (profileUrl.isNotBlank()) append("\\nStore/profile: ").append(profileUrl)
+                        if (emailAddress.isNotBlank()) append("\nEmail: ").append(emailAddress)
+                        if (profileUrl.isNotBlank()) append("\nStore/profile: ").append(profileUrl)
                     }
                 } else {
                     val reason = identity.optString("error", "GUMROAD_IDENTITY_NOT_VERIFIED")
