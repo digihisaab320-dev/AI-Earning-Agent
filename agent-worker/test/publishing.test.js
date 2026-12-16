@@ -125,6 +125,155 @@ test("YouTube upload rejects content that has not been approved by its owner", a
   assert.equal((await response.json()).error, "CONTENT_APPROVAL_REQUIRED");
 });
 
+test("Gumroad identity endpoint returns the live seller identity without exposing OAuth tokens", async () => {
+  const keyBytes = new Uint8Array(32).fill(7);
+  const key = await crypto.subtle.importKey("raw", keyBytes, "AES-GCM", false, ["encrypt"]);
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const cipher = new Uint8Array(await crypto.subtle.encrypt(
+    { name: "AES-GCM", iv }, key, new TextEncoder().encode("private-gumroad-token")
+  ));
+  const tokenCiphertext = Buffer.from(iv).toString("base64") + "." + Buffer.from(cipher).toString("base64");
+  const env = {
+    USER_CREDENTIALS_ENCRYPTION_KEY: Buffer.from(keyBytes).toString("base64"),
+    DB: { prepare(sql) {
+      return { bind() { return { first: async () => {
+        if (sql.includes("SELECT external_account_id,account_label,connection_status,metadata_json")) {
+          return { external_account_id: "seller-live-1", account_label: "Seller label", connection_status: "active", metadata_json: "{}" };
+        }
+        if (sql.includes("SELECT access_token_ciphertext")) {
+          return { access_token_ciphertext: tokenCiphertext, token_expires_at: null, connection_status: "active" };
+        }
+        return null;
+      } }; } }; }
+    }
+  };
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async url => {
+    assert.match(String(url), /^https:\/\/api\.gumroad\.com\/v2\/user\?access_token=/);
+    return new Response(JSON.stringify({ success: true, user: {
+      user_id: "seller-live-1", name: "Actual Seller", email: "actual@example.com",
+      url: "https://gumroad.com/@actualseller", currency: "USD"
+    } }), { status: 200, headers: { "content-type": "application/json" } });
+  };
+  try {
+    const response = await routePublishing(
+      new Request("https://agent.example/v2/publishing/gumroad/identity"),
+      env, new URL("https://agent.example/v2/publishing/gumroad/identity"), { id: "owner-A" }
+    );
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.equal(body.verified, true);
+    assert.equal(body.name, "Actual Seller");
+    assert.equal(body.email, "actual@example.com");
+    assert.equal(body.profileUrl, "https://gumroad.com/@actualseller");
+    assert.equal(body.currency, "USD");
+    assert.equal("accessToken" in body, false);
+    assert.equal(JSON.stringify(body).includes("private-gumroad-token"), false);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("Gumroad identity endpoint flags a live seller that differs from the saved connection", async () => {
+  const keyBytes = new Uint8Array(32).fill(8);
+  const key = await crypto.subtle.importKey("raw", keyBytes, "AES-GCM", false, ["encrypt"]);
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const cipher = new Uint8Array(await crypto.subtle.encrypt(
+    { name: "AES-GCM", iv }, key, new TextEncoder().encode("mismatched-gumroad-token")
+  ));
+  const tokenCiphertext = Buffer.from(iv).toString("base64") + "." + Buffer.from(cipher).toString("base64");
+  const env = {
+    USER_CREDENTIALS_ENCRYPTION_KEY: Buffer.from(keyBytes).toString("base64"),
+    DB: { prepare(sql) {
+      return { bind() { return { first: async () => {
+        if (sql.includes("SELECT external_account_id,account_label,connection_status,metadata_json")) {
+          return { external_account_id: "seller-original", account_label: "Previously connected seller", connection_status: "active", metadata_json: "{}" };
+        }
+        if (sql.includes("SELECT access_token_ciphertext")) {
+          return { access_token_ciphertext: tokenCiphertext, token_expires_at: null, connection_status: "active" };
+        }
+        return null;
+      } }; } }; }
+    }
+  };
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response(JSON.stringify({
+    success: true, user: { user_id: "seller-different", name: "Different Seller", email: "other@example.com" }
+  }), { status: 200, headers: { "content-type": "application/json" } });
+  try {
+    const response = await routePublishing(
+      new Request("https://agent.example/v2/publishing/gumroad/identity"),
+      env, new URL("https://agent.example/v2/publishing/gumroad/identity"), { id: "owner-A" }
+    );
+    const body = await response.json();
+    assert.equal(response.status, 200);
+    assert.equal(body.connected, true);
+    assert.equal(body.verified, false);
+    assert.equal(body.error, "GUMROAD_IDENTITY_MISMATCH");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("Gumroad Publish Now blocks a draft created under a different seller account", async () => {
+  const keyBytes = new Uint8Array(32).fill(6);
+  const key = await crypto.subtle.importKey("raw", keyBytes, "AES-GCM", false, ["encrypt"]);
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const cipher = new Uint8Array(await crypto.subtle.encrypt(
+    { name: "AES-GCM", iv }, key, new TextEncoder().encode("current-gumroad-token")
+  ));
+  const tokenCiphertext = Buffer.from(iv).toString("base64") + "." + Buffer.from(cipher).toString("base64");
+  const env = {
+    USER_CREDENTIALS_ENCRYPTION_KEY: Buffer.from(keyBytes).toString("base64"),
+    DB: { prepare(sql) {
+      return { bind() { return {
+        first: async () => {
+          if (sql.includes("SELECT * FROM user_gumroad_drafts")) return {
+            id: "draft-old", source_job_id: "job-old", external_product_id: "product-old",
+            external_url: "https://gumroad.com/l/old", product_name: "Old product",
+            price_minor: 999, currency: "USD", status: "draft", created_at: "2026-12-10T00:00:00Z"
+          };
+          if (sql.includes("SELECT status,external_url FROM user_publish_jobs")) return null;
+          if (sql.includes("SELECT external_account_id,account_label,connection_status,metadata_json")) {
+            return { external_account_id: "seller-current", account_label: "Current seller", connection_status: "active", metadata_json: "{}" };
+          }
+          if (sql.includes("SELECT access_token_ciphertext")) {
+            return { access_token_ciphertext: tokenCiphertext, token_expires_at: null, connection_status: "active" };
+          }
+          if (sql.includes("SELECT gumroad_account_id FROM user_gumroad_draft_accounts")) {
+            return { gumroad_account_id: "seller-previous" };
+          }
+          return null;
+        },
+        run: async () => ({ meta: { changes: 1 } })
+      }; } }; }
+    }
+  };
+  const originalFetch = globalThis.fetch;
+  const requests = [];
+  globalThis.fetch = async url => {
+    requests.push(String(url));
+    return new Response(JSON.stringify({ success: true, user: {
+      user_id: "seller-current", name: "Current seller", email: "current@example.com"
+    } }), { status: 200, headers: { "content-type": "application/json" } });
+  };
+  try {
+    const response = await routePublishing(
+      new Request("https://agent.example/v2/publishing/gumroad/drafts/draft-old/publish", {
+        method: "POST", headers: { "x-publish-confirmed": "true" }
+      }),
+      env, new URL("https://agent.example/v2/publishing/gumroad/drafts/draft-old/publish"), { id: "owner-A" }
+    );
+    const body = await response.json();
+    assert.equal(response.status, 409);
+    assert.equal(body.error, "GUMROAD_DRAFT_ACCOUNT_MISMATCH");
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0].includes("/v2/user?access_token="), true);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("Gumroad OAuth start binds each seller authorization to the signed-in MyEarning account", async () => {
   let inserted = null;
   const env = {
@@ -298,6 +447,9 @@ test("Gumroad approved product flow creates an unpublished draft from the verifi
                   })
                 };
               }
+              if (sql.includes("SELECT external_account_id,account_label,connection_status,metadata_json")) {
+                return { external_account_id: "seller-A", account_label: "Seller A", connection_status: "active", metadata_json: JSON.stringify({ currency: "USD" }) };
+              }
               if (sql.includes("SELECT access_token_ciphertext")) {
                 return { access_token_ciphertext: tokenCiphertext, token_expires_at: null, connection_status: "active" };
               }
@@ -318,6 +470,12 @@ test("Gumroad approved product flow creates an unpublished draft from the verifi
   globalThis.fetch = async (url, init = {}) => {
     const target = String(url);
     requests.push({ url: target, method: init.method || "GET", body: init.body });
+    if (target.includes("/v2/user?access_token=")) {
+      return new Response(JSON.stringify({ success: true, user: {
+        user_id: "seller-A", name: "Seller A", email: "seller@example.com",
+        url: "https://gumroad.com/@seller"
+      } }), { status: 200, headers: { "content-type": "application/json" } });
+    }
     if (target.includes("/files/presign")) {
       return new Response(JSON.stringify({
         upload_id: "upload-1", key: "product-zip",
@@ -353,8 +511,8 @@ test("Gumroad approved product flow creates an unpublished draft from the verifi
       }),
       env, new URL("https://agent.example/v2/publishing/gumroad/drafts"), { id: "owner-A" }
     );
-    assert.equal(response.status, 200);
-    const body = await response.json();
+    const body = await response.clone().json();
+    assert.equal(response.status, 200, JSON.stringify(body));
     assert.equal(body.status, "draft");
     assert.equal(body.productId, "gumroad-product-1");
     assert.equal(body.currency, "USD");
