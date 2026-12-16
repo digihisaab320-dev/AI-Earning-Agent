@@ -174,6 +174,47 @@ test("Gumroad identity endpoint returns the live seller identity without exposin
   }
 });
 
+test("Gumroad identity endpoint flags a live seller that differs from the saved connection", async () => {
+  const keyBytes = new Uint8Array(32).fill(8);
+  const key = await crypto.subtle.importKey("raw", keyBytes, "AES-GCM", false, ["encrypt"]);
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const cipher = new Uint8Array(await crypto.subtle.encrypt(
+    { name: "AES-GCM", iv }, key, new TextEncoder().encode("mismatched-gumroad-token")
+  ));
+  const tokenCiphertext = Buffer.from(iv).toString("base64") + "." + Buffer.from(cipher).toString("base64");
+  const env = {
+    USER_CREDENTIALS_ENCRYPTION_KEY: Buffer.from(keyBytes).toString("base64"),
+    DB: { prepare(sql) {
+      return { bind() { return { first: async () => {
+        if (sql.includes("SELECT external_account_id,account_label,connection_status,metadata_json")) {
+          return { external_account_id: "seller-original", account_label: "Previously connected seller", connection_status: "active", metadata_json: "{}" };
+        }
+        if (sql.includes("SELECT access_token_ciphertext")) {
+          return { access_token_ciphertext: tokenCiphertext, token_expires_at: null, connection_status: "active" };
+        }
+        return null;
+      } }; } }; }
+    }
+  };
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response(JSON.stringify({
+    success: true, user: { user_id: "seller-different", name: "Different Seller", email: "other@example.com" }
+  }), { status: 200, headers: { "content-type": "application/json" } });
+  try {
+    const response = await routePublishing(
+      new Request("https://agent.example/v2/publishing/gumroad/identity"),
+      env, new URL("https://agent.example/v2/publishing/gumroad/identity"), { id: "owner-A" }
+    );
+    const body = await response.json();
+    assert.equal(response.status, 200);
+    assert.equal(body.connected, true);
+    assert.equal(body.verified, false);
+    assert.equal(body.error, "GUMROAD_IDENTITY_MISMATCH");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("Gumroad OAuth start binds each seller authorization to the signed-in MyEarning account", async () => {
   let inserted = null;
   const env = {
