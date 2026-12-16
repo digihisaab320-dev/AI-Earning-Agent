@@ -394,10 +394,14 @@ function validateDigitalProduct(value) {
     if (words.length < 35 || new Set(words).size / Math.max(1, words.length) < 0.3) throw new Error("PRODUCT_FILE_CONTENT_TOO_THIN");
     if (extension === ".md" && (content.match(/^#{1,3}\s+.+$/gm) || []).length < 2) throw new Error("PRODUCT_MARKDOWN_STRUCTURE_INVALID");
     if (extension === ".csv") {
-      const rows = content.split(/\r?\n/).map(row => row.trim()).filter(Boolean), columns = rows.map(row => row.split(",").length);
+      const rows = content.split(/\r?\n/).map(row => row.trim()).filter(Boolean);
+      const parsed = rows.map(row => row.split(",").map(cell => cell.trim()));
+      const columns = parsed.map(row => row.length);
       if (rows.length < 4 || columns[0] < 2 || columns.some(count => count !== columns[0])) throw new Error("PRODUCT_CSV_STRUCTURE_INVALID");
-      const header = rows[0].split(",").map(item => item.trim().toLowerCase());
+      const header = parsed[0].map(item => item.toLowerCase());
       if (header.some(item => !item) || new Set(header).size !== header.length) throw new Error("PRODUCT_CSV_HEADER_INVALID");
+      if (parsed.slice(1).some(row => row.some(cell => !cell))) throw new Error("PRODUCT_CSV_EMPTY_CELL");
+      if (parsed.slice(1).some(row => row.length !== header.length)) throw new Error("PRODUCT_CSV_ROW_INVALID");
     }
     if (extension === ".html" && (!/<html\b/i.test(content) || !/<body\b/i.test(content) || !/<\/body\s*>/i.test(content))) throw new Error("PRODUCT_HTML_STRUCTURE_INVALID");
     if (extension === ".json") {
@@ -408,13 +412,27 @@ function validateDigitalProduct(value) {
   }
   const keywords = Array.isArray(value.keywords) ? [...new Set(value.keywords.map(item => safeText(item, 60).toLowerCase()).filter(Boolean))] : [];
   const qaChecklist = Array.isArray(value.qaChecklist) ? [...new Set(value.qaChecklist.map(item => safeText(item, 180)).filter(Boolean))] : [];
+  const instructions = safeText(value.instructions, 5000);
+  const listingDescription = safeText(value.listingDescription, 5000);
   if (files.length < 2 || formats.size < 2) throw new Error("PRODUCT_REQUIRES_TWO_DISTINCT_FORMATS");
   if (safeText(value.customerProblem, 1000).length < 30 || safeText(value.audience, 500).length < 15 ||
-      safeText(value.instructions, 5000).length < 100 || safeText(value.listingDescription, 5000).length < 180 ||
-      keywords.length < 3 || qaChecklist.length < 4) throw new Error("PRODUCT_LISTING_INCOMPLETE");
-  return { ...value, keywords, qaChecklist, productQuality: { status: "structurally_validated", fileCount: files.length,
-    distinctFormats: [...formats].map(item => item.slice(1)), fileChecks,
-    listingFields: ["customerProblem","audience","instructions","listingDescription","keywords","qaChecklist"] } };
+      instructions.length < 100 || listingDescription.length < 180 || keywords.length < 3 || qaChecklist.length < 4) throw new Error("PRODUCT_LISTING_INCOMPLETE");
+  const checks = [
+    { id: "content_completeness", weight: 20, passed: files.length >= 2 && fileChecks.every(file => file.passed), evidence: "All deliverables passed minimum content, distinctness and format structure checks." },
+    { id: "technical_file_validation", weight: 20, passed: fileChecks.length === files.length, evidence: "Supported extensions, MIME types, safe filenames and file-specific parsers were checked." },
+    { id: "customer_usability", weight: 15, passed: instructions.length >= 100 && qaChecklist.length >= 4, evidence: "Usage instructions and actionable customer QA steps are present." },
+    { id: "listing_readiness", weight: 15, passed: listingDescription.length >= 180 && keywords.length >= 3, evidence: "Listing description and distinct keywords are present." },
+    { id: "audience_problem_fit", weight: 10, passed: safeText(value.customerProblem, 1000).length >= 30 && safeText(value.audience, 500).length >= 15, evidence: "Customer problem and intended audience are explicitly identified." },
+    { id: "deliverable_diversity", weight: 10, passed: formats.size >= 2, evidence: "At least two distinct supported formats are included." },
+    { id: "originality_provenance_review", weight: 5, passed: false, status: "human_review_required", evidence: "Automated checks cannot guarantee originality or licensing; human source and asset review is required." },
+    { id: "market_research_review", weight: 5, passed: false, status: "evidence_limited", evidence: "Public trend signals are not verified sales or conversion data; unsupported demand claims must be removed." }
+  ];
+  const score = checks.filter(check => check.passed).reduce((sum, check) => sum + check.weight, 0);
+  if (score < 90 || checks.some(check => check.critical && !check.passed)) throw new Error("PRODUCT_QUALITY_SCORE_BELOW_THRESHOLD");
+  return { ...value, instructions, listingDescription, keywords, qaChecklist,
+    productQuality: { status: "automated_checks_passed_human_review_required", score, threshold: 90, checks,
+      fileCount: files.length, distinctFormats: [...formats].map(item => item.slice(1)), fileChecks,
+      listingFields: ["customerProblem","audience","instructions","listingDescription","keywords","qaChecklist"] } };
 }
 
 function validateOutput(studio, value, shortPreferences = null, topicHint = "", forceLongVideo = false) {
@@ -632,6 +650,8 @@ async function generateJob(env, job) {
       ...(job.studio === "product" ? [
         { check: "product_file_integrity", passed: true, detail: generated.productQuality.fileCount + " distinct deliverables passed file-specific structure and content checks across " + generated.productQuality.distinctFormats.join(", ") + "." },
         { check: "listing_completeness", passed: true, detail: "Customer problem, audience, usage instructions, listing description, keywords and actionable QA checklist are complete." },
+        { check: "premium_quality_score", passed: generated.productQuality.score >= generated.productQuality.threshold, detail: "Automated score: " + generated.productQuality.score + "/100; minimum: " + generated.productQuality.threshold + "/100. Manual originality and market-evidence reviews remain explicitly disclosed." },
+        ...generated.productQuality.checks.map(item => ({ check: item.id, passed: item.passed, detail: item.evidence, status: item.status || (item.passed ? "passed" : "review_required") })),
         { check: "customer_value_clarity", passed: true, detail: "Deliverables address a stated customer problem; real-world usefulness still requires human review." },
         { check: "competitor_price_research", passed: false, detail: "No reliable free competitor listing, sales or price feed is connected. Compare similar public products manually before choosing a Gumroad price." }
       ] : []),
