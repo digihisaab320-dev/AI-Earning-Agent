@@ -568,10 +568,6 @@ async function generateJob(env, job) {
         const isLongVideo = job.studio === "shorts" && job.forceLongVideo === true;
         const isProduct = job.studio === "product" && /^PRODUCT_/.test(String(validationError?.message || ""));
         if (!isProduct && (!isLongVideo || !String(validationError?.message || "").startsWith("LONG_VIDEO_OUTPUT_INCOMPLETE_OR_INVALID_DURATION"))) throw validationError;
-        if (job.user_id) {
-          await env.DB.prepare("UPDATE user_daily_limits SET model_calls=model_calls+1 WHERE user_id=? AND day_local=?")
-            .bind(job.user_id, localClock().date).run();
-        }
         if (isLongVideo) {
           const bounds = longVideoScriptWordBounds(shortPreferences.longDurationMinutes);
           let lastValidationError = validationError;
