@@ -298,6 +298,9 @@ test("Gumroad approved product flow creates an unpublished draft from the verifi
                   })
                 };
               }
+              if (sql.includes("SELECT external_account_id,account_label,connection_status,metadata_json")) {
+                return { external_account_id: "seller-A", account_label: "Seller A", connection_status: "active", metadata_json: JSON.stringify({ currency: "USD" }) };
+              }
               if (sql.includes("SELECT access_token_ciphertext")) {
                 return { access_token_ciphertext: tokenCiphertext, token_expires_at: null, connection_status: "active" };
               }
@@ -318,6 +321,12 @@ test("Gumroad approved product flow creates an unpublished draft from the verifi
   globalThis.fetch = async (url, init = {}) => {
     const target = String(url);
     requests.push({ url: target, method: init.method || "GET", body: init.body });
+    if (target.includes("/v2/user?access_token=")) {
+      return new Response(JSON.stringify({ success: true, user: {
+        user_id: "seller-A", name: "Seller A", email: "seller@example.com",
+        url: "https://gumroad.com/@seller"
+      } }), { status: 200, headers: { "content-type": "application/json" } });
+    }
     if (target.includes("/files/presign")) {
       return new Response(JSON.stringify({
         upload_id: "upload-1", key: "product-zip",
