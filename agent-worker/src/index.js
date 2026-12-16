@@ -598,6 +598,8 @@ async function generateJob(env, job) {
       ...(job.studio === "product" ? [
         { check: "product_file_integrity", passed: true, detail: generated.productQuality.fileCount + " distinct deliverables passed file-specific structure and content checks across " + generated.productQuality.distinctFormats.join(", ") + "." },
         { check: "listing_completeness", passed: true, detail: "Customer problem, audience, usage instructions, listing description, keywords and actionable QA checklist are complete." },
+        { check: "premium_quality_score", passed: generated.productQuality.score >= generated.productQuality.threshold, detail: "Automated score: " + generated.productQuality.score + "/100; minimum: " + generated.productQuality.threshold + "/100. Manual originality and market-evidence reviews remain explicitly disclosed." },
+        ...generated.productQuality.checks.map(item => ({ check: item.id, passed: item.passed, detail: item.evidence, status: item.status || (item.passed ? "passed" : "review_required") })),
         { check: "customer_value_clarity", passed: true, detail: "Deliverables address a stated customer problem; real-world usefulness still requires human review." },
         { check: "competitor_price_research", passed: false, detail: "No reliable free competitor listing, sales or price feed is connected. Compare similar public products manually before choosing a Gumroad price." }
       ] : []),
