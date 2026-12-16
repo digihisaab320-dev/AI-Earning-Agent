@@ -503,6 +503,7 @@ fun AgentConnectionScreen(back: () -> Unit, reconnect: () -> Unit = {}, refreshP
                         Text("Gumroad", fontWeight = FontWeight.Bold)
                         Text(if (gumroadConnected) "Seller account connected" else "Not connected", color = if (gumroadConnected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
                         Text(gumroadIdentitySummary, style = MaterialTheme.typography.bodySmall, color = if (gumroadConnected && gumroadIdentitySummary.startsWith("Verified account:")) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("MyEarning AI verifies the live seller identity before creating a product draft or publishing it.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text(gumroadSetupMessage, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text("Har user apna Gumroad seller account OAuth se connect karega. Product draft approval ke baad create hoga; public sale ke liye alag confirmation rahegi.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Button(enabled = !busy, onClick = { runTask {
