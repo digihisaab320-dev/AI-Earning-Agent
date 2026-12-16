@@ -389,14 +389,14 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
                                 Button(enabled = !busy && preparedFiles.containsKey(job.id), onClick = {
                                     runAsync {
                                         api.review(job.id, true)
-                                        val updated = api.listJobs(studioKey)
+                                        val updated = visibleStudioJobs()
                                         android.os.Handler(android.os.Looper.getMainLooper()).post { jobs = updated; message = "Content review recorded. Publishing is still not authorized."; busy = false }
                                     }
                                 }, modifier = Modifier.weight(1f)) { Text("Approve draft") }
                                 OutlinedButton(enabled = !busy, onClick = {
                                     runAsync {
                                         api.review(job.id, false)
-                                        val updated = api.listJobs(studioKey)
+                                        val updated = visibleStudioJobs()
                                         android.os.Handler(android.os.Looper.getMainLooper()).post { jobs = updated; message = "Draft rejected."; busy = false }
                                     }
                                 }, modifier = Modifier.weight(1f)) { Text("Reject") }
@@ -429,7 +429,7 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
                     runAsync {
                         val result = api.publishGumroadDraft(draftId)
                         val updated = JSONObject(selectedGumroadDraft.toString()).put("status", "published")
-                        val refreshedJobs = api.listJobs(studioKey)
+                        val refreshedJobs = visibleStudioJobs()
                         android.os.Handler(android.os.Looper.getMainLooper()).post {
                             jobs = refreshedJobs
                             gumroadDrafts = gumroadDrafts + (updated.optString("source_job_id") to updated)
@@ -473,7 +473,7 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
                         val description = if (hashtagLine.isBlank()) baseDescription else baseDescription + "\n\n" + hashtagLine
                         val result = api.uploadYouTubeVideo(selectedPublishJob.id, file, selectedPublishJob.title, description, privacy)
                         val url = result.optString("videoUrl")
-                        val refreshedJobs = api.listJobs(studioKey)
+                        val refreshedJobs = visibleStudioJobs()
                         android.os.Handler(android.os.Looper.getMainLooper()).post {
                             jobs = refreshedJobs
                             message = if (url.isNotBlank()) "Published successfully: $url" else "YouTube upload completed."
