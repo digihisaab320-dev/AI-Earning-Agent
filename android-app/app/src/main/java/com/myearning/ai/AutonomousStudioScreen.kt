@@ -287,6 +287,9 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
                         Text(job.summary, style = MaterialTheme.typography.bodySmall)
                         if (job.errorCode.isNotBlank()) Text(friendlyAgentError(job.errorCode), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                         job.artifact?.let { artifact ->
+                            if (studioKey == "product" && job.reviewDecision == "approved") {
+                                Text("Approved product is retained here. MyEarning AI prepares and verifies its ZIP first; then create an unpublished Gumroad draft, followed by a separate Publish Now confirmation.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                            }
                             ArtifactPreview(studioKey, artifact)
                             ResearchEvidence(artifact)
                             val prepared = preparedFiles[job.id]
