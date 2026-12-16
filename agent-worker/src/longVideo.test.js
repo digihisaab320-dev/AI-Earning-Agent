@@ -48,3 +48,17 @@ test("reports the exact scene missing its narration", () => {
     /LONG_VIDEO_OUTPUT_INCOMPLETE_OR_INVALID_DURATION:scene_3_voiceover_missing/
   );
 });
+
+
+test("calculates concrete per-scene narration targets for a short long-video draft", async () => {
+  const { longVideoRepairTargets } = await import("./index.js");
+  assert.deepEqual(longVideoRepairTargets(6, 8, 516), {
+    sceneCount: 8,
+    currentWords: 516,
+    minimumWords: 720,
+    maximumWords: 1080,
+    additionalWordsRequired: 204,
+    minimumWordsPerScene: 90,
+    targetWordsPerScene: 113
+  });
+});
