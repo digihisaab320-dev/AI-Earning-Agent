@@ -362,8 +362,8 @@ test("Gumroad approved product flow creates an unpublished draft from the verifi
       }),
       env, new URL("https://agent.example/v2/publishing/gumroad/drafts"), { id: "owner-A" }
     );
-    assert.equal(response.status, 200);
-    const body = await response.json();
+    const body = await response.clone().json();
+    assert.equal(response.status, 200, JSON.stringify(body));
     assert.equal(body.status, "draft");
     assert.equal(body.productId, "gumroad-product-1");
     assert.equal(body.currency, "USD");
