@@ -560,7 +560,7 @@ async function generateJob(env, job) {
           const repairPrompt = prompt + "\nCORRECTION REQUIRED: Return a complete corrected JSON object only. Fix all PRODUCT validation issues. Supply two genuinely different files in two distinct supported formats, each with 200+ characters and 35+ meaningful words; valid CSV/Markdown/HTML/JSON structure; unique non-filler content; instructions of 100+ characters; listing description of 180+ characters; at least 3 distinct keywords and 4 actionable QA checks. Previous validation error: " + safeText(validationError.message, 180) + ". Previous output to correct: " + JSON.stringify(modelOutput).slice(0, 24000);
           modelOutput = await callModel(env, repairPrompt, 9000, job.user_id || null);
         }
-        candidate = validateOutput(job.studio, modelOutput, shortPreferences, topic);
+        candidate = validateOutput(job.studio, modelOutput, shortPreferences, topic, job.forceLongVideo === true);
       }
       if (job.studio === "shorts" && shortPreferences) {
         candidate.language = shortPreferences.language;
