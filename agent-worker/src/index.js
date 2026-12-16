@@ -311,18 +311,30 @@ async function callModel(env, prompt, maxTokens = 5000, userId = null) {
   }
   throw new Error("AI_PROVIDER_NOT_CONFIGURED");
 }
+function longVideoValidationFailure(reason) {
+  const detail = safeText(reason || "unspecified_validation_failure", 120);
+  return new Error("LONG_VIDEO_OUTPUT_INCOMPLETE_OR_INVALID_DURATION:" + detail);
+}
 export function normalizeLongVideoOutput(value, durationMinutes) {
-  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("LONG_VIDEO_OUTPUT_INCOMPLETE_OR_INVALID_DURATION");
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw longVideoValidationFailure("response_not_json_object");
   const bounds = longVideoScriptWordBounds(durationMinutes);
   const expectedSeconds = durationMinutes * 60;
-  if (!Array.isArray(value.scenes) || value.scenes.length < 8 || value.scenes.length > 12) throw new Error("LONG_VIDEO_OUTPUT_INCOMPLETE_OR_INVALID_DURATION");
+  if (!Array.isArray(value.scenes)) throw longVideoValidationFailure("scenes_missing_or_not_array");
+  if (value.scenes.length < 8 || value.scenes.length > 12) throw longVideoValidationFailure("scene_count_" + value.scenes.length + "_expected_8_to_12");
   const scenes = value.scenes.map(scene => ({ ...scene, seconds: Number(scene?.seconds),
     voiceover: safeText(scene?.voiceover, 5000), caption: safeText(scene?.caption, 180), visualBrief: safeText(scene?.visualBrief, 500) }));
-  if (scenes.some(scene => !scene.voiceover || !scene.caption || !scene.visualBrief || scene.voiceover.split(/\s+/).filter(Boolean).length < 20))
-    throw new Error("LONG_VIDEO_OUTPUT_INCOMPLETE_OR_INVALID_DURATION");
+  const invalidScene = scenes.findIndex(scene => !scene.voiceover || !scene.caption || !scene.visualBrief || scene.voiceover.split(/\s+/).filter(Boolean).length < 20);
+  if (invalidScene >= 0) {
+    const scene = scenes[invalidScene];
+    const reason = !scene.voiceover ? "scene_" + (invalidScene + 1) + "_voiceover_missing" :
+      !scene.caption ? "scene_" + (invalidScene + 1) + "_caption_missing" :
+      !scene.visualBrief ? "scene_" + (invalidScene + 1) + "_visual_brief_missing" :
+      "scene_" + (invalidScene + 1) + "_voiceover_under_20_words";
+    throw longVideoValidationFailure(reason);
+  }
   const script = scenes.map(scene => scene.voiceover).join("\n\n");
   const words = script.split(/\s+/).filter(Boolean).length;
-  if (words < bounds.min || words > bounds.max) throw new Error("LONG_VIDEO_OUTPUT_INCOMPLETE_OR_INVALID_DURATION");
+  if (words < bounds.min || words > bounds.max) throw longVideoValidationFailure("narration_words_" + words + "_expected_" + bounds.min + "_to_" + bounds.max);
   const weights = scenes.map(scene => Number.isFinite(scene.seconds) && scene.seconds > 0 ? scene.seconds : 1);
   const totalWeight = weights.reduce((sum, item) => sum + item, 0);
   const distributable = expectedSeconds - scenes.length * 10;
@@ -423,7 +435,15 @@ function validateOutput(studio, value, shortPreferences = null, topicHint = "", 
         value.scenes.some(scene => !Number.isInteger(Number(scene.seconds)) || Number(scene.seconds) < 10 ||
           !safeText(scene.visualBrief, 500) || !safeText(scene.caption, 180) ||
           safeText(scene.voiceover, 5000).split(/\s+/).filter(Boolean).length < 20)) {
-      throw new Error("LONG_VIDEO_OUTPUT_INCOMPLETE_OR_INVALID_DURATION");
+      throw longVideoValidationFailure(!value.format || value.format !== "youtube_long" ? "format_missing_or_invalid" :
+        words < bounds.min || words > bounds.max ? "script_word_count_invalid" :
+        Math.abs(sceneVoiceoverWords - words) > Math.max(20, Math.ceil(words * 0.1)) ? "script_and_scene_narration_mismatch" :
+        !safeText(value.description, 4500) ? "description_missing" :
+        !safeText(value.thumbnailBrief, 500) ? "thumbnail_brief_missing" :
+        !chaptersValid ? "chapter_structure_invalid" :
+        !Array.isArray(value.hashtags) || value.hashtags.length < 3 ? "hashtags_incomplete" :
+        !Array.isArray(value.scenes) || value.scenes.length < 8 || value.scenes.length > 12 ? "scene_count_invalid" :
+        sceneSeconds !== expectedSeconds ? "scene_duration_sum_" + sceneSeconds + "_expected_" + expectedSeconds : "scene_fields_invalid");
     }
   } else if (studio === "shorts") {
     const words = safeText(value.script, 12000).split(/\s+/).filter(Boolean).length;
@@ -547,20 +567,31 @@ async function generateJob(env, job) {
       } catch (validationError) {
         const isLongVideo = job.studio === "shorts" && job.forceLongVideo === true;
         const isProduct = job.studio === "product" && /^PRODUCT_/.test(String(validationError?.message || ""));
-        if (!isProduct && (!isLongVideo || validationError?.message !== "LONG_VIDEO_OUTPUT_INCOMPLETE_OR_INVALID_DURATION")) throw validationError;
-        if (job.user_id) {
-          await env.DB.prepare("UPDATE user_daily_limits SET model_calls=model_calls+1 WHERE user_id=? AND day_local=?")
-            .bind(job.user_id, localClock().date).run();
-        }
+        if (!isProduct && (!isLongVideo || !String(validationError?.message || "").startsWith("LONG_VIDEO_OUTPUT_INCOMPLETE_OR_INVALID_DURATION"))) throw validationError;
         if (isLongVideo) {
           const bounds = longVideoScriptWordBounds(shortPreferences.longDurationMinutes);
-          const repairPrompt = prompt + "\nCORRECTION REQUIRED: Return a complete corrected JSON object only. Include 8–12 scenes, each with at least 20 words of natural voiceover, valid captions and visualBriefs, 4–8 chapters, and narration within " + bounds.min + "–" + bounds.max + " words. Scene voiceovers are the authoritative narration. Scene seconds may be approximate; the system normalizes them to exactly " + (shortPreferences.longDurationMinutes * 60) + " seconds. Language: " + shortPreferences.language + ". Previous validation error: " + safeText(validationError.message, 180) + ". Correct this output: " + JSON.stringify(modelOutput).slice(0, 48000);
-          modelOutput = await callModel(env, repairPrompt, 16000, job.user_id || null);
+          let lastValidationError = validationError;
+          let repaired = false;
+          for (let repairAttempt = 1; repairAttempt <= 2 && !repaired; repairAttempt++) {
+            if (job.user_id) {
+              await env.DB.prepare("UPDATE user_daily_limits SET model_calls=model_calls+1 WHERE user_id=? AND day_local=?")
+                .bind(job.user_id, localClock().date).run();
+            }
+            const repairPrompt = prompt + "\nREPAIR ATTEMPT " + repairAttempt + " OF 2. Return a complete corrected JSON object only. Fix this exact validation failure: " + safeText(lastValidationError.message, 180) + ". Include 8–12 scenes, each with at least 20 words of natural voiceover, valid captions and visualBriefs, 4–8 chapters, description, thumbnailBrief and at least 3 hashtags. Scene voiceovers are the authoritative narration; script must match their combined text. Narration must contain " + bounds.min + "–" + bounds.max + " words. Scene seconds may be approximate; the system normalizes them to exactly " + (shortPreferences.longDurationMinutes * 60) + " seconds. Language: " + shortPreferences.language + ". Do not shorten the narration to fit the scene times. Previous output to repair: " + JSON.stringify(modelOutput).slice(0, 48000);
+            modelOutput = await callModel(env, repairPrompt, 16000, job.user_id || null);
+            try {
+              candidate = validateOutput(job.studio, modelOutput, shortPreferences, topic, true);
+              repaired = true;
+            } catch (repairError) {
+              lastValidationError = repairError;
+            }
+          }
+          if (!repaired) throw lastValidationError;
         } else {
           const repairPrompt = prompt + "\nCORRECTION REQUIRED: Return a complete corrected JSON object only. Fix all PRODUCT validation issues. Supply two genuinely different files in two distinct supported formats, each with 200+ characters and 35+ meaningful words; valid CSV/Markdown/HTML/JSON structure; unique non-filler content; instructions of 100+ characters; listing description of 180+ characters; at least 3 distinct keywords and 4 actionable QA checks. Previous validation error: " + safeText(validationError.message, 180) + ". Previous output to correct: " + JSON.stringify(modelOutput).slice(0, 24000);
           modelOutput = await callModel(env, repairPrompt, 9000, job.user_id || null);
         }
-        candidate = validateOutput(job.studio, modelOutput, shortPreferences, topic, job.forceLongVideo === true);
+        if (!isLongVideo) candidate = validateOutput(job.studio, modelOutput, shortPreferences, topic, job.forceLongVideo === true);
       }
       if (job.studio === "shorts" && shortPreferences) {
         candidate.language = shortPreferences.language;
