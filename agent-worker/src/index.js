@@ -356,18 +356,18 @@ function validateDigitalProduct(value) {
     const name = safeText(file?.name, 100), content = String(file?.content ?? "").trim();
     const mime = safeText(file?.mime, 80).toLowerCase().split(";")[0].trim();
     const extension = name.slice(name.lastIndexOf(".")).toLowerCase();
-    if (!name || name.includes("/") || name.includes("\\\\") || name === "." || name === ".." ||
+    if (!name || name.includes("/") || name.includes("\\") || name === "." || name === ".." ||
         names.has(name.toLowerCase()) || !allowed.has(extension) || allowed.get(extension) !== mime ||
         content.length < 200 || content.length > 30000) throw new Error("PRODUCT_OUTPUT_INCOMPLETE");
     names.add(name.toLowerCase()); formats.add(extension);
-    const normalized = content.toLowerCase().replace(/[^\\p{L}\\p{N}]+/gu, " ").trim();
+    const normalized = content.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
     if (!normalized || contents.has(normalized)) throw new Error("PRODUCT_FILES_NOT_DISTINCT");
     contents.add(normalized);
-    const words = normalized.split(/\\s+/).filter(Boolean);
+    const words = normalized.split(/\s+/).filter(Boolean);
     if (words.length < 35 || new Set(words).size / Math.max(1, words.length) < 0.3) throw new Error("PRODUCT_FILE_CONTENT_TOO_THIN");
-    if (extension === ".md" && (content.match(/^#{1,3}\\s+.+$/gm) || []).length < 2) throw new Error("PRODUCT_MARKDOWN_STRUCTURE_INVALID");
+    if (extension === ".md" && (content.match(/^#{1,3}\s+.+$/gm) || []).length < 2) throw new Error("PRODUCT_MARKDOWN_STRUCTURE_INVALID");
     if (extension === ".csv") {
-      const rows = content.split(/\\r?\\n/).map(row => row.trim()).filter(Boolean);
+      const rows = content.split(/\r?\n/).map(row => row.trim()).filter(Boolean);
       const parsed = rows.map(row => row.split(",").map(cell => cell.trim()));
       const columns = parsed.map(row => row.length);
       if (rows.length < 4 || columns[0] < 2 || columns.some(count => count !== columns[0])) throw new Error("PRODUCT_CSV_STRUCTURE_INVALID");
@@ -376,7 +376,7 @@ function validateDigitalProduct(value) {
       if (parsed.slice(1).some(row => row.some(cell => !cell))) throw new Error("PRODUCT_CSV_EMPTY_CELL");
       if (parsed.slice(1).some(row => row.length !== header.length)) throw new Error("PRODUCT_CSV_ROW_INVALID");
     }
-    if (extension === ".html" && (!/<html\\b/i.test(content) || !/<body\\b/i.test(content) || !/<\\/body\\s*>/i.test(content))) throw new Error("PRODUCT_HTML_STRUCTURE_INVALID");
+    if (extension === ".html" && (!/<html\b/i.test(content) || !/<body\b/i.test(content) || !/<\/body\s*>/i.test(content))) throw new Error("PRODUCT_HTML_STRUCTURE_INVALID");
     if (extension === ".json") {
       let parsed; try { parsed = JSON.parse(content); } catch { throw new Error("PRODUCT_JSON_INVALID"); }
       if (!parsed || typeof parsed !== "object" || (Array.isArray(parsed) && parsed.length === 0)) throw new Error("PRODUCT_JSON_EMPTY");
