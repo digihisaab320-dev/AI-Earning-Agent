@@ -89,9 +89,10 @@ fun ApprovalCenterScreen(openStudio: (String) -> Unit) {
     var preparingShorts by remember { mutableStateOf<Set<String>>(emptySet()) }
     var longPreviews by remember { mutableStateOf<Map<String, File>>(emptyMap()) }
     var preparingLongVideos by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var longPreviewMessages by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var selectedVideoPreview by remember { mutableStateOf<Triple<String, File, Boolean>?>(null) }
 
-    fun prepareJobPreview(job: AgentJob) {
+    fun prepareJobPreview(job: AgentJob, retry: Boolean = false) {
         val artifact = job.artifact ?: return
         val isLongVideo = artifact.optJSONObject("output")?.optString("format") == "youtube_long"
         if (isLongVideo) {
@@ -102,10 +103,20 @@ fun ApprovalCenterScreen(openStudio: (String) -> Unit) {
             val savedFile = saved?.optString("filePath").orEmpty().takeIf { it.isNotBlank() }?.let(::File)
             if (saved?.optString("status") == "complete" && savedFile?.isFile == true && savedFile.length() > 300_000L) {
                 longPreviews = longPreviews + (job.id to savedFile)
+                longPreviewMessages = longPreviewMessages - job.id
+                preparingLongVideos = preparingLongVideos - job.id
+                return
+            }
+            if (saved != null && !retry) {
+                val savedMessage = saved.optString("message").ifBlank {
+                    if (saved.optString("status") == "complete") "The saved MP4 file is missing or incomplete. Retry preview preparation." else "Video preview preparation failed. Retry to try again."
+                }
+                longPreviewMessages = longPreviewMessages + (job.id to savedMessage)
                 preparingLongVideos = preparingLongVideos - job.id
                 return
             }
             if (job.id in longPreviews || job.id in preparingLongVideos) return
+            longPreviewMessages = longPreviewMessages - job.id
             preparingLongVideos = preparingLongVideos + job.id
             try {
                 LongVideoRenderService.start(context, job.id, artifact)
@@ -140,7 +151,9 @@ fun ApprovalCenterScreen(openStudio: (String) -> Unit) {
                 val file = path.takeIf { it.isNotBlank() }?.let(::File)
                 if (status == "complete" && file?.isFile == true && file.length() > 300_000L) {
                     longPreviews = longPreviews + (jobId to file)
+                    longPreviewMessages = longPreviewMessages - jobId
                 } else {
+                    longPreviewMessages = longPreviewMessages + (jobId to message.ifBlank { "Renderer returned $status without a playable MP4." })
                     serverMessage = "Long-video preview: " + message
                 }
             }
@@ -266,6 +279,12 @@ fun ApprovalCenterScreen(openStudio: (String) -> Unit) {
                                 !isLongVideo && job.id in preparingShorts -> {
                                     LinearProgressIndicator(Modifier.fillMaxWidth())
                                     Text("Preparing playable Short preview…", style = MaterialTheme.typography.bodySmall)
+                                }
+                                isLongVideo -> Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text(longPreviewMessages[job.id]?.let { "Preview preparation failed: $it" } ?: "Video preview is not available yet. Open Long Video Studio or retry preparation.", style = MaterialTheme.typography.bodySmall, color = if (longPreviewMessages.containsKey(job.id)) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+                                    OutlinedButton(onClick = { prepareJobPreview(job, retry = true) }, enabled = job.id !in preparingLongVideos, modifier = Modifier.fillMaxWidth()) {
+                                        Icon(Icons.Default.Refresh, null); Spacer(Modifier.width(8.dp)); Text("Retry video preview")
+                                    }
                                 }
                                 else -> Text("Video preview is not available yet. Refresh to retry.", style = MaterialTheme.typography.bodySmall)
                             }
