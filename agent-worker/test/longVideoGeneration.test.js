@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { longVideoScriptWordBounds, normalizeLongVideoOutput } from "../src/index.js";
+import { longVideoScriptWordBounds, normalizeLongVideoOutput, resolveYoutubeTaskMode } from "../src/index.js";
 
 function makeDraft(minutes, sceneCount) {
   const bounds = longVideoScriptWordBounds(minutes);
@@ -45,4 +45,10 @@ test("long video rejects narration outside the requested duration range", () => 
   const draft = makeDraft(5, 8);
   draft.scenes = draft.scenes.map(scene => ({ ...scene, voiceover: "too few words ".repeat(20) }));
   assert.throws(() => normalizeLongVideoOutput(draft, 5), /LONG_VIDEO_OUTPUT_INCOMPLETE_OR_INVALID_DURATION/);
+});
+
+test("saved YouTube video preference cannot change a scheduled Shorts task type", () => {
+  assert.equal(resolveYoutubeTaskMode(false), "shorts");
+  assert.equal(resolveYoutubeTaskMode(undefined), "shorts");
+  assert.equal(resolveYoutubeTaskMode(true), "long");
 });

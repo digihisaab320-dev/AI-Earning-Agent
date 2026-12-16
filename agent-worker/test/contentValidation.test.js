@@ -187,15 +187,16 @@ test("long-form YouTube drafts require a full narrated 16:9 scene plan, chapters
       seconds: 30, visualBrief: "Landscape scene " + i, caption: "Chapter point " + i, voiceover: sceneText
     }))
   };
-  assert.equal(validateOutput("shorts", draft, preferences).format, "youtube_long");
+  assert.throws(() => validateOutput("shorts", draft, preferences), /SHORTS_OUTPUT_INCOMPLETE_OR_INVALID_DURATION/);
+  assert.equal(validateOutput("shorts", draft, preferences, "", true).format, "youtube_long");
   const noNarration = structuredClone(draft);
   noNarration.scenes[0].voiceover = "too short";
-  assert.throws(() => validateOutput("shorts", noNarration, preferences), /LONG_VIDEO_OUTPUT_INCOMPLETE_OR_INVALID_DURATION/);
+  assert.throws(() => validateOutput("shorts", noNarration, preferences, "", true), /LONG_VIDEO_OUTPUT_INCOMPLETE_OR_INVALID_DURATION/);
   const wrongSceneTiming = structuredClone(draft);
   wrongSceneTiming.scenes[9].seconds = 29;
-  const normalizedTiming = validateOutput("shorts", wrongSceneTiming, preferences);
+  const normalizedTiming = validateOutput("shorts", wrongSceneTiming, preferences, "", true);
   assert.equal(normalizedTiming.scenes.reduce((sum, scene) => sum + scene.seconds, 0), 300);
   const missingChapter = structuredClone(draft);
   missingChapter.chapters = [];
-  assert.equal(validateOutput("shorts", missingChapter, preferences).chapters.length, 4);
+  assert.equal(validateOutput("shorts", missingChapter, preferences, "", true).chapters.length, 4);
 });
