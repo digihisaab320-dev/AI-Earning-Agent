@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -165,6 +166,18 @@ private fun MyEarningApp(
 ) {
     val context = LocalContext.current
     var page by rememberSaveable { mutableStateOf("Home") }
+
+    // Android system Back should navigate through the app hierarchy, not finish the Activity.
+    // Home remains the root screen; only Back from Home exits the app.
+    BackHandler(enabled = unlocked && page != "Home") {
+        page = when (page) {
+            "Research", "Studios", "More", "Approvals" -> "Home"
+            "Book Studio", "Product Studio", "Shorts Studio", "Long Video Studio", "Trading" -> "Studios"
+            "Published History", "Settings", "Agent Connection" -> "More"
+            "Finance" -> "Agent Connection"
+            else -> "Home"
+        }
+    }
     val connectionStore = remember { AgentConnectionStore(context) }
     var unlocked by remember { mutableStateOf(connectionStore.isDeviceTrusted()) }
     var pendingTradingDestination by remember { mutableStateOf(openTradingFromNotification) }
