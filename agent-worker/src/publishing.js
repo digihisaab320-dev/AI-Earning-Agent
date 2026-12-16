@@ -336,8 +336,8 @@ async function createGumroadDraft(request, env, user) {
     const draftId = crypto.randomUUID();
     const productUrl = safe(external.short_url || external.url || "", 500);
     await env.DB.prepare(
-      "INSERT INTO user_gumroad_drafts(id,user_id,source_job_id,external_product_id,external_url,product_name,price_minor,currency,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?, 'draft',?,?)"
-    ).bind(draftId, user.id, jobId, externalId, productUrl, productName, priceMinor, currency, timestamp, timestamp).run();
+      "INSERT INTO user_gumroad_drafts(id,user_id,source_job_id,external_product_id,external_url,product_name,price_minor,currency,gumroad_account_id,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?, 'draft',?,?)"
+    ).bind(draftId, user.id, jobId, externalId, productUrl, productName, priceMinor, currency, identity.accountId, timestamp, timestamp).run();
     await env.DB.prepare("INSERT INTO user_audit_log(user_id,job_id,event,detail_json,created_at) VALUES(?,?,?,?,?)")
       .bind(user.id, jobId, "gumroad_draft_created", JSON.stringify({ productId: externalId, priceMinor, currency }), timestamp).run();
     return json({ ok: true, draftId, productId: externalId, productUrl, status: "draft", priceMinor, currency });
@@ -363,6 +363,9 @@ async function publishGumroadDraft(request, env, user, draftId) {
   if (existingPublish && ["queued", "uploading"].includes(existingPublish.status)) return json({ error: "PUBLISH_ALREADY_IN_PROGRESS" }, 409);
   const identity = await loadGumroadIdentity(env, user.id);
   if (!identity.verified) return json({ error: identity.error || "GUMROAD_IDENTITY_NOT_VERIFIED" }, 409);
+  if (!draft.gumroad_account_id || draft.gumroad_account_id !== identity.accountId) {
+    return json({ error: "GUMROAD_DRAFT_ACCOUNT_MISMATCH" }, 409);
+  }
   const token = identity.accessToken;
   const timestamp = new Date().toISOString();
   const publishId = crypto.randomUUID();
