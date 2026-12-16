@@ -71,6 +71,11 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
             }
         }
     }
+    fun visibleStudioJobs(): List<AgentJob> = api.listJobs(studioKey).filter { job ->
+        val format = job.artifact?.optJSONObject("output")?.optString("format")
+        if (isLongVideoStudio) format == "youtube_long" else (studioKey != "shorts" || format != "youtube_long")
+    }
+
     fun prepareDeliverables(candidates: List<AgentJob>) {
         candidates.filter { it.status == "ready_for_review" && it.artifact != null && !preparedFiles.containsKey(it.id) && it.id !in preparingIds }
             .forEach { job ->
@@ -117,11 +122,6 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
                 }
             }
     }
-    fun visibleStudioJobs(): List<AgentJob> = api.listJobs(studioKey).filter { job ->
-        val format = job.artifact?.optJSONObject("output")?.optString("format")
-        if (isLongVideoStudio) format == "youtube_long" else (studioKey != "shorts" || format != "youtube_long")
-    }
-
     fun loadJobs() {
         if (!store.isConfigured()) { connected = false; message = "Agent service is not configured yet."; return }
         runAsync {
