@@ -323,7 +323,7 @@ export function normalizeLongVideoOutput(value, durationMinutes) {
   if (value.scenes.length < 8 || value.scenes.length > 12) throw longVideoValidationFailure("scene_count_" + value.scenes.length + "_expected_8_to_12");
   const scenes = value.scenes.map(scene => ({ ...scene, seconds: Number(scene?.seconds),
     voiceover: safeText(scene?.voiceover, 5000), caption: safeText(scene?.caption, 180), visualBrief: safeText(scene?.visualBrief, 500) }));
-  const invalidScene = scenes.findIndex(scene => !scene.voiceover || !scene.caption || !scene.visualBrief || scene.voiceover.split(/\\s+/).filter(Boolean).length < 20);
+  const invalidScene = scenes.findIndex(scene => !scene.voiceover || !scene.caption || !scene.visualBrief || scene.voiceover.split(/\s+/).filter(Boolean).length < 20);
   if (invalidScene >= 0) {
     const scene = scenes[invalidScene];
     const reason = !scene.voiceover ? "scene_" + (invalidScene + 1) + "_voiceover_missing" :
@@ -333,7 +333,7 @@ export function normalizeLongVideoOutput(value, durationMinutes) {
     throw longVideoValidationFailure(reason);
   }
   const script = scenes.map(scene => scene.voiceover).join("\n\n");
-  const words = script.split(/\\s+/).filter(Boolean).length;
+  const words = script.split(/\s+/).filter(Boolean).length;
   if (words < bounds.min || words > bounds.max) throw longVideoValidationFailure("narration_words_" + words + "_expected_" + bounds.min + "_to_" + bounds.max);
   const weights = scenes.map(scene => Number.isFinite(scene.seconds) && scene.seconds > 0 ? scene.seconds : 1);
   const totalWeight = weights.reduce((sum, item) => sum + item, 0);
