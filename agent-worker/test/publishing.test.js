@@ -215,6 +215,65 @@ test("Gumroad identity endpoint flags a live seller that differs from the saved 
   }
 });
 
+test("Gumroad Publish Now blocks a draft created under a different seller account", async () => {
+  const keyBytes = new Uint8Array(32).fill(6);
+  const key = await crypto.subtle.importKey("raw", keyBytes, "AES-GCM", false, ["encrypt"]);
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const cipher = new Uint8Array(await crypto.subtle.encrypt(
+    { name: "AES-GCM", iv }, key, new TextEncoder().encode("current-gumroad-token")
+  ));
+  const tokenCiphertext = Buffer.from(iv).toString("base64") + "." + Buffer.from(cipher).toString("base64");
+  const env = {
+    USER_CREDENTIALS_ENCRYPTION_KEY: Buffer.from(keyBytes).toString("base64"),
+    DB: { prepare(sql) {
+      return { bind() { return {
+        first: async () => {
+          if (sql.includes("SELECT * FROM user_gumroad_drafts")) return {
+            id: "draft-old", source_job_id: "job-old", external_product_id: "product-old",
+            external_url: "https://gumroad.com/l/old", product_name: "Old product",
+            price_minor: 999, currency: "USD", status: "draft", created_at: "2026-12-10T00:00:00Z"
+          };
+          if (sql.includes("SELECT status,external_url FROM user_publish_jobs")) return null;
+          if (sql.includes("SELECT external_account_id,account_label,connection_status,metadata_json")) {
+            return { external_account_id: "seller-current", account_label: "Current seller", connection_status: "active", metadata_json: "{}" };
+          }
+          if (sql.includes("SELECT access_token_ciphertext")) {
+            return { access_token_ciphertext: tokenCiphertext, token_expires_at: null, connection_status: "active" };
+          }
+          if (sql.includes("SELECT gumroad_account_id FROM user_gumroad_draft_accounts")) {
+            return { gumroad_account_id: "seller-previous" };
+          }
+          return null;
+        },
+        run: async () => ({ meta: { changes: 1 } })
+      }; } }; }
+    }
+  };
+  const originalFetch = globalThis.fetch;
+  const requests = [];
+  globalThis.fetch = async url => {
+    requests.push(String(url));
+    return new Response(JSON.stringify({ success: true, user: {
+      user_id: "seller-current", name: "Current seller", email: "current@example.com"
+    } }), { status: 200, headers: { "content-type": "application/json" } });
+  };
+  try {
+    const response = await routePublishing(
+      new Request("https://agent.example/v2/publishing/gumroad/drafts/draft-old/publish", {
+        method: "POST", headers: { "x-publish-confirmed": "true" }
+      }),
+      env, new URL("https://agent.example/v2/publishing/gumroad/drafts/draft-old/publish"), { id: "owner-A" }
+    );
+    const body = await response.json();
+    assert.equal(response.status, 409);
+    assert.equal(body.error, "GUMROAD_DRAFT_ACCOUNT_MISMATCH");
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0].includes("/v2/user?access_token="), true);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("Gumroad OAuth start binds each seller authorization to the signed-in MyEarning account", async () => {
   let inserted = null;
   const env = {
