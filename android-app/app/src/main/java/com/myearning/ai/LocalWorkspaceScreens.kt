@@ -241,6 +241,7 @@ fun ApprovalCenterScreen(openStudio: (String) -> Unit) {
             Text("Waiting for your approval", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
         }
         items(pendingJobs, key = { it.id }) { job ->
+            val isLongVideo = job.artifact?.optJSONObject("output")?.optString("format") == "youtube_long"
             Card {
                 Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
                     Text(job.title.ifBlank { "Untitled generated draft" }, fontWeight = FontWeight.Bold)
@@ -301,7 +302,7 @@ fun ApprovalCenterScreen(openStudio: (String) -> Unit) {
             Card {
                 Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
                     Text(job.title.ifBlank { "Untitled generated draft" }, fontWeight = FontWeight.Bold)
-                    Text(job.studio.replace('_', ' ').uppercase(), color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelSmall)
+                    Text(if (isLongVideo) "YOUTUBE LONG VIDEO" else job.studio.replace('_', ' ').uppercase(), color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelSmall)
                     if (job.summary.isNotBlank()) Text(job.summary, style = MaterialTheme.typography.bodySmall)
                     Text("✓ Approved • Publishing not yet authorized", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
                     Button(onClick = { openStudio(studioPage) }, modifier = Modifier.fillMaxWidth()) {
