@@ -167,6 +167,9 @@ private fun MyEarningApp(
     val context = LocalContext.current
     var page by rememberSaveable { mutableStateOf("Home") }
 
+    val connectionStore = remember { AgentConnectionStore(context) }
+    var unlocked by remember { mutableStateOf(connectionStore.isDeviceTrusted()) }
+
     // Android system Back should navigate through the app hierarchy, not finish the Activity.
     // Home remains the root screen; only Back from Home exits the app.
     BackHandler(enabled = unlocked && page != "Home") {
@@ -178,8 +181,6 @@ private fun MyEarningApp(
             else -> "Home"
         }
     }
-    val connectionStore = remember { AgentConnectionStore(context) }
-    var unlocked by remember { mutableStateOf(connectionStore.isDeviceTrusted()) }
     var pendingTradingDestination by remember { mutableStateOf(openTradingFromNotification) }
     var pendingPublishingDestination by remember { mutableStateOf(openPublishingFromOAuth) }
     var ideas by remember(connectionStore.userId()) { mutableStateOf(readIdeas(context)) }
