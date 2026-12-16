@@ -56,6 +56,7 @@ fun AgentConnectionScreen(back: () -> Unit, reconnect: () -> Unit = {}, refreshP
     var youtubeConnected by remember { mutableStateOf(false) }
     var youtubeLabel by remember { mutableStateOf("Not connected") }
     var gumroadConnected by remember { mutableStateOf(false) }
+    var gumroadIdentitySummary by remember { mutableStateOf("Gumroad seller identity has not been checked yet.") }
     var youtubeSetupMessage by remember { mutableStateOf("Checking Worker OAuth setup…") }
     var gumroadSetupMessage by remember { mutableStateOf("Checking Worker OAuth setup…") }
     var sessionRejected by remember { mutableStateOf(false) }
@@ -135,12 +136,38 @@ fun AgentConnectionScreen(back: () -> Unit, reconnect: () -> Unit = {}, refreshP
                 "gumroad" -> nextGumroadConnected = row.optString("status") == "active"
             }
         }
+        var nextGumroadIdentitySummary = if (nextGumroadConnected) "Checking connected seller identity…" else "No Gumroad seller account connected."
+        if (nextGumroadConnected) {
+            nextGumroadIdentitySummary = try {
+                val identity = api.gumroadIdentity()
+                if (identity.optBoolean("verified")) {
+                    val name = identity.optString("name").ifBlank { "Gumroad seller" }
+                    val emailAddress = identity.optString("email")
+                    val profileUrl = identity.optString("profileUrl")
+                    buildString {
+                        append("Verified account: ").append(name)
+                        if (emailAddress.isNotBlank()) append("\\nEmail: ").append(emailAddress)
+                        if (profileUrl.isNotBlank()) append("\\nStore/profile: ").append(profileUrl)
+                    }
+                } else {
+                    val reason = identity.optString("error", "GUMROAD_IDENTITY_NOT_VERIFIED")
+                    when (reason) {
+                        "GUMROAD_IDENTITY_MISMATCH" -> "Identity mismatch: the live Gumroad seller does not match the account originally connected. Reconnect the intended seller account. Publishing is blocked."
+                        "GUMROAD_REAUTHORIZATION_REQUIRED" -> "Gumroad authorization expired. Reconnect the intended seller account before publishing."
+                        else -> "Gumroad account identity could not be verified ($reason). Publishing is blocked until verification succeeds."
+                    }
+                }
+            } catch (error: Exception) {
+                "Could not verify Gumroad seller identity: ${error.message ?: "please retry"}. Publishing remains blocked until verified."
+            }
+        }
         Handler(Looper.getMainLooper()).post {
             youtubeConnected = nextYoutubeConnected
             gumroadConnected = nextGumroadConnected
             youtubeLabel = nextYoutubeLabel
             youtubeSetupMessage = nextYoutubeSetupMessage
             gumroadSetupMessage = nextGumroadSetupMessage
+            gumroadIdentitySummary = nextGumroadIdentitySummary
         }
     }
 
@@ -475,6 +502,7 @@ fun AgentConnectionScreen(back: () -> Unit, reconnect: () -> Unit = {}, refreshP
                     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("Gumroad", fontWeight = FontWeight.Bold)
                         Text(if (gumroadConnected) "Seller account connected" else "Not connected", color = if (gumroadConnected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(gumroadIdentitySummary, style = MaterialTheme.typography.bodySmall, color = if (gumroadConnected && gumroadIdentitySummary.startsWith("Verified account:")) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
                         Text(gumroadSetupMessage, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text("Har user apna Gumroad seller account OAuth se connect karega. Product draft approval ke baad create hoga; public sale ke liye alag confirmation rahegi.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Button(enabled = !busy, onClick = { runTask {
