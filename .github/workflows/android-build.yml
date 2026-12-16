@@ -78,8 +78,8 @@ jobs:
           package_info="$(sed -n '1p' "$RUNNER_TEMP/apk-badging.txt")"
           echo "$package_info"
           echo "$package_info" | grep -q "name='com.digihisaab.aiearningagent'"
-          echo "$package_info" | grep -q "versionCode='16'"
-          echo "$package_info" | grep -q "versionName='0.10.6'"
+          echo "$package_info" | grep -q "versionCode='17'"
+          echo "$package_info" | grep -q "versionName='0.10.7'"
           "$apksigner" verify --print-certs "$apk" > "$RUNNER_TEMP/apk-cert.txt" 2>&1
           echo "apksigner certificate report:"
           cat "$RUNNER_TEMP/apk-cert.txt"
