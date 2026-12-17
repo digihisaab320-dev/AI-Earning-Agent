@@ -2,6 +2,9 @@ package com.myearning.ai
 
 import java.io.ByteArrayInputStream
 import java.util.zip.ZipInputStream
+import javax.xml.parsers.DocumentBuilderFactory
+import org.xml.sax.InputSource
+import java.io.StringReader
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -26,6 +29,24 @@ class BudgetWorkbookTest {
         val workbook = String(parts.getValue("xl/workbook.xml"), Charsets.UTF_8)
         listOf("Dashboard", "Monthly Budget", "Savings Goals", "Debt Tracker", "Monthly Review").forEach {
             assertTrue("Missing worksheet $it", workbook.contains(it))
+        }
+    }
+
+    @Test
+    fun everyOfficeOpenXmlPartIsWellFormedXml() {
+        val factory = DocumentBuilderFactory.newInstance()
+        factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
+        factory.setFeature("http://xml.org/sax/features/external-general-entities", false)
+        factory.setFeature("http://xml.org/sax/features/external-parameter-entities", false)
+        ZipInputStream(ByteArrayInputStream(BudgetWorkbook.createXlsx())).use { zip ->
+            while (true) {
+                val entry = zip.nextEntry ?: break
+                if (entry.name.endsWith(".xml") || entry.name.endsWith(".rels")) {
+                    val xml = String(zip.readBytes(), Charsets.UTF_8)
+                    factory.newDocumentBuilder().parse(InputSource(StringReader(xml)))
+                }
+                zip.closeEntry()
+            }
         }
     }
 
