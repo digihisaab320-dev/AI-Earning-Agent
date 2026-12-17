@@ -237,13 +237,13 @@ class ShortVideoRenderer(context: Context, private val api: AgentApiClient) {
                     assets.optJSONObject(index)?.optBoolean("rightsReviewRequired", false) == true
                 }
                 val reviewWarning = if (pixabayReviewRequired)
-                    "RIGHTS REVIEW REQUIRED: Before publishing, review visible trademarks, recognizable people, and other third-party rights in Pixabay images. The Pixabay Content License does not clear those separate rights.\\n\\n"
+                    "Before publishing, review visible trademarks, recognizable people, and other third-party rights in Pixabay images. The Pixabay Content License does not clear those separate rights."
                 else ""
                 if (pixabayReviewRequired) {
                     output.put("mediaRightsReviewRequired", true)
                     output.put("mediaRightsReviewMessage", reviewWarning.trim())
                 }
-                val creditBlock = reviewWarning + "Visual credits ($sourceLabel):\\n" + credits.joinToString("\\n")
+                val creditBlock = "Visual credits ($sourceLabel):\\n" + credits.joinToString("\\n")
                 val mainText = existing.take((4400 - creditBlock.length - 2).coerceAtLeast(0))
                 output.put("description", (mainText + "\n\n" + creditBlock).trim())
             }
