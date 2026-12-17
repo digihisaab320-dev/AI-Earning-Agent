@@ -11,7 +11,7 @@ test("FLUX output estimate uses Cloudflare's 512px tile pricing", () => {
 
 test("FLUX daily caps reserve headroom and isolate account budgets", () => {
   assert.equal(fluxImageEngineLimits.globalDailyNeurons,9000);
-  assert.equal(fluxImageEngineLimits.accountDailyNeurons,3000);
+  assert.equal(fluxImageEngineLimits.accountSoftDailyNeurons,3000);
   assert.ok(fluxImageEngineLimits.globalDailyNeurons < 10000);
 });
 
