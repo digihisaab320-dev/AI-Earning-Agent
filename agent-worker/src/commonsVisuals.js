@@ -4,6 +4,11 @@ const ALLOWED_LICENSES = new Map([
   ["public domain", { version: "Public Domain", attributionRequired: false }]
 ]);
 
+function safeProviderError(error) {
+  const code = String(error?.message || "provider_error");
+  return /^[A-Z0-9_]{3,120}$/.test(code) ? code : "provider_error";
+}
+
 function plain(value, max = 500) {
   return String(value ?? "")
     .replace(/<[^>]*>/g, " ")
@@ -199,11 +204,13 @@ export async function searchCommonsSceneVisuals(sceneBriefs, fetchImpl = fetch, 
     throw new Error("SCENE_VISUAL_BRIEFS_INVALID");
   }
   const assets = [];
+  const providerDiagnostics = [];
   const seen = new Set();
   const retrievedAt = new Date().toISOString();
   let commonsUnavailable = false;
   for (let sceneIndex = 0; sceneIndex < sceneBriefs.length; sceneIndex++) {
     let candidate = null;
+    const diagnostic = { sceneIndex, commons: "not_checked", pixabay: "not_checked", openverse: "not_checked" };
     if (!commonsUnavailable) {
       try {
         const url = new URL("https://commons.wikimedia.org/w/api.php");
@@ -232,35 +239,46 @@ export async function searchCommonsSceneVisuals(sceneBriefs, fetchImpl = fetch, 
             cacheTtlByStatus: { "200-299": 600, "400-599": 0 }
           }
         });
-        if (!response.ok) commonsUnavailable = true;
+        if (!response.ok) { commonsUnavailable = true; diagnostic.commons = "http_" + response.status; }
         else {
           const payload = await response.json();
           const pages = Array.isArray(payload?.query?.pages) ? payload.query.pages : Object.values(payload?.query?.pages || {});
           candidate = pages.map(page => parseCommonsAsset(page, sceneIndex, retrievedAt))
             .find(asset => asset && commonsBriefMatchesAsset(sceneBriefs[sceneIndex], asset));
+          diagnostic.commons = candidate ? "matched" : "no_relevant_asset";
         }
-      } catch (_) {
+      } catch (error) {
         commonsUnavailable = true;
+        diagnostic.commons = "request_failed";
       }
-    }
-    if (candidate && (seen.has(candidate.assetId) || seen.has(candidate.imageUrl))) candidate = null;
+    } else diagnostic.commons = "skipped_after_provider_failure";
+    if (candidate && (seen.has(candidate.assetId) || seen.has(candidate.imageUrl))) { candidate = null; diagnostic.commons = "duplicate"; }
     let pixabayError = null;
     if (!candidate && env?.PIXABAY_API_KEY && env?.SCENE_VISUALS_BUCKET && userId) {
+      diagnostic.pixabay = "searching";
       try {
         const { searchPixabayScene } = await import("./pixabayVisuals.js");
         candidate = await searchPixabayScene(sceneBriefs[sceneIndex], sceneIndex, retrievedAt, env, fetchImpl, userId, seen);
+        diagnostic.pixabay = candidate ? "matched_and_stored" : "no_relevant_asset";
       } catch (error) {
         // Keep the real Pixabay failure available for diagnostics. If Openverse
         // is also throttled, do not mask the primary configured-provider error.
         pixabayError = error;
+        diagnostic.pixabay = safeProviderError(error);
       }
+    } else if (!candidate) {
+      diagnostic.pixabay = !env?.PIXABAY_API_KEY ? "missing_api_key" : !env?.SCENE_VISUALS_BUCKET ? "missing_r2_binding" : "missing_user_id";
     }
     if (!candidate) {
       try {
         candidate = await searchOpenverseScene(sceneBriefs[sceneIndex], sceneIndex, retrievedAt, fetchImpl, seen);
+        diagnostic.openverse = candidate ? "matched" : "no_relevant_asset";
       } catch (openverseError) {
-        if (pixabayError) throw pixabayError;
-        throw openverseError;
+        diagnostic.openverse = safeProviderError(openverseError);
+        providerDiagnostics.push(diagnostic);
+        const failure = pixabayError || openverseError;
+        failure.providerDiagnostics = providerDiagnostics;
+        throw failure;
       }
     }
     if (candidate && !seen.has(candidate.assetId) && !seen.has(candidate.imageUrl)) {
@@ -268,8 +286,10 @@ export async function searchCommonsSceneVisuals(sceneBriefs, fetchImpl = fetch, 
       seen.add(candidate.imageUrl);
       assets.push(candidate);
     }
+    providerDiagnostics.push(diagnostic);
   }
   return {
+    providerDiagnostics,
     assets,
     requiredScenes: sceneBriefs.length,
     ready: assets.length === sceneBriefs.length,
