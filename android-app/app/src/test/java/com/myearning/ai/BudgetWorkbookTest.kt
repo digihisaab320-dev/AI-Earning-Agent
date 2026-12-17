@@ -103,4 +103,25 @@ class BudgetWorkbookTest {
         val brokenFormula = valid.toMutableMap().apply { put("xl/worksheets/sheet1.xml", "#REF!") }
         org.junit.Assert.assertThrows(IllegalArgumentException::class.java) { BudgetWorkbook.validateParts(brokenFormula) }
     }
+
+    @Test
+    fun appliesReadableTitleHierarchyAndConsistentCellAlignment() {
+        val parts = linkedMapOf<String, String>()
+        ZipInputStream(ByteArrayInputStream(BudgetWorkbook.createXlsx())).use { zip ->
+            while (true) {
+                val entry = zip.nextEntry ?: break
+                parts[entry.name] = String(zip.readBytes(), Charsets.UTF_8)
+                zip.closeEntry()
+            }
+        }
+        val styles = parts.getValue("xl/styles.xml")
+        val dashboard = parts.getValue("xl/worksheets/sheet1.xml")
+        val budget = parts.getValue("xl/worksheets/sheet2.xml")
+        assertTrue(styles.contains("<sz val=\"16\"/>"))
+        assertTrue(styles.contains("<alignment horizontal=\"center\" vertical=\"center\"/>"))
+        assertTrue(styles.contains("<alignment horizontal=\"right\" vertical=\"center\"/>"))
+        assertTrue(dashboard.contains("ht=\"34\" customHeight=\"1\""))
+        assertTrue(budget.contains("ht=\"34\" customHeight=\"1\""))
+        assertTrue(dashboard.contains("s=\"3\""))
+    }
 }
