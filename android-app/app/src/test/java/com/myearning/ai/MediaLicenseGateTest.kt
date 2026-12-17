@@ -42,6 +42,17 @@ class MediaLicenseGateTest {
         assertTrue(publicDomain.accepted)
     }
 
+
+    @Test fun acceptsTraceableOpenverseCommercialUseAssets() {
+        val result = MediaLicenseGate.validateAssets(listOf(asset(
+            sourceUrl = "https://source.example.org/open-license-image/123",
+            provider = "Openverse",
+            assetId = "openverse-123",
+            attributionText = "Creator | Title | CC BY 4.0 | https://creativecommons.org/licenses/by/4.0/ | https://source.example.org/open-license-image/123"
+        )))
+        assertTrue(result.accepted)
+    }
+
     private fun asset(
         sourceUrl: String = "https://commons.wikimedia.org/wiki/File:sample.jpg",
         creator: String = "Creator",
