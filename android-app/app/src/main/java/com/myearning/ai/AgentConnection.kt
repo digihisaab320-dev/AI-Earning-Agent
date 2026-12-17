@@ -167,9 +167,68 @@ class AgentApiClient(private val store: AgentConnectionStore) {
     fun researchSnapshot(): JSONObject = request("/v2/research", "GET", null, true)
     fun findSceneVisuals(briefs: List<String>): JSONObject {
         require(briefs.size in 5..12 && briefs.all { it.trim().length in 12..500 }) { "SCENE_VISUAL_BRIEFS_INVALID" }
-        val scenes = JSONArray()
-        briefs.forEach { scenes.put(it.trim()) }
-        return request("/v2/scene-visuals", "POST", JSONObject().put("scenes", scenes), true)
+        val generated = arrayOfNulls<JSONObject>(briefs.size)
+        val missing = mutableListOf<Int>()
+        briefs.forEachIndexed { index, brief ->
+            try {
+                val response = request("/v2/scene-visuals/generate", "POST",
+                    JSONObject().put("prompt", brief.trim()).put("sceneIndex", index), true)
+                var visual = response.optJSONObject("visual")
+                if (visual?.optString("status") == "queued") {
+                    val jobId = visual.optString("jobId")
+                    require(jobId.isNotBlank()) { "HORDE_IMAGE_JOB_ID_MISSING" }
+                    val deadline = System.currentTimeMillis() + 12L * 60L * 1000L
+                    visual = null
+                    while (System.currentTimeMillis() < deadline) {
+                        Thread.sleep(5000L)
+                        val status = request("/v2/scene-visuals/horde/$jobId", "GET", null, true)
+                        when (status.optString("status")) {
+                            "complete" -> {
+                                visual = status.optJSONObject("asset")
+                                break
+                            }
+                            "failed" -> error(status.optString("error", "HORDE_IMAGE_GENERATION_FAILED"))
+                        }
+                    }
+                    require(visual != null) { "HORDE_IMAGE_QUEUE_TIMEOUT" }
+                }
+                require(!visual?.optString("imageUrl").isNullOrBlank()) { "GENERATED_SCENE_IMAGE_MISSING" }
+                generated[index] = visual
+            } catch (_: Exception) {
+                missing += index
+            }
+        }
+
+        var stockResponse: JSONObject? = null
+        if (missing.isNotEmpty()) {
+            val scenes = JSONArray()
+            briefs.forEach { scenes.put(it.trim()) }
+            stockResponse = try {
+                request("/v2/scene-visuals", "POST", JSONObject().put("scenes", scenes), true)
+            } catch (error: Exception) {
+                if (generated.all { it == null }) throw error
+                null
+            }
+            val stockAssets = stockResponse?.optJSONArray("assets") ?: JSONArray()
+            for (i in 0 until stockAssets.length()) {
+                val asset = stockAssets.optJSONObject(i) ?: continue
+                val sceneIndex = asset.optInt("sceneIndex", -1)
+                if (sceneIndex in missing && generated[sceneIndex] == null && !asset.optString("imageUrl").isNullOrBlank()) {
+                    generated[sceneIndex] = asset
+                }
+            }
+        }
+        val assets = JSONArray()
+        generated.forEachIndexed { index, asset ->
+            require(asset != null) { "SCENE_VISUAL_UNAVAILABLE: scene ${index + 1}; all free visual providers are unavailable or returned no relevant licensed match." }
+            assets.put(asset)
+        }
+        return JSONObject()
+            .put("ready", true)
+            .put("assets", assets)
+            .put("requiredScenes", briefs.size)
+            .put("missingSceneIndexes", JSONArray())
+            .put("providerDiagnostics", stockResponse?.optJSONArray("providerDiagnostics") ?: JSONArray())
     }
 
     fun downloadSceneVisual(imageUrl: String, destination: java.io.File) {
