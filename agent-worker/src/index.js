@@ -1408,6 +1408,12 @@ async function getGeminiQuotaMonitor(env, userId) {
   };
 }
 const GEMINI_TTS_MODEL = "gemini-3.8-flash-tts";
+const GEMINI_TTS_LANGUAGES = new Set(["English", "Hindi"]);
+export function validateGeminiTtsLanguage(language) {
+  const value = safeText(language, 20);
+  if (!GEMINI_TTS_LANGUAGES.has(value)) throw new Error("NARRATION_LANGUAGE_UNSUPPORTED");
+  return value;
+}
 const GEMINI_TTS_VOICES = new Set(["Zephyr","Puck","Charon","Kore","Fenrir","Leda","Orus","Aoede","Callirrhoe","Autonoe","Enceladus","Iapetus","Umbriel","Algieba","Despina","Erinome","Algenib","Rasalgethi","Laomedeia","Achernar","Alnilam","Schedar","Gacrux","Pulcherrima","Achird","Zubenelgenubi","Vindemiatrix","Sadachbia","Sadaltager","Sulafat"]);
 
 export async function requestGeminiTtsAudio(apiKey, text, voice = "Kore", style = "Natural, warm, conversational narrator; varied emphasis and clear pacing.") {
@@ -1448,6 +1454,7 @@ export async function requestGeminiTtsAudio(apiKey, text, voice = "Kore", style 
 async function generateUserNarration(env, userId, body) {
   const text = typeof body?.text === "string" ? body.text.trim() : "";
   if (!text || text.length > 5000) throw new Error("NARRATION_TEXT_MUST_BE_1_TO_5000_CHARACTERS");
+  const language = validateGeminiTtsLanguage(body?.language);
   const voice = GEMINI_TTS_VOICES.has(body?.voice) ? body.voice : "Kore";
   const style = safeText(body?.style || "Natural, warm, conversational narrator; varied emphasis and clear pacing.", 160);
   const configured = await loadUserProviderCredential(env, userId);
@@ -1880,4 +1887,4 @@ export default {
   }
 };
 
-export { mergeBookCatalogEvidence, openLibraryBookEvidence, validateOutput, normalizeShortsPreferences, loadShortsPreferences, parseShortsCategoryResearch, shortsCategoryEvidence, localClock, isLongVideoScheduleDay, scheduledTaskResult, buildDailyReport, callModel, isBookPublishingDay, maxDemandCandidates, nextSharedDailyStudio, createUserJob, processNextUserScheduledTask, runSharedSequence, nextStudioInSequence, nextAvailableStudio, sequenceStudioAt, SEQUENCE_STEPS, shouldWaitForQuotaReset, isTransientProviderError, nextGeminiDailyReset, sequencePositionForTask, isSequenceLongVideoTask, reserveUniqueContent, rejectionReplacementBlockReason, longVideoRepairTargets };
+export { mergeBookCatalogEvidence, openLibraryBookEvidence, validateOutput, normalizeShortsPreferences, loadShortsPreferences, validateGeminiTtsLanguage, parseShortsCategoryResearch, shortsCategoryEvidence, localClock, isLongVideoScheduleDay, scheduledTaskResult, buildDailyReport, callModel, isBookPublishingDay, maxDemandCandidates, nextSharedDailyStudio, createUserJob, processNextUserScheduledTask, runSharedSequence, nextStudioInSequence, nextAvailableStudio, sequenceStudioAt, SEQUENCE_STEPS, shouldWaitForQuotaReset, isTransientProviderError, nextGeminiDailyReset, sequencePositionForTask, isSequenceLongVideoTask, reserveUniqueContent, rejectionReplacementBlockReason, longVideoRepairTargets };
