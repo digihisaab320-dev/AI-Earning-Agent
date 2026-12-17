@@ -62,7 +62,7 @@ class LongVideoRenderer(context: Context, private val api: AgentApiClient) {
             val images = data.mapIndexed { i, scene ->
                 val asset = visualAssets.getJSONObject(i)
                 val sourceFile = File(dir, "scene_source_" + suffix + "_" + i + ".img")
-                val file = File(dir, "scene_photo_" + suffix + "_" + i + ".png")
+                val file = File(dir, "scene_photo_" + suffix + "_" + i + ".jpg")
                 api.downloadSceneVisual(asset.optString("imageUrl"), sourceFile)
                 val source = BitmapFactory.decodeFile(sourceFile.absolutePath)
                     ?: error("Licensed photo for scene ${i + 1} could not be decoded.")
@@ -72,7 +72,7 @@ class LongVideoRenderer(context: Context, private val api: AgentApiClient) {
                     source.recycle()
                     sourceFile.delete()
                 }
-                FileOutputStream(file).use { bitmap.compress(Bitmap.CompressFormat.PNG, 96, it) }
+                FileOutputStream(file).use { bitmap.compress(Bitmap.CompressFormat.JPEG, 92, it) }
                 bitmap.recycle()
                 file
             }
