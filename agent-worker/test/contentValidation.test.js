@@ -207,7 +207,7 @@ test("Shorts output must match the account's saved target duration", () => {
 
 test("Shorts category research parser keeps only real HTTPS article links", () => {
   const xml = `<?xml version="1.0"?><rss><channel>
-    <item><title><![CDATA[New science discovery &amp; research]]></title><link>https://news.example/article-1</link><pubDate>Mon, 14 Dec 2026 00:00:00 GMT</pubDate></item>
+    <item><title><![CDATA[New science discovery &amp; research]]></title><link>https://news.example/article-1</link><pubDate>Mon, 14 Dec 2026 00:00:00 GMT</pubDate><source url="https://news.example">Science Daily</source><description><![CDATA[<p>A short research summary about the discovery and its limits.</p>]]></description></item>
     <item><title>Duplicate link</title><link>https://news.example/article-1</link></item>
     <item><title>Unsafe result</title><link>javascript:alert(1)</link></item>
   </channel></rss>`;
@@ -217,6 +217,8 @@ test("Shorts category research parser keeps only real HTTPS article links", () =
   assert.equal(result.results.length, 1);
   assert.equal(result.results[0].url, "https://news.example/article-1");
   assert.match(result.results[0].title, /science discovery/);
+  assert.equal(result.results[0].publisher, "Science Daily");
+  assert.equal(result.results[0].description, "A short research summary about the discovery and its limits.");
 });
 
 test("Shorts narration word limits scale with the selected duration", () => {
