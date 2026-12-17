@@ -241,3 +241,12 @@ test("rejects ebooks without store metadata or with more than six chapters", () 
   tooManyChapters.chapters.push({ title: "One more chapter", body: words(700) });
   assert.throws(() => validateOutput("book", tooManyChapters), /BOOK_OUTPUT_INCOMPLETE/);
 });
+
+test("rejects ebooks with duplicate keywords or blank source notes", () => {
+  const duplicateKeywords = bookDraft();
+  duplicateKeywords.keywords = ["same", "same", "same"];
+  assert.throws(() => validateOutput("book", duplicateKeywords), /BOOK_OUTPUT_INCOMPLETE/);
+  const blankSources = bookDraft();
+  blankSources.sourceNotes = ["   "];
+  assert.throws(() => validateOutput("book", blankSources), /BOOK_OUTPUT_INCOMPLETE/);
+});
