@@ -49,7 +49,7 @@ class LongVideoRenderer(context: Context, private val api: AgentApiClient) {
                 return
             }
             video.delete()
-            val visualResponse = api.findSceneVisuals(data.map { it.optString("visualBrief") })
+            val visualResponse = api.findSceneVisuals(data.map { it.optString("visualBrief") }, out.optJSONObject("characterBible")?.optString("description"))
             val visualAssets = visualResponse.optJSONArray("assets") ?: JSONArray()
             require(visualResponse.optBoolean("ready") && visualAssets.length() == data.size) {
                 "Distinct licensed photo visuals could not be found for every Long Video scene. Video remains blocked instead of using generic icons or text cards."
