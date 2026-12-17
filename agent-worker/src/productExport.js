@@ -25,16 +25,19 @@ export async function inspectProductZip(input) {
   const names = [];
   const unique = new Set();
   let cursor = centralOffset;
+  let expandedBytes = 0;
   let hasReadme = false, hasCover = false, productFileCount = 0;
   for (let index = 0; index < entryCount; index++) {
     if (cursor + 46 > endOffset || readU32(bytes, cursor) !== 0x02014b50) throw new Error("PRODUCT_EXPORT_ZIP_ENTRY_INVALID");
     const flags = readU16(bytes, cursor + 8), method = readU16(bytes, cursor + 10);
+    const crc = readU32(bytes, cursor + 16);
     const compressedSize = readU32(bytes, cursor + 20), uncompressedSize = readU32(bytes, cursor + 24);
     const nameLength = readU16(bytes, cursor + 28), extraLength = readU16(bytes, cursor + 30);
     const entryCommentLength = readU16(bytes, cursor + 32), localOffset = readU32(bytes, cursor + 42);
     const next = cursor + 46 + nameLength + extraLength + entryCommentLength;
-    if (next > endOffset || nameLength === 0 || (flags & 1) !== 0 || ![0, 8].includes(method) ||
-        compressedSize === 0xffffffff || uncompressedSize === 0xffffffff || localOffset === 0xffffffff) {
+    if (next > endOffset || nameLength === 0 || (flags & 1) !== 0 || (flags & ~0x080e) !== 0 ||
+        ![0, 8].includes(method) || compressedSize === 0xffffffff ||
+        uncompressedSize === 0xffffffff || localOffset === 0xffffffff) {
       throw new Error("PRODUCT_EXPORT_ZIP_ENTRY_UNSUPPORTED");
     }
     let name;
@@ -45,13 +48,25 @@ export async function inspectProductZip(input) {
     }
     unique.add(name);
     if (localOffset + 30 > centralOffset || readU32(bytes, localOffset) !== 0x04034b50) throw new Error("PRODUCT_EXPORT_ZIP_LOCAL_HEADER_INVALID");
+    const localFlags = readU16(bytes, localOffset + 6), localMethod = readU16(bytes, localOffset + 8);
+    const localCrc = readU32(bytes, localOffset + 14);
+    const localCompressedSize = readU32(bytes, localOffset + 18), localUncompressedSize = readU32(bytes, localOffset + 22);
     const localNameLength = readU16(bytes, localOffset + 26), localExtraLength = readU16(bytes, localOffset + 28);
     const dataOffset = localOffset + 30 + localNameLength + localExtraLength;
-    if (localNameLength !== nameLength || dataOffset + compressedSize > centralOffset) throw new Error("PRODUCT_EXPORT_ZIP_DATA_INVALID");
+    if (localNameLength !== nameLength || localFlags !== flags || localMethod !== method ||
+        dataOffset + compressedSize > centralOffset) throw new Error("PRODUCT_EXPORT_ZIP_DATA_INVALID");
+    if ((flags & 0x0008) === 0 &&
+        (localCrc !== crc || localCompressedSize !== compressedSize || localUncompressedSize !== uncompressedSize)) {
+      throw new Error("PRODUCT_EXPORT_ZIP_LOCAL_METADATA_MISMATCH");
+    }
     let localName;
     try { localName = decoder.decode(bytes.subarray(localOffset + 30, localOffset + 30 + localNameLength)); }
     catch { throw new Error("PRODUCT_EXPORT_ZIP_FILENAME_INVALID"); }
     if (localName !== name) throw new Error("PRODUCT_EXPORT_ZIP_NAME_MISMATCH");
+    if (uncompressedSize > 50 * 1024 * 1024 || expandedBytes + uncompressedSize > 50 * 1024 * 1024) {
+      throw new Error("PRODUCT_EXPORT_EXPANDED_SIZE_INVALID");
+    }
+    expandedBytes += uncompressedSize;
     if (!name.endsWith("/")) {
       if (uncompressedSize <= 0) throw new Error("PRODUCT_EXPORT_EMPTY_FILE");
       if (name === "README.md") { hasReadme = true; if (uncompressedSize < 40) throw new Error("PRODUCT_EXPORT_README_INVALID"); }
