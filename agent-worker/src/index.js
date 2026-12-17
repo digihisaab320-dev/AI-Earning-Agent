@@ -1,6 +1,7 @@
 import { routeUserAuth, authenticateUser, sessionRejectionCode, loadUserProviderCredential, encryptUserProviderCredential } from "./auth.js";
 import { reserveUniqueContent } from "./duplicateGuard.js";
 import { searchCommonsSceneVisuals } from "./commonsVisuals.js";
+import { generateFluxSceneImage, fluxImageEngineLimits } from "./fluxImageEngine.js";
 import { routePublishing } from "./publishing.js";
 import { inspectProductZip } from "./productExport.js";
 import { oauthConnectPage } from "./oauthConnectPage.js";
@@ -1604,6 +1605,37 @@ async function handleUserApi(request, env, url, user) {
     headers.set("X-Content-Type-Options", "nosniff");
     headers.set("Content-Disposition", "inline");
     return new Response(object.body, { headers });
+  }
+  if (url.pathname === "/v2/image-generation/quota" && request.method === "GET") {
+    await env.DB.prepare("CREATE TABLE IF NOT EXISTS image_generation_daily_usage (day_utc TEXT NOT NULL, user_id TEXT NOT NULL, neurons_reserved REAL NOT NULL DEFAULT 0, images_generated INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL, PRIMARY KEY(day_utc,user_id))").run();
+    const day = new Date().toISOString().slice(0,10);
+    const rows = await env.DB.prepare("SELECT neurons_reserved,images_generated FROM image_generation_daily_usage WHERE day_utc=? AND user_id=?").bind(day,user.id).first();
+    const total = await env.DB.prepare("SELECT COALESCE(SUM(neurons_reserved),0) AS neurons_reserved FROM image_generation_daily_usage WHERE day_utc=?").bind(day).first();
+    return json({provider:"FLUX.2 Klein 4B",freeOnly:true,dayUtc:day,account:{neuronsReserved:Number(rows?.neurons_reserved||0),imagesGenerated:Number(rows?.images_generated||0),dailyNeuronCap:fluxImageEngineLimits.accountDailyNeurons},shared:{neuronsReserved:Number(total?.neurons_reserved||0),dailyNeuronCap:fluxImageEngineLimits.globalDailyNeurons},paidFallback:false});
+  }
+  if (url.pathname === "/v2/scene-visuals/generate" && request.method === "POST") {
+    let body;
+    try {
+      const raw = await request.text();
+      if (new TextEncoder().encode(raw).byteLength > 12000) return json({error:"BODY_TOO_LARGE"},413);
+      body = JSON.parse(raw);
+    } catch { return json({error:"INVALID_JSON"},400); }
+    try {
+      const result = await generateFluxSceneImage({
+        prompt: body?.prompt,
+        sceneIndex: Number(body?.sceneIndex),
+        userId: user.id,
+        env,
+        referenceAssetKeys: Array.isArray(body?.referenceAssetKeys) ? body.referenceAssetKeys : []
+      });
+      return json({ok:true,visual:result,freeOnly:true,paidFallback:false});
+    } catch (error) {
+      const code = safeText(error?.message || "FLUX_IMAGE_GENERATION_FAILED",120);
+      const status = code === "FREE_IMAGE_QUOTA_EXHAUSTED" ? 429 :
+        code === "FLUX_PROMPT_INVALID" || code === "FLUX_SCENE_INDEX_INVALID" || code === "FLUX_REFERENCE_LIMIT_EXCEEDED" ? 400 :
+        code === "FLUX_IMAGE_ENGINE_NOT_CONFIGURED" ? 503 : 502;
+      return json({error:code,freeOnly:true,paidFallback:false},status);
+    }
   }
   if (url.pathname === "/v2/scene-visuals" && request.method === "POST") {
     let body;
