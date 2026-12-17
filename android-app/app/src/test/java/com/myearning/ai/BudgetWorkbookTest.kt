@@ -88,7 +88,7 @@ class BudgetWorkbookTest {
         val valid = linkedMapOf(
             "[Content_Types].xml" to "types",
             "_rels/.rels" to "rels",
-            "xl/workbook.xml" to "Dashboard Monthly Budget Savings Goals Debt Tracker Monthly Review",
+            "xl/workbook.xml" to "Dashboard Monthly Budget Savings Goals Debt Tracker Monthly Review Start Here",
             "xl/_rels/workbook.xml.rels" to "rels",
             "xl/styles.xml" to "styles"
         )
