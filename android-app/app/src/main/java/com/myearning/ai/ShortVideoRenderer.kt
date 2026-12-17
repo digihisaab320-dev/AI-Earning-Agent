@@ -130,7 +130,8 @@ class ShortVideoRenderer(context: Context, private val api: AgentApiClient) {
             val audio = api.generateNarration(
                 script,
                 "Aoede",
-                "Natural, warm, engaging storyteller. Conversational native-language delivery, varied emphasis, clear diction, lively but unhurried pacing, with short natural pauses."
+                "Natural, warm, engaging storyteller. Conversational native-language delivery, varied emphasis, clear diction, lively but unhurried pacing, with short natural pauses.",
+                voiceLanguage
             )
             FileOutputStream(audioFile).use { it.write(audio) }
             val duration = MediaMetadataRetriever().run {
