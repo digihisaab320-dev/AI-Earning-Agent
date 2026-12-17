@@ -53,13 +53,17 @@ async function reserveHordeUsage(db, userId, cap = GLOBAL_DAILY_REQUEST_CAP) {
   await ensureTables(db);
   const day = utcDay();
   const stamp = new Date().toISOString();
+  const otherUnused = `(SELECT COALESCE(SUM(MAX(0, ${PER_USER_SOFT_ALLOCATION} - COALESCE(other_usage.requests_reserved,0))),0) FROM users other LEFT JOIN horde_image_daily_usage other_usage ON other_usage.day_utc=? AND other_usage.user_id=other.id WHERE other.id<>? AND other.disabled_at IS NULL)`;
   const row = await db.prepare(
     "INSERT INTO horde_image_daily_usage(day_utc,user_id,requests_reserved,updated_at) " +
     "SELECT ?,?,1,? WHERE (SELECT COALESCE(SUM(requests_reserved),0) FROM horde_image_daily_usage WHERE day_utc=?) < ? " +
+    "AND 1 <= " + PER_USER_SOFT_ALLOCATION + " + " + otherUnused + " " +
     "ON CONFLICT(day_utc,user_id) DO UPDATE SET requests_reserved=requests_reserved+1,updated_at=excluded.updated_at " +
     "WHERE (SELECT COALESCE(SUM(requests_reserved),0) FROM horde_image_daily_usage WHERE day_utc=excluded.day_utc) < ? " +
+    "AND (SELECT requests_reserved FROM horde_image_daily_usage WHERE day_utc=excluded.day_utc AND user_id=excluded.user_id) + 1 <= " + PER_USER_SOFT_ALLOCATION +
+    " + (SELECT COALESCE(SUM(MAX(0, " + PER_USER_SOFT_ALLOCATION + " - COALESCE(other_usage.requests_reserved,0))),0) FROM users other LEFT JOIN horde_image_daily_usage other_usage ON other_usage.day_utc=excluded.day_utc AND other_usage.user_id=other.id WHERE other.id<>excluded.user_id AND other.disabled_at IS NULL) " +
     "RETURNING requests_reserved"
-  ).bind(day,userId,stamp,day,cap,cap).first();
+  ).bind(day,userId,stamp,day,cap,day,userId,cap).first();
   if (!row) throw new Error("HORDE_SHARED_DAILY_CAP_REACHED");
   const all = await db.prepare("SELECT COALESCE(SUM(requests_reserved),0) AS total FROM horde_image_daily_usage WHERE day_utc=?").bind(day).first();
   const account = await db.prepare("SELECT requests_reserved FROM horde_image_daily_usage WHERE day_utc=? AND user_id=?").bind(day,userId).first();
