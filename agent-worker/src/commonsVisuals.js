@@ -227,6 +227,7 @@ export async function searchCommonsSceneVisuals(sceneBriefs, fetchImpl = fetch, 
         url.searchParams.set("iiextmetadatafilter", "Artist|ImageDescription|LicenseShortName|LicenseUrl");
         const response = await fetchImpl(url.toString(), {
           headers: {
+            "User-Agent": "MyEarningAI/1.0 (https://github.com/digihisaab320-dev/AI-Earning-Agent)",
             "Api-User-Agent": "MyEarningAI/1.0 (https://github.com/digihisaab320-dev/AI-Earning-Agent)",
             "Accept": "application/json"
           },
