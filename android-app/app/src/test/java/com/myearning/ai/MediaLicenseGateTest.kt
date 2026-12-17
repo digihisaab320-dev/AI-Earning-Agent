@@ -17,10 +17,10 @@ class MediaLicenseGateTest {
     }
 
     @Test fun rejectsUnverifiedOrNonCommercialLicense() {
-        val result = MediaLicenseGate.validateAssets(listOf(asset(commercialUse = false)))
-        assertFalse(result.accepted)
-        val unverified = MediaLicenseGate.validateAssets(listOf(asset(licenseVerified = false)))
-        assertFalse(unverified.accepted)
+        assertFalse(MediaLicenseGate.validateAssets(listOf(asset(commercialUse = false))).accepted)
+        assertFalse(MediaLicenseGate.validateAssets(listOf(asset(licenseVerified = false))).accepted)
+        assertFalse(MediaLicenseGate.validateAssets(listOf(asset(licenseName = "CC BY-NC 4.0"))).accepted)
+        assertFalse(MediaLicenseGate.validateAssets(listOf(asset(licenseName = "CC BY-SA 4.0"))).accepted)
     }
 
     @Test fun rejectsMissingRequiredAttribution() {
@@ -28,27 +28,41 @@ class MediaLicenseGateTest {
         assertFalse(result.accepted)
     }
 
-    @Test fun acceptsCompleteVerifiedCommercialAssetManifest() {
-        val result = MediaLicenseGate.validateAssets(listOf(asset(attributionRequired = false)))
-        assertTrue(result.accepted)
-        assertTrue(result.checkedAssets == 1)
+    @Test fun acceptsOnlyTraceableWikimediaCcByAndPublicDomainAssets() {
+        val ccBy = MediaLicenseGate.validateAssets(listOf(asset()))
+        assertTrue(ccBy.accepted)
+        assertTrue(ccBy.checkedAssets == 1)
+        val publicDomain = MediaLicenseGate.validateAssets(listOf(asset(
+            licenseName = "Public domain",
+            licenseVersion = "Public Domain",
+            licenseUrl = "",
+            attributionRequired = false,
+            attributionText = ""
+        )))
+        assertTrue(publicDomain.accepted)
     }
 
     private fun asset(
-        sourceUrl: String = "https://example.com/a.mp4",
+        sourceUrl: String = "https://commons.wikimedia.org/wiki/File:sample.jpg",
         creator: String = "Creator",
+        provider: String = "Wikimedia Commons",
+        assetId: String = "File:sample.jpg",
         commercialUse: Boolean = true,
         licenseVerified: Boolean = true,
-        attributionRequired: Boolean = false,
-        attributionText: String = ""
+        attributionRequired: Boolean = true,
+        attributionText: String = "Creator | File:sample.jpg | CC BY 4.0 | https://creativecommons.org/licenses/by/4.0/ | https://commons.wikimedia.org/wiki/File:sample.jpg",
+        licenseName: String = "CC BY 4.0",
+        licenseVersion: String = "4.0",
+        licenseUrl: String = "https://creativecommons.org/licenses/by/4.0/"
     ) = MediaLicenseGate.Asset(
         sourceUrl = sourceUrl,
         creator = creator,
-        provider = "Provider",
-        assetId = "asset-1",
-        retrievedAt = "2026-12-16",
-        licenseName = "Example License",
-        licenseVersion = "1",
+        provider = provider,
+        assetId = assetId,
+        retrievedAt = "2026-12-16T00:00:00.000Z",
+        licenseName = licenseName,
+        licenseVersion = licenseVersion,
+        licenseUrl = licenseUrl,
         commercialUse = commercialUse,
         modificationsAllowed = true,
         attributionRequired = attributionRequired,
