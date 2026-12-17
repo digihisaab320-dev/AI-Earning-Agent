@@ -90,6 +90,8 @@ fun ApprovalCenterScreen(openStudio: (String) -> Unit) {
     var longPreviews by remember { mutableStateOf<Map<String, File>>(emptyMap()) }
     var preparingLongVideos by remember { mutableStateOf<Set<String>>(emptySet()) }
     var longPreviewMessages by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+    var detailLoadingIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var detailMessages by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var selectedVideoPreview by remember { mutableStateOf<Triple<String, File, Boolean>?>(null) }
 
     fun prepareJobPreview(job: AgentJob, retry: Boolean = false) {
