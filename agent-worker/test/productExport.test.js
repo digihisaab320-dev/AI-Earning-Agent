@@ -84,9 +84,10 @@ test("Worker rejects local ZIP headers that disagree with the central directory"
 });
 
 test("Worker rejects oversized expanded product archives", async () => {
-  const entries = validEntries();
-  entries[1] = ["product/guide.txt", Buffer.alloc(25 * 1024 * 1024, 2)];
-  entries[2] = ["product/planner.txt", Buffer.alloc(25 * 1024 * 1024, 3)];
-  const zip = makeZip(entries);
+  const zip = makeZip(validEntries());
+  const central = zip.indexOf(Buffer.from([0x50, 0x4b, 0x01, 0x02]));
+  const expandedSize = 50 * 1024 * 1024 + 1;
+  zip.writeUInt32LE(expandedSize, 24);
+  zip.writeUInt32LE(expandedSize, central + 24);
   await assert.rejects(() => inspectProductZip(zip), /PRODUCT_EXPORT_EXPANDED_SIZE_INVALID/);
 });
