@@ -668,6 +668,14 @@ fun ShortVideoPreview(file: File, autoPlay: Boolean = true, landscape: Boolean =
 fun ArtifactPreview(studio: String, artifact: JSONObject) {
     val output = artifact.optJSONObject("output") ?: return
     Text("Generated preview", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+    if (output.optBoolean("mediaRightsReviewRequired", false)) {
+        Text(
+            "RIGHTS REVIEW REQUIRED: " + output.optString("mediaRightsReviewMessage"),
+            color = MaterialTheme.colorScheme.error,
+            style = MaterialTheme.typography.bodySmall,
+            fontWeight = FontWeight.SemiBold
+        )
+    }
     when (studio) {
         "shorts" -> {
             val longForm = output.optString("format") == "youtube_long"
