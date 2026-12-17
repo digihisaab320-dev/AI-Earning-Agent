@@ -2,6 +2,7 @@ import { routeUserAuth, authenticateUser, sessionRejectionCode, loadUserProvider
 import { reserveUniqueContent } from "./duplicateGuard.js";
 import { searchCommonsSceneVisuals } from "./commonsVisuals.js";
 import { generateFluxSceneImage, fluxImageEngineLimits } from "./fluxImageEngine.js";
+import { submitHordeSceneImage, processHordeImageQueue, hordeImageEngineLimits } from "./hordeImageEngine.js";
 import { routePublishing } from "./publishing.js";
 import { inspectProductZip } from "./productExport.js";
 import { oauthConnectPage } from "./oauthConnectPage.js";
@@ -1637,6 +1638,46 @@ async function handleUserApi(request, env, url, user) {
       return json({error:code,freeOnly:true,paidFallback:false},status);
     }
   }
+  if (url.pathname === "/v2/scene-visuals/horde" && request.method === "POST") {
+    let body;
+    try {
+      const raw = await request.text();
+      if (new TextEncoder().encode(raw).byteLength > 12000) return json({ error: "BODY_TOO_LARGE" }, 413);
+      body = JSON.parse(raw);
+    } catch { return json({ error: "INVALID_JSON" }, 400); }
+    try {
+      const result = await submitHordeSceneImage({
+        prompt: body?.prompt,
+        sceneIndex: Number(body?.sceneIndex),
+        userId: user.id,
+        env
+      });
+      return json({ ok: true, visual: result, freeOnly: true, paidFallback: false }, 202);
+    } catch (error) {
+      const code = safeText(error?.message || "HORDE_IMAGE_GENERATION_FAILED", 140);
+      const status = code === "HORDE_PROMPT_INVALID" || code === "HORDE_SCENE_INDEX_INVALID" ? 400 :
+        code === "HORDE_IMAGE_ENGINE_NOT_CONFIGURED" || code === "HORDE_MODEL_CATALOG_UNAVAILABLE" ? 503 :
+        code === "HORDE_SHARED_DAILY_CAP_REACHED" ? 429 : 502;
+      return json({ error: code, freeOnly: true, paidFallback: false }, status);
+    }
+  }
+  const hordeStatusMatch = url.pathname.match(/^\\/v2\\/scene-visuals\\/horde\\/([a-f0-9-]+)$/i);
+  if (hordeStatusMatch && request.method === "GET") {
+    const row = await env.DB.prepare(
+      "SELECT id,status,scene_index AS sceneIndex,model_name AS modelName,license_expression AS licenseExpression,license_url AS licenseUrl,asset_key AS assetKey,error_code AS errorCode,updated_at AS updatedAt FROM horde_image_jobs WHERE id=? AND user_id=?"
+    ).bind(hordeStatusMatch[1], user.id).first();
+    if (!row) return json({ error: "HORDE_IMAGE_JOB_NOT_FOUND" }, 404);
+    const asset = row.status === "complete" && row.assetKey ? {
+      sceneIndex: Number(row.sceneIndex), provider: "AI Horde", model: row.modelName,
+      licenseName: row.licenseExpression, licenseUrl: row.licenseUrl,
+      licenseVerified: true, commercialUse: true, modificationsAllowed: true,
+      attributionRequired: false,
+      attributionText: "AI Horde model: " + row.modelName + " | Model license: " + row.licenseExpression + (row.licenseUrl ? " | " + row.licenseUrl : ""),
+      assetKey: row.assetKey,
+      imageUrl: "/v2/scene-visuals/assets/" + encodeURIComponent(row.assetKey)
+    } : null;
+    return json({ jobId: row.id, status: row.status, sceneIndex: Number(row.sceneIndex), model: row.modelName, asset, error: row.errorCode || null, updatedAt: row.updatedAt, freeOnly: true, paidFallback: false });
+  }
   if (url.pathname === "/v2/scene-visuals" && request.method === "POST") {
     let body;
     try {
@@ -2087,6 +2128,9 @@ export default {
   async scheduled(event, env, ctx) {
     if (!env.DB || env.GEMINI_FREE_TIER_ONLY !== "true") return;
     ctx.waitUntil(env.DB.prepare("DELETE FROM auth_rate_limits WHERE window_started_at < unixepoch()-86400").run().catch(() => undefined));
+    ctx.waitUntil(processHordeImageQueue(env).then(result => {
+      if (result.processed) console.log(JSON.stringify({ event: "horde_image_queue", ...result }));
+    }).catch(error => console.error(JSON.stringify({ event: "horde_image_queue_failed", errorCode: safeText(error?.message || "HORDE_QUEUE_FAILED", 120) }))));
     // Use the shared Product → Product → Short → Long Video sequence for every account.
     // Two eBooks per account are queued separately every 30 days. Active work is
     // preserved across Cron runs and quota-paused work resumes on the next local day.
