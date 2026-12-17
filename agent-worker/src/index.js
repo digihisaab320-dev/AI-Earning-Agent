@@ -996,16 +996,15 @@ async function nextSharedDailyStudio(env, userId, localDate, startingStudio = "p
   return ordered.find(name => Number(approved.get(name) || 0) < SHARED_DAILY_STUDIO_LIMITS[name] && !pending.has(name)) || null;
 }
 export async function nextSharedDailySequencePosition(env, userId, startingPosition = 0) {
-  // Count every generation attempt in the rolling 24-hour window, plus any
-  // older draft still waiting for review. This prevents quota resets from
-  // flooding the Approval Center with an unreviewed backlog.
+  // Count generation attempts strictly within the rolling 24-hour window.
+  // Each account gets its own product, Short, and long-video allowance.
   const rows = await env.DB.prepare(
     "SELECT CASE WHEN job.studio='product' THEN 'product' " +
     "WHEN job.studio='shorts' AND (json_extract(job.artifact_json,'$.output.videoMode')='long' OR json_extract(job.artifact_json,'$.output.format')='youtube_long' OR task.reason LIKE '%LONG_VIDEO%') THEN 'long' " +
     "WHEN job.studio='shorts' THEN 'shorts' END AS category,COUNT(*) AS total " +
     "FROM user_jobs job LEFT JOIN user_scheduled_tasks task ON task.job_id=job.id AND task.user_id=job.user_id " +
     "WHERE job.user_id=? AND job.studio IN ('product','shorts') " +
-    "AND (job.created_at >= strftime('%Y-%m-%dT%H:%M:%SZ','now','-24 hours') OR (job.status='ready_for_review' AND COALESCE(job.review_decision,'')='')) " +
+    "AND job.created_at >= strftime('%Y-%m-%dT%H:%M:%SZ','now','-24 hours') " +
     "GROUP BY category"
   ).bind(userId).all();
   const counts = new Map((rows.results || []).map(row => [row.category, Number(row.total || 0)]));
