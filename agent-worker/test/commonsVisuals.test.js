@@ -90,7 +90,7 @@ test("rejects invalid scene manifests and provider failures", async () => {
   await assert.rejects(() => searchCommonsSceneVisuals(
     Array(5).fill("a detailed visual brief for a documentary scene"),
     async () => new Response("{}", { status: 503 })
-  ), /COMMONS_SEARCH_FAILED_503/);
+  ), /OPENVERSE_SEARCH_FAILED_503/);
 });
 test("falls back to Openverse commercial-use images when Wikimedia Commons returns 403", async () => {
   let commonsCalls = 0;
