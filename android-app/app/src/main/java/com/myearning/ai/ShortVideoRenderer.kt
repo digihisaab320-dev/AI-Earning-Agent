@@ -105,7 +105,7 @@ class ShortVideoRenderer(context: Context, private val api: AgentApiClient) {
                 val scene = scenes.getJSONObject(index)
                 val asset = visualAssets.getJSONObject(index)
                 val sourceFile = File(dir, "scene_source_${jobSuffix}_${index}.img")
-                val file = File(dir, "scene_photo_${jobSuffix}_${index}.png")
+                val file = File(dir, "scene_photo_${jobSuffix}_${index}.jpg")
                 api.downloadSceneVisual(asset.optString("imageUrl"), sourceFile)
                 val source = BitmapFactory.decodeFile(sourceFile.absolutePath)
                     ?: error("Licensed photo for scene ${index + 1} could not be decoded.")
@@ -115,7 +115,7 @@ class ShortVideoRenderer(context: Context, private val api: AgentApiClient) {
                     source.recycle()
                     sourceFile.delete()
                 }
-                FileOutputStream(file).use { stream -> bitmap.compress(Bitmap.CompressFormat.PNG, 96, stream) }
+                FileOutputStream(file).use { stream -> bitmap.compress(Bitmap.CompressFormat.JPEG, 92, stream) }
                 bitmap.recycle()
                 file
             }
