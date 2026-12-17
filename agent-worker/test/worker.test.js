@@ -237,7 +237,7 @@ test("Short validator requires five scenes and a duration under 40 seconds", () 
 
 test("Book validator rejects incomplete chapter bodies", () => {
   const body = Array(700).fill("original").join(" ");
-  const valid = { title: "A practical guide", summary: "A guide summary", subtitle: "A practical subtitle", audience: "Adult learners", sourceNotes: ["Verify all references"], chapters: Array.from({ length: 4 }, (_, i) => ({ title: "Chapter " + i, body })) };
+  const valid = { title: "A practical guide", summary: "A guide summary", subtitle: "A practical subtitle", audience: "Adult learners", positioning: "A practical beginner-friendly guide.", description: "This practical guide gives readers a clear framework, detailed examples, actionable steps, common mistakes to avoid, and a repeatable process they can use immediately. It explains the reasoning behind each step and includes enough context for beginners to apply the material with confidence.", keywords: ["learning", "practical guide", "skills"], sourceNotes: ["Verify all references"], chapters: Array.from({ length: 4 }, (_, i) => ({ title: "Chapter " + i, body })) };
   assert.equal(validateOutput("book", valid).chapters.length, 4);
   assert.throws(() => validateOutput("book", { ...valid, chapters: valid.chapters.map((chapter, i) => i === 0 ? { ...chapter, body: "Too short" } : chapter) }), /BOOK_OUTPUT_INCOMPLETE/);
 });
