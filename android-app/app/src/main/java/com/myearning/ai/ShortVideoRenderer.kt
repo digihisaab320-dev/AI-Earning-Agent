@@ -115,8 +115,8 @@ class ShortVideoRenderer(context: Context, private val api: AgentApiClient) {
                     source.recycle()
                     sourceFile.delete()
                 }
-                FileOutputStream(file).use { stream -> bitmap.compress(Bitmap.CompressFormat.JPEG, 92, stream) }
-                bitmap.recycle()
+                val compressed = try { FileOutputStream(file).use { stream -> bitmap.compress(Bitmap.CompressFormat.JPEG, 92, stream) } } finally { bitmap.recycle() }
+                require(compressed && file.length() > 20_000L) { "Photo scene ${index + 1} could not be saved at publish quality." }
                 file
             }
             synthesize(script, audioFile, videoFile, imageFiles, seconds, targetDurationMs, voiceLocale, language, callback)
