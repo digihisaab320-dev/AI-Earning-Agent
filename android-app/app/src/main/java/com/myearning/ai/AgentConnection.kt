@@ -164,6 +164,20 @@ class AgentApiClient(private val store: AgentConnectionStore) {
     fun quotaMonitor(): JSONObject = request("/v2/quota-monitor", "GET", null, true)
     fun dashboardSnapshot(): JSONObject = request("/v2/dashboard", "GET", null, true)
     fun researchSnapshot(): JSONObject = request("/v2/research", "GET", null, true)
+    fun generateNarration(text: String, voice: String, style: String): ByteArray {
+        require(text.isNotBlank() && text.length <= 5000) { "NARRATION_TEXT_MUST_BE_1_TO_5000_CHARACTERS" }
+        val response = request("/v2/narration", "POST", JSONObject()
+            .put("text", text)
+            .put("voice", voice)
+            .put("style", style), true)
+        val encoded = response.optString("audioBase64")
+        require(encoded.isNotBlank()) { "NARRATION_AUDIO_MISSING" }
+        val audio = Base64.decode(encoded, Base64.DEFAULT)
+        require(audio.size > 1024 && audio.size <= 6 * 1024 * 1024) { "NARRATION_AUDIO_SIZE_INVALID" }
+        require(audio.size >= 12 && String(audio, 0, 4, Charsets.US_ASCII) == "RIFF" &&
+            String(audio, 8, 4, Charsets.US_ASCII) == "WAVE") { "NARRATION_AUDIO_WAV_INVALID" }
+        return audio
+    }
     fun saveProvider(provider: String, apiKey: String): JSONObject =
         request("/v1/providers", "PUT", JSONObject().put("provider", provider).put("apiKey", apiKey), true)
     fun selectProvider(provider: String, fallbackProvider: String?): JSONObject {
