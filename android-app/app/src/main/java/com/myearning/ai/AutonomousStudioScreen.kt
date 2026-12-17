@@ -89,7 +89,7 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
                         LongVideoRenderService.start(context, job.id, artifact)
                     } else {
                         executor.execute {
-                            ShortVideoRenderer(context).render(artifact) { file, result ->
+                            ShortVideoRenderer(context, api).render(artifact) { file, result ->
                                 android.os.Handler(android.os.Looper.getMainLooper()).post {
                                     preparingIds = preparingIds - job.id
                                     preparationMessages = preparationMessages + (job.id to result)
