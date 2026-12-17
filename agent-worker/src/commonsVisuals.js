@@ -193,7 +193,7 @@ async function searchOpenverseScene(brief, sceneIndex, retrievedAt, fetchImpl, s
   return results.map(item => parseOpenverseAsset(item, sceneIndex, retrievedAt))
     .find(asset => asset && !seen.has(asset.assetId) && !seen.has(asset.imageUrl) && commonsBriefMatchesAsset(brief, asset));
 }
-export async function searchCommonsSceneVisuals(sceneBriefs, fetchImpl = fetch) {
+export async function searchCommonsSceneVisuals(sceneBriefs, fetchImpl = fetch, env = null, userId = null) {
   if (!Array.isArray(sceneBriefs) || sceneBriefs.length < 5 || sceneBriefs.length > 12 ||
       sceneBriefs.some(brief => typeof brief !== "string" || brief.trim().length < 12 || brief.length > 500)) {
     throw new Error("SCENE_VISUAL_BRIEFS_INVALID");
@@ -244,6 +244,16 @@ export async function searchCommonsSceneVisuals(sceneBriefs, fetchImpl = fetch) 
       }
     }
     if (candidate && (seen.has(candidate.assetId) || seen.has(candidate.imageUrl))) candidate = null;
+    if (!candidate && env?.PIXABAY_API_KEY && env?.SCENE_VISUALS_BUCKET && userId) {
+      try {
+        const { searchPixabayScene } = await import("./pixabayVisuals.js");
+        candidate = await searchPixabayScene(sceneBriefs[sceneIndex], sceneIndex, retrievedAt, env, fetchImpl, userId, seen);
+      } catch (error) {
+        if (error?.message === "PIXABAY_RATE_LIMITED") throw error;
+        // A malformed or unavailable Pixabay asset must not block the final
+        // verified Openverse fallback for this scene.
+      }
+    }
     if (!candidate) candidate = await searchOpenverseScene(sceneBriefs[sceneIndex], sceneIndex, retrievedAt, fetchImpl, seen);
     if (candidate && !seen.has(candidate.assetId) && !seen.has(candidate.imageUrl)) {
       seen.add(candidate.assetId);
