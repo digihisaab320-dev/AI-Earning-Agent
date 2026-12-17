@@ -83,8 +83,10 @@ class LongVideoRenderer(context: Context, private val api: AgentApiClient) {
                 val narration = synthesize(voiceParts, audio, lang)
                 val sceneDurationsMs = narration.sceneDurationsMs
                 val actualDuration = narration.totalDurationMs
-                if (actualDuration !in 300_000L..600_000L || actualDuration < target * 0.88 || actualDuration > target * 1.12)
-                    error("Narration duration does not match the selected 5–10 minute target. Regenerate the scene voiceovers.")
+                if (actualDuration !in 300_000L..600_000L) {
+                    val actualMinutes = actualDuration / 60_000L
+                    error("Generated narration is ${actualMinutes} minutes; long-video narration must be 5–10 minutes. Regenerate the scene voiceovers.")
+                }
                 export(images, audio, sceneDurationsMs, actualDuration, video) { file, result ->
                     images.forEach { it.delete() }; audio.forEach { it.delete() }
                     callback(file, result + " Original ambient music mixed under narration. " + narration.message)
