@@ -161,6 +161,26 @@ fun ApprovalCenterScreen(openStudio: (String) -> Unit) {
         }
     }
 
+    fun loadJobDetails(job: AgentJob) {
+        if (job.artifact != null || job.id in detailLoadingIds) return
+        detailLoadingIds = detailLoadingIds + job.id
+        detailMessages = detailMessages - job.id
+        executor.execute {
+            try {
+                val detailed = api.getJob(job.id)
+                Handler(Looper.getMainLooper()).post {
+                    serverJobs = serverJobs.map { if (it.id == job.id) detailed else it }
+                    detailLoadingIds = detailLoadingIds - job.id
+                }
+            } catch (error: Exception) {
+                Handler(Looper.getMainLooper()).post {
+                    detailLoadingIds = detailLoadingIds - job.id
+                    detailMessages = detailMessages + (job.id to (error.message ?: "Could not load this draft."))
+                }
+            }
+        }
+    }
+
     val latestServerJobs by rememberUpdatedState(serverJobs)
     DisposableEffect(context) {
         val receiver = object : BroadcastReceiver() {
@@ -209,7 +229,7 @@ fun ApprovalCenterScreen(openStudio: (String) -> Unit) {
         executor.execute {
             try {
                 val studios = listOf("book", "product", "shorts")
-                val allJobs = studios.flatMap { api.listJobs(it) }
+                val allJobs = studios.flatMap { api.listJobSummaries(it) }
                     .filter { it.status == "ready_for_review" && it.reviewDecision != "rejected" }
                     .sortedByDescending { it.id }
                 Handler(Looper.getMainLooper()).post {
@@ -218,7 +238,6 @@ fun ApprovalCenterScreen(openStudio: (String) -> Unit) {
                     val approvedCount = allJobs.count { it.reviewDecision == "approved" }
                     serverMessage = "$pendingCount draft(s) waiting for review • $approvedCount approved and awaiting next step."
                     serverLoading = false
-                    allJobs.filter { it.studio == "shorts" && it.artifact != null }.forEach { prepareJobPreview(it) }
                 }
             } catch (error: Exception) {
                 Handler(Looper.getMainLooper()).post {
@@ -234,7 +253,7 @@ fun ApprovalCenterScreen(openStudio: (String) -> Unit) {
         executor.execute {
             try {
                 val reviewResult = api.review(job.id, approve)
-                val allJobs = listOf("book", "product", "shorts").flatMap { api.listJobs(it) }
+                val allJobs = listOf("book", "product", "shorts").flatMap { api.listJobSummaries(it) }
                     .filter { it.status == "ready_for_review" && it.reviewDecision != "rejected" }
                     .sortedByDescending { it.id }
                 Handler(Looper.getMainLooper()).post {
@@ -299,7 +318,18 @@ fun ApprovalCenterScreen(openStudio: (String) -> Unit) {
                     Text(if (isLongVideo) "YOUTUBE LONG VIDEO" else job.studio.replace('_', ' ').uppercase(), color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelSmall)
                     if (job.summary.isNotBlank()) Text(job.summary, style = MaterialTheme.typography.bodySmall)
                     Text("Status: Waiting for content review", fontWeight = FontWeight.SemiBold)
-                    job.artifact?.let { artifact ->
+                    if (job.artifact == null) {
+                        if (job.id in detailLoadingIds) {
+                            LinearProgressIndicator(Modifier.fillMaxWidth())
+                            Text("Loading this draft only…", style = MaterialTheme.typography.bodySmall)
+                        } else {
+                            detailMessages[job.id]?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+                            OutlinedButton(onClick = { loadJobDetails(job) }, modifier = Modifier.fillMaxWidth()) {
+                                Text("Load full draft preview")
+                            }
+                        }
+                    } else {
+                        val artifact = job.artifact
                         if (job.studio == "shorts") {
                             val isLongVideo = artifact.optJSONObject("output")?.optString("format") == "youtube_long"
                             val previewFile = if (isLongVideo) longPreviews[job.id] else shortPreviews[job.id]
@@ -312,24 +342,26 @@ fun ApprovalCenterScreen(openStudio: (String) -> Unit) {
                                 }
                                 isLongVideo && job.id in preparingLongVideos -> {
                                     LinearProgressIndicator(Modifier.fillMaxWidth())
-                                    Text("Preparing long-video preview in the background…", style = MaterialTheme.typography.bodySmall)
+                                    Text("Preparing one long-video preview on this device…", style = MaterialTheme.typography.bodySmall)
                                 }
                                 !isLongVideo && job.id in preparingShorts -> {
                                     LinearProgressIndicator(Modifier.fillMaxWidth())
                                     Text("Preparing playable Short preview…", style = MaterialTheme.typography.bodySmall)
                                 }
                                 isLongVideo -> Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Text(longPreviewMessages[job.id]?.let { "Preview preparation failed: $it" } ?: "Video preview is not available yet. Open Long Video Studio or retry preparation.", style = MaterialTheme.typography.bodySmall, color = if (longPreviewMessages.containsKey(job.id)) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
-                                    OutlinedButton(onClick = { prepareJobPreview(job, retry = true) }, enabled = job.id !in preparingLongVideos, modifier = Modifier.fillMaxWidth()) {
-                                        Icon(Icons.Default.Refresh, null); Spacer(Modifier.width(8.dp)); Text("Retry video preview")
+                                    Text(longPreviewMessages[job.id]?.let { "Preview preparation failed: $it" } ?: "This draft needs an on-device MP4 render before it can play.", style = MaterialTheme.typography.bodySmall, color = if (longPreviewMessages.containsKey(job.id)) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+                                    OutlinedButton(onClick = { prepareJobPreview(job, retry = longPreviewMessages.containsKey(job.id)) }, modifier = Modifier.fillMaxWidth()) {
+                                        Icon(Icons.Default.PlayArrow, null); Spacer(Modifier.width(8.dp)); Text(if (longPreviewMessages.containsKey(job.id)) "Retry video preview" else "Prepare video preview")
                                     }
                                 }
-                                else -> Text("Video preview is not available yet. Refresh to retry.", style = MaterialTheme.typography.bodySmall)
+                                else -> Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text("Prepare a playable MP4 preview before reviewing this Short.", style = MaterialTheme.typography.bodySmall)
+                                    OutlinedButton(onClick = { prepareJobPreview(job) }, modifier = Modifier.fillMaxWidth()) { Text("Prepare Short preview") }
+                                }
                             }
-                        } else {
-                            ArtifactPreview(job.studio, artifact)
                         }
-                    } ?: Text("Full content preview is not available for this draft.", style = MaterialTheme.typography.bodySmall)
+                        ArtifactPreview(job.studio, artifact)
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(onClick = { reviewServerJob(job, true) }, enabled = reviewingId == null, modifier = Modifier.weight(1f)) { Text(if (reviewingId == job.id) "Saving…" else "Approve draft") }
                         OutlinedButton(onClick = { reviewServerJob(job, false) }, enabled = reviewingId == null, modifier = Modifier.weight(1f)) { Text("Reject") }
