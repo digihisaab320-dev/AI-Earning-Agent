@@ -186,7 +186,7 @@ class AgentApiClient(private val store: AgentConnectionStore) {
             val tasks = briefs.mapIndexed { index, brief ->
                 java.util.concurrent.Callable {
                     index to try {
-                        val scenePrompt = if (referenceKeys.isNotEmpty()) "Use reference image 0 as the exact identity reference for the recurring protagonist. Keep facial features, hair, skin tone, age and signature clothing consistent. " + brief.trim() else brief.trim()
+                        val scenePrompt = if (!characterDescription.isNullOrBlank()) "Recurring protagonist identity: " + characterDescription.trim() + ". If a character reference image is supplied, match it; otherwise follow this identity description. " + brief.trim() else brief.trim()
                         generateSceneVisual(scenePrompt, index, referenceKeys)
                     } catch (_: Exception) { null }
                 }
