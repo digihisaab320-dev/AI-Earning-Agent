@@ -39,7 +39,7 @@ function shouldWaitForQuotaReset(task, localDate) {
 }
 
 const DEFAULT_SHORTS_PREFERENCES = Object.freeze({ videoMode: "shorts", durationSeconds: 30, longDurationMinutes: 5, categoryDescription: "Educational facts, science, history and technology explained simply.", language: "English" });
-const SHORTS_LANGUAGES = new Set(["Urdu", "English", "Hindi"]);
+const SHORTS_LANGUAGES = new Set(["English", "Hindi"]);
 export function shortsScriptWordBounds(durationSeconds) {
   const seconds = Number(durationSeconds);
   if (!Number.isInteger(seconds) || seconds < 5 || seconds > 39) throw new Error("SHORTS_DURATION_MUST_BE_5_TO_39_SECONDS");
@@ -83,7 +83,7 @@ function normalizeShortsPreferences(value) {
 async function loadShortsPreferences(env, userId) {
   if (!userId) return { ...DEFAULT_SHORTS_PREFERENCES };
   const row = await env.DB.prepare("SELECT s.duration_seconds,s.category_description,s.language,COALESCE(v.video_mode,'shorts') AS video_mode,COALESCE(v.long_duration_minutes,5) AS long_duration_minutes FROM user_shorts_preferences s LEFT JOIN user_youtube_video_preferences v ON v.user_id=s.user_id WHERE s.user_id=?").bind(userId).first();
-  return row ? { videoMode: row.video_mode, durationSeconds: Number(row.duration_seconds), longDurationMinutes: Number(row.long_duration_minutes), categoryDescription: row.category_description, language: row.language } : { ...DEFAULT_SHORTS_PREFERENCES };
+  return row ? { videoMode: row.video_mode, durationSeconds: Number(row.duration_seconds), longDurationMinutes: Number(row.long_duration_minutes), categoryDescription: row.category_description, language: SHORTS_LANGUAGES.has(row.language) ? row.language : "English" } : { ...DEFAULT_SHORTS_PREFERENCES };
 }
 
 function nextStudioInSequence(current) {
