@@ -50,7 +50,12 @@ export async function searchPixabayScene(brief, sceneIndex, retrievedAt, env, fe
   const cacheKey = "search-cache/pixabay/" + await sha256(terms.toLowerCase()) + ".json";
   let payload = null;
   const cached = await env.SCENE_VISUALS_BUCKET.get(cacheKey);
-  if (cached) { try { payload = await cached.json(); } catch (_) { payload = null; } }
+  if (cached) {
+    try {
+      const entry = await cached.json();
+      if (entry?.cachedAt && Date.now() - Date.parse(entry.cachedAt) < 24 * 60 * 60 * 1000) payload = entry.payload;
+    } catch (_) { payload = null; }
+  }
   if (!payload) {
     const url = new URL(PIXABAY_API);
     url.searchParams.set("key", env.PIXABAY_API_KEY);
@@ -65,7 +70,7 @@ export async function searchPixabayScene(brief, sceneIndex, retrievedAt, env, fe
     }
     if (!response.ok) throw new Error("PIXABAY_SEARCH_FAILED_" + response.status);
     payload = await response.json();
-    await env.SCENE_VISUALS_BUCKET.put(cacheKey, JSON.stringify(payload), {
+    await env.SCENE_VISUALS_BUCKET.put(cacheKey, JSON.stringify({ cachedAt: retrievedAt, payload }), {
       httpMetadata: { contentType: "application/json", cacheControl: "public, max-age=86400" },
       customMetadata: { provider: "Pixabay", cacheType: "search-results", cachedAt: retrievedAt }
     });
