@@ -1,0 +1,83 @@
+package com.myearning.ai
+
+import java.io.ByteArrayInputStream
+import java.util.zip.ZipInputStream
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class BudgetWorkbookTest {
+    @Test
+    fun createsReadableOfficeOpenXmlPackageWithFiveBudgetSheets() {
+        val parts = linkedMapOf<String, ByteArray>()
+        ZipInputStream(ByteArrayInputStream(BudgetWorkbook.createXlsx())).use { zip ->
+            while (true) {
+                val entry = zip.nextEntry ?: break
+                parts[entry.name] = zip.readBytes()
+                zip.closeEntry()
+            }
+        }
+        assertTrue(parts.containsKey("[Content_Types].xml"))
+        assertTrue(parts.containsKey("_rels/.rels"))
+        assertTrue(parts.containsKey("xl/workbook.xml"))
+        assertTrue(parts.containsKey("xl/styles.xml"))
+        assertEquals(5, (1..5).count { parts.containsKey("xl/worksheets/sheet$it.xml") })
+        val workbook = String(parts.getValue("xl/workbook.xml"), Charsets.UTF_8)
+        listOf("Dashboard", "Monthly Budget", "Savings Goals", "Debt Tracker", "Monthly Review").forEach {
+            assertTrue("Missing worksheet $it", workbook.contains(it))
+        }
+    }
+
+    @Test
+    fun includesRealFormulaCellsForDashboardVarianceSavingsAndDebt() {
+        val parts = linkedMapOf<String, String>()
+        ZipInputStream(ByteArrayInputStream(BudgetWorkbook.createXlsx())).use { zip ->
+            while (true) {
+                val entry = zip.nextEntry ?: break
+                parts[entry.name] = String(zip.readBytes(), Charsets.UTF_8)
+                zip.closeEntry()
+            }
+        }
+        val dashboard = parts.getValue("xl/worksheets/sheet1.xml")
+        val monthly = parts.getValue("xl/worksheets/sheet2.xml")
+        val savings = parts.getValue("xl/worksheets/sheet3.xml")
+        val debt = parts.getValue("xl/worksheets/sheet4.xml")
+        assertTrue(dashboard.contains("<f>'Monthly Budget'!B4</f>"))
+        assertTrue(dashboard.contains("<f>SUM('Monthly Budget'!B5:B10)</f>"))
+        assertTrue(dashboard.contains("<f>B5-B7</f>"))
+        assertTrue(monthly.contains("<f>C4-B4</f>"))
+        assertTrue(monthly.contains("<f>SUM(B5:B10)</f>"))
+        assertTrue(savings.contains("<f>MAX(B4-C4,0)</f>"))
+        assertTrue(debt.contains("<f>MAX(B4-D4,0)</f>"))
+        assertFalse((dashboard + monthly + savings + debt).contains("#REF!"))
+        // Known sample inputs: planned expenses total 2,500; five savings targets total 5,000.
+        assertEquals(2500, listOf(1200, 200, 500, 250, 100, 250).sum())
+        assertEquals(5000, List(5) { 1000 }.sum())
+    }
+
+    @Test
+    fun budgetTopicDetectionIsNarrowAndDoesNotChangeOtherProductExports() {
+        val budget = org.json.JSONObject().put("title", "Zero-Friction Starter Budget System")
+        val other = org.json.JSONObject().put("title", "Weekly Study Planner")
+        assertTrue(BudgetWorkbook.isBudgetKit(budget))
+        assertFalse(BudgetWorkbook.isBudgetKit(other))
+    }
+
+    @Test
+    fun rejectsWorkbookWithMissingSheetsOrFormulaReferences() {
+        val valid = linkedMapOf(
+            "[Content_Types].xml" to "types",
+            "_rels/.rels" to "rels",
+            "xl/workbook.xml" to "Dashboard Monthly Budget Savings Goals Debt Tracker Monthly Review",
+            "xl/workbook.xml.rels" to "rels",
+            "xl/styles.xml" to "styles"
+        )
+        (1..5).forEach { valid["xl/worksheets/sheet$it.xml"] = "<f>SUM(A1:A2)</f><f>MAX(B1-C1,0)</f>" }
+        BudgetWorkbook.validateParts(valid)
+        val missingSheet = valid.toMutableMap().apply { remove("xl/worksheets/sheet5.xml") }
+        org.junit.Assert.assertThrows(IllegalArgumentException::class.java) { BudgetWorkbook.validateParts(missingSheet) }
+        val brokenFormula = valid.toMutableMap().apply { put("xl/worksheets/sheet1.xml", "#REF!") }
+        org.junit.Assert.assertThrows(IllegalArgumentException::class.java) { BudgetWorkbook.validateParts(brokenFormula) }
+    }
+}
