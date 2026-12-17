@@ -34,7 +34,7 @@ test("finds distinct high-resolution commercial-use Commons images and records a
       if (calls === 1) assert.match(searchTerms, /solar panels desert/);
       assert.ok(options.headers["Api-User-Agent"].includes("MyEarningAI"));
       const duplicate = page("Shared solar scene");
-      const distinct = page("Scene " + calls);
+      const distinct = page(searchTerms.replace(/^filetype:bitmap\\s*/i, "") + " scene " + calls);
       return new Response(JSON.stringify({
         query: { pages: { 1: duplicate, 2: distinct } }
       }), { status: 200, headers: { "content-type": "application/json" } });
@@ -66,6 +66,19 @@ test("rejects non-commercial, no-derivatives, low-resolution and uncredited file
   const result = await searchCommonsSceneVisuals(
     ["scene one with specific visual details", "scene two with specific visual details", "scene three with specific visual details", "scene four with specific visual details", "scene five with specific visual details"],
     async (_url, _options) => new Response(JSON.stringify({ query: { pages: Object.fromEntries(cases.map((item, index) => [index, item])) } }), { status: 200 })
+  );
+  assert.equal(result.ready, false);
+  assert.equal(result.assets.length, 0);
+  assert.deepEqual(result.missingSceneIndexes, [0, 1, 2, 3, 4]);
+});
+
+test("rejects visually unrelated licensed images instead of filling a scene with a mismatch", async () => {
+  const result = await searchCommonsSceneVisuals(
+    ["ancient stone bridge crossing a deep mountain river at dawn", "astronaut repairing a satellite above Earth", "red fox walking through snowy pine forest", "steam locomotive passing a rural station", "coral reef with tropical fish underwater"],
+    async () => new Response(JSON.stringify({ query: { pages: {
+      1: page("Golden sunset over empty beach"),
+      2: page("Abstract colorful geometric pattern")
+    } } }), { status: 200 })
   );
   assert.equal(result.ready, false);
   assert.equal(result.assets.length, 0);
