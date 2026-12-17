@@ -34,7 +34,7 @@ import java.util.Locale
 import kotlin.math.ceil
 import kotlin.math.floor
 
-class ShortVideoRenderer(context: Context) {
+class ShortVideoRenderer(context: Context, private val api: AgentApiClient) {
     private val app = context.applicationContext
     private val main = Handler(Looper.getMainLooper())
 
@@ -104,106 +104,39 @@ class ShortVideoRenderer(context: Context) {
             }
             synthesize(script, audioFile, videoFile, imageFiles, seconds, targetDurationMs, voiceLocale, language, callback)
         } catch (e: Exception) {
-            callback(null, e.message ?: "Could not prepare Short video.")
+            callback(null, e.message ?: "Could not prepare    private fun synthesize(script: String, audioFile: File, videoFile: File, images: List<File>, seconds: List<Int>, targetDurationMs: Long, voiceLocale: Locale, voiceLanguage: String, callback: (File?, String) -> Unit) {
+        try {
+            val audio = api.generateNarration(
+                script,
+                "Aoede",
+                "Natural, warm, engaging storyteller. Conversational native-language delivery, varied emphasis, clear diction, lively but unhurried pacing, with short natural pauses."
+            )
+            FileOutputStream(audioFile).use { it.write(audio) }
+            val duration = MediaMetadataRetriever().run {
+                try {
+                    setDataSource(audioFile.absolutePath)
+                    extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+                } finally { release() }
+            }
+            if (duration < 5_000L || duration >= 40_000L) {
+                error("$voiceLanguage Gemini narration is ${duration / 1000.0}s. A Short must fit between 5 and 39 seconds; regenerate a shorter script.")
+            }
+            OriginalMusicBed.mixInPlace(audioFile)
+            val fittedSeconds = fitSceneDurations(seconds, ceil(duration / 1000.0).toInt())
+            val fittedDurationMs = fittedSeconds.sum() * 1000L
+            exportVideo(audioFile, videoFile, images, fittedSeconds, fittedDurationMs) { file, result ->
+                cleanup(audioFile, images)
+                if (file == null) videoFile.delete()
+                callback(file, result + " Gemini 3.8 Flash TTS expressive narration with original ambient music.")
+            }
+        } catch (e: Exception) {
+            cleanup(audioFile, images)
+            videoFile.delete()
+            callback(null, "Gemini narration could not be generated or validated: " + (e.message ?: "unknown TTS error"))
         }
     }
 
-    private fun synthesize(script: String, audioFile: File, videoFile: File, images: List<File>, seconds: List<Int>, targetDurationMs: Long, voiceLocale: Locale, voiceLanguage: String, callback: (File?, String) -> Unit) {
-        // Android TTS engines are service-backed; initialize and control them on the main thread.
-        main.post {
-            var tts: TextToSpeech? = null
-            var completed = false
-            fun fail(message: String) {
-                if (completed) return
-                completed = true
-                cleanup(audioFile, images)
-                tts?.shutdown()
-                callback(null, message)
-            }
-
-            try {
-                tts = TextToSpeech(app) { status ->
-                    main.post {
-                        val engine = tts
-                        if (completed || engine == null) return@post
-                        if (status != TextToSpeech.SUCCESS) {
-                            fail("Android TTS engine could not initialize (status $status). Check that a text-to-speech engine is enabled in Android Settings.")
-                            return@post
-                        }
-
-                        try {
-                            val languageStatus = engine.setLanguage(voiceLocale)
-                            if (languageStatus == TextToSpeech.LANG_MISSING_DATA || languageStatus == TextToSpeech.LANG_NOT_SUPPORTED) {
-                                fail("The $voiceLanguage TTS voice is unavailable (language status $languageStatus). Install that language's voice in Android Text-to-speech settings, then retry.")
-                                return@post
-                            }
-
-                            val voiceSelection = NarrationVoiceQuality.select(engine, voiceLocale)
-                            if ((voiceSelection.voice?.quality ?: Voice.QUALITY_LOW) < Voice.QUALITY_HIGH) {
-                                fail("A high-quality $voiceLanguage voice is not installed. Install a high-quality voice in Android Text-to-speech settings before generating a publishable Short.")
-                                return@post
-                            }
-                            // A calmer rate reduces the rushed, synthetic impression of the old 1.08x setting.
-                            engine.setSpeechRate(0.98f)
-                            engine.setPitch(1.0f)
-                            engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                                override fun onStart(utteranceId: String) = Unit
-
-                                override fun onDone(utteranceId: String) {
-                                    main.post {
-                                        if (completed) return@post
-                                        try {
-                                            if (!audioFile.exists() || audioFile.length() < 1024) error("Android TTS reported completion but created no narration audio.")
-                                            val duration = MediaMetadataRetriever().run {
-                                                try {
-                                                    setDataSource(audioFile.absolutePath)
-                                                    extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
-                                                } finally { release() }
-                                            }
-                                            if (duration < 5_000L || duration >= 40_000L) {
-                                                error("$voiceLanguage narration is ${duration / 1000.0}s. A Short must fit between 5 and 39 seconds; regenerate a shorter script.")
-                                            }
-                                            // Add a quiet, original ambient bed; no external music or paid service is used.
-                                            OriginalMusicBed.mixInPlace(audioFile)
-                                            // Keep every spoken word: adapt the five visual scene lengths to the actual
-                                            // on-device TTS duration instead of rejecting valid Hindi/Urdu voices.
-                                            val fittedSeconds = fitSceneDurations(seconds, ceil(duration / 1000.0).toInt())
-                                            val fittedDurationMs = fittedSeconds.sum() * 1000L
-                                            engine.shutdown()
-                                            exportVideo(audioFile, videoFile, images, fittedSeconds, fittedDurationMs) { file, result ->
-                                                if (!completed) {
-                                                    completed = true
-                                                    cleanup(audioFile, images)
-                                                    if (file == null) videoFile.delete()
-                                                    callback(file, result + " Original ambient music mixed under narration. Voice: " + voiceSelection.description + ".")
-                                                }
-                                            }
-                                        } catch (e: Exception) {
-                                            fail(e.message ?: "Narration validation failed.")
-                                        }
-                                    }
-                                }
-
-                                override fun onError(utteranceId: String) {
-                                    main.post { fail("Android TTS engine failed while synthesizing $voiceLanguage narration. Check the installed voice and default TTS engine, then retry.") }
-                                }
-
-                                override fun onError(utteranceId: String, errorCode: Int) {
-                                    main.post { fail("Android TTS synthesis failed (engine error $errorCode) for $voiceLanguage. Check the installed voice and default TTS engine, then retry.") }
-                                }
-                            })
-
-                            val result = engine.synthesizeToFile(script, Bundle(), audioFile, "myearning_short_narration")
-                            if (result == TextToSpeech.ERROR) {
-                                fail("Android could not start $voiceLanguage narration synthesis. Check the default TTS engine and installed voice.")
-                            }
-                        } catch (e: Exception) {
-                            fail(e.message ?: "Could not initialize Android text-to-speech.")
-                        }
-                    }
-                }
-            } catch (e: Exception) {
-                fail(e.message ?: "Could not start the Android text-to-speech engine.")
+)
             }
         }
     }
