@@ -327,6 +327,20 @@ async function callModel(env, prompt, maxTokens = 5000, userId = null) {
   }
   throw new Error("AI_PROVIDER_NOT_CONFIGURED");
 }
+function sceneVisualBriefsAreSpecific(scenes) {
+  if (!Array.isArray(scenes) || scenes.length < 5 || scenes.length > 12) return false;
+  const normalized = [];
+  for (const scene of scenes) {
+    const brief = safeText(scene?.visualBrief, 500);
+    const words = brief.match(/[\\p{L}\\p{N}]+/gu) || [];
+    if (words.length < 14 || /\\b(icon|vector|gradient|text card|title card|logo|generic abstract|infographic|symbol-only)\\b/i.test(brief)) return false;
+    const key = brief.toLowerCase().replace(/\\bscene\\s+\\d+\\b/g, "").replace(/[^\\p{L}\\p{N}]+/gu, "");
+    if (!key || normalized.includes(key)) return false;
+    normalized.push(key);
+  }
+  return true;
+}
+
 function longVideoValidationFailure(reason) {
   const detail = safeText(reason || "unspecified_validation_failure", 120);
   return new Error("LONG_VIDEO_OUTPUT_INCOMPLETE_OR_INVALID_DURATION:" + detail);
@@ -340,6 +354,7 @@ export function normalizeLongVideoOutput(value, durationMinutes) {
   const scenes = value.scenes.map(scene => ({ ...scene, seconds: Number(scene?.seconds),
     voiceover: safeText(scene?.voiceover, 5000), caption: safeText(scene?.caption, 180), visualBrief: safeText(scene?.visualBrief, 500) }));
   const invalidScene = scenes.findIndex(scene => !scene.voiceover || !scene.caption || !scene.visualBrief || scene.voiceover.split(/\s+/).filter(Boolean).length < 20);
+  if (!sceneVisualBriefsAreSpecific(scenes)) throw longVideoValidationFailure("scene_visual_briefs_not_specific_or_repeated");
   if (invalidScene >= 0) {
     const scene = scenes[invalidScene];
     const reason = !scene.voiceover ? "scene_" + (invalidScene + 1) + "_voiceover_missing" :
@@ -465,7 +480,7 @@ function validateOutput(studio, value, shortPreferences = null, topicHint = "", 
         !safeText(value.description, 4500) || !safeText(value.thumbnailBrief, 500) || !chaptersValid ||
         !Array.isArray(value.hashtags) || value.hashtags.length < 3 ||
         !Array.isArray(value.scenes) || value.scenes.length < 8 || value.scenes.length > 12 ||
-        sceneSeconds !== expectedSeconds ||
+        sceneSeconds !== expectedSeconds || !sceneVisualBriefsAreSpecific(value.scenes) ||
         value.scenes.some(scene => !Number.isInteger(Number(scene.seconds)) || Number(scene.seconds) < 10 ||
           !safeText(scene.visualBrief, 500) || !safeText(scene.caption, 180) ||
           safeText(scene.voiceover, 5000).split(/\s+/).filter(Boolean).length < 20)) {
@@ -488,6 +503,7 @@ function validateOutput(studio, value, shortPreferences = null, topicHint = "", 
         !Array.isArray(value.hashtags) || value.hashtags.length < 3 ||
         !Array.isArray(value.scenes) || value.scenes.length !== 5 || sceneSeconds < 5 || sceneSeconds >= 40 ||
         (shortPreferences && sceneSeconds !== shortPreferences.durationSeconds) ||
+        !sceneVisualBriefsAreSpecific(value.scenes) ||
         value.scenes.some(scene => !Number.isInteger(Number(scene.seconds)) || Number(scene.seconds) < 1 ||
           !safeText(scene.visualBrief, 500) || !safeText(scene.caption, 180))) {
       throw new Error("SHORTS_OUTPUT_INCOMPLETE_OR_INVALID_DURATION");
@@ -578,9 +594,9 @@ async function generateJob(env, job) {
       const preferredSceneCount = 10;
       const targetWordsPerScene = Math.ceil(((bounds.min + bounds.max) / 2) / preferredSceneCount);
       const minimumWordsPerScene = Math.ceil(bounds.min / preferredSceneCount);
-      prompt = common + "\nCreate ONE original YouTube long-form video for this saved channel brief: " + shortPreferences.categoryDescription + ". Research the topic carefully using supplied sources; regional trends are discovery signals only, not proof of demand. If evidence is weak, choose a useful evergreen educational angle and disclose limitations. Output language MUST be " + shortPreferences.language + ". Target duration MUST be exactly " + shortPreferences.longDurationMinutes + " minutes (" + durationSeconds + " seconds). Create a complete, coherent narration with substantial explanations, examples and transitions; never return a short outline or compressed summary. Prefer exactly 10 scenes. Aim for about " + targetWordsPerScene + " natural narration words per scene and never fewer than " + minimumWordsPerScene + " words per scene; the combined scene voiceovers MUST independently total " + bounds.min + "–" + bounds.max + " words. JSON fields: format='youtube_long',title,summary,topic,script,description,hashtags(array),language,thumbnailBrief,chapters(array of 4-8 {title,startSeconds}),scenes(array of 8-12 {seconds,visualBrief,caption,voiceover}),factChecks(array),sourceSuggestions(array of real source URLs or empty),limitations(array). The script field must exactly match all scene voiceovers combined. Scene seconds must sum to exactly " + durationSeconds + ". Do not invent sources, statistics or quotations. No copyrighted characters, clips, music or copied scripts.";
+      prompt = common + "\nCreate ONE original YouTube long-form video for this saved channel brief: " + shortPreferences.categoryDescription + ". Research the topic carefully using supplied sources; regional trends are discovery signals only, not proof of demand. If evidence is weak, choose a useful evergreen educational angle and disclose limitations. Output language MUST be " + shortPreferences.language + ". Target duration MUST be exactly " + shortPreferences.longDurationMinutes + " minutes (" + durationSeconds + " seconds). Create a complete, coherent narration with substantial explanations, examples and transitions; never return a short outline or compressed summary. Prefer exactly 10 scenes. Aim for about " + targetWordsPerScene + " natural narration words per scene and never fewer than " + minimumWordsPerScene + " words per scene; the combined scene voiceovers MUST independently total " + bounds.min + "–" + bounds.max + " words. JSON fields: format='youtube_long',title,summary,topic,script,description,hashtags(array),language,thumbnailBrief,chapters(array of 4-8 {title,startSeconds}),scenes(array of 8-12 {seconds,visualBrief,caption,voiceover}),factChecks(array),sourceSuggestions(array of real source URLs or empty),limitations(array). The script field must exactly match all scene voiceovers combined. Scene seconds must sum to exactly " + durationSeconds + ". For every scene, visualBrief MUST be a 20–35 word searchable documentary-photo brief naming one concrete real-world subject and action, specific setting, time/light, camera framing and visible background. Every scene must describe a different photographable moment with concrete search terms. Never request icons, vector art, gradients, generic abstract symbols, screenshots, logos or text panels. Do not invent sources, statistics or quotations. No copyrighted characters, clips, music or copied scripts.";
     } else if (job.studio === "shorts") {
-      prompt = common + "\nCreate ONE original YouTube Short for this saved channel brief: " + shortPreferences.categoryDescription + ". Treat this brief as the channel niche and apply it to every topic; use the localized shorts_category_research article results as the primary topic-specific research, cross-check claims against trustworthy sources, and use localized category articles as primary research, use regional trends only as secondary discovery signals, and treat broader news as general discovery rather than trend evidence. If category research is unavailable or empty, choose a cautious evergreen topic and disclose that limitation rather than pretending it was researched. Output language MUST be " + shortPreferences.language + " (natural native-language script, captions, hook, description and voiceover; do not mix languages except proper nouns). Target duration MUST be exactly " + shortPreferences.durationSeconds + " seconds, strictly below 40 seconds. JSON fields: title,summary,topic,hook,script,description,hashtags(array),language,scenes(array of 5 objects with seconds,visualBrief,caption,voiceover),factChecks(array),sourceSuggestions(array of real source URLs or empty),limitations(array). Script word count must be between " + shortsScriptWordBounds(shortPreferences.durationSeconds).min + " and " + shortsScriptWordBounds(shortPreferences.durationSeconds).max + " words, paced for natural narration; scene seconds must sum to exactly " + shortPreferences.durationSeconds + " seconds. No copyrighted characters, clips, music or copied scripts.";
+      prompt = common + "\nCreate ONE original YouTube Short for this saved channel brief: " + shortPreferences.categoryDescription + ". Treat this brief as the channel niche and apply it to every topic; use the localized shorts_category_research article results as the primary topic-specific research, cross-check claims against trustworthy sources, and use localized category articles as primary research, use regional trends only as secondary discovery signals, and treat broader news as general discovery rather than trend evidence. If category research is unavailable or empty, choose a cautious evergreen topic and disclose that limitation rather than pretending it was researched. Output language MUST be " + shortPreferences.language + " (natural native-language script, captions, hook, description and voiceover; do not mix languages except proper nouns). Target duration MUST be exactly " + shortPreferences.durationSeconds + " seconds, strictly below 40 seconds. JSON fields: title,summary,topic,hook,script,description,hashtags(array),language,scenes(array of 5 objects with seconds,visualBrief,caption,voiceover),factChecks(array),sourceSuggestions(array of real source URLs or empty),limitations(array). Script word count must be between " + shortsScriptWordBounds(shortPreferences.durationSeconds).min + " and " + shortsScriptWordBounds(shortPreferences.durationSeconds).max + " words, paced for natural narration; scene seconds must sum to exactly " + shortPreferences.durationSeconds + " seconds. For every scene, visualBrief MUST be a 20–35 word searchable documentary-photo brief naming one concrete real-world subject and action, specific setting, time/light, camera framing and visible background. Every scene must describe a different photographable moment with concrete search terms. Never request icons, vector art, gradients, generic abstract symbols, screenshots, logos or text panels. No copyrighted characters, clips, music or copied scripts.";
     } else if (job.studio === "book") {
       prompt = common + `\nCreate a book around this selected opportunity: "${topic}". Use regional trend signals only when present; broader news is discovery research, not regional trend evidence or proof of demand. If only evergreen fallback ideas are available, create a useful evergreen practical ebook and clearly disclose that live trend evidence was unavailable. Do not claim proven demand. Create a complete concise original practical ebook package with 4-6 substantial chapters, each body at least 700 words, clear actionable content, examples, conclusion, glossary if useful, and sourceNotes containing only verifiable source URLs or explicit "needs manual verification". JSON fields: title,summary,subtitle,audience,positioning,chapters(array title/body),description,keywords(array),sourceNotes(array),limitations(array). Catalog signals: ${JSON.stringify(books)}`;
     } else {
