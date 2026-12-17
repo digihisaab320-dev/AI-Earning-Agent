@@ -34,7 +34,7 @@ test("finds distinct high-resolution commercial-use Commons images and records a
       if (calls === 1) assert.match(searchTerms, /solar panels desert/);
       assert.ok(options.headers["Api-User-Agent"].includes("MyEarningAI"));
       const duplicate = page("Shared solar scene");
-      const distinct = page(searchTerms.replace(/^filetype:bitmap\\s*/i, "") + " scene " + calls);
+      const distinct = page(searchTerms.replace(/^filetype:bitmap\s*/i, "") + " scene " + calls);
       return new Response(JSON.stringify({
         query: { pages: { 1: duplicate, 2: distinct } }
       }), { status: 200, headers: { "content-type": "application/json" } });
