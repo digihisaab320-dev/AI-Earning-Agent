@@ -464,7 +464,7 @@ function validateDigitalProduct(value) {
   const instructionLower = instructions.toLowerCase();
   if (files.some(file => !instructionLower.includes(safeText(file.name, 100).toLowerCase()))) throw new Error("PRODUCT_FILE_INSTRUCTIONS_INCOMPLETE");
   const actionPattern = /^(?:open|check|confirm|verify|review|test|compare|enter|add|remove|update|save|export|import|calculate|record|complete|customize|configure|print|read|follow|ensure|validate)\b/i;
-  if (qaChecklist.some(item => !actionPattern.test(item.replace(/^(?:[-*•]|\\d+[.)])\\s*/, "")))) throw new Error("PRODUCT_QA_CHECKLIST_NOT_ACTIONABLE");
+  if (qaChecklist.some(item => !actionPattern.test(item.replace(/^(?:[-*•]|\d+[.)])\s*/, "")))) throw new Error("PRODUCT_QA_CHECKLIST_NOT_ACTIONABLE");
   const checks = [
     { id: "content_completeness", weight: 20, passed: files.length >= 2 && fileChecks.every(file => file.passed), evidence: "All deliverables passed minimum content, placeholder, repetition and format-specific checks." },
     { id: "technical_file_validation", weight: 20, passed: fileChecks.length === files.length, evidence: "Supported extensions, MIME types, safe filenames and file-specific parsers (including quoted CSV cells) were checked." },
