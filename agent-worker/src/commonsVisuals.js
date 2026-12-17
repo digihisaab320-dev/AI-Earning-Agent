@@ -1,7 +1,6 @@
 const ALLOWED_LICENSES = new Map([
   ["cc0 1.0", { version: "1.0", attributionRequired: false }],
   ["cc by 4.0", { version: "4.0", attributionRequired: true }],
-  ["cc by-sa 4.0", { version: "4.0", attributionRequired: true }],
   ["public domain", { version: "Public Domain", attributionRequired: false }]
 ]);
 
