@@ -11,6 +11,7 @@ import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import org.json.JSONObject
+import java.io.File
 
 /**
  * Keeps long-form TTS + Media3 export alive when the Activity is backgrounded.
