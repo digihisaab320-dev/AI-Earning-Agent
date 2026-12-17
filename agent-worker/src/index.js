@@ -1634,7 +1634,7 @@ async function handleUserApi(request, env, url, user) {
       const code = safeText(error?.message || "FLUX_IMAGE_GENERATION_FAILED",120);
       const invalidInput = code === "FLUX_PROMPT_INVALID" || code === "FLUX_SCENE_INDEX_INVALID" || code === "FLUX_REFERENCE_LIMIT_EXCEEDED" || code === "FLUX_REFERENCE_NOT_FOUND";
       const retryableFluxFailure = code === "FREE_IMAGE_QUOTA_EXHAUSTED" || code === "FLUX_IMAGE_ENGINE_NOT_CONFIGURED" ||
-        /(?:429|5\d\d|RATE_LIMIT|TEMPORAR|OVERLOAD|QUOTA)/i.test(code);
+        /(?:429|5\d\d|RATE_LIMIT|TEMPORAR|UNAVAIL|OVERLOAD|QUOTA)/i.test(code);
       if (!invalidInput && retryableFluxFailure) {
         try {
           const fallback = await submitHordeSceneImage({
