@@ -288,6 +288,7 @@ fun ApprovalCenterScreen(openStudio: (String) -> Unit) {
                 api.deleteJob(job.id)
                 shortPreviews[job.id]?.delete()
                 longPreviews[job.id]?.delete()
+                LongVideoRenderService.deleteSavedResult(context, job.id)
                 Handler(Looper.getMainLooper()).post {
                     serverJobs = serverJobs.filterNot { it.id == job.id }
                     shortPreviews = shortPreviews - job.id
@@ -404,7 +405,7 @@ fun ApprovalCenterScreen(openStudio: (String) -> Unit) {
                         OutlinedButton(onClick = { previewServerJob(job) }, enabled = reviewingId == null, modifier = Modifier.weight(1f)) {
                             Icon(Icons.Default.Visibility, null); Spacer(Modifier.width(5.dp)); Text("Preview")
                         }
-                        OutlinedButton(onClick = { selectedDeleteJob = job }, enabled = reviewingId == null, modifier = Modifier.weight(1f)) {
+                        OutlinedButton(onClick = { selectedDeleteJob = job }, enabled = reviewingId == null && job.id !in preparingShorts && job.id !in preparingLongVideos, modifier = Modifier.weight(1f)) {
                             Icon(Icons.Default.DeleteOutline, null); Spacer(Modifier.width(5.dp)); Text("Delete", color = MaterialTheme.colorScheme.error)
                         }
                     }
@@ -445,7 +446,7 @@ fun ApprovalCenterScreen(openStudio: (String) -> Unit) {
                         OutlinedButton(onClick = { previewServerJob(job) }, enabled = reviewingId == null, modifier = Modifier.weight(1f)) {
                             Icon(Icons.Default.Visibility, null); Spacer(Modifier.width(5.dp)); Text("Preview")
                         }
-                        OutlinedButton(onClick = { selectedDeleteJob = job }, enabled = reviewingId == null, modifier = Modifier.weight(1f)) {
+                        OutlinedButton(onClick = { selectedDeleteJob = job }, enabled = reviewingId == null && job.id !in preparingShorts && job.id !in preparingLongVideos, modifier = Modifier.weight(1f)) {
                             Icon(Icons.Default.DeleteOutline, null); Spacer(Modifier.width(5.dp)); Text("Delete", color = MaterialTheme.colorScheme.error)
                         }
                     }
