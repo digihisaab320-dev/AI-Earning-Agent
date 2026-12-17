@@ -122,7 +122,7 @@ fun ApprovalCenterScreen(openStudio: (String) -> Unit) {
             } catch (_: Exception) { false }
             if (saved?.optString("status") == "complete" && savedFile?.isFile == true &&
                 savedFile.length() > 300_000L && savedMediaValid &&
-                savedDescription.contains("Visual credits (Wikimedia Commons)") &&
+                savedDescription.contains("Visual credits (") &&
                 savedAssets != null && savedAssets.length() == expectedScenes) {
                 output?.put("description", savedDescription)
                 output?.put("mediaAssets", savedAssets)
