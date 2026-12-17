@@ -22,7 +22,7 @@ internal object BudgetWorkbook {
     private fun row(index: Int, vararg cells: String) =
         """<row r="$index">${cells.joinToString("")}</row>"""
     private fun sheet(vararg rows: String) =
-        """<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0" zoomScale="90"><pane ySplit="3" topLeftCell="A4" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><sheetFormatPr defaultRowHeight="20"/><cols><col min="1" max="1" width="38" customWidth="1"/><col min="2" max="5" width="20" customWidth="1"/></cols><sheetFormatPr defaultRowHeight="22"/><sheetData>${rows.joinToString("")}</sheetData></worksheet>"""
+        """<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0" zoomScale="90"><pane ySplit="3" topLeftCell="A4" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols><col min="1" max="1" width="38" customWidth="1"/><col min="2" max="5" width="20" customWidth="1"/></cols><sheetFormatPr defaultRowHeight="22"/><sheetData>${rows.joinToString("")}</sheetData></worksheet>"""
 
     fun isBudgetKit(title: String, customerProblem: String = "", listingDescription: String = "", summary: String = ""): Boolean {
         val text = listOf(title, customerProblem, listingDescription, summary).joinToString(" ").lowercase()
