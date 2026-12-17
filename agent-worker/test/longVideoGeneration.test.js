@@ -2,13 +2,28 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { longVideoScriptWordBounds, normalizeLongVideoOutput, resolveYoutubeTaskMode } from "../src/index.js";
 
+const photoBrief = (index) => [
+  "Documentary photograph of a scientist examining a glass beaker in a bright research laboratory, soft window light, medium close-up, detailed instruments behind.",
+  "Wide documentary photograph of solar panels stretching across a dry desert plain at sunrise, warm side lighting, distant mountains visible behind.",
+  "Close-up documentary photograph of a technician assembling a microchip on an anti-static bench, cool laboratory lighting, precision tools in the background.",
+  "Aerial documentary photograph of a coastal city skyline at blue hour, glowing streetlights, reflective water and layered buildings in the distance.",
+  "Documentary photograph of a farmer testing soil beside young crops in a green field, golden morning light, wide rural landscape behind.",
+  "A close-up photograph of a human hand holding a weathered paper map beside a compass on a wooden table, warm directional light.",
+  "Documentary photograph of a doctor studying a medical scan on a monitor in a modern clinic, balanced cool light, equipment visible behind.",
+  "Wide documentary photograph of an old stone observatory beneath a clear night sky, telescope aimed upward, moonlight and stars above.",
+  "Documentary photograph of a busy train station with commuters crossing the platform, natural daylight, dynamic wide-angle camera framing and architecture.",
+  "Close-up documentary photograph of a glass recycling worker sorting clear bottles on a conveyor, bright industrial light, machinery visible behind.",
+  "Documentary photograph of a student building a small robot at a classroom workbench, warm daylight, wires and tools arranged nearby.",
+  "Wide documentary photograph of a mountain river flowing past a hydroelectric dam, misty morning light, forested slopes and water visible."
+][index % 12];
+
 function makeDraft(minutes, sceneCount) {
   const bounds = longVideoScriptWordBounds(minutes);
   const wordsPerScene = Math.ceil(bounds.min / sceneCount);
   const scenes = Array.from({ length: sceneCount }, (_, index) => ({
     seconds: 20 + index,
     caption: "Chapter " + (index + 1),
-    visualBrief: "Original illustrated scene " + (index + 1),
+    visualBrief: photoBrief(index),
     voiceover: Array.from({ length: wordsPerScene }, (_, word) => "narration" + word).join(" ")
   }));
   return {

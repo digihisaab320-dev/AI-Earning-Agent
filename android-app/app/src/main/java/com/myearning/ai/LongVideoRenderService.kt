@@ -49,23 +49,35 @@ class LongVideoRenderService : Service() {
             val power = getSystemService(android.os.PowerManager::class.java)
             renderWakeLock = power.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "$packageName:LongVideoRender").apply { setReferenceCounted(false); acquire() }
             val artifact = JSONObject(artifactJson)
-            LongVideoRenderer(applicationContext).render(artifact) { file, message ->
+            Thread({
+                LongVideoRenderer(
+                    applicationContext,
+                    AgentApiClient(AgentConnectionStore(applicationContext))
+                ).render(artifact) { file, message ->
                 val status = if (file != null) "complete" else "failed"
+                val renderedOutput = artifact.optJSONObject("output")
+                val description = renderedOutput?.optString("description").orEmpty()
+                val mediaAssets = renderedOutput?.optJSONArray("mediaAssets")
                 val result = JSONObject().put("status", status)
                     .put("message", message)
                     .put("filePath", file?.absolutePath ?: "")
+                    .put("description", description)
+                    .put("mediaAssets", mediaAssets)
                 getSharedPreferences(PREFS, MODE_PRIVATE).edit()
                     .putString(RESULT_PREFIX + jobId, result.toString()).apply()
                 sendBroadcast(Intent(ACTION_RESULT).setPackage(packageName)
                     .putExtra(EXTRA_JOB_ID, jobId)
                     .putExtra(EXTRA_STATUS, status)
                     .putExtra(EXTRA_MESSAGE, message)
-                    .putExtra(EXTRA_FILE_PATH, file?.absolutePath ?: ""))
+                    .putExtra(EXTRA_FILE_PATH, file?.absolutePath ?: "")
+                    .putExtra(EXTRA_DESCRIPTION, description)
+                    .putExtra(EXTRA_MEDIA_ASSETS, mediaAssets?.toString().orEmpty()))
                 activeJobId = null
                 releaseRenderWakeLock()
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf(startId)
-            }
+                }
+            }, "MyEarningLongVideoRender").start()
         } catch (error: Exception) {
             val message = error.message ?: "Long-video rendering could not start."
             val result = JSONObject().put("status", "failed").put("message", message).put("filePath", "")
@@ -109,11 +121,19 @@ class LongVideoRenderService : Service() {
         const val EXTRA_STATUS = "status"
         const val EXTRA_MESSAGE = "message"
         const val EXTRA_FILE_PATH = "file_path"
+        const val EXTRA_DESCRIPTION = "description"
+        const val EXTRA_MEDIA_ASSETS = "media_assets"
         private const val EXTRA_ARTIFACT = "artifact_json"
         private const val CHANNEL_ID = "long_video_render"
         private const val NOTIFICATION_ID = 4207
         const val PREFS = "long_video_render_state"
         const val RESULT_PREFIX = "result_"
+
+        fun savedResult(context: android.content.Context, jobId: String): JSONObject? {
+            val raw = context.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE)
+                .getString(RESULT_PREFIX + jobId, null) ?: return null
+            return try { JSONObject(raw) } catch (_: Exception) { null }
+        }
 
         fun start(context: android.content.Context, jobId: String, artifact: JSONObject) {
             val intent = Intent(context, LongVideoRenderService::class.java)

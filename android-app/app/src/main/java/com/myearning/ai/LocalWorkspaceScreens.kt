@@ -96,12 +96,34 @@ fun ApprovalCenterScreen(openStudio: (String) -> Unit) {
         val artifact = job.artifact ?: return
         val isLongVideo = artifact.optJSONObject("output")?.optString("format") == "youtube_long"
         if (isLongVideo) {
-            val saved = try {
-                context.getSharedPreferences(LongVideoRenderService.PREFS, Context.MODE_PRIVATE)
-                    .getString(LongVideoRenderService.RESULT_PREFIX + job.id, null)?.let { JSONObject(it) }
-            } catch (_: Exception) { null }
+            val saved = LongVideoRenderService.savedResult(context, job.id)
             val savedFile = saved?.optString("filePath").orEmpty().takeIf { it.isNotBlank() }?.let(::File)
-            if (saved?.optString("status") == "complete" && savedFile?.isFile == true && savedFile.length() > 300_000L) {
+            val output = artifact.optJSONObject("output")
+            val savedDescription = saved?.optString("description").orEmpty()
+            val savedAssets = saved?.optJSONArray("mediaAssets")
+            val scenes = output?.optJSONArray("scenes")
+            val expectedScenes = scenes?.length() ?: 0
+            val expectedDurationMs = if (scenes == null) 0L else
+                (0 until scenes.length()).sumOf { scenes.optJSONObject(it)?.optInt("seconds", 0)?.toLong() ?: 0L } * 1000L
+            val savedMediaValid = try {
+                android.media.MediaMetadataRetriever().run {
+                    try {
+                        setDataSource(savedFile?.absolutePath ?: "")
+                        val duration = extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+                        val hasVideo = extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_HAS_VIDEO) == "yes"
+                        val hasAudio = extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO) == "yes"
+                        hasVideo && hasAudio && duration in 300_000L..600_000L &&
+                            duration >= expectedDurationMs * 88L / 100L && duration <= expectedDurationMs * 112L / 100L
+                    } finally { release() }
+                }
+            } catch (_: Exception) { false }
+            if (saved?.optString("status") == "complete" && savedFile?.isFile == true &&
+                savedFile.length() > 300_000L && savedMediaValid &&
+                savedDescription.contains("Visual credits (Wikimedia Commons)") &&
+                savedAssets != null && savedAssets.length() == expectedScenes) {
+                output?.put("description", savedDescription)
+                output?.put("mediaAssets", savedAssets)
+                output?.put("visualsReady", true)
                 longPreviews = longPreviews + (job.id to savedFile)
                 longPreviewMessages = longPreviewMessages - job.id
                 preparingLongVideos = preparingLongVideos - job.id
@@ -128,7 +150,7 @@ fun ApprovalCenterScreen(openStudio: (String) -> Unit) {
             if (job.id in shortPreviews || job.id in preparingShorts) return
             preparingShorts = preparingShorts + job.id
             executor.execute {
-                ShortVideoRenderer(context).render(artifact) { file, result ->
+                ShortVideoRenderer(context, api).render(artifact) { file, result ->
                     Handler(Looper.getMainLooper()).post {
                         preparingShorts = preparingShorts - job.id
                         if (file != null) shortPreviews = shortPreviews + (job.id to file)
@@ -139,6 +161,7 @@ fun ApprovalCenterScreen(openStudio: (String) -> Unit) {
         }
     }
 
+    val latestServerJobs by rememberUpdatedState(serverJobs)
     DisposableEffect(context) {
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
@@ -147,6 +170,21 @@ fun ApprovalCenterScreen(openStudio: (String) -> Unit) {
                 val status = intent.getStringExtra(LongVideoRenderService.EXTRA_STATUS).orEmpty()
                 val message = intent.getStringExtra(LongVideoRenderService.EXTRA_MESSAGE).orEmpty()
                 val path = intent.getStringExtra(LongVideoRenderService.EXTRA_FILE_PATH).orEmpty()
+                val description = intent.getStringExtra(LongVideoRenderService.EXTRA_DESCRIPTION).orEmpty()
+                val mediaAssetsJson = intent.getStringExtra(LongVideoRenderService.EXTRA_MEDIA_ASSETS).orEmpty()
+                serverJobs = latestServerJobs.map { job ->
+                    if (job.id == jobId) {
+                        val output = job.artifact?.optJSONObject("output")
+                        if (output != null) {
+                            if (description.isNotBlank()) output.put("description", description)
+                            if (mediaAssetsJson.isNotBlank()) {
+                                try { output.put("mediaAssets", JSONArray(mediaAssetsJson)); output.put("visualsReady", true) }
+                                catch (_: Exception) { output.put("visualsReady", false) }
+                            }
+                        }
+                    }
+                    job
+                }
                 preparingLongVideos = preparingLongVideos - jobId
                 val file = path.takeIf { it.isNotBlank() }?.let(::File)
                 if (status == "complete" && file?.isFile == true && file.length() > 300_000L) {

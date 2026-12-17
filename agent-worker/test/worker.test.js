@@ -5,6 +5,26 @@ import worker, { validateOutput, mergeBookCatalogEvidence, localClock, scheduled
 import { reserveUniqueContent } from "../src/duplicateGuard.js";
 import { trustedAccountEmails } from "../src/auth.js";
 
+const photoBrief = (index) => {
+  const subjects = [
+    "a scientist examining a glass beaker inside a research laboratory",
+    "solar panels across a dry desert plain at sunrise",
+    "a technician assembling a microchip at an electronics workbench",
+    "a coastal city skyline beside reflective water at blue hour",
+    "a farmer testing soil beside young crops in a field",
+    "a human hand holding a weathered map beside a compass",
+    "a doctor reviewing a medical scan in a modern clinic",
+    "an astronomer operating a telescope beneath a clear night sky",
+    "commuters crossing a busy train station platform",
+    "a worker sorting glass bottles on a recycling conveyor",
+    "a student building a small robot in a classroom",
+    "a mountain river flowing beside a hydroelectric dam"
+  ];
+  return "Documentary photograph of " + subjects[index % subjects.length] +
+    " with soft directional lighting, medium camera framing, and detailed real-world background visible.";
+};
+
+
 
 test("Gemini daily reset estimate uses Pacific local midnight and handles DST transitions", () => {
   assert.equal(nextGeminiDailyReset(new Date("2026-12-15T12:00:00Z")), "2026-12-16T08:00:00.000Z");
@@ -209,7 +229,7 @@ test("Short validator requires five scenes and a duration under 40 seconds", () 
   const valid = {
     title: "A short fact", summary: "A short summary", hook: "An intriguing opening hook", description: "A short description", hashtags: ["#science", "#facts", "#shorts"],
     script: Array(85).fill("word").join(" "),
-    scenes: Array.from({ length: 5 }, (_, i) => ({ seconds: 6, visualBrief: "Original graphic scene " + i, caption: "Caption " + i }))
+    scenes: Array.from({ length: 5 }, (_, i) => ({ seconds: 6, visualBrief: photoBrief(i), caption: "Caption " + i }))
   };
   assert.equal(validateOutput("shorts", valid).title, "A short fact");
   assert.throws(() => validateOutput("shorts", { ...valid, scenes: valid.scenes.map((s, i) => ({ ...s, seconds: i === 4 ? 16 : 6 })) }), /SHORTS_OUTPUT_INCOMPLETE/);
@@ -628,7 +648,7 @@ test("shared content registry blocks exact duplicates across separate accounts",
   const draft = { title: "Why the Moon Looks Larger Near the Horizon", summary: "An original science explanation",
     topic: "Moon horizon illusion", hook: "A surprising visual effect",
     script: Array.from({length: 90}, (_, i) => "science explanation visual perception horizon observation detail " + i).join(" "),
-    scenes: Array.from({length: 5}, (_, i) => ({ caption: "Scene " + i, voiceover: "Narration " + i, visualBrief: "Original visual " + i })) };
+    scenes: Array.from({length: 5}, (_, i) => ({ caption: "Scene " + i, voiceover: "Narration " + i, visualBrief: photoBrief(i) })) };
   const first = await reserveUniqueContent(env, "shorts", draft, "friend-A");
   const second = await reserveUniqueContent(env, "shorts", draft, "friend-B");
   assert.equal(first.unique, true);
@@ -655,7 +675,7 @@ test("shared content registry rejects substantially similar scripts even with a 
   } } };
   const script = Array.from({length: 100}, (_, i) => "distinctive educational narrative explains a fascinating scientific principle through a clear practical example number " + i).join(" ");
   const first = { title: "A Different Science Story", summary: "A short explanation", topic: "Topic Alpha", script,
-    scenes: Array.from({length: 5}, (_, i) => ({caption:"Caption "+i,voiceover:"Voice "+i,visualBrief:"Visual "+i})) };
+    scenes: Array.from({length: 5}, (_, i) => ({caption:"Caption "+i,voiceover:"Voice "+i,visualBrief: photoBrief(i)})) };
   const second = { ...first, title: "A Completely New Headline", topic: "Topic Beta" };
   assert.equal((await reserveUniqueContent(env, "shorts", first, "friend-A")).unique, true);
   const duplicate = await reserveUniqueContent(env, "shorts", second, "friend-C");
@@ -683,14 +703,14 @@ test("shared content registry allows a genuinely new draft on an already-used to
     summary: "An original guide to household solar planning.",
     topic: "solar energy",
     script: Array.from({length: 90}, (_, i) => "panel installation roof orientation battery sizing household electricity savings example " + i).join(" "),
-    scenes: Array.from({length: 5}, (_, i) => ({ caption: "Solar scene " + i, voiceover: "Solar narration " + i, visualBrief: "Home solar visual " + i }))
+    scenes: Array.from({length: 5}, (_, i) => ({ caption: "Solar scene " + i, voiceover: "Solar narration " + i, visualBrief: photoBrief(i) }))
   };
   const second = {
     title: "How Solar Farms Store Energy for the Grid",
     summary: "A separate explanation of grid-scale storage.",
     topic: "solar energy",
     script: Array.from({length: 90}, (_, i) => "utility scale grid balancing pumped hydro thermal storage transmission renewable electricity system " + i).join(" "),
-    scenes: Array.from({length: 5}, (_, i) => ({ caption: "Grid scene " + i, voiceover: "Grid narration " + i, visualBrief: "Power grid visual " + i }))
+    scenes: Array.from({length: 5}, (_, i) => ({ caption: "Grid scene " + i, voiceover: "Grid narration " + i, visualBrief: photoBrief(i) }))
   };
   assert.equal((await reserveUniqueContent(env, "shorts", first, "friend-A")).unique, true);
   const secondResult = await reserveUniqueContent(env, "shorts", second, "friend-B");
@@ -716,7 +736,7 @@ test("historical drafts are backfilled with content shingles before new generati
   const historicalOutput = {
     title: "An Older Science Short", summary: "Science explanation", topic: "Older topic",
     script: Array.from({length: 100}, (_, i) => "recognizable educational narration explains the same natural science concept with detailed practical examples " + i).join(" "),
-    scenes: Array.from({length: 5}, (_, i) => ({caption:"Old caption "+i,voiceover:"Old narration "+i,visualBrief:"Old visual "+i}))
+    scenes: Array.from({length: 5}, (_, i) => ({caption:"Old caption "+i,voiceover:"Old narration "+i,visualBrief: photoBrief(i)}))
   };
   let seeded = false;
   const env = { DB: { prepare(sql) {
@@ -977,7 +997,7 @@ test("Shorts preferences GET and PUT are private to the authenticated account", 
   assert.equal(typeof modeWrite.values[3], "string");
 });
 
-test("Shorts preferences endpoint rejects unsupported language and 40-second duration", async () => {
+test("Shorts preferences endpoint rejects unsupported duration and Urdu narration language", async () => {
   const token = "shorts-invalid-preferences-token";
   const tokenHash = createHash("sha256").update(token).digest("base64");
   const env = { DB: {
@@ -995,4 +1015,12 @@ test("Shorts preferences endpoint rejects unsupported language and 40-second dur
   }), env);
   assert.equal(response.status, 400);
   assert.equal((await response.json()).error, "SHORTS_DURATION_MUST_BE_5_TO_39_SECONDS");
+
+  const languageResponse = await worker.fetch(new Request("https://agent.example/v2/shorts/preferences", {
+    method: "PUT",
+    headers: { authorization: "Bearer " + token, "content-type": "application/json" },
+    body: JSON.stringify({ durationSeconds: 30, categoryDescription: "Science facts", language: "Urdu" })
+  }), env);
+  assert.equal(languageResponse.status, 400);
+  assert.equal((await languageResponse.json()).error, "SHORTS_LANGUAGE_NOT_SUPPORTED");
 });

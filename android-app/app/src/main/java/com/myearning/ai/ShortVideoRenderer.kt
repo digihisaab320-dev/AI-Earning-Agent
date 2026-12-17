@@ -2,6 +2,7 @@ package com.myearning.ai
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.LinearGradient
 import android.graphics.Paint
@@ -23,9 +24,11 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.transformer.Composition
 import androidx.media3.transformer.EditedMediaItem
 import androidx.media3.transformer.EditedMediaItemSequence
+import androidx.media3.transformer.Effects
 import androidx.media3.transformer.ExportException
 import androidx.media3.transformer.ExportResult
 import androidx.media3.transformer.Transformer
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
@@ -33,18 +36,13 @@ import java.util.Locale
 import kotlin.math.ceil
 import kotlin.math.floor
 
-class ShortVideoRenderer(context: Context) {
+class ShortVideoRenderer(context: Context, private val api: AgentApiClient) {
     private val app = context.applicationContext
     private val main = Handler(Looper.getMainLooper())
 
     fun render(artifact: JSONObject, callback: (File?, String) -> Unit) {
         try {
             val output = artifact.optJSONObject("output") ?: error("Short artifact is missing.")
-            val mediaRights = MediaLicenseGate.validateArtifact(output)
-            require(mediaRights.accepted) { mediaRights.message }
-            require((output.optJSONArray("mediaAssets")?.length() ?: 0) == 0) {
-                "This renderer currently uses original illustrations only; third-party footage ingestion is not enabled."
-            }
             val title = output.optString("title").ifBlank { "Daily Knowledge Short" }
             val script = output.optString("script")
             val language = output.optString("language", "English")
@@ -70,7 +68,7 @@ class ShortVideoRenderer(context: Context) {
             val dir = File(app.getExternalFilesDir(Environment.DIRECTORY_MOVIES) ?: app.filesDir, "MyEarningShorts").apply { mkdirs() }
             val jobSuffix = artifact.optString("jobId").filter { it.isLetterOrDigit() || it == '-' || it == '_' }.take(12).ifBlank { System.currentTimeMillis().toString() }
             val audioFile = File(dir, "narration_${jobSuffix}.wav")
-            val videoFile = File(dir, "MyEarning_Short_${jobSuffix}.mp4")
+            val videoFile = File(dir, "MyEarning_Short_Cinematic_${jobSuffix}.mp4")
             if (videoFile.exists()) {
                 val mediaIsValid = try {
                     MediaMetadataRetriever().run {
@@ -85,7 +83,7 @@ class ShortVideoRenderer(context: Context) {
                 } catch (_: Exception) {
                     false
                 }
-                if (mediaIsValid) {
+                if (mediaIsValid && output.optJSONArray("mediaAssets")?.length() == 5 && output.optString("description").contains("Visual credits (Wikimedia Commons)")) {
                     callback(videoFile, "Previously rendered Short under 40 seconds with video and narration audio is ready.")
                     return
                 }
@@ -93,117 +91,70 @@ class ShortVideoRenderer(context: Context) {
                 videoFile.delete()
                 audioFile.delete()
             }
+            val visualResponse = api.findSceneVisuals(sceneData.map { it.optString("visualBrief") })
+            val visualAssets = visualResponse.optJSONArray("assets") ?: JSONArray()
+            require(visualResponse.optBoolean("ready") && visualAssets.length() == sceneData.size) {
+                "Distinct licensed photo visuals could not be found for every Short scene. Video remains blocked instead of using generic icons or text cards."
+            }
+            val visualRights = MediaLicenseGate.validate(visualAssets)
+            require(visualRights.accepted) { visualRights.message }
+            output.put("mediaAssets", visualAssets)
+            output.put("visualsReady", true)
+            appendVisualCredits(output, visualAssets)
             val imageFiles = (0 until scenes.length()).map { index ->
                 val scene = scenes.getJSONObject(index)
-                val file = File(dir, "scene_${System.currentTimeMillis()}_${index}.png")
-                val bitmap = renderScene(title, scene.optString("caption"), scene.optString("visualBrief"), index)
-                FileOutputStream(file).use { stream -> bitmap.compress(Bitmap.CompressFormat.PNG, 100, stream) }
-                bitmap.recycle()
+                val asset = visualAssets.getJSONObject(index)
+                val sourceFile = File(dir, "scene_source_${jobSuffix}_${index}.img")
+                val file = File(dir, "scene_photo_${jobSuffix}_${index}.jpg")
+                api.downloadSceneVisual(asset.optString("imageUrl"), sourceFile)
+                val source = BitmapFactory.decodeFile(sourceFile.absolutePath)
+                    ?: error("Licensed photo for scene ${index + 1} could not be decoded.")
+                val bitmap = try {
+                    CinematicPhotoFrame.render(source, title, scene.optString("caption"), 1080, 1920, index)
+                } finally {
+                    source.recycle()
+                    sourceFile.delete()
+                }
+                val compressed = try { FileOutputStream(file).use { stream -> bitmap.compress(Bitmap.CompressFormat.JPEG, 92, stream) } } finally { bitmap.recycle() }
+                require(compressed && file.length() > 20_000L) { "Photo scene ${index + 1} could not be saved at publish quality." }
                 file
             }
             synthesize(script, audioFile, videoFile, imageFiles, seconds, targetDurationMs, voiceLocale, language, callback)
         } catch (e: Exception) {
-            callback(null, e.message ?: "Could not prepare Short video.")
+            callback(null, e.message ?: "Could not prepare a Short.")
         }
     }
 
     private fun synthesize(script: String, audioFile: File, videoFile: File, images: List<File>, seconds: List<Int>, targetDurationMs: Long, voiceLocale: Locale, voiceLanguage: String, callback: (File?, String) -> Unit) {
-        // Android TTS engines are service-backed; initialize and control them on the main thread.
-        main.post {
-            var tts: TextToSpeech? = null
-            var completed = false
-            fun fail(message: String) {
-                if (completed) return
-                completed = true
+        try {
+            val audio = api.generateNarration(
+                script,
+                "Aoede",
+                "Natural, warm, engaging storyteller. Conversational native-language delivery, varied emphasis, clear diction, lively but unhurried pacing, with short natural pauses.",
+                voiceLanguage
+            )
+            FileOutputStream(audioFile).use { it.write(audio) }
+            val duration = MediaMetadataRetriever().run {
+                try {
+                    setDataSource(audioFile.absolutePath)
+                    extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+                } finally { release() }
+            }
+            if (duration < 5_000L || duration >= 40_000L) {
+                error("$voiceLanguage Gemini narration is ${duration / 1000.0}s. A Short must fit between 5 and 39 seconds; regenerate a shorter script.")
+            }
+            OriginalMusicBed.mixInPlace(audioFile)
+            val fittedSeconds = fitSceneDurations(seconds, ceil(duration / 1000.0).toInt())
+            val fittedDurationMs = fittedSeconds.sum() * 1000L
+            exportVideo(audioFile, videoFile, images, fittedSeconds, fittedDurationMs) { file, result ->
                 cleanup(audioFile, images)
-                tts?.shutdown()
-                callback(null, message)
+                if (file == null) videoFile.delete()
+                callback(file, result + " Gemini 3.8 Flash TTS expressive narration with original ambient music.")
             }
-
-            try {
-                tts = TextToSpeech(app) { status ->
-                    main.post {
-                        val engine = tts
-                        if (completed || engine == null) return@post
-                        if (status != TextToSpeech.SUCCESS) {
-                            fail("Android TTS engine could not initialize (status $status). Check that a text-to-speech engine is enabled in Android Settings.")
-                            return@post
-                        }
-
-                        try {
-                            val languageStatus = engine.setLanguage(voiceLocale)
-                            if (languageStatus == TextToSpeech.LANG_MISSING_DATA || languageStatus == TextToSpeech.LANG_NOT_SUPPORTED) {
-                                fail("The $voiceLanguage TTS voice is unavailable (language status $languageStatus). Install that language's voice in Android Text-to-speech settings, then retry.")
-                                return@post
-                            }
-
-                            val voiceSelection = NarrationVoiceQuality.select(engine, voiceLocale)
-                            if ((voiceSelection.voice?.quality ?: Voice.QUALITY_LOW) < Voice.QUALITY_HIGH) {
-                                fail("A high-quality $voiceLanguage voice is not installed. Install a high-quality voice in Android Text-to-speech settings before generating a publishable Short.")
-                                return@post
-                            }
-                            // A calmer rate reduces the rushed, synthetic impression of the old 1.08x setting.
-                            engine.setSpeechRate(0.98f)
-                            engine.setPitch(1.0f)
-                            engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                                override fun onStart(utteranceId: String) = Unit
-
-                                override fun onDone(utteranceId: String) {
-                                    main.post {
-                                        if (completed) return@post
-                                        try {
-                                            if (!audioFile.exists() || audioFile.length() < 1024) error("Android TTS reported completion but created no narration audio.")
-                                            val duration = MediaMetadataRetriever().run {
-                                                try {
-                                                    setDataSource(audioFile.absolutePath)
-                                                    extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
-                                                } finally { release() }
-                                            }
-                                            if (duration < 5_000L || duration >= 40_000L) {
-                                                error("$voiceLanguage narration is ${duration / 1000.0}s. A Short must fit between 5 and 39 seconds; regenerate a shorter script.")
-                                            }
-                                            // Add a quiet, original ambient bed; no external music or paid service is used.
-                                            OriginalMusicBed.mixInPlace(audioFile)
-                                            // Keep every spoken word: adapt the five visual scene lengths to the actual
-                                            // on-device TTS duration instead of rejecting valid Hindi/Urdu voices.
-                                            val fittedSeconds = fitSceneDurations(seconds, ceil(duration / 1000.0).toInt())
-                                            val fittedDurationMs = fittedSeconds.sum() * 1000L
-                                            engine.shutdown()
-                                            exportVideo(audioFile, videoFile, images, fittedSeconds, fittedDurationMs) { file, result ->
-                                                if (!completed) {
-                                                    completed = true
-                                                    cleanup(audioFile, images)
-                                                    if (file == null) videoFile.delete()
-                                                    callback(file, result + " Original ambient music mixed under narration. Voice: " + voiceSelection.description + ".")
-                                                }
-                                            }
-                                        } catch (e: Exception) {
-                                            fail(e.message ?: "Narration validation failed.")
-                                        }
-                                    }
-                                }
-
-                                override fun onError(utteranceId: String) {
-                                    main.post { fail("Android TTS engine failed while synthesizing $voiceLanguage narration. Check the installed voice and default TTS engine, then retry.") }
-                                }
-
-                                override fun onError(utteranceId: String, errorCode: Int) {
-                                    main.post { fail("Android TTS synthesis failed (engine error $errorCode) for $voiceLanguage. Check the installed voice and default TTS engine, then retry.") }
-                                }
-                            })
-
-                            val result = engine.synthesizeToFile(script, Bundle(), audioFile, "myearning_short_narration")
-                            if (result == TextToSpeech.ERROR) {
-                                fail("Android could not start $voiceLanguage narration synthesis. Check the default TTS engine and installed voice.")
-                            }
-                        } catch (e: Exception) {
-                            fail(e.message ?: "Could not initialize Android text-to-speech.")
-                        }
-                    }
-                }
-            } catch (e: Exception) {
-                fail(e.message ?: "Could not start the Android text-to-speech engine.")
-            }
+        } catch (e: Exception) {
+            cleanup(audioFile, images)
+            videoFile.delete()
+            callback(null, "Gemini narration could not be generated or validated: " + (e.message ?: "unknown TTS error"))
         }
     }
 
@@ -212,7 +163,10 @@ class ShortVideoRenderer(context: Context) {
         try {
             val videoItems = images.mapIndexed { index, file ->
                 val item = MediaItem.Builder().setUri(Uri.fromFile(file)).setImageDurationMs(seconds[index] * 1000L).build()
-                EditedMediaItem.Builder(item).setFrameRate(30).build()
+                EditedMediaItem.Builder(item)
+                    .setFrameRate(30)
+                    .setEffects(Effects(emptyList(), listOf(CinematicMotionEffect.create(seconds[index] * 1000L, index))))
+                    .build()
             }
             val videoSequence = EditedMediaItemSequence.withVideoFrom(videoItems)
             val audioMediaItem = MediaItem.Builder()
@@ -247,7 +201,7 @@ class ShortVideoRenderer(context: Context) {
                             } else if (!hasAudio || !hasVideo) {
                                 output.delete()
                                 callback(null, "Rendered MP4 is missing its narration audio or video track.")
-                            } else callback(output, "Verified MP4 under 40 seconds with narration audio, scene captions and five original illustrated scenes.")
+                            } else callback(output, "Verified MP4 under 40 seconds with Gemini narration, scene captions and five distinct licensed photographs.")
                         } catch (e: Exception) { output.delete(); callback(null, e.message ?: "Could not verify exported video.") }
                     }
                     override fun onError(composition: Composition, exportResult: ExportResult, exportException: ExportException) {
@@ -256,6 +210,20 @@ class ShortVideoRenderer(context: Context) {
                 }).build()
             transformer.start(composition, output.absolutePath)
         } catch (e: Exception) { output.delete(); callback(null, e.message ?: "Video rendering could not start.") }
+    }
+
+    private fun appendVisualCredits(output: JSONObject, assets: JSONArray) {
+        val credits = (0 until assets.length()).mapNotNull { index ->
+            assets.optJSONObject(index)?.optString("attributionText")?.takeIf { !it.isNullOrBlank() }
+        }.distinct().map { it.take(360) }
+        if (credits.isNotEmpty()) {
+            val existing = output.optString("description").trim()
+            if (!existing.contains("Visual credits (Wikimedia Commons)")) {
+                val creditBlock = "Visual credits (Wikimedia Commons):\n" + credits.joinToString("\n")
+                val mainText = existing.take((4400 - creditBlock.length - 2).coerceAtLeast(0))
+                output.put("description", (mainText + "\n\n" + creditBlock).trim())
+            }
+        }
     }
 
     private fun fitSceneDurations(original: List<Int>, targetSeconds: Int): List<Int> {
@@ -320,7 +288,7 @@ class ShortVideoRenderer(context: Context) {
     }
 
     private fun drawWrapped(canvas: Canvas, text: String, x: Float, startY: Float, maxWidth: Float, paint: Paint, lineHeight: Float, maxLines: Int) {
-        val words = text.replace("\\n", " ").split(Regex("\\s+"))
+        val words = text.replace("\n", " ").split(Regex("\\s+"))
         var line = ""
         var y = startY
         var count = 0

@@ -13,6 +13,7 @@ internal object MediaLicenseGate {
         val retrievedAt: String,
         val licenseName: String,
         val licenseVersion: String,
+        val licenseUrl: String,
         val commercialUse: Boolean,
         val modificationsAllowed: Boolean,
         val attributionRequired: Boolean,
@@ -38,6 +39,22 @@ internal object MediaLicenseGate {
             ).filter { it.second.isBlank() }.map { it.first }
             if (missing.isNotEmpty()) {
                 return Result(false, index, "Media asset ${index + 1} is missing provenance: ${missing.joinToString()}.")
+            }
+            if (asset.provider != "Wikimedia Commons" ||
+                !asset.sourceUrl.startsWith("https://commons.wikimedia.org/wiki/File:", ignoreCase = true) ||
+                !asset.assetId.startsWith("File:", ignoreCase = true)) {
+                return Result(false, index, "Media asset ${index + 1} is not a traceable Wikimedia Commons file.")
+            }
+            val allowedLicense = when (asset.licenseName) {
+                "CC0 1.0" -> asset.licenseVersion == "1.0" &&
+                    asset.licenseUrl.startsWith("https://creativecommons.org/publicdomain/zero/1.0")
+                "CC BY 4.0" -> asset.licenseVersion == "4.0" && asset.attributionRequired &&
+                    asset.licenseUrl.startsWith("https://creativecommons.org/licenses/by/4.0")
+                "Public domain" -> asset.licenseVersion == "Public Domain"
+                else -> false
+            }
+            if (!allowedLicense) {
+                return Result(false, index, "Media asset ${index + 1} uses an unsupported or incompatible license.")
             }
             if (!asset.sourceUrl.startsWith("https://", ignoreCase = true)) {
                 return Result(false, index, "Media asset ${index + 1} has no secure source URL.")
@@ -69,6 +86,7 @@ internal object MediaLicenseGate {
                 retrievedAt = item.optString("retrievedAt"),
                 licenseName = item.optString("licenseName"),
                 licenseVersion = item.optString("licenseVersion"),
+                licenseUrl = item.optString("licenseUrl"),
                 commercialUse = item.optBoolean("commercialUse", false),
                 modificationsAllowed = item.optBoolean("modificationsAllowed", false),
                 attributionRequired = item.optBoolean("attributionRequired", true),

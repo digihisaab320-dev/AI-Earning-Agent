@@ -1,5 +1,6 @@
 import { routeUserAuth, authenticateUser, sessionRejectionCode, loadUserProviderCredential, encryptUserProviderCredential } from "./auth.js";
 import { reserveUniqueContent } from "./duplicateGuard.js";
+import { searchCommonsSceneVisuals } from "./commonsVisuals.js";
 import { routePublishing } from "./publishing.js";
 import { inspectProductZip } from "./productExport.js";
 import { oauthConnectPage } from "./oauthConnectPage.js";
@@ -38,7 +39,7 @@ function shouldWaitForQuotaReset(task, localDate) {
 }
 
 const DEFAULT_SHORTS_PREFERENCES = Object.freeze({ videoMode: "shorts", durationSeconds: 30, longDurationMinutes: 5, categoryDescription: "Educational facts, science, history and technology explained simply.", language: "English" });
-const SHORTS_LANGUAGES = new Set(["Urdu", "English", "Hindi"]);
+const SHORTS_LANGUAGES = new Set(["English", "Hindi"]);
 export function shortsScriptWordBounds(durationSeconds) {
   const seconds = Number(durationSeconds);
   if (!Number.isInteger(seconds) || seconds < 5 || seconds > 39) throw new Error("SHORTS_DURATION_MUST_BE_5_TO_39_SECONDS");
@@ -82,7 +83,7 @@ function normalizeShortsPreferences(value) {
 async function loadShortsPreferences(env, userId) {
   if (!userId) return { ...DEFAULT_SHORTS_PREFERENCES };
   const row = await env.DB.prepare("SELECT s.duration_seconds,s.category_description,s.language,COALESCE(v.video_mode,'shorts') AS video_mode,COALESCE(v.long_duration_minutes,5) AS long_duration_minutes FROM user_shorts_preferences s LEFT JOIN user_youtube_video_preferences v ON v.user_id=s.user_id WHERE s.user_id=?").bind(userId).first();
-  return row ? { videoMode: row.video_mode, durationSeconds: Number(row.duration_seconds), longDurationMinutes: Number(row.long_duration_minutes), categoryDescription: row.category_description, language: row.language } : { ...DEFAULT_SHORTS_PREFERENCES };
+  return row ? { videoMode: row.video_mode, durationSeconds: Number(row.duration_seconds), longDurationMinutes: Number(row.long_duration_minutes), categoryDescription: row.category_description, language: SHORTS_LANGUAGES.has(row.language) ? row.language : "English" } : { ...DEFAULT_SHORTS_PREFERENCES };
 }
 
 function nextStudioInSequence(current) {
@@ -326,6 +327,20 @@ async function callModel(env, prompt, maxTokens = 5000, userId = null) {
   }
   throw new Error("AI_PROVIDER_NOT_CONFIGURED");
 }
+function sceneVisualBriefsAreSpecific(scenes) {
+  if (!Array.isArray(scenes) || scenes.length < 5 || scenes.length > 12) return false;
+  const normalized = [];
+  for (const scene of scenes) {
+    const brief = safeText(scene?.visualBrief, 500);
+    const words = brief.match(/[A-Za-z0-9]+/g) || [];
+    if (words.length < 14 || /\b(icon|vector|gradient|text card|title card|logo|generic abstract|infographic|symbol-only|illustration|cartoon|graphic design|flat design)\b/i.test(brief)) return false;
+    const key = brief.toLowerCase().replace(/\bscene\s+\d+\b/g, "").replace(/[^a-z0-9]+/g, "");
+    if (!key || normalized.includes(key)) return false;
+    normalized.push(key);
+  }
+  return true;
+}
+
 function longVideoValidationFailure(reason) {
   const detail = safeText(reason || "unspecified_validation_failure", 120);
   return new Error("LONG_VIDEO_OUTPUT_INCOMPLETE_OR_INVALID_DURATION:" + detail);
@@ -339,6 +354,7 @@ export function normalizeLongVideoOutput(value, durationMinutes) {
   const scenes = value.scenes.map(scene => ({ ...scene, seconds: Number(scene?.seconds),
     voiceover: safeText(scene?.voiceover, 5000), caption: safeText(scene?.caption, 180), visualBrief: safeText(scene?.visualBrief, 500) }));
   const invalidScene = scenes.findIndex(scene => !scene.voiceover || !scene.caption || !scene.visualBrief || scene.voiceover.split(/\s+/).filter(Boolean).length < 20);
+  if (!sceneVisualBriefsAreSpecific(scenes)) throw longVideoValidationFailure("scene_visual_briefs_not_specific_or_repeated");
   if (invalidScene >= 0) {
     const scene = scenes[invalidScene];
     const reason = !scene.voiceover ? "scene_" + (invalidScene + 1) + "_voiceover_missing" :
@@ -464,7 +480,7 @@ function validateOutput(studio, value, shortPreferences = null, topicHint = "", 
         !safeText(value.description, 4500) || !safeText(value.thumbnailBrief, 500) || !chaptersValid ||
         !Array.isArray(value.hashtags) || value.hashtags.length < 3 ||
         !Array.isArray(value.scenes) || value.scenes.length < 8 || value.scenes.length > 12 ||
-        sceneSeconds !== expectedSeconds ||
+        sceneSeconds !== expectedSeconds || !sceneVisualBriefsAreSpecific(value.scenes) ||
         value.scenes.some(scene => !Number.isInteger(Number(scene.seconds)) || Number(scene.seconds) < 10 ||
           !safeText(scene.visualBrief, 500) || !safeText(scene.caption, 180) ||
           safeText(scene.voiceover, 5000).split(/\s+/).filter(Boolean).length < 20)) {
@@ -487,6 +503,7 @@ function validateOutput(studio, value, shortPreferences = null, topicHint = "", 
         !Array.isArray(value.hashtags) || value.hashtags.length < 3 ||
         !Array.isArray(value.scenes) || value.scenes.length !== 5 || sceneSeconds < 5 || sceneSeconds >= 40 ||
         (shortPreferences && sceneSeconds !== shortPreferences.durationSeconds) ||
+        !sceneVisualBriefsAreSpecific(value.scenes) ||
         value.scenes.some(scene => !Number.isInteger(Number(scene.seconds)) || Number(scene.seconds) < 1 ||
           !safeText(scene.visualBrief, 500) || !safeText(scene.caption, 180))) {
       throw new Error("SHORTS_OUTPUT_INCOMPLETE_OR_INVALID_DURATION");
@@ -577,9 +594,9 @@ async function generateJob(env, job) {
       const preferredSceneCount = 10;
       const targetWordsPerScene = Math.ceil(((bounds.min + bounds.max) / 2) / preferredSceneCount);
       const minimumWordsPerScene = Math.ceil(bounds.min / preferredSceneCount);
-      prompt = common + "\nCreate ONE original YouTube long-form video for this saved channel brief: " + shortPreferences.categoryDescription + ". Research the topic carefully using supplied sources; regional trends are discovery signals only, not proof of demand. If evidence is weak, choose a useful evergreen educational angle and disclose limitations. Output language MUST be " + shortPreferences.language + ". Target duration MUST be exactly " + shortPreferences.longDurationMinutes + " minutes (" + durationSeconds + " seconds). Create a complete, coherent narration with substantial explanations, examples and transitions; never return a short outline or compressed summary. Prefer exactly 10 scenes. Aim for about " + targetWordsPerScene + " natural narration words per scene and never fewer than " + minimumWordsPerScene + " words per scene; the combined scene voiceovers MUST independently total " + bounds.min + "–" + bounds.max + " words. JSON fields: format='youtube_long',title,summary,topic,script,description,hashtags(array),language,thumbnailBrief,chapters(array of 4-8 {title,startSeconds}),scenes(array of 8-12 {seconds,visualBrief,caption,voiceover}),factChecks(array),sourceSuggestions(array of real source URLs or empty),limitations(array). The script field must exactly match all scene voiceovers combined. Scene seconds must sum to exactly " + durationSeconds + ". Do not invent sources, statistics or quotations. No copyrighted characters, clips, music or copied scripts.";
+      prompt = common + "\nCreate ONE original YouTube long-form video for this saved channel brief: " + shortPreferences.categoryDescription + ". Research the topic carefully using supplied sources; regional trends are discovery signals only, not proof of demand. If evidence is weak, choose a useful evergreen educational angle and disclose limitations. Output language MUST be " + shortPreferences.language + ". Target duration MUST be exactly " + shortPreferences.longDurationMinutes + " minutes (" + durationSeconds + " seconds). Create a complete, coherent narration with substantial explanations, examples and transitions; never return a short outline or compressed summary. Design for viewer retention without clickbait: open with a vivid cold-open moment and a clear central question, establish why it matters, build a logical story arc with escalating discoveries and concrete examples, introduce a meaningful curiosity beat or new piece of information in every scene, vary sentence rhythm and scene energy, resolve the opening question with a satisfying evidence-based payoff, and end with a concise useful takeaway. Remove filler, repeated explanations and long generic introductions. Every scene must move the story forward. Prefer exactly 10 scenes. Aim for about " + targetWordsPerScene + " natural narration words per scene and never fewer than " + minimumWordsPerScene + " words per scene; the combined scene voiceovers MUST independently total " + bounds.min + "–" + bounds.max + " words. JSON fields: format='youtube_long',title,summary,topic,script,description,hashtags(array),language,thumbnailBrief,chapters(array of 4-8 {title,startSeconds}),scenes(array of 8-12 {seconds,visualBrief,caption,voiceover}),factChecks(array),sourceSuggestions(array of real source URLs or empty),limitations(array). The script field must exactly match all scene voiceovers combined. Scene seconds must sum to exactly " + durationSeconds + ". For every scene, visualBrief MUST be an ENGLISH 20–35 word searchable documentary-photo brief (write it in English even when narration is Hindi), naming one concrete real-world subject and action, specific setting, time/light, camera framing and visible background. Every scene must describe a different photographable moment with concrete search terms. Never request icons, vector art, gradients, generic abstract symbols, screenshots, logos or text panels. Do not invent sources, statistics or quotations. No copyrighted characters, clips, music or copied scripts.";
     } else if (job.studio === "shorts") {
-      prompt = common + "\nCreate ONE original YouTube Short for this saved channel brief: " + shortPreferences.categoryDescription + ". Treat this brief as the channel niche and apply it to every topic; use the localized shorts_category_research article results as the primary topic-specific research, cross-check claims against trustworthy sources, and use localized category articles as primary research, use regional trends only as secondary discovery signals, and treat broader news as general discovery rather than trend evidence. If category research is unavailable or empty, choose a cautious evergreen topic and disclose that limitation rather than pretending it was researched. Output language MUST be " + shortPreferences.language + " (natural native-language script, captions, hook, description and voiceover; do not mix languages except proper nouns). Target duration MUST be exactly " + shortPreferences.durationSeconds + " seconds, strictly below 40 seconds. JSON fields: title,summary,topic,hook,script,description,hashtags(array),language,scenes(array of 5 objects with seconds,visualBrief,caption,voiceover),factChecks(array),sourceSuggestions(array of real source URLs or empty),limitations(array). Script word count must be between " + shortsScriptWordBounds(shortPreferences.durationSeconds).min + " and " + shortsScriptWordBounds(shortPreferences.durationSeconds).max + " words, paced for natural narration; scene seconds must sum to exactly " + shortPreferences.durationSeconds + " seconds. No copyrighted characters, clips, music or copied scripts.";
+      prompt = common + "\nCreate ONE original YouTube Short for this saved channel brief: " + shortPreferences.categoryDescription + ". Treat this brief as the channel niche and apply it to every topic; use the localized shorts_category_research article results as the primary topic-specific research, cross-check claims against trustworthy sources, and use localized category articles as primary research, use regional trends only as secondary discovery signals, and treat broader news as general discovery rather than trend evidence. If category research is unavailable or empty, choose a cautious evergreen topic and disclose that limitation rather than pretending it was researched. Output language MUST be " + shortPreferences.language + " (natural native-language script, captions, hook, description and voiceover; do not mix languages except proper nouns). Target duration MUST be exactly " + shortPreferences.durationSeconds + " seconds, strictly below 40 seconds. JSON fields: title,summary,topic,hook,script,description,hashtags(array),language,scenes(array of 5 objects with seconds,visualBrief,caption,voiceover),factChecks(array),sourceSuggestions(array of real source URLs or empty),limitations(array). Script word count must be between " + shortsScriptWordBounds(shortPreferences.durationSeconds).min + " and " + shortsScriptWordBounds(shortPreferences.durationSeconds).max + " words, paced for natural narration. Start with an immediate curiosity-driven hook in the first sentence, create an unanswered question or surprising contrast, deliver a fresh reveal or useful fact in each scene, avoid filler and repeated points, and finish with a clear payoff that rewards watching; no misleading clickbait. Scene seconds must sum to exactly " + shortPreferences.durationSeconds + " seconds. For every scene, visualBrief MUST be an ENGLISH 20–35 word searchable documentary-photo brief (write it in English even when narration is Hindi) naming one concrete real-world subject and action, specific setting, time/light, camera framing and visible background. Every scene must describe a different photographable moment with concrete search terms. Never request icons, vector art, gradients, generic abstract symbols, screenshots, logos or text panels. No copyrighted characters, clips, music or copied scripts.";
     } else if (job.studio === "book") {
       prompt = common + `\nCreate a book around this selected opportunity: "${topic}". Use regional trend signals only when present; broader news is discovery research, not regional trend evidence or proof of demand. If only evergreen fallback ideas are available, create a useful evergreen practical ebook and clearly disclose that live trend evidence was unavailable. Do not claim proven demand. Create a complete concise original practical ebook package with 4-6 substantial chapters, each body at least 700 words, clear actionable content, examples, conclusion, glossary if useful, and sourceNotes containing only verifiable source URLs or explicit "needs manual verification". JSON fields: title,summary,subtitle,audience,positioning,chapters(array title/body),description,keywords(array),sourceNotes(array),limitations(array). Catalog signals: ${JSON.stringify(books)}`;
     } else {
@@ -1390,7 +1407,98 @@ async function getGeminiQuotaMonitor(env, userId) {
     note: "Quota is shared by API keys belonging to the same Google Cloud project; this endpoint cannot identify whether different accounts use separate projects."
   };
 }
+const GEMINI_TTS_MODEL = "gemini-3.8-flash-tts";
+const GEMINI_TTS_LANGUAGES = new Set(["English", "Hindi"]);
+export function validateGeminiTtsLanguage(language) {
+  const value = safeText(language, 20);
+  if (!GEMINI_TTS_LANGUAGES.has(value)) throw new Error("NARRATION_LANGUAGE_UNSUPPORTED");
+  return value;
+}
+const GEMINI_TTS_VOICES = new Set(["Zephyr","Puck","Charon","Kore","Fenrir","Leda","Orus","Aoede","Callirrhoe","Autonoe","Enceladus","Iapetus","Umbriel","Algieba","Despina","Erinome","Algenib","Rasalgethi","Laomedeia","Achernar","Alnilam","Schedar","Gacrux","Pulcherrima","Achird","Zubenelgenubi","Vindemiatrix","Sadachbia","Sadaltager","Sulafat"]);
+
+export async function requestGeminiTtsAudio(apiKey, text, voice = "Kore", style = "Natural, warm, conversational narrator; varied emphasis and clear pacing.") {
+  const transcript = String(text || "").trim();
+  if (!apiKey || typeof apiKey !== "string") throw new Error("AI_PROVIDER_NOT_CONFIGURED");
+  if (!transcript || transcript.length > 5000) throw new Error("NARRATION_TEXT_MUST_BE_1_TO_5000_CHARACTERS");
+  if (!GEMINI_TTS_VOICES.has(voice)) throw new Error("NARRATION_VOICE_UNSUPPORTED");
+  const delivery = safeText(style, 160) || "Natural, warm, conversational narrator; varied emphasis and clear pacing.";
+  const response = await fetch("https://generativelanguage.googleapis.com/v1beta/interactions", {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-goog-api-key": apiKey },
+    body: JSON.stringify({
+      model: GEMINI_TTS_MODEL,
+      input: [{ type: "user_input", content: [{
+        type: "text",
+        text: transcript,
+        annotations: [{ type: "speech_metadata", style: delivery }]
+      }]}],
+      response_format: { type: "audio" },
+      generation_config: { speech_config: [{ voice }] }
+    })
+  });
+  if (!response.ok) {
+    const status = response.status;
+    throw new Error(status === 401 || status === 403 ? "NARRATION_PROVIDER_AUTH_OR_FREE_TIER_UNAVAILABLE" :
+      status === 429 ? "NARRATION_FREE_TIER_QUOTA_EXCEEDED" :
+      "NARRATION_PROVIDER_REQUEST_FAILED_" + status);
+  }
+  const payload = await response.json();
+  const audio = payload.output_audio?.data ||
+    [...(payload.steps || [])].reverse().flatMap(step => step.content || []).find(part => part.type === "audio" && part.data)?.data;
+  if (typeof audio !== "string" || audio.length < 100 || audio.length > 8_000_000) {
+    throw new Error("NARRATION_AUDIO_MISSING_OR_TOO_LARGE");
+  }
+  return { audioBase64: audio, mimeType: "audio/wav", model: GEMINI_TTS_MODEL, voice };
+}
+
+async function generateUserNarration(env, userId, body) {
+  const text = typeof body?.text === "string" ? body.text.trim() : "";
+  if (!text || text.length > 5000) throw new Error("NARRATION_TEXT_MUST_BE_1_TO_5000_CHARACTERS");
+  const language = validateGeminiTtsLanguage(body?.language);
+  const voice = GEMINI_TTS_VOICES.has(body?.voice) ? body.voice : "Kore";
+  const style = safeText(body?.style || "Natural, warm, conversational narrator; varied emphasis and clear pacing.", 160);
+  const configured = await loadUserProviderCredential(env, userId);
+  const credential = [configured.primary, configured.fallback].find(item => item?.provider === "gemini");
+  if (!credential) throw new Error("AI_PROVIDER_NOT_CONFIGURED");
+  return requestGeminiTtsAudio(credential.apiKey, text, voice, style);
+}
+
 async function handleUserApi(request, env, url, user) {
+  if (url.pathname === "/v2/scene-visuals" && request.method === "POST") {
+    let body;
+    try {
+      const raw = await request.text();
+      if (new TextEncoder().encode(raw).byteLength > 8192) return json({ error: "BODY_TOO_LARGE" }, 413);
+      body = JSON.parse(raw);
+    } catch { return json({ error: "INVALID_JSON" }, 400); }
+    try {
+      const result = await searchCommonsSceneVisuals(body?.scenes);
+      return json(result);
+    } catch (error) {
+      const code = safeText(error?.message || "SCENE_VISUAL_SEARCH_FAILED", 120);
+      const status = code === "SCENE_VISUAL_BRIEFS_INVALID" ? 400 : 502;
+      return json({ error: code, visualsReady: false }, status);
+    }
+  }
+  if (url.pathname === "/v2/narration" && request.method === "POST") {
+    let body;
+    try {
+      const raw = await request.text();
+      if (new TextEncoder().encode(raw).byteLength > 8192) return json({ error: "BODY_TOO_LARGE" }, 413);
+      body = JSON.parse(raw);
+    } catch { return json({ error: "INVALID_JSON" }, 400); }
+    try {
+      const result = await generateUserNarration(env, user.id, body);
+      return json(result);
+    } catch (error) {
+      const code = safeText(error?.message || "NARRATION_GENERATION_FAILED", 120);
+      const status = code === "AI_PROVIDER_NOT_CONFIGURED" ? 503 :
+        code === "NARRATION_TEXT_MUST_BE_1_TO_5000_CHARACTERS" || code === "NARRATION_VOICE_UNSUPPORTED" ? 400 :
+        code.includes("QUOTA_EXCEEDED") ? 429 :
+        code.includes("AUTH_OR_FREE_TIER_UNAVAILABLE") ? 403 : 502;
+      return json({ error: code }, status);
+    }
+  }
   if (url.pathname === "/v2/shorts/preferences" && request.method === "GET") {
     const preferences = await loadShortsPreferences(env, user.id);
     const row = await env.DB.prepare("SELECT updated_at FROM user_shorts_preferences WHERE user_id=?").bind(user.id).first();

@@ -3,6 +3,20 @@ import assert from "node:assert/strict";
 import { validateOutput, normalizeShortsPreferences, parseShortsCategoryResearch, shortsScriptWordBounds, longVideoScriptWordBounds } from "../src/index.js";
 
 const words = (count) => Array.from({ length: count }, (_, i) => "useful" + i).join(" ");
+const photoBrief = (index) => [
+  "Documentary photograph of a scientist examining a glass beaker in a bright research laboratory, soft window light, medium close-up, detailed instruments behind.",
+  "Wide documentary photograph of solar panels stretching across a dry desert plain at sunrise, warm side lighting, distant mountains visible behind.",
+  "Close-up documentary photograph of a technician assembling a microchip on an anti-static bench, cool laboratory lighting, precision tools in the background.",
+  "Aerial documentary photograph of a coastal city skyline at blue hour, glowing streetlights, reflective water and layered buildings in the distance.",
+  "Documentary photograph of a farmer testing soil beside young crops in a green field, golden morning light, wide rural landscape behind.",
+  "A close-up photograph of a human hand holding a weathered paper map beside a compass on a wooden table, warm directional light.",
+  "Documentary photograph of a doctor studying a medical scan on a monitor in a modern clinic, balanced cool light, equipment visible behind.",
+  "Wide documentary photograph of an old stone observatory beneath a clear night sky, telescope aimed upward, moonlight and stars above.",
+  "Documentary photograph of a busy train station with commuters crossing the platform, natural daylight, dynamic wide-angle camera framing and architecture.",
+  "Close-up documentary photograph of a glass recycling worker sorting clear bottles on a conveyor, bright industrial light, machinery visible behind.",
+  "Documentary photograph of a student building a small robot at a classroom workbench, warm daylight, wires and tools arranged nearby.",
+  "Wide documentary photograph of a mountain river flowing past a hydroelectric dam, misty morning light, forested slopes and water visible."
+][index % 12];
 
 function shortDraft() {
   return {
@@ -13,7 +27,7 @@ function shortDraft() {
     description: "An original short explaining a useful science fact.",
     hashtags: ["#science", "#knowledge", "#shorts"],
     scenes: Array.from({ length: 5 }, (_, i) => ({
-      seconds: 6, visualBrief: "Original abstract scene " + i, caption: "Scene " + i
+      seconds: 6, visualBrief: photoBrief(i), caption: "Scene " + i
     }))
   };
 }
@@ -48,12 +62,24 @@ test("accepts complete Shorts packages with durations below 40 seconds", () => {
   assert.equal(result.title, "A useful science fact");
   const shorter = shortDraft();
   shorter.script = words(12);
-  shorter.scenes = Array.from({ length: 5 }, (_, i) => ({ seconds: 1, visualBrief: "Scene " + i, caption: "Scene " + i }));
+  shorter.scenes = Array.from({ length: 5 }, (_, i) => ({ seconds: 1, visualBrief: photoBrief(i), caption: "Scene " + i }));
   assert.equal(validateOutput("shorts", shorter).title, "A useful science fact");
   const atForty = shortDraft();
   atForty.scenes[4].seconds = 16;
   assert.throws(() => validateOutput("shorts", atForty), /SHORTS_OUTPUT_INCOMPLETE_OR_INVALID_DURATION/);
 });
+test("rejects repeated or generic icon-style scene visuals", () => {
+  const repeated = shortDraft();
+  repeated.scenes[1].visualBrief = repeated.scenes[0].visualBrief;
+  assert.throws(() => validateOutput("shorts", repeated), /SHORTS_OUTPUT_INCOMPLETE_OR_INVALID_DURATION/);
+  const generic = shortDraft();
+  generic.scenes[1].visualBrief = "A simple vector icon on a soft gradient background with a generic symbol and no real photographic subject.";
+  assert.throws(() => validateOutput("shorts", generic), /SHORTS_OUTPUT_INCOMPLETE_OR_INVALID_DURATION/);
+  const nonEnglish = shortDraft();
+  nonEnglish.scenes[2].visualBrief = "एक किसान सुबह खेत में मिट्टी की जाँच कर रहा है और पीछे हरे पौधे दिखाई दे रहे हैं।";
+  assert.throws(() => validateOutput("shorts", nonEnglish), /SHORTS_OUTPUT_INCOMPLETE_OR_INVALID_DURATION/);
+});
+
 test("rejects Shorts with insufficient narration or invalid scene duration", () => {
   const short = shortDraft();
   short.script = words(5);
@@ -103,18 +129,19 @@ test("requires two distinct file formats", () => {
   assert.throws(() => validateOutput("product", sameFormat), /PRODUCT_REQUIRES_TWO_DISTINCT_FORMATS/);
 });
 
-test("Shorts preferences accept only supported languages and durations below 40 seconds", () => {
+test("Shorts preferences accept only free-TTS-supported languages and durations below 40 seconds", () => {
   assert.deepEqual(normalizeShortsPreferences({
     durationSeconds: 24,
-    categoryDescription: "Urdu science facts for curious learners",
-    language: "Urdu"
+    categoryDescription: "Hindi science facts for curious learners",
+    language: "Hindi"
   }), {
     videoMode: "shorts",
     durationSeconds: 24,
     longDurationMinutes: 5,
-    categoryDescription: "Urdu science facts for curious learners",
-    language: "Urdu"
+    categoryDescription: "Hindi science facts for curious learners",
+    language: "Hindi"
   });
+  assert.throws(() => normalizeShortsPreferences({ durationSeconds: 24, categoryDescription: "Urdu science facts", language: "Urdu" }), /SHORTS_LANGUAGE_NOT_SUPPORTED/);
   assert.throws(() => normalizeShortsPreferences({ durationSeconds: 40, categoryDescription: "Science facts", language: "English" }), /SHORTS_DURATION_MUST_BE_5_TO_39_SECONDS/);
   assert.throws(() => normalizeShortsPreferences({ durationSeconds: 20, categoryDescription: "Science facts", language: "Arabic" }), /SHORTS_LANGUAGE_NOT_SUPPORTED/);
   assert.throws(() => normalizeShortsPreferences({ durationSeconds: 20, categoryDescription: "x", language: "Hindi" }), /SHORTS_CATEGORY_DESCRIPTION_REQUIRED/);
@@ -126,7 +153,7 @@ test("Shorts output must match the account's saved target duration", () => {
   const preferences = { durationSeconds: 25, categoryDescription: "History stories explained simply", language: "Hindi" };
   const draft = shortDraft();
   draft.script = words(60);
-  draft.scenes = Array.from({ length: 5 }, (_, i) => ({ seconds: 5, visualBrief: "Scene " + i, caption: "दृश्य " + i }));
+  draft.scenes = Array.from({ length: 5 }, (_, i) => ({ seconds: 5, visualBrief: photoBrief(i), caption: "दृश्य " + i }));
   assert.equal(validateOutput("shorts", draft, preferences).title, "A useful science fact");
   draft.scenes[4].seconds = 6;
   assert.throws(() => validateOutput("shorts", draft, preferences), /SHORTS_OUTPUT_INCOMPLETE_OR_INVALID_DURATION/);
@@ -151,7 +178,7 @@ test("Shorts narration word limits scale with the selected duration", () => {
   assert.deepEqual(shortsScriptWordBounds(39), { min: 59, max: 124 });
   const tooLongForFiveSeconds = shortDraft();
   tooLongForFiveSeconds.script = words(17);
-  tooLongForFiveSeconds.scenes = Array.from({ length: 5 }, (_, i) => ({ seconds: 1, visualBrief: "Scene " + i, caption: "Scene " + i }));
+  tooLongForFiveSeconds.scenes = Array.from({ length: 5 }, (_, i) => ({ seconds: 1, visualBrief: photoBrief(i), caption: "Scene " + i }));
   assert.throws(() => validateOutput("shorts", tooLongForFiveSeconds), /SHORTS_OUTPUT_INCOMPLETE_OR_INVALID_DURATION/);
 });
 
@@ -184,7 +211,7 @@ test("long-form YouTube drafts require a full narrated 16:9 scene plan, chapters
     thumbnailBrief: "A bright split-screen brain and book illustration.",
     chapters: Array.from({ length: 5 }, (_, i) => ({ title: "Chapter " + i, startSeconds: i * 60 })),
     scenes: Array.from({ length: 10 }, (_, i) => ({
-      seconds: 30, visualBrief: "Landscape scene " + i, caption: "Chapter point " + i, voiceover: sceneText
+      seconds: 30, visualBrief: photoBrief(i), caption: "Chapter point " + i, voiceover: sceneText
     }))
   };
   assert.throws(() => validateOutput("shorts", draft, preferences), /SHORTS_OUTPUT_INCOMPLETE_OR_INVALID_DURATION/);

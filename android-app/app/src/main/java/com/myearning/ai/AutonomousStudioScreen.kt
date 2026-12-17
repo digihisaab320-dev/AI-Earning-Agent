@@ -85,11 +85,45 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
                 if (studioKey == "shorts") {
                     val output = artifact.optJSONObject("output") ?: JSONObject()
                     if (output.optString("format") == "youtube_long") {
+                        // Restore the completed render and its photo-license credits after the Activity was closed.
+                        val saved = LongVideoRenderService.savedResult(context, job.id)
+                        val savedPath = saved?.optString("filePath").orEmpty()
+                        val savedFile = File(savedPath)
+                        val savedDescription = saved?.optString("description").orEmpty()
+                        val savedAssets = saved?.optJSONArray("mediaAssets")
+                        val sceneArray = output.optJSONArray("scenes")
+                        val expectedScenes = sceneArray?.length() ?: 0
+                        val expectedDurationMs = if (sceneArray == null) 0L else
+                            (0 until sceneArray.length()).sumOf { sceneArray.optJSONObject(it)?.optInt("seconds", 0)?.toLong() ?: 0L } * 1000L
+                        val savedMediaValid = try {
+                            android.media.MediaMetadataRetriever().run {
+                                try {
+                                    setDataSource(savedFile.absolutePath)
+                                    val duration = extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+                                    val hasVideo = extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_HAS_VIDEO) == "yes"
+                                    val hasAudio = extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO) == "yes"
+                                    hasVideo && hasAudio && duration in 300_000L..600_000L &&
+                                        duration >= expectedDurationMs * 88L / 100L && duration <= expectedDurationMs * 112L / 100L
+                                } finally { release() }
+                            }
+                        } catch (_: Exception) { false }
+                        if (saved?.optString("status") == "complete" && savedFile.isFile &&
+                            savedFile.length() > 300_000L && savedMediaValid &&
+                            savedDescription.contains("Visual credits (Wikimedia Commons)") &&
+                            savedAssets != null && savedAssets.length() == expectedScenes) {
+                            output.put("description", savedDescription)
+                            output.put("mediaAssets", savedAssets)
+                            output.put("visualsReady", true)
+                            preparedFiles = preparedFiles + (job.id to savedFile)
+                            preparationMessages = preparationMessages + (job.id to saved.optString("message"))
+                            preparingIds = preparingIds - job.id
+                            return@forEach
+                        }
                         // Long-form TTS and MP4 export run in a foreground service, not the Activity.
                         LongVideoRenderService.start(context, job.id, artifact)
                     } else {
                         executor.execute {
-                            ShortVideoRenderer(context).render(artifact) { file, result ->
+                            ShortVideoRenderer(context, api).render(artifact) { file, result ->
                                 android.os.Handler(android.os.Looper.getMainLooper()).post {
                                     preparingIds = preparingIds - job.id
                                     preparationMessages = preparationMessages + (job.id to result)
@@ -188,6 +222,7 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
         }
     }
 
+    val latestJobs by rememberUpdatedState(jobs)
     DisposableEffect(context) {
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
@@ -196,6 +231,21 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
                 val status = intent.getStringExtra(LongVideoRenderService.EXTRA_STATUS).orEmpty()
                 val result = intent.getStringExtra(LongVideoRenderService.EXTRA_MESSAGE).orEmpty()
                 val path = intent.getStringExtra(LongVideoRenderService.EXTRA_FILE_PATH).orEmpty()
+                val description = intent.getStringExtra(LongVideoRenderService.EXTRA_DESCRIPTION).orEmpty()
+                val mediaAssetsJson = intent.getStringExtra(LongVideoRenderService.EXTRA_MEDIA_ASSETS).orEmpty()
+                jobs = latestJobs.map { job ->
+                    if (job.id == id) {
+                        val output = job.artifact?.optJSONObject("output")
+                        if (output != null) {
+                            if (description.isNotBlank()) output.put("description", description)
+                            if (mediaAssetsJson.isNotBlank()) {
+                                try { output.put("mediaAssets", JSONArray(mediaAssetsJson)); output.put("visualsReady", true) }
+                                catch (_: Exception) { output.put("visualsReady", false) }
+                            }
+                        }
+                    }
+                    job
+                }
                 preparingIds = preparingIds - id
                 preparationMessages = preparationMessages + (id to result)
                 if (status == "complete" && path.isNotBlank()) {
@@ -231,12 +281,12 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
                             Slider(value = shortsDuration.toFloat(), onValueChange = { shortsDuration = it.toInt().coerceIn(5, 39); shortsPreferencesSaved = false }, valueRange = 5f..39f, steps = 33)
                             Text("Vertical 9:16 • Short script • captions • quick hook", style = MaterialTheme.typography.bodySmall)
                         }
-                        OutlinedTextField(value = shortsCategory, onValueChange = { shortsCategory = it.take(1000); shortsPreferencesSaved = false }, modifier = Modifier.fillMaxWidth(), label = { Text("Category / channel description") }, placeholder = { Text("Example: Urdu science facts, history mysteries, simple technology explainers…") }, minLines = 3, maxLines = 5)
+                        OutlinedTextField(value = shortsCategory, onValueChange = { shortsCategory = it.take(1000); shortsPreferencesSaved = false }, modifier = Modifier.fillMaxWidth(), label = { Text("Category / channel description") }, placeholder = { Text("Example: science facts, history mysteries, simple technology explainers…") }, minLines = 3, maxLines = 5)
                         Text("Video language", fontWeight = FontWeight.SemiBold)
                         Box {
                             OutlinedButton(onClick = { shortsLanguageExpanded = true }, modifier = Modifier.fillMaxWidth()) { Text(shortsLanguage) }
                             DropdownMenu(expanded = shortsLanguageExpanded, onDismissRequest = { shortsLanguageExpanded = false }) {
-                                listOf("Urdu", "English", "Hindi").forEach { language ->
+                                listOf("English", "Hindi").forEach { language ->
                                     DropdownMenuItem(text = { Text(language) }, onClick = { shortsLanguage = language; shortsLanguageExpanded = false; shortsPreferencesSaved = false })
                                 }
                             }
