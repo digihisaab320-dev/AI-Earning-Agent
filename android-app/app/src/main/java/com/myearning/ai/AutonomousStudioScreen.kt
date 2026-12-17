@@ -222,6 +222,7 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
         }
     }
 
+    val latestJobs by rememberUpdatedState(jobs)
     DisposableEffect(context) {
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
@@ -232,7 +233,7 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
                 val path = intent.getStringExtra(LongVideoRenderService.EXTRA_FILE_PATH).orEmpty()
                 val description = intent.getStringExtra(LongVideoRenderService.EXTRA_DESCRIPTION).orEmpty()
                 val mediaAssetsJson = intent.getStringExtra(LongVideoRenderService.EXTRA_MEDIA_ASSETS).orEmpty()
-                jobs = jobs.map { job ->
+                jobs = latestJobs.map { job ->
                     if (job.id == id) {
                         val output = job.artifact?.optJSONObject("output")
                         if (output != null) {
