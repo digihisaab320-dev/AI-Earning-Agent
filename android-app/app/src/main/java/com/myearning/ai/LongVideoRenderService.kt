@@ -50,7 +50,7 @@ class LongVideoRenderService : Service() {
                 .putExtra(EXTRA_STATUS, "busy")
                 .putExtra(EXTRA_MESSAGE, "Another long-video preview is already rendering. Please retry after it finishes.")
                 .putExtra(EXTRA_FILE_PATH, ""))
-            stopSelf(startId)
+            if (activeJobId == null) stopSelf(startId)
             return START_NOT_STICKY
         }
         activeJobId = jobId
