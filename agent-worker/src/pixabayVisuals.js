@@ -48,37 +48,43 @@ export async function searchPixabayScene(brief, sceneIndex, retrievedAt, env, fe
   if (!env?.PIXABAY_API_KEY || !env?.SCENE_VISUALS_BUCKET || !userId) return null;
   const terms = termsFor(brief);
   if (!terms) return null;
-  const cacheKey = "search-cache/pixabay/" + await sha256(terms.toLowerCase()) + ".json";
-  let payload = null;
-  const cached = await env.SCENE_VISUALS_BUCKET.get(cacheKey);
-  if (cached) {
-    try {
-      const entry = await cached.json();
-      if (entry?.cachedAt && Date.now() - Date.parse(entry.cachedAt) < 24 * 60 * 60 * 1000) payload = entry.payload;
-    } catch (_) { payload = null; }
-  }
-  if (!payload) {
-    const url = new URL(PIXABAY_API);
-    url.searchParams.set("key", env.PIXABAY_API_KEY);
-    url.searchParams.set("q", terms);
-    url.searchParams.set("image_type", "photo");
-    url.searchParams.set("safesearch", "true");
-    url.searchParams.set("editors_choice", "true");
-    url.searchParams.set("per_page", "20");
-    const response = await fetchImpl(url.toString(), { headers: { "Accept": "application/json" } });
-    if (response.status === 429) {
-      const error = new Error("PIXABAY_RATE_LIMITED"); error.retryAfterSeconds = 60; throw error;
+  let candidate = null;
+  for (const query of queryVariants(terms)) {
+    const cacheKey = "search-cache/pixabay/" + await sha256(query.toLowerCase()) + ".json";
+    let payload = null;
+    const cached = await env.SCENE_VISUALS_BUCKET.get(cacheKey);
+    if (cached) {
+      try {
+        const entry = await cached.json();
+        if (entry?.cachedAt && Date.now() - Date.parse(entry.cachedAt) < 24 * 60 * 60 * 1000) payload = entry.payload;
+      } catch (_) { payload = null; }
     }
-    if (!response.ok) throw new Error("PIXABAY_SEARCH_FAILED_" + response.status);
-    payload = await response.json();
-    await env.SCENE_VISUALS_BUCKET.put(cacheKey, JSON.stringify({ cachedAt: retrievedAt, payload }), {
-      httpMetadata: { contentType: "application/json", cacheControl: "public, max-age=86400" },
-      customMetadata: { provider: "Pixabay", cacheType: "search-results", cachedAt: retrievedAt }
-    });
+    if (!payload) {
+      const url = new URL(PIXABAY_API);
+      url.searchParams.set("key", env.PIXABAY_API_KEY);
+      url.searchParams.set("q", query);
+      url.searchParams.set("lang", "en");
+      url.searchParams.set("image_type", "photo");
+      url.searchParams.set("safesearch", "true");
+      // Do not restrict discovery to Editors' Choice: it can hide relevant,
+      // properly licensed images for less common narrative scenes.
+      url.searchParams.set("per_page", "20");
+      const response = await fetchImpl(url.toString(), { headers: { "Accept": "application/json" } });
+      if (response.status === 429) {
+        const error = new Error("PIXABAY_RATE_LIMITED"); error.retryAfterSeconds = 60; throw error;
+      }
+      if (!response.ok) throw new Error("PIXABAY_SEARCH_FAILED_" + response.status);
+      payload = await response.json();
+      await env.SCENE_VISUALS_BUCKET.put(cacheKey, JSON.stringify({ cachedAt: retrievedAt, payload }), {
+        httpMetadata: { contentType: "application/json", cacheControl: "public, max-age=86400" },
+        customMetadata: { provider: "Pixabay", cacheType: "search-results", cachedAt: retrievedAt }
+      });
+    }
+    const hits = Array.isArray(payload?.hits) ? payload.hits : [];
+    candidate = hits.map(hit => parseHit(hit, sceneIndex, retrievedAt))
+      .find(asset => asset && !seen.has(asset.assetId) && !seen.has(asset.imageUrl) && isRelevant(brief, asset));
+    if (candidate) break;
   }
-  const hits = Array.isArray(payload?.hits) ? payload.hits : [];
-  const candidate = hits.map(hit => parseHit(hit, sceneIndex, retrievedAt))
-    .find(asset => asset && !seen.has(asset.assetId) && !seen.has(asset.imageUrl) && isRelevant(brief, asset));
   if (!candidate) return null;
   const extensionHint = candidate.imageUrl.toLowerCase().includes(".png") ? "png" :
     candidate.imageUrl.toLowerCase().includes(".webp") ? "webp" : "jpg";
