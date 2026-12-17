@@ -170,56 +170,77 @@ class ShortVideoRenderer(context: Context, private val api: AgentApiClient) {
 
     @OptIn(UnstableApi::class)
     private fun exportVideo(audio: File, output: File, images: List<File>, seconds: List<Int>, targetDurationMs: Long, callback: (File?, String) -> Unit) {
-        try {
-            val videoItems = images.mapIndexed { index, file ->
-                val item = MediaItem.Builder().setUri(Uri.fromFile(file)).setImageDurationMs(seconds[index] * 1000L).build()
-                EditedMediaItem.Builder(item)
-                    .setFrameRate(30)
-                    .setEffects(Effects(emptyList(), listOf(CinematicMotionEffect.create(seconds[index] * 1000L, index))))
-                    .build()
-            }
-            val videoSequence = EditedMediaItemSequence.withVideoFrom(videoItems)
-            val audioMediaItem = MediaItem.Builder()
-                .setUri(Uri.fromFile(audio))
-                .setClippingConfiguration(
-                    MediaItem.ClippingConfiguration.Builder()
-                        .setEndPositionMs(targetDurationMs)
+        // Media3 Transformer is thread-confined to the application looper.
+        // All construction, listener delivery and start/stop interactions must
+        // therefore happen on the main thread, even when narration/render prep
+        // was performed by the background preview executor.
+        main.post {
+            try {
+                require(images.size == seconds.size && images.isNotEmpty()) { "Video scenes and timings do not match." }
+                val videoItems = images.mapIndexed { index, file ->
+                    val item = MediaItem.Builder().setUri(Uri.fromFile(file)).setImageDurationMs(seconds[index] * 1000L).build()
+                    EditedMediaItem.Builder(item)
+                        .setFrameRate(30)
+                        .setEffects(Effects(emptyList(), listOf(CinematicMotionEffect.create(seconds[index] * 1000L, index))))
                         .build()
-                )
-                .build()
-            val audioItem = EditedMediaItem.Builder(audioMediaItem).build()
-            val audioSequence = EditedMediaItemSequence.withAudioFrom(listOf(audioItem))
-            val composition = Composition.Builder(listOf(videoSequence, audioSequence)).build()
-            val transformer = Transformer.Builder(app)
-                .setVideoMimeType(MimeTypes.VIDEO_H264)
-                .setAudioMimeType(MimeTypes.AUDIO_AAC)
-                .addListener(object : Transformer.Listener {
-                    override fun onCompleted(composition: Composition, exportResult: ExportResult) {
-                        try {
-                            val retriever = MediaMetadataRetriever()
-                            retriever.setDataSource(output.absolutePath)
-                            val duration = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
-                            val hasAudio = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO) == "yes"
-                            val hasVideo = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_VIDEO) == "yes"
-                            retriever.release()
-                            if (!output.exists() || output.length() < 100_000L) {
+                }
+                val videoSequence = EditedMediaItemSequence.withVideoFrom(videoItems)
+                val audioMediaItem = MediaItem.Builder()
+                    .setUri(Uri.fromFile(audio))
+                    .setClippingConfiguration(
+                        MediaItem.ClippingConfiguration.Builder()
+                            .setEndPositionMs(targetDurationMs)
+                            .build()
+                    )
+                    .build()
+                val audioItem = EditedMediaItem.Builder(audioMediaItem).build()
+                val audioSequence = EditedMediaItemSequence.withAudioFrom(listOf(audioItem))
+                val composition = Composition.Builder(listOf(videoSequence, audioSequence)).build()
+                val transformer = Transformer.Builder(app)
+                    .setVideoMimeType(MimeTypes.VIDEO_H264)
+                    .setAudioMimeType(MimeTypes.AUDIO_AAC)
+                    .addListener(object : Transformer.Listener {
+                        override fun onCompleted(composition: Composition, exportResult: ExportResult) {
+                            try {
+                                val retriever = MediaMetadataRetriever()
+                                val duration: Long
+                                val hasAudio: Boolean
+                                val hasVideo: Boolean
+                                try {
+                                    retriever.setDataSource(output.absolutePath)
+                                    duration = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+                                    hasAudio = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO) == "yes"
+                                    hasVideo = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_VIDEO) == "yes"
+                                } finally {
+                                    retriever.release()
+                                }
+                                if (!output.exists() || output.length() < 100_000L) {
+                                    output.delete()
+                                    callback(null, "Rendered MP4 is unexpectedly small or empty.")
+                                } else if (duration !in (targetDurationMs - 500L)..(targetDurationMs + 500L) || duration >= 40_000L) {
+                                    output.delete()
+                                    callback(null, "Rendered video duration was ${duration}ms; it must match the selected scene timing and stay under 40 seconds.")
+                                } else if (!hasAudio || !hasVideo) {
+                                    output.delete()
+                                    callback(null, "Rendered MP4 is missing its narration audio or video track.")
+                                } else callback(output, "Verified MP4 under 40 seconds with Gemini narration, scene captions and five distinct licensed photographs.")
+                            } catch (e: Exception) {
                                 output.delete()
-                                callback(null, "Rendered MP4 is unexpectedly small or empty.")
-                            } else if (duration !in (targetDurationMs - 500L)..(targetDurationMs + 500L) || duration >= 40_000L) {
-                                output.delete()
-                                callback(null, "Rendered video duration was ${duration}ms; it must match the selected scene timing and stay under 40 seconds.")
-                            } else if (!hasAudio || !hasVideo) {
-                                output.delete()
-                                callback(null, "Rendered MP4 is missing its narration audio or video track.")
-                            } else callback(output, "Verified MP4 under 40 seconds with Gemini narration, scene captions and five distinct licensed photographs.")
-                        } catch (e: Exception) { output.delete(); callback(null, e.message ?: "Could not verify exported video.") }
-                    }
-                    override fun onError(composition: Composition, exportResult: ExportResult, exportException: ExportException) {
-                        output.delete(); callback(null, "Video rendering failed: " + (exportException.message ?: "device encoder error"))
-                    }
-                }).build()
-            transformer.start(composition, output.absolutePath)
-        } catch (e: Exception) { output.delete(); callback(null, e.message ?: "Video rendering could not start.") }
+                                callback(null, e.message ?: "Could not verify exported video.")
+                            }
+                        }
+
+                        override fun onError(composition: Composition, exportResult: ExportResult, exportException: ExportException) {
+                            output.delete()
+                            callback(null, "Video rendering failed: " + (exportException.message ?: "device encoder error"))
+                        }
+                    }).build()
+                transformer.start(composition, output.absolutePath)
+            } catch (e: Exception) {
+                output.delete()
+                callback(null, e.message ?: "Video rendering could not start.")
+            }
+        }
     }
 
     private fun appendVisualCredits(output: JSONObject, assets: JSONArray) {
