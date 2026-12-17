@@ -2,7 +2,7 @@ import { routeUserAuth, authenticateUser, sessionRejectionCode, loadUserProvider
 import { reserveUniqueContent } from "./duplicateGuard.js";
 import { searchCommonsSceneVisuals } from "./commonsVisuals.js";
 import { generateFluxSceneImage, fluxImageEngineLimits } from "./fluxImageEngine.js";
-import { submitHordeSceneImage, processHordeImageQueue, hordeImageEngineLimits } from "./hordeImageEngine.js";
+import { submitHordeSceneImage, processHordeImageQueue } from "./hordeImageEngine.js";
 import { routePublishing } from "./publishing.js";
 import { inspectProductZip } from "./productExport.js";
 import { oauthConnectPage } from "./oauthConnectPage.js";
