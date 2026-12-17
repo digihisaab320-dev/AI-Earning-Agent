@@ -42,6 +42,10 @@ internal object BudgetWorkbook {
             row(10, textCell("A10", "Savings goals remaining"), formulaCell("B10", "SUM('Savings Goals'!D4:D8)")),
             row(12, textCell("A12", "Enter your own amounts on the other sheets. Formula cells update in compatible spreadsheet apps."))
         )
+        val dashboardWithDataBars = dashboard.replace(
+            "</sheetData></worksheet>",
+            """</sheetData><conditionalFormatting sqref="B4:B10"><cfRule type="dataBar" priority="1"><dataBar><cfvo type="min"/><cfvo type="max"/><color rgb="FF4472C4"/></dataBar></cfRule></conditionalFormatting></worksheet>"""
+        )
         val budgetRows = mutableListOf<String>()
         budgetRows += row(1, textCell("A1", "MONTHLY INCOME & EXPENSE PLAN", 3))
         budgetRows += row(3, textCell("A3", "Category", 1), textCell("B3", "Planned", 1), textCell("C3", "Actual", 1), textCell("D3", "Variance", 1))
@@ -85,7 +89,7 @@ internal object BudgetWorkbook {
             "xl/workbook.xml" to """<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Dashboard" sheetId="1" r:id="rId1"/><sheet name="Monthly Budget" sheetId="2" r:id="rId2"/><sheet name="Savings Goals" sheetId="3" r:id="rId3"/><sheet name="Debt Tracker" sheetId="4" r:id="rId4"/><sheet name="Monthly Review" sheetId="5" r:id="rId5"/></sheets><calcPr calcMode="auto" fullCalcOnLoad="1" forceFullCalc="1"/></workbook>""",
             "xl/_rels/workbook.xml.rels" to """<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${(1..5).joinToString("") { """<Relationship Id="rId$it" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet$it.xml"/>""" }}<Relationship Id="rId6" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>""",
             "xl/styles.xml" to """<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="3"><font><sz val="11"/><name val="Aptos"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Aptos"/></font><font><b/><sz val="16"/><color rgb="FFFFFFFF"/><name val="Aptos Display"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF193B63"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="4"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"><alignment horizontal="center" vertical="center"/></xf><xf numFmtId="4" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"><alignment horizontal="right" vertical="center"/></xf><xf numFmtId="0" fontId="2" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"><alignment horizontal="left" vertical="center"/></xf></cellXfs></styleSheet>""",
-            "xl/worksheets/sheet1.xml" to dashboard,
+            "xl/worksheets/sheet1.xml" to dashboardWithDataBars,
             "xl/worksheets/sheet2.xml" to budgetSheet,
             "xl/worksheets/sheet3.xml" to savingsSheet,
             "xl/worksheets/sheet4.xml" to debtSheet,
