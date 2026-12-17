@@ -25,9 +25,9 @@ class BudgetWorkbookTest {
         assertTrue(parts.containsKey("_rels/.rels"))
         assertTrue(parts.containsKey("xl/workbook.xml"))
         assertTrue(parts.containsKey("xl/styles.xml"))
-        assertEquals(5, (1..5).count { parts.containsKey("xl/worksheets/sheet$it.xml") })
+        assertEquals(6, (1..6).count { parts.containsKey("xl/worksheets/sheet$it.xml") })
         val workbook = String(parts.getValue("xl/workbook.xml"), Charsets.UTF_8)
-        listOf("Dashboard", "Monthly Budget", "Savings Goals", "Debt Tracker", "Monthly Review").forEach {
+        listOf("Dashboard", "Monthly Budget", "Savings Goals", "Debt Tracker", "Monthly Review", "Start Here").forEach {
             assertTrue("Missing worksheet $it", workbook.contains(it))
         }
     }
@@ -92,13 +92,13 @@ class BudgetWorkbookTest {
             "xl/_rels/workbook.xml.rels" to "rels",
             "xl/styles.xml" to "styles"
         )
-        (1..5).forEach { sheet ->
+        (1..6).forEach { sheet ->
             valid["xl/worksheets/sheet$sheet.xml"] = if (sheet == 1) {
                 "<f>SUM(A1:A2)</f><f>MAX(B1-C1,0)</f><f>'Monthly Budget'!B4</f><f>'Savings Goals'!D4</f>"
             } else "<f>SUM(A1:A2)</f><f>MAX(B1-C1,0)</f>"
         }
         BudgetWorkbook.validateParts(valid)
-        val missingSheet = valid.toMutableMap().apply { remove("xl/worksheets/sheet5.xml") }
+        val missingSheet = valid.toMutableMap().apply { remove("xl/worksheets/sheet6.xml") }
         org.junit.Assert.assertThrows(IllegalArgumentException::class.java) { BudgetWorkbook.validateParts(missingSheet) }
         val brokenFormula = valid.toMutableMap().apply { put("xl/worksheets/sheet1.xml", "#REF!") }
         org.junit.Assert.assertThrows(IllegalArgumentException::class.java) { BudgetWorkbook.validateParts(brokenFormula) }
@@ -141,5 +141,23 @@ class BudgetWorkbookTest {
         assertTrue(dashboard.contains("type=\\"dataBar\\""))
         assertTrue(monthly.contains("conditionalFormatting sqref=\\"D4:D10\\""))
         assertTrue(monthly.contains("FF70AD47"))
+    }
+
+    @Test
+    fun startHereTabExplainsSetupAndSampleDataSafely() {
+        val parts = linkedMapOf<String, String>()
+        ZipInputStream(ByteArrayInputStream(BudgetWorkbook.createXlsx())).use { zip ->
+            while (true) {
+                val entry = zip.nextEntry ?: break
+                parts[entry.name] = String(zip.readBytes(), Charsets.UTF_8)
+                zip.closeEntry()
+            }
+        }
+        val workbook = parts.getValue("xl/workbook.xml")
+        val guide = parts.getValue("xl/worksheets/sheet6.xml")
+        assertTrue(workbook.contains("name=\\"Start Here\\""))
+        assertTrue(guide.contains("replace every sample amount"))
+        assertTrue(guide.contains("educational planning tool"))
+        assertTrue(guide.contains("Replace them before relying on the calculations"))
     }
 }
