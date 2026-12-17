@@ -48,7 +48,7 @@ internal object MediaLicenseGate {
             val allowedLicense = when (asset.licenseName) {
                 "CC0 1.0" -> asset.licenseVersion == "1.0" &&
                     asset.licenseUrl.startsWith("https://creativecommons.org/publicdomain/zero/1.0")
-                "CC BY 4.0" -> asset.licenseVersion == "4.0" &&
+                "CC BY 4.0" -> asset.licenseVersion == "4.0" && asset.attributionRequired &&
                     asset.licenseUrl.startsWith("https://creativecommons.org/licenses/by/4.0")
                 "Public domain" -> asset.licenseVersion == "Public Domain"
                 else -> false
