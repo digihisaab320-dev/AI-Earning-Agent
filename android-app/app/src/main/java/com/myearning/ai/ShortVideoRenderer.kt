@@ -28,6 +28,7 @@ import androidx.media3.transformer.Effects
 import androidx.media3.transformer.ExportException
 import androidx.media3.transformer.ExportResult
 import androidx.media3.transformer.Transformer
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
@@ -120,7 +121,11 @@ class ShortVideoRenderer(context: Context, private val api: AgentApiClient) {
             }
             synthesize(script, audioFile, videoFile, imageFiles, seconds, targetDurationMs, voiceLocale, language, callback)
         } catch (e: Exception) {
-            callback(null, e.message ?: "Could not prepare    private fun synthesize(script: String, audioFile: File, videoFile: File, images: List<File>, seconds: List<Int>, targetDurationMs: Long, voiceLocale: Locale, voiceLanguage: String, callback: (File?, String) -> Unit) {
+            callback(null, e.message ?: "Could not prepare a Short.")
+        }
+    }
+
+    private fun synthesize(script: String, audioFile: File, videoFile: File, images: List<File>, seconds: List<Int>, targetDurationMs: Long, voiceLocale: Locale, voiceLanguage: String, callback: (File?, String) -> Unit) {
         try {
             val audio = api.generateNarration(
                 script,
@@ -149,11 +154,6 @@ class ShortVideoRenderer(context: Context, private val api: AgentApiClient) {
             cleanup(audioFile, images)
             videoFile.delete()
             callback(null, "Gemini narration could not be generated or validated: " + (e.message ?: "unknown TTS error"))
-        }
-    }
-
-)
-            }
         }
     }
 
