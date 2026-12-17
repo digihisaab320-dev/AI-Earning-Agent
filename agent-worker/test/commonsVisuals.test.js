@@ -139,3 +139,30 @@ test("falls back to Openverse commercial-use images when Wikimedia Commons retur
     asset.commercialUse && asset.modificationsAllowed && asset.attributionRequired));
   assert.equal(new Set(result.assets.map(asset => asset.assetId)).size, 5);
 });
+
+test("turns Openverse 429 into a retryable cooldown and avoids repeated provider calls", async () => {
+  let openverseCalls = 0;
+  const briefs = [
+    "rare subject alpha detailed documentary scene", "rare subject beta detailed documentary scene",
+    "rare subject gamma detailed documentary scene", "rare subject delta detailed documentary scene",
+    "rare subject epsilon detailed documentary scene"
+  ];
+  const fetchImpl = async url => {
+    if (url.includes("commons.wikimedia.org")) return new Response("Forbidden", { status: 403 });
+    openverseCalls++;
+    return new Response("Too many requests", {
+      status: 429,
+      headers: { "retry-after": "45" }
+    });
+  };
+  await assert.rejects(
+    () => searchCommonsSceneVisuals(briefs, fetchImpl),
+    error => error.message === "OPENVERSE_RATE_LIMITED" && error.retryAfterSeconds === 45
+  );
+  assert.equal(openverseCalls, 1, "one 429 should stop further Openverse requests for this preview");
+  await assert.rejects(
+    () => searchCommonsSceneVisuals(briefs, fetchImpl),
+    error => error.message === "OPENVERSE_RATE_LIMITED" && error.retryAfterSeconds > 0
+  );
+  assert.equal(openverseCalls, 1, "cooldown should prevent immediate repeated requests");
+});

@@ -1596,8 +1596,14 @@ async function handleUserApi(request, env, url, user) {
       return json(result);
     } catch (error) {
       const code = safeText(error?.message || "SCENE_VISUAL_SEARCH_FAILED", 120);
-      const status = code === "SCENE_VISUAL_BRIEFS_INVALID" ? 400 : 502;
-      return json({ error: code, visualsReady: false }, status);
+      const rateLimited = code === "OPENVERSE_RATE_LIMITED";
+      const status = code === "SCENE_VISUAL_BRIEFS_INVALID" ? 400 : rateLimited ? 429 : 502;
+      return json({
+        error: code,
+        visualsReady: false,
+        retryable: rateLimited,
+        ...(rateLimited ? { retryAfterSeconds: Math.max(1, Math.min(300, Number(error?.retryAfterSeconds) || 30)) } : {})
+      }, status, rateLimited ? { "retry-after": String(Math.max(1, Math.min(300, Number(error?.retryAfterSeconds) || 30))) } : {});
     }
   }
   if (url.pathname === "/v2/narration" && request.method === "POST") {
