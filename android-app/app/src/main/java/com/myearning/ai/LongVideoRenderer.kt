@@ -72,8 +72,8 @@ class LongVideoRenderer(context: Context, private val api: AgentApiClient) {
                     source.recycle()
                     sourceFile.delete()
                 }
-                FileOutputStream(file).use { bitmap.compress(Bitmap.CompressFormat.JPEG, 92, it) }
-                bitmap.recycle()
+                val compressed = try { FileOutputStream(file).use { bitmap.compress(Bitmap.CompressFormat.JPEG, 92, it) } } finally { bitmap.recycle() }
+                require(compressed && file.length() > 20_000L) { "Photo scene ${i + 1} could not be saved at publish quality." }
                 file
             }
             val audio = data.indices.map { File(dir, "voice_" + suffix + "_" + it + ".wav") }
