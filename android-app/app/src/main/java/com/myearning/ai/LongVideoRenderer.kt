@@ -116,7 +116,17 @@ class LongVideoRenderer(context: Context, private val api: AgentApiClient) {
                     assets.optJSONObject(index)?.optString("provider")?.takeIf { it.isNotBlank() }
                 }.distinct()
                 val sourceLabel = providers.joinToString(" + ").ifBlank { "Licensed media" }
-                val creditBlock = "Visual credits ($sourceLabel):\n" + credits.joinToString("\n")
+                val pixabayReviewRequired = (0 until assets.length()).any { index ->
+                    assets.optJSONObject(index)?.optBoolean("rightsReviewRequired", false) == true
+                }
+                val reviewWarning = if (pixabayReviewRequired)
+                    "RIGHTS REVIEW REQUIRED: Before publishing, review visible trademarks, recognizable people, and other third-party rights in Pixabay images. The Pixabay Content License does not clear those separate rights.\\n\\n"
+                else ""
+                if (pixabayReviewRequired) {
+                    output.put("mediaRightsReviewRequired", true)
+                    output.put("mediaRightsReviewMessage", reviewWarning.trim())
+                }
+                val creditBlock = reviewWarning + "Visual credits ($sourceLabel):\\n" + credits.joinToString("\\n")
                 val mainText = existing.take((4400 - creditBlock.length - 2).coerceAtLeast(0))
                 output.put("description", (mainText + "\n\n" + creditBlock).trim())
             }
