@@ -68,6 +68,15 @@ test("accepts complete Shorts packages with durations below 40 seconds", () => {
   atForty.scenes[4].seconds = 16;
   assert.throws(() => validateOutput("shorts", atForty), /SHORTS_OUTPUT_INCOMPLETE_OR_INVALID_DURATION/);
 });
+test("rejects repeated or generic icon-style scene visuals", () => {
+  const repeated = shortDraft();
+  repeated.scenes[1].visualBrief = repeated.scenes[0].visualBrief;
+  assert.throws(() => validateOutput("shorts", repeated), /SHORTS_OUTPUT_INCOMPLETE_OR_INVALID_DURATION/);
+  const generic = shortDraft();
+  generic.scenes[1].visualBrief = "A simple vector icon on a soft gradient background with a generic symbol and no real photographic subject.";
+  assert.throws(() => validateOutput("shorts", generic), /SHORTS_OUTPUT_INCOMPLETE_OR_INVALID_DURATION/);
+});
+
 test("rejects Shorts with insufficient narration or invalid scene duration", () => {
   const short = shortDraft();
   short.script = words(5);
