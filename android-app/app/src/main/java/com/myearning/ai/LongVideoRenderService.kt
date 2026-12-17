@@ -38,6 +38,21 @@ class LongVideoRenderService : Service() {
             return START_NOT_STICKY
         }
         if (activeJobId == jobId) return START_NOT_STICKY
+        val accepted = synchronized(renderLock) {
+            if (activeRenderJobId == null) {
+                activeRenderJobId = jobId
+                true
+            } else false
+        }
+        if (!accepted) {
+            sendBroadcast(Intent(ACTION_RESULT).setPackage(packageName)
+                .putExtra(EXTRA_JOB_ID, jobId)
+                .putExtra(EXTRA_STATUS, "busy")
+                .putExtra(EXTRA_MESSAGE, "Another long-video preview is already rendering. Please retry after it finishes.")
+                .putExtra(EXTRA_FILE_PATH, ""))
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
         activeJobId = jobId
         val notification = notification("Preparing narration and rendering your long video…")
         if (Build.VERSION.SDK_INT >= 35) {
@@ -73,6 +88,7 @@ class LongVideoRenderService : Service() {
                     .putExtra(EXTRA_DESCRIPTION, description)
                     .putExtra(EXTRA_MEDIA_ASSETS, mediaAssets?.toString().orEmpty()))
                 activeJobId = null
+                synchronized(renderLock) { if (activeRenderJobId == jobId) activeRenderJobId = null }
                 releaseRenderWakeLock()
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf(startId)
@@ -86,6 +102,7 @@ class LongVideoRenderService : Service() {
                 .putExtra(EXTRA_JOB_ID, jobId).putExtra(EXTRA_STATUS, "failed")
                 .putExtra(EXTRA_MESSAGE, message).putExtra(EXTRA_FILE_PATH, ""))
             activeJobId = null
+            synchronized(renderLock) { if (activeRenderJobId == jobId) activeRenderJobId = null }
             releaseRenderWakeLock()
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf(startId)
@@ -104,6 +121,8 @@ class LongVideoRenderService : Service() {
             .build()
 
     override fun onDestroy() {
+        activeJobId?.let { jobId -> synchronized(renderLock) { if (activeRenderJobId == jobId) activeRenderJobId = null } }
+        activeJobId = null
         releaseRenderWakeLock()
         super.onDestroy()
     }
@@ -128,6 +147,8 @@ class LongVideoRenderService : Service() {
         private const val NOTIFICATION_ID = 4207
         const val PREFS = "long_video_render_state"
         const val RESULT_PREFIX = "result_"
+        private val renderLock = Any()
+        @Volatile private var activeRenderJobId: String? = null
 
         fun savedResult(context: android.content.Context, jobId: String): JSONObject? {
             val raw = context.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE)
