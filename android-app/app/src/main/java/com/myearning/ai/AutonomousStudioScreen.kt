@@ -196,6 +196,21 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
                 val status = intent.getStringExtra(LongVideoRenderService.EXTRA_STATUS).orEmpty()
                 val result = intent.getStringExtra(LongVideoRenderService.EXTRA_MESSAGE).orEmpty()
                 val path = intent.getStringExtra(LongVideoRenderService.EXTRA_FILE_PATH).orEmpty()
+                val description = intent.getStringExtra(LongVideoRenderService.EXTRA_DESCRIPTION).orEmpty()
+                val mediaAssetsJson = intent.getStringExtra(LongVideoRenderService.EXTRA_MEDIA_ASSETS).orEmpty()
+                jobs = jobs.map { job ->
+                    if (job.id == id) {
+                        val output = job.artifact?.optJSONObject("output")
+                        if (output != null) {
+                            if (description.isNotBlank()) output.put("description", description)
+                            if (mediaAssetsJson.isNotBlank()) {
+                                try { output.put("mediaAssets", JSONArray(mediaAssetsJson)); output.put("visualsReady", true) }
+                                catch (_: Exception) { output.put("visualsReady", false) }
+                            }
+                        }
+                    }
+                    job
+                }
                 preparingIds = preparingIds - id
                 preparationMessages = preparationMessages + (id to result)
                 if (status == "complete" && path.isNotBlank()) {
