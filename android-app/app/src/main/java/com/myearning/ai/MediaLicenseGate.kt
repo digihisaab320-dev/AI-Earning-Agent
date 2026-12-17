@@ -48,6 +48,10 @@ internal object MediaLicenseGate {
                     asset.assetId.isNotBlank()
                 "Pixabay" -> asset.sourceUrl.startsWith("https://pixabay.com/", ignoreCase = true) &&
                     asset.assetId.all { it.isDigit() }
+                "FLUX.2 Klein 4B" -> asset.sourceUrl == "https://huggingface.co/black-forest-labs/FLUX.2-klein-4B" &&
+                    asset.assetId.isNotBlank()
+                "AI Horde" -> asset.sourceUrl.startsWith("https://aihorde.net/api/v2/generate/status/", ignoreCase = true) &&
+                    asset.assetId.isNotBlank()
                 else -> false
             }
             if (!traceableSource) {
@@ -63,7 +67,13 @@ internal object MediaLicenseGate {
                 "Pixabay Content License" -> asset.licenseVersion == "2026-10-20" &&
                     !asset.attributionRequired &&
                     asset.licenseUrl == "https://pixabay.com/service/license-summary/"
-                else -> false
+                "Apache-2.0" -> asset.provider == "FLUX.2 Klein 4B" &&
+                    asset.licenseVersion == "2.0" &&
+                    asset.licenseUrl == "https://www.apache.org/licenses/LICENSE-2.0"
+                else -> asset.provider == "AI Horde" &&
+                    asset.licenseName.startsWith("AI Horde model license: ") &&
+                    asset.licenseVersion == "model-reference-v2" &&
+                    asset.licenseUrl.startsWith("https://models.aihorde.net/api/model_references/v2/licensing/models/image_generation/")
             }
             if (!allowedLicense) {
                 return Result(false, index, "Media asset ${index + 1} uses an unsupported or incompatible license.")
