@@ -189,7 +189,7 @@ class AgentApiClient(private val store: AgentConnectionStore) {
             val mime = connection.contentType.orEmpty().substringBefore(';').trim().lowercase()
             require(mime in setOf("image/jpeg", "image/png", "image/webp")) { "SCENE_VISUAL_MIME_NOT_ALLOWED" }
             val length = connection.contentLengthLong
-            require(length in 1..(15L * 1024L * 1024L)) { "SCENE_VISUAL_FILE_SIZE_INVALID" }
+            require(length == -1L || length in 1..(15L * 1024L * 1024L)) { "SCENE_VISUAL_FILE_SIZE_INVALID" }
             var total = 0L
             connection.inputStream.use { input ->
                 java.io.FileOutputStream(destination).use { output ->
@@ -203,7 +203,9 @@ class AgentApiClient(private val store: AgentConnectionStore) {
                     }
                 }
             }
-            require(total > 20_000L && android.graphics.BitmapFactory.decodeFile(destination.absolutePath) != null) {
+            val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            android.graphics.BitmapFactory.decodeFile(destination.absolutePath, bounds)
+            require(total > 20_000L && bounds.outWidth >= 640 && bounds.outHeight >= 360) {
                 "SCENE_VISUAL_IMAGE_INVALID"
             }
         } catch (error: Exception) {
