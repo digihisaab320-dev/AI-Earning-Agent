@@ -281,12 +281,12 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
                             Slider(value = shortsDuration.toFloat(), onValueChange = { shortsDuration = it.toInt().coerceIn(5, 39); shortsPreferencesSaved = false }, valueRange = 5f..39f, steps = 33)
                             Text("Vertical 9:16 • Short script • captions • quick hook", style = MaterialTheme.typography.bodySmall)
                         }
-                        OutlinedTextField(value = shortsCategory, onValueChange = { shortsCategory = it.take(1000); shortsPreferencesSaved = false }, modifier = Modifier.fillMaxWidth(), label = { Text("Category / channel description") }, placeholder = { Text("Example: Urdu science facts, history mysteries, simple technology explainers…") }, minLines = 3, maxLines = 5)
+                        OutlinedTextField(value = shortsCategory, onValueChange = { shortsCategory = it.take(1000); shortsPreferencesSaved = false }, modifier = Modifier.fillMaxWidth(), label = { Text("Category / channel description") }, placeholder = { Text("Example: science facts, history mysteries, simple technology explainers…") }, minLines = 3, maxLines = 5)
                         Text("Video language", fontWeight = FontWeight.SemiBold)
                         Box {
                             OutlinedButton(onClick = { shortsLanguageExpanded = true }, modifier = Modifier.fillMaxWidth()) { Text(shortsLanguage) }
                             DropdownMenu(expanded = shortsLanguageExpanded, onDismissRequest = { shortsLanguageExpanded = false }) {
-                                listOf("Urdu", "English", "Hindi").forEach { language ->
+                                listOf("English", "Hindi").forEach { language ->
                                     DropdownMenuItem(text = { Text(language) }, onClick = { shortsLanguage = language; shortsLanguageExpanded = false; shortsPreferencesSaved = false })
                                 }
                             }
