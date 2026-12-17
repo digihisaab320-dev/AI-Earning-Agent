@@ -218,3 +218,59 @@ test("uses Pixabay after Commons misses, stores selected images in account R2 an
   assert.equal(openverseCalls, 0);
   assert.equal([...bucket.values.keys()].filter(key => key.startsWith("private-account/")).length, 5);
 });
+
+
+test("retries Pixabay with broader scene keywords when the precise search has no relevant image", async () => {
+  const bucket = {
+    values: new Map(),
+    async get(key) { return this.values.get(key) || null; },
+    async put(key, value, options) {
+      this.values.set(key, {
+        json: async () => JSON.parse(value),
+        value,
+        options
+      });
+    }
+  };
+  const env = { PIXABAY_API_KEY: "unit-test-secret", SCENE_VISUALS_BUCKET: bucket };
+  const briefs = [
+    "elderly man walking alone through a quiet village street at sunrise",
+    "mother and child sharing a warm embrace beside a window",
+    "young woman sitting beside a hospital bed holding her father's hand",
+    "old friends meeting again on a railway station platform",
+    "peaceful family gathered around a dinner table at home"
+  ];
+  let apiCalls = 0, imageCalls = 0, openverseCalls = 0;
+  const fetchImpl = async url => {
+    if (url.includes("commons.wikimedia.org")) return new Response("Forbidden", { status: 403 });
+    if (url.startsWith("https://pixabay.com/api/")) {
+      apiCalls++;
+      const parsed = new URL(url);
+      assert.notEqual(parsed.searchParams.get("editors_choice"), "true");
+      const q = parsed.searchParams.get("q");
+      const words = q.split(/\s+/);
+      if (words.length > 3) {
+        return new Response(JSON.stringify({ hits: [] }), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      return new Response(JSON.stringify({ hits: [{
+        id: 9000 + apiCalls, user: "Creator " + apiCalls,
+        tags: q, pageURL: "https://pixabay.com/photos/story-scene-" + apiCalls + "/",
+        largeImageURL: "https://cdn.pixabay.com/photo/2026/01/01/story-" + apiCalls + ".jpg",
+        imageWidth: 2400, imageHeight: 1600
+      }] }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    if (url.startsWith("https://cdn.pixabay.com/")) {
+      imageCalls++;
+      return new Response(new Uint8Array(40_000), { status: 200, headers: { "content-type": "image/jpeg" } });
+    }
+    openverseCalls++;
+    throw new Error("Openverse should not be queried when broad Pixabay fallback succeeds");
+  };
+  const result = await searchCommonsSceneVisuals(briefs, fetchImpl, env, "private-account");
+  assert.equal(result.ready, true);
+  assert.equal(result.assets.length, 5);
+  assert.ok(result.assets.every(asset => asset.provider === "Pixabay"));
+  assert.equal(apiCalls, 10);
+  assert.equal(imageCalls, 5);
+  assert.equal(openverseCalls, 0);
+});
