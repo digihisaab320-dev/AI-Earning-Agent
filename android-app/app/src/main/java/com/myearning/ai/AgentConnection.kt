@@ -457,12 +457,25 @@ class AgentApiClient(private val store: AgentConnectionStore) {
                 val missingNames = if (missingConfiguration == null) emptyList() else (0 until missingConfiguration.length()).map { missingConfiguration.optString(it) }
                 val upstreamStatus = parsed.optInt("upstreamStatus", 0)
                 val retryAfterSeconds = parsed.optInt("retryAfterSeconds", 0)
+                val providerDiagnostics = parsed.optJSONArray("providerDiagnostics")
+                val providerDetails = if (providerDiagnostics == null) emptyList() else
+                    (0 until providerDiagnostics.length()).mapNotNull { index ->
+                        val item = providerDiagnostics.optJSONObject(index) ?: return@mapNotNull null
+                        val scene = item.optInt("sceneIndex", index) + 1
+                        val states = listOf("commons", "pixabay", "openverse").mapNotNull { provider ->
+                            item.optString(provider).takeIf { it.isNotBlank() && it != "not_checked" }
+                                ?.let { "$provider=$it" }
+                        }
+                        if (states.isEmpty()) null else "Scene $scene: " + states.joinToString(", ")
+                    }
                 val details = listOfNotNull(
                     diagnostic.takeIf { it.isNotBlank() },
                     missingNames.takeIf { it.isNotEmpty() }?.joinToString(prefix = "Missing Worker config: ", separator = ", "),
                     upstreamStatus.takeIf { it > 0 }?.let { "Provider HTTP $it" },
                     retryAfterSeconds.takeIf { it > 0 }?.let { "Retry after $it seconds" }
-                )
+                ) + providerDetails.take(3).let { rows ->
+                    if (rows.isEmpty()) emptyList() else listOf("Provider diagnostics: " + rows.joinToString(" | "))
+                }
                 throw IllegalStateException(if (details.isNotEmpty()) "$error:${details.joinToString("; ")}" else error)
             }
             return parsed
