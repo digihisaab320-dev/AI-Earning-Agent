@@ -47,6 +47,10 @@ export async function inspectProductZip(input) {
       throw new Error("PRODUCT_EXPORT_ZIP_PATH_INVALID");
     }
     unique.add(name);
+    if (uncompressedSize > 50 * 1024 * 1024 || expandedBytes + uncompressedSize > 50 * 1024 * 1024) {
+      throw new Error("PRODUCT_EXPORT_EXPANDED_SIZE_INVALID");
+    }
+    expandedBytes += uncompressedSize;
     if (localOffset + 30 > centralOffset || readU32(bytes, localOffset) !== 0x04034b50) throw new Error("PRODUCT_EXPORT_ZIP_LOCAL_HEADER_INVALID");
     const localFlags = readU16(bytes, localOffset + 6), localMethod = readU16(bytes, localOffset + 8);
     const localCrc = readU32(bytes, localOffset + 14);
@@ -63,10 +67,6 @@ export async function inspectProductZip(input) {
     try { localName = decoder.decode(bytes.subarray(localOffset + 30, localOffset + 30 + localNameLength)); }
     catch { throw new Error("PRODUCT_EXPORT_ZIP_FILENAME_INVALID"); }
     if (localName !== name) throw new Error("PRODUCT_EXPORT_ZIP_NAME_MISMATCH");
-    if (uncompressedSize > 50 * 1024 * 1024 || expandedBytes + uncompressedSize > 50 * 1024 * 1024) {
-      throw new Error("PRODUCT_EXPORT_EXPANDED_SIZE_INVALID");
-    }
-    expandedBytes += uncompressedSize;
     if (!name.endsWith("/")) {
       if (uncompressedSize <= 0) throw new Error("PRODUCT_EXPORT_EMPTY_FILE");
       if (name === "README.md") { hasReadme = true; if (uncompressedSize < 40) throw new Error("PRODUCT_EXPORT_README_INVALID"); }
