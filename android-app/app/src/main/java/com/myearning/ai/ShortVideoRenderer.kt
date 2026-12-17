@@ -2,6 +2,7 @@ package com.myearning.ai
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.LinearGradient
 import android.graphics.Paint
@@ -41,11 +42,6 @@ class ShortVideoRenderer(context: Context, private val api: AgentApiClient) {
     fun render(artifact: JSONObject, callback: (File?, String) -> Unit) {
         try {
             val output = artifact.optJSONObject("output") ?: error("Short artifact is missing.")
-            val mediaRights = MediaLicenseGate.validateArtifact(output)
-            require(mediaRights.accepted) { mediaRights.message }
-            require((output.optJSONArray("mediaAssets")?.length() ?: 0) == 0) {
-                "This renderer currently uses original illustrations only; third-party footage ingestion is not enabled."
-            }
             val title = output.optString("title").ifBlank { "Daily Knowledge Short" }
             val script = output.optString("script")
             val language = output.optString("language", "English")
@@ -71,7 +67,7 @@ class ShortVideoRenderer(context: Context, private val api: AgentApiClient) {
             val dir = File(app.getExternalFilesDir(Environment.DIRECTORY_MOVIES) ?: app.filesDir, "MyEarningShorts").apply { mkdirs() }
             val jobSuffix = artifact.optString("jobId").filter { it.isLetterOrDigit() || it == '-' || it == '_' }.take(12).ifBlank { System.currentTimeMillis().toString() }
             val audioFile = File(dir, "narration_${jobSuffix}.wav")
-            val videoFile = File(dir, "MyEarning_Short_${jobSuffix}.mp4")
+            val videoFile = File(dir, "MyEarning_Short_Cinematic_${jobSuffix}.mp4")
             if (videoFile.exists()) {
                 val mediaIsValid = try {
                     MediaMetadataRetriever().run {
@@ -94,11 +90,31 @@ class ShortVideoRenderer(context: Context, private val api: AgentApiClient) {
                 videoFile.delete()
                 audioFile.delete()
             }
+            val visualResponse = api.findSceneVisuals(sceneData.map { it.optString("visualBrief") })
+            val visualAssets = visualResponse.optJSONArray("assets") ?: JSONArray()
+            require(visualResponse.optBoolean("ready") && visualAssets.length() == sceneData.size) {
+                "Distinct licensed photo visuals could not be found for every Short scene. Video remains blocked instead of using generic icons or text cards."
+            }
+            val visualRights = MediaLicenseGate.validate(visualAssets)
+            require(visualRights.accepted) { visualRights.message }
+            output.put("mediaAssets", visualAssets)
+            output.put("visualsReady", true)
+            appendVisualCredits(output, visualAssets)
             val imageFiles = (0 until scenes.length()).map { index ->
                 val scene = scenes.getJSONObject(index)
-                val file = File(dir, "scene_${System.currentTimeMillis()}_${index}.png")
-                val bitmap = renderScene(title, scene.optString("caption"), scene.optString("visualBrief"), index)
-                FileOutputStream(file).use { stream -> bitmap.compress(Bitmap.CompressFormat.PNG, 100, stream) }
+                val asset = visualAssets.getJSONObject(index)
+                val sourceFile = File(dir, "scene_source_${jobSuffix}_${index}.img")
+                val file = File(dir, "scene_photo_${jobSuffix}_${index}.png")
+                api.downloadSceneVisual(asset.optString("imageUrl"), sourceFile)
+                val source = BitmapFactory.decodeFile(sourceFile.absolutePath)
+                    ?: error("Licensed photo for scene ${index + 1} could not be decoded.")
+                val bitmap = try {
+                    CinematicPhotoFrame.render(source, title, scene.optString("caption"), 1080, 1920, index)
+                } finally {
+                    source.recycle()
+                    sourceFile.delete()
+                }
+                FileOutputStream(file).use { stream -> bitmap.compress(Bitmap.CompressFormat.PNG, 96, stream) }
                 bitmap.recycle()
                 file
             }
@@ -193,6 +209,18 @@ class ShortVideoRenderer(context: Context, private val api: AgentApiClient) {
                 }).build()
             transformer.start(composition, output.absolutePath)
         } catch (e: Exception) { output.delete(); callback(null, e.message ?: "Video rendering could not start.") }
+    }
+
+    private fun appendVisualCredits(output: JSONObject, assets: JSONArray) {
+        val credits = (0 until assets.length()).mapNotNull { index ->
+            assets.optJSONObject(index)?.optString("attributionText")?.takeIf { !it.isNullOrBlank() }
+        }.distinct()
+        if (credits.isNotEmpty()) {
+            val existing = output.optString("description").trim()
+            if (!existing.contains("Visual credits (Wikimedia Commons)")) {
+                output.put("description", (existing + "\\n\\nVisual credits (Wikimedia Commons):\\n" + credits.joinToString("\\n")).trim())
+            }
+        }
     }
 
     private fun fitSceneDurations(original: List<Int>, targetSeconds: Int): List<Int> {
