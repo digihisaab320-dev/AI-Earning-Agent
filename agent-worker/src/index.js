@@ -1677,15 +1677,17 @@ async function handleUserApi(request, env, url, user) {
   const hordeStatusMatch = url.pathname.match(/^\/v2\/scene-visuals\/horde\/([a-f0-9-]+)$/i);
   if (hordeStatusMatch && request.method === "GET") {
     const row = await env.DB.prepare(
-      "SELECT id,status,scene_index AS sceneIndex,model_name AS modelName,license_expression AS licenseExpression,license_url AS licenseUrl,asset_key AS assetKey,error_code AS errorCode,updated_at AS updatedAt FROM horde_image_jobs WHERE id=? AND user_id=?"
+      "SELECT id,horde_request_id AS hordeRequestId,status,scene_index AS sceneIndex,model_name AS modelName,license_expression AS licenseExpression,license_url AS licenseUrl,asset_key AS assetKey,error_code AS errorCode,created_at AS createdAt,updated_at AS updatedAt FROM horde_image_jobs WHERE id=? AND user_id=?"
     ).bind(hordeStatusMatch[1], user.id).first();
     if (!row) return json({ error: "HORDE_IMAGE_JOB_NOT_FOUND" }, 404);
     const asset = row.status === "complete" && row.assetKey ? {
       sceneIndex: Number(row.sceneIndex), provider: "AI Horde", model: row.modelName,
-      licenseName: row.licenseExpression, licenseUrl: row.licenseUrl,
-      licenseVerified: true, commercialUse: true, modificationsAllowed: true,
-      attributionRequired: false,
-      attributionText: "AI Horde model: " + row.modelName + " | Model license: " + row.licenseExpression + (row.licenseUrl ? " | " + row.licenseUrl : ""),
+      sourceUrl: "https://aihorde.net/api/v2/generate/status/" + row.hordeRequestId,
+      creator: "AI Horde community worker", assetId: row.hordeRequestId, retrievedAt: row.updatedAt,
+      licenseName: "AI Horde model license: " + row.licenseExpression, licenseVersion: "model-reference-v2",
+      licenseUrl: row.licenseUrl, licenseVerified: true, commercialUse: true, modificationsAllowed: true,
+      attributionRequired: true,
+      attributionText: "AI Horde model: " + row.modelName + " | Model license: " + row.licenseExpression + " | " + row.licenseUrl,
       assetKey: row.assetKey,
       imageUrl: "/v2/scene-visuals/assets/" + encodeURIComponent(row.assetKey)
     } : null;
