@@ -413,6 +413,7 @@ class AgentApiClient(private val store: AgentConnectionStore) {
     }
     fun review(jobId: String, approve: Boolean): JSONObject =
         request("/v2/jobs/$jobId/review", "POST", JSONObject().put("decision", if (approve) "approve" else "reject"), true)
+    fun deleteJob(jobId: String): JSONObject = request("/v2/jobs/$jobId", "DELETE", null, true)
 
     private fun request(path: String, method: String, body: JSONObject?, auth: Boolean, extraHeaders: Map<String, String> = emptyMap()): JSONObject {
         check(store.isConfigured() || (!auth && store.endpoint().isNotBlank())) { "Agent connection is not configured." }
