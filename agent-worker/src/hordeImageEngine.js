@@ -16,10 +16,10 @@ function safeModelName(value) {
 }
 async function ensureTables(db) {
   await db.prepare("CREATE TABLE IF NOT EXISTS horde_image_daily_usage (day_utc TEXT NOT NULL,user_id TEXT NOT NULL,requests_reserved INTEGER NOT NULL DEFAULT 0,updated_at TEXT NOT NULL,PRIMARY KEY(day_utc,user_id))").run();
-  await db.prepare("CREATE TABLE IF NOT EXISTS horde_image_jobs (id TEXT PRIMARY KEY,user_id TEXT NOT NULL,horde_request_id TEXT NOT NULL UNIQUE,prompt TEXT NOT NULL,scene_index INTEGER NOT NULL,model_name TEXT NOT NULL,license_expression TEXT NOT NULL,license_url TEXT NOT NULL,status TEXT NOT NULL,next_poll_at TEXT NOT NULL,asset_key TEXT,error_code TEXT,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE)").run();
+  await db.prepare("CREATE TABLE IF NOT EXISTS horde_image_jobs (id TEXT PRIMARY KEY,user_id TEXT NOT NULL,horde_request_id TEXT NOT NULL UNIQUE,prompt TEXT NOT NULL,scene_index INTEGER NOT NULL,model_name TEXT NOT NULL,license_expression TEXT NOT NULL,license_url TEXT NOT NULL,status TEXT NOT NULL,next_poll_at TEXT NOT NULL,asset_key TEXT,error_code TEXT,attempts INTEGER NOT NULL DEFAULT 0,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE)").run();
   await db.prepare("CREATE INDEX IF NOT EXISTS idx_horde_image_jobs_poll ON horde_image_jobs(status,next_poll_at)").run();
 }
-async function chooseLicensedOnlineModel(fetchImpl) {
+export async function chooseLicensedOnlineModel(fetchImpl = fetch) {
   const [licenseResponse, statusResponse] = await Promise.all([
     fetchImpl(MODEL_REFERENCE_API, { headers: { accept: "application/json" }, cf: { cacheTtl: 300 } }),
     fetchImpl(HORDE_API + "/v2/status/models", { headers: { accept: "application/json" }, cf: { cacheTtl: 5 } })
@@ -189,11 +189,11 @@ export async function processHordeImageQueue(env, fetchImpl = fetch, limit = 8) 
       const message = String(error?.message || "HORDE_QUEUE_PROCESSING_FAILED").slice(0,120);
       const attempts = Number(job.attempts || 0) + 1;
       if (attempts >= 5) {
-        await env.DB.prepare("UPDATE horde_image_jobs SET status='failed',error_code=?,updated_at=? WHERE id=?")
-          .bind(message,new Date().toISOString(),job.id).run();
+        await env.DB.prepare("UPDATE horde_image_jobs SET status='failed',error_code=?,attempts=?,updated_at=? WHERE id=?")
+          .bind(message,attempts,new Date().toISOString(),job.id).run();
       } else {
-        await env.DB.prepare("UPDATE horde_image_jobs SET status='processing',next_poll_at=?,error_code=?,updated_at=? WHERE id=?")
-          .bind(new Date(Date.now()+Math.min(15,attempts*2)*60000).toISOString(),message,new Date().toISOString(),job.id).run();
+        await env.DB.prepare("UPDATE horde_image_jobs SET status='processing',next_poll_at=?,error_code=?,attempts=?,updated_at=? WHERE id=?")
+          .bind(new Date(Date.now()+Math.min(15,attempts*2)*60000).toISOString(),message,attempts,new Date().toISOString(),job.id).run();
       }
       processed++;
     }
