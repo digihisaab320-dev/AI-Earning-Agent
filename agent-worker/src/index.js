@@ -396,10 +396,30 @@ export function normalizeLongVideoOutput(value, durationMinutes) {
     hashtags, chapters: normalizedChapters, scenes: normalizedScenes };
 }
 
+function parseProductCsv(content) {
+  const rows = [];
+  let row = [], cell = "", quoted = false;
+  for (let index = 0; index < content.length; index++) {
+    const char = content[index];
+    if (quoted) {
+      if (char === '"' && content[index + 1] === '"') { cell += '"'; index++; }
+      else if (char === '"') quoted = false;
+      else cell += char;
+    } else if (char === '"' && cell.length === 0) quoted = true;
+    else if (char === ",") { row.push(cell.trim()); cell = ""; }
+    else if (char === "\n") { row.push(cell.trim()); if (row.some(value => value)) rows.push(row); row = []; cell = ""; }
+    else if (char !== "\r") cell += char;
+  }
+  if (quoted) throw new Error("PRODUCT_CSV_QUOTE_INVALID");
+  row.push(cell.trim());
+  if (row.some(value => value)) rows.push(row);
+  return rows;
+}
 function validateDigitalProduct(value) {
   const files = Array.isArray(value.files) ? value.files : [];
   const allowed = new Map([[".md","text/markdown"],[".csv","text/csv"],[".html","text/html"],[".txt","text/plain"],[".json","application/json"]]);
   const names = new Set(), formats = new Set(), contents = new Set(), fileChecks = [];
+  const placeholderPattern = /\b(?:lorem ipsum|todo|tbd|coming soon|sample text|insert (?:text|content|details) here|your (?:text|content) here|placeholder)\b/i;
   for (const file of files) {
     const name = safeText(file?.name, 100), content = String(file?.content ?? "").trim();
     const mime = safeText(file?.mime, 80).toLowerCase().split(";")[0].trim();
@@ -413,12 +433,15 @@ function validateDigitalProduct(value) {
     contents.add(normalized);
     const words = normalized.split(/\s+/).filter(Boolean);
     if (words.length < 35 || new Set(words).size / Math.max(1, words.length) < 0.3) throw new Error("PRODUCT_FILE_CONTENT_TOO_THIN");
+    if (placeholderPattern.test(content)) throw new Error("PRODUCT_PLACEHOLDER_CONTENT_FOUND");
+    const meaningfulLines = content.split(/\r?\n/).map(line => line.trim()).filter(line => line.length >= 24);
+    const uniqueLines = new Set(meaningfulLines.map(line => line.toLowerCase().replace(/\s+/g, " ")));
+    if (meaningfulLines.length >= 5 && uniqueLines.size / meaningfulLines.length < 0.75) throw new Error("PRODUCT_REPEATED_CONTENT_FOUND");
     if (extension === ".md" && (content.match(/^#{1,3}\s+.+$/gm) || []).length < 2) throw new Error("PRODUCT_MARKDOWN_STRUCTURE_INVALID");
     if (extension === ".csv") {
-      const rows = content.split(/\r?\n/).map(row => row.trim()).filter(Boolean);
-      const parsed = rows.map(row => row.split(",").map(cell => cell.trim()));
+      const parsed = parseProductCsv(content);
       const columns = parsed.map(row => row.length);
-      if (rows.length < 4 || columns[0] < 2 || columns.some(count => count !== columns[0])) throw new Error("PRODUCT_CSV_STRUCTURE_INVALID");
+      if (parsed.length < 4 || columns[0] < 2 || columns.some(count => count !== columns[0])) throw new Error("PRODUCT_CSV_STRUCTURE_INVALID");
       const header = parsed[0].map(item => item.toLowerCase());
       if (header.some(item => !item) || new Set(header).size !== header.length) throw new Error("PRODUCT_CSV_HEADER_INVALID");
       if (parsed.slice(1).some(row => row.some(cell => !cell))) throw new Error("PRODUCT_CSV_EMPTY_CELL");
@@ -438,11 +461,15 @@ function validateDigitalProduct(value) {
   if (files.length < 2 || formats.size < 2) throw new Error("PRODUCT_REQUIRES_TWO_DISTINCT_FORMATS");
   if (safeText(value.customerProblem, 1000).length < 30 || safeText(value.audience, 500).length < 15 ||
       instructions.length < 100 || listingDescription.length < 180 || keywords.length < 3 || qaChecklist.length < 4) throw new Error("PRODUCT_LISTING_INCOMPLETE");
+  const instructionLower = instructions.toLowerCase();
+  if (files.some(file => !instructionLower.includes(safeText(file.name, 100).toLowerCase()))) throw new Error("PRODUCT_FILE_INSTRUCTIONS_INCOMPLETE");
+  const actionPattern = /^(?:open|check|confirm|verify|review|test|compare|enter|add|remove|update|save|export|import|calculate|record|complete|customize|configure|print|read|follow|ensure|validate)\b/i;
+  if (qaChecklist.some(item => !actionPattern.test(item.replace(/^(?:[-*•]|\d+[.)])\s*/, "")))) throw new Error("PRODUCT_QA_CHECKLIST_NOT_ACTIONABLE");
   const checks = [
-    { id: "content_completeness", weight: 20, passed: files.length >= 2 && fileChecks.every(file => file.passed), evidence: "All deliverables passed minimum content, distinctness and format structure checks." },
-    { id: "technical_file_validation", weight: 20, passed: fileChecks.length === files.length, evidence: "Supported extensions, MIME types, safe filenames and file-specific parsers were checked." },
-    { id: "customer_usability", weight: 15, passed: instructions.length >= 100 && qaChecklist.length >= 4, evidence: "Usage instructions and actionable customer QA steps are present." },
-    { id: "listing_readiness", weight: 15, passed: listingDescription.length >= 180 && keywords.length >= 3, evidence: "Listing description and distinct keywords are present." },
+    { id: "content_completeness", weight: 20, passed: files.length >= 2 && fileChecks.every(file => file.passed), evidence: "All deliverables passed minimum content, placeholder, repetition and format-specific checks." },
+    { id: "technical_file_validation", weight: 20, passed: fileChecks.length === files.length, evidence: "Supported extensions, MIME types, safe filenames and file-specific parsers (including quoted CSV cells) were checked." },
+    { id: "customer_usability", weight: 15, passed: instructions.length >= 100 && qaChecklist.length >= 4, evidence: "Usage instructions name every deliverable and customer QA steps begin with actionable tasks." },
+    { id: "listing_readiness", weight: 15, passed: listingDescription.length >= 180 && keywords.length >= 3, evidence: "Listing description and distinct keywords are present; unsupported sales or revenue claims still require human review." },
     { id: "audience_problem_fit", weight: 10, passed: safeText(value.customerProblem, 1000).length >= 30 && safeText(value.audience, 500).length >= 15, evidence: "Customer problem and intended audience are explicitly identified." },
     { id: "deliverable_diversity", weight: 10, passed: formats.size >= 2, evidence: "At least two distinct supported formats are included." },
     { id: "originality_provenance_review", weight: 5, passed: false, status: "human_review_required", evidence: "Automated checks cannot guarantee originality or licensing; human source and asset review is required." },
@@ -451,11 +478,12 @@ function validateDigitalProduct(value) {
   const score = checks.filter(check => check.passed).reduce((sum, check) => sum + check.weight, 0);
   if (score < 90 || checks.some(check => check.critical && !check.passed)) throw new Error("PRODUCT_QUALITY_SCORE_BELOW_THRESHOLD");
   return { ...value, instructions, listingDescription, keywords, qaChecklist,
-    productQuality: { status: "automated_checks_passed_human_review_required", score, threshold: 90, checks,
+    productQuality: { status: "automated_checks_passed_human_review_required", score, threshold: 90,
+      scoreMeaning: "Structural and basic usability checks only; this is not a guarantee of commercial quality, originality, factual accuracy or market demand.",
+      commercialReadiness: "human_review_required", checks,
       fileCount: files.length, distinctFormats: [...formats].map(item => item.slice(1)), fileChecks,
       listingFields: ["customerProblem","audience","instructions","listingDescription","keywords","qaChecklist"] } };
 }
-
 function validateOutput(studio, value, shortPreferences = null, topicHint = "", forceLongVideo = false) {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("INVALID_OUTPUT");
   // Gemini may omit display metadata while still returning the requested payload.
