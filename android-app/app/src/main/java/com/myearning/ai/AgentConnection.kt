@@ -173,7 +173,9 @@ class AgentApiClient(private val store: AgentConnectionStore) {
 
     fun downloadSceneVisual(imageUrl: String, destination: java.io.File) {
         val url = URL(imageUrl)
-        require(url.protocol.equals("https", true) && url.host.equals("upload.wikimedia.org", true)) {
+        require(url.protocol.equals("https", true) && url.host.isNotBlank() &&
+            url.port in listOf(-1, 443) && !url.host.equals("localhost", true) &&
+            !url.host.endsWith(".local", true) && !url.host.matches(Regex("\\d{1,3}(\\.\\d{1,3}){3}"))) {
             "SCENE_VISUAL_HOST_NOT_ALLOWED"
         }
         val connection = (url.openConnection() as HttpURLConnection).apply {
@@ -185,6 +187,12 @@ class AgentApiClient(private val store: AgentConnectionStore) {
         }
         try {
             val code = connection.responseCode
+            val finalUrl = connection.url
+            require(finalUrl.protocol.equals("https", true) && finalUrl.host.isNotBlank() &&
+                !finalUrl.host.equals("localhost", true) && !finalUrl.host.endsWith(".local", true) &&
+                !finalUrl.host.matches(Regex("\\d{1,3}(\\.\\d{1,3}){3}"))) {
+                "SCENE_VISUAL_REDIRECT_HOST_NOT_ALLOWED"
+            }
             require(code in 200..299) { "SCENE_VISUAL_DOWNLOAD_FAILED_HTTP_$code" }
             val mime = connection.contentType.orEmpty().substringBefore(';').trim().lowercase()
             require(mime in setOf("image/jpeg", "image/png", "image/webp")) { "SCENE_VISUAL_MIME_NOT_ALLOWED" }
