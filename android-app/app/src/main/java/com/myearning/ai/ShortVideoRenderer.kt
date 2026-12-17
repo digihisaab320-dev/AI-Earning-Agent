@@ -214,11 +214,13 @@ class ShortVideoRenderer(context: Context, private val api: AgentApiClient) {
     private fun appendVisualCredits(output: JSONObject, assets: JSONArray) {
         val credits = (0 until assets.length()).mapNotNull { index ->
             assets.optJSONObject(index)?.optString("attributionText")?.takeIf { !it.isNullOrBlank() }
-        }.distinct()
+        }.distinct().map { it.take(360) }
         if (credits.isNotEmpty()) {
             val existing = output.optString("description").trim()
             if (!existing.contains("Visual credits (Wikimedia Commons)")) {
-                output.put("description", (existing + "\n\nVisual credits (Wikimedia Commons):\n" + credits.joinToString("\n")).trim())
+                val creditBlock = "Visual credits (Wikimedia Commons):\\n" + credits.joinToString("\\n")
+                val mainText = existing.take((4400 - creditBlock.length - 2).coerceAtLeast(0))
+                output.put("description", (mainText + "\\n\\n" + creditBlock).trim())
             }
         }
     }
