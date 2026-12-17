@@ -77,6 +77,47 @@ object ArtifactExporter {
         }
     }
 
+    private fun parseProductCsv(content: String): List<List<String>> {
+        val rows = mutableListOf<List<String>>()
+        var row = mutableListOf<String>()
+        val cell = StringBuilder()
+        var quoted = false
+        var index = 0
+        while (index < content.length) {
+            val char = content[index]
+            if (quoted) {
+                when {
+                    char == '"' && index + 1 < content.length && content[index + 1] == '"' -> {
+                        cell.append('"')
+                        index++
+                    }
+                    char == '"' -> quoted = false
+                    else -> cell.append(char)
+                }
+            } else {
+                when {
+                    char == '"' && cell.isEmpty() -> quoted = true
+                    char == ',' -> {
+                        row.add(cell.toString().trim())
+                        cell.setLength(0)
+                    }
+                    char == '\n' -> {
+                        row.add(cell.toString().trim())
+                        if (row.any { it.isNotEmpty() }) rows.add(row)
+                        row = mutableListOf()
+                        cell.setLength(0)
+                    }
+                    char != '\r' -> cell.append(char)
+                }
+            }
+            index++
+        }
+        require(!quoted) { "Product CSV contains an unterminated quoted cell." }
+        row.add(cell.toString().trim())
+        if (row.any { it.isNotEmpty() }) rows.add(row)
+        return rows
+    }
+
     internal fun validateProductContent(
         customerProblem: String,
         audience: String,
@@ -90,6 +131,7 @@ object ArtifactExporter {
         val names = mutableSetOf<String>()
         val formats = mutableSetOf<String>()
         val contents = mutableSetOf<String>()
+        val placeholderPattern = Regex("\\b(?:lorem ipsum|todo|tbd|coming soon|sample text|insert (?:text|content|details) here|your (?:text|content) here|placeholder)\\b", RegexOption.IGNORE_CASE)
         require(customerProblem.trim().length >= 30 && audience.trim().length >= 15 &&
             instructions.trim().length >= 100 && listingDescription.trim().length >= 180) {
             "Product listing, audience or customer instructions are incomplete."
@@ -114,19 +156,28 @@ object ArtifactExporter {
             require(words.size >= 35 && words.distinct().size.toDouble() / words.size >= 0.3) {
                 "Product file content is too short or repetitive."
             }
+            require(!placeholderPattern.containsMatchIn(content)) { "Product file contains placeholder or unfinished content." }
+            val meaningfulLines = content.lines().map { it.trim() }.filter { it.length >= 24 }
+            val uniqueLines = meaningfulLines.map { it.lowercase().replace(Regex("\\s+"), " ") }.distinct()
+            require(meaningfulLines.size < 5 || uniqueLines.size.toDouble() / meaningfulLines.size >= 0.75) {
+                "Product file contains repeated content."
+            }
             when (extension) {
                 "md" -> require(Regex("(?m)^#{1,3}\\s+.+$").findAll(content).count() >= 2) {
                     "Product Markdown file needs at least two section headings."
                 }
                 "csv" -> {
-                    val rows = content.lines().map { it.trim() }.filter { it.isNotBlank() }
-                    val columns = rows.map { it.split(',').size }
+                    val rows = parseProductCsv(content)
+                    val columns = rows.map { it.size }
                     require(rows.size >= 4 && columns.first() >= 2 && columns.all { it == columns.first() }) {
                         "Product CSV must have a header and at least three consistent data rows."
                     }
-                    val header = rows.first().split(',').map { it.trim().lowercase() }
+                    val header = rows.first().map { it.trim().lowercase() }
                     require(header.all { it.isNotBlank() } && header.distinct().size == header.size) {
                         "Product CSV header fields must be unique."
+                    }
+                    require(rows.drop(1).all { row -> row.all { it.isNotBlank() } }) {
+                        "Product CSV data rows cannot contain empty cells."
                     }
                 }
                 "html" -> require(Regex("<html\\b", RegexOption.IGNORE_CASE).containsMatchIn(content) &&
@@ -143,6 +194,15 @@ object ArtifactExporter {
                     }
                 }
             }
+        }
+        val instructionLower = instructions.lowercase()
+        require(files.all { instructionLower.contains(it.first.lowercase()) }) {
+            "Product instructions must explain how to use every included file."
+        }
+        val actionPattern = Regex("^(?:open|check|confirm|verify|review|test|compare|enter|add|remove|update|save|export|import|calculate|record|complete|customize|configure|print|read|follow|ensure|validate)\\b", RegexOption.IGNORE_CASE)
+        val checklistPrefix = Regex("^(?:[-*•]|\\d+[.)])\\s*")
+        require(qaChecklist.all { actionPattern.containsMatchIn(it.trim().replaceFirst(checklistPrefix, "")) }) {
+            "Every product QA checklist item must start with an actionable task."
         }
         require(formats.size >= 2) { "A digital product must include at least two distinct file formats." }
     }
