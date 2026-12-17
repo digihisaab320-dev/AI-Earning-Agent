@@ -67,7 +67,7 @@ export async function generateFluxSceneImage({ prompt, sceneIndex, userId, env, 
   if (!Array.isArray(referenceAssetKeys) || referenceAssetKeys.length > MAX_REFERENCES) throw new Error("FLUX_REFERENCE_LIMIT_EXCEEDED");
   const references = [];
   for (const key of referenceAssetKeys) references.push(await loadReference(env,userId,key));
-  const estimatedNeurons = tiles(OUTPUT_WIDTH,OUTPUT_HEIGHT) * NEURONS_PER_OUTPUT_TILE + references.length * NEURONS_PER_INPUT_TILE;
+  const estimatedNeurons = estimateFluxNeurons(OUTPUT_WIDTH,OUTPUT_HEIGHT,references.length);
   const reservation = await reserveUsage(env.DB,userId,estimatedNeurons);
   reservation.userId = userId;
   try {
