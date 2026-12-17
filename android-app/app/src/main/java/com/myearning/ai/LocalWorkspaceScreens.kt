@@ -86,6 +86,7 @@ fun ApprovalCenterScreen(openStudio: (String) -> Unit) {
     var serverMessage by remember { mutableStateOf(if (connected) "Loading generated content for review…" else "Connect your existing agent account to see generated content reviews here.") }
     var reviewingId by remember { mutableStateOf<String?>(null) }
     var shortPreviews by remember { mutableStateOf<Map<String, File>>(emptyMap()) }
+    var shortPreviewMessages by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var preparingShorts by remember { mutableStateOf<Set<String>>(emptySet()) }
     var longPreviews by remember { mutableStateOf<Map<String, File>>(emptyMap()) }
     var preparingLongVideos by remember { mutableStateOf<Set<String>>(emptySet()) }
@@ -151,15 +152,39 @@ fun ApprovalCenterScreen(openStudio: (String) -> Unit) {
             }
         } else {
             if (job.id in shortPreviews || job.id in preparingShorts) return
+            shortPreviewMessages = shortPreviewMessages - job.id
             preparingShorts = preparingShorts + job.id
-            executor.execute {
-                ShortVideoRenderer(context, api).render(artifact) { file, result ->
-                    Handler(Looper.getMainLooper()).post {
-                        preparingShorts = preparingShorts - job.id
-                        if (file != null) shortPreviews = shortPreviews + (job.id to file)
-                        else serverMessage = "Short preview preparation: $result"
+            try {
+                executor.execute {
+                    try {
+                        ShortVideoRenderer(context, api).render(artifact) { file, result ->
+                            Handler(Looper.getMainLooper()).post {
+                                preparingShorts = preparingShorts - job.id
+                                if (file != null && file.isFile && file.length() > 100_000L) {
+                                    shortPreviews = shortPreviews + (job.id to file)
+                                    shortPreviewMessages = shortPreviewMessages - job.id
+                                    serverMessage = "Playable Short preview is ready."
+                                } else {
+                                    val detail = result.ifBlank { "Renderer finished without creating a playable MP4." }
+                                    shortPreviewMessages = shortPreviewMessages + (job.id to detail)
+                                    serverMessage = "Short preview preparation failed: $detail"
+                                }
+                            }
+                        }
+                    } catch (error: Exception) {
+                        val detail = error.message ?: error.javaClass.simpleName
+                        Handler(Looper.getMainLooper()).post {
+                            preparingShorts = preparingShorts - job.id
+                            shortPreviewMessages = shortPreviewMessages + (job.id to detail)
+                            serverMessage = "Short preview preparation failed: $detail"
+                        }
                     }
                 }
+            } catch (error: Exception) {
+                preparingShorts = preparingShorts - job.id
+                val detail = error.message ?: "Could not queue Short preview rendering."
+                shortPreviewMessages = shortPreviewMessages + (job.id to detail)
+                serverMessage = "Short preview preparation failed: $detail"
             }
         }
     }
@@ -291,7 +316,9 @@ fun ApprovalCenterScreen(openStudio: (String) -> Unit) {
                 LongVideoRenderService.deleteSavedResult(context, job.id)
                 Handler(Looper.getMainLooper()).post {
                     serverJobs = serverJobs.filterNot { it.id == job.id }
+                    shortPreviews[job.id]?.delete()
                     shortPreviews = shortPreviews - job.id
+                    shortPreviewMessages = shortPreviewMessages - job.id
                     longPreviews = longPreviews - job.id
                     preparingShorts = preparingShorts - job.id
                     preparingLongVideos = preparingLongVideos - job.id
@@ -402,8 +429,16 @@ fun ApprovalCenterScreen(openStudio: (String) -> Unit) {
                                     }
                                 }
                                 else -> Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Text("Prepare a playable MP4 preview before reviewing this Short.", style = MaterialTheme.typography.bodySmall)
-                                    OutlinedButton(onClick = { prepareJobPreview(job) }, modifier = Modifier.fillMaxWidth()) { Text("Prepare Short preview") }
+                                    val previewError = shortPreviewMessages[job.id]
+                                    Text(
+                                        previewError?.let { "Preview preparation failed: $it" }
+                                            ?: "Prepare a playable MP4 preview before reviewing this Short.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (previewError != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    OutlinedButton(onClick = { prepareJobPreview(job, retry = previewError != null) }, modifier = Modifier.fillMaxWidth()) {
+                                        Text(if (previewError != null) "Retry Short preview" else "Prepare Short preview")
+                                    }
                                 }
                             }
                         }
