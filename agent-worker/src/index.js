@@ -1132,7 +1132,7 @@ async function runSharedSequence(env) {
       if (!(accounts.results || []).length) return { status: "idle", reason: "NO_ACTIVE_GEMINI_ACCOUNTS" };
       let selectedAccount = null;
       for (const candidate of accounts.results) {
-        const availablePosition = await nextSharedDailySequencePosition(env, candidate.user_id, sequencePosition);
+        const availablePosition = await nextSharedDailySequencePosition(env, candidate.user_id, 0);
         if (availablePosition !== null) { selectedAccount = { user_id: candidate.user_id, position: availablePosition }; break; }
       }
       if (!selectedAccount) return { status: "idle", reason: "ALL_ACCOUNTS_AT_24_HOUR_GENERATION_LIMIT" };
