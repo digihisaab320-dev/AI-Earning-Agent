@@ -311,9 +311,17 @@ fun ApprovalCenterScreen(openStudio: (String) -> Unit) {
     }
 
     fun previewServerJob(job: AgentJob) {
-        if (job.artifact == null) loadJobDetails(job)
-        else if (job.studio == "shorts") prepareJobPreview(job)
-        else serverMessage = "Full draft preview is displayed in this project card."
+        val artifact = job.artifact
+        if (artifact == null) {
+            loadJobDetails(job)
+            return
+        }
+        val format = artifact.optJSONObject("output")?.optString("format").orEmpty()
+        if (format == "youtube_long" || job.studio == "shorts") {
+            prepareJobPreview(job)
+        } else {
+            serverMessage = "Full draft preview is displayed in this project card."
+        }
     }
 
     val localQueue = remember(refresh) {
