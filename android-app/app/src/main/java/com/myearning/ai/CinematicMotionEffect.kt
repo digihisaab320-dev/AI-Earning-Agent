@@ -24,7 +24,7 @@ internal object CinematicMotionEffect {
             val horizontal = (direction * 0.025 * sin(progress * PI)).toFloat()
             val vertical = (((sceneIndex % 3) - 1) * 0.018 * sin(progress * PI)).toFloat()
             Matrix().apply {
-                setScale(scale, scale)
+                setScale(scale, scale, 0.5f, 0.5f)
                 postTranslate(horizontal, vertical)
             }
         }
