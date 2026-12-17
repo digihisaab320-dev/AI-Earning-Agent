@@ -40,9 +40,7 @@ export async function chooseLicensedOnlineModel(fetchImpl = fetch) {
   candidates.sort((a,b) => Number(a.live.eta ?? 1e9) - Number(b.live.eta ?? 1e9));
   const chosen = candidates[0];
   if (!chosen) throw new Error("HORDE_NO_LICENSED_MODEL_AVAILABLE");
-  const licenseUrl = Array.isArray(chosen.model.licensing.evidence)
-    ? chosen.model.licensing.evidence.find(item => typeof item?.source === "string" && item.source.startsWith("https://"))?.source || ""
-    : "";
+  const licenseUrl = "https://models.aihorde.net/api/model_references/v2/licensing/models/image_generation/" + encodeURIComponent(chosen.model.name);
   return {
     name: chosen.model.name,
     licenseExpression: chosen.model.licensing.license_expression,
