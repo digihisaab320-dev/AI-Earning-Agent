@@ -156,6 +156,15 @@ class LongVideoRenderService : Service() {
             return try { JSONObject(raw) } catch (_: Exception) { null }
         }
 
+        fun deleteSavedResult(context: android.content.Context, jobId: String) {
+            val prefs = context.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE)
+            val saved = savedResult(context, jobId)
+            saved?.optString("filePath")?.takeIf { it.isNotBlank() }?.let { path ->
+                runCatching { File(path).delete() }
+            }
+            prefs.edit().remove(RESULT_PREFIX + jobId).apply()
+        }
+
         fun start(context: android.content.Context, jobId: String, artifact: JSONObject) {
             val intent = Intent(context, LongVideoRenderService::class.java)
                 .putExtra(EXTRA_JOB_ID, jobId)
