@@ -129,7 +129,7 @@ async function searchOpenverseScene(brief, sceneIndex, retrievedAt, fetchImpl) {
   url.searchParams.set("mature", "false");
   url.searchParams.set("page_size", "20");
   const response = await fetchImpl(url.toString(), {
-    headers: { "Accept": "application/json", "User-Agent": "MyEarningAI/1.0 (https://github.com/digihisaab320-dev/AI-Earning-Agent)" }
+    headers: { "Accept": "application/json" }
   });
   if (!response.ok) throw new Error("OPENVERSE_SEARCH_FAILED_" + response.status);
   const payload = await response.json();
@@ -165,7 +165,6 @@ export async function searchCommonsSceneVisuals(sceneBriefs, fetchImpl = fetch) 
         const response = await fetchImpl(url.toString(), {
           headers: {
             "Api-User-Agent": "MyEarningAI/1.0 (https://github.com/digihisaab320-dev/AI-Earning-Agent)",
-            "User-Agent": "MyEarningAI/1.0 (https://github.com/digihisaab320-dev/AI-Earning-Agent)",
             "Accept": "application/json"
           }
         });
