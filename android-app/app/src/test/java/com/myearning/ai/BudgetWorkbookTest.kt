@@ -58,10 +58,8 @@ class BudgetWorkbookTest {
 
     @Test
     fun budgetTopicDetectionIsNarrowAndDoesNotChangeOtherProductExports() {
-        val budget = org.json.JSONObject().put("title", "Zero-Friction Starter Budget System")
-        val other = org.json.JSONObject().put("title", "Weekly Study Planner")
-        assertTrue(BudgetWorkbook.isBudgetKit(budget))
-        assertFalse(BudgetWorkbook.isBudgetKit(other))
+        assertTrue(BudgetWorkbook.isBudgetKit("Zero-Friction Starter Budget System"))
+        assertFalse(BudgetWorkbook.isBudgetKit("Weekly Study Planner"))
     }
 
     @Test
@@ -70,7 +68,7 @@ class BudgetWorkbookTest {
             "[Content_Types].xml" to "types",
             "_rels/.rels" to "rels",
             "xl/workbook.xml" to "Dashboard Monthly Budget Savings Goals Debt Tracker Monthly Review",
-            "xl/workbook.xml.rels" to "rels",
+            "xl/_rels/workbook.xml.rels" to "rels",
             "xl/styles.xml" to "styles"
         )
         (1..5).forEach { valid["xl/worksheets/sheet$it.xml"] = "<f>SUM(A1:A2)</f><f>MAX(B1-C1,0)</f>" }
