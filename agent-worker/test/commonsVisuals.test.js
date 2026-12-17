@@ -1,0 +1,74 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { searchCommonsSceneVisuals } from "../src/commonsVisuals.js";
+
+function page(title, license = "CC BY 4.0", width = 2400, height = 1600) {
+  const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+  return {
+    title: "File:" + title + ".jpg",
+    imageinfo: [{
+      mime: "image/jpeg",
+      width,
+      height,
+      thumburl: "https://upload.wikimedia.org/thumb/" + slug + ".jpg",
+      url: "https://upload.wikimedia.org/full/" + slug + ".jpg",
+      descriptionurl: "https://commons.wikimedia.org/wiki/File:" + slug,
+      extmetadata: {
+        Artist: { value: "<a href=\"https://commons.wikimedia.org/wiki/User:Creator\">Creator One</a>" },
+        ImageDescription: { value: "A real documentary photograph of " + title },
+        LicenseShortName: { value: license },
+        LicenseUrl: { value: "https://creativecommons.org/licenses/by/4.0/" }
+      }
+    }]
+  };
+}
+
+test("finds distinct high-resolution commercial-use Commons images and records attribution", async () => {
+  let calls = 0;
+  const result = await searchCommonsSceneVisuals(
+    ["solar panels in a desert", "engineers inspecting a solar farm", "power lines at sunset", "battery storage facility", "city powered by renewable energy"],
+    async (url, options) => {
+      calls++;
+      assert.match(url, /commons\.wikimedia\.org\/w\/api\.php/);
+      assert.ok(options.headers["Api-User-Agent"].includes("MyEarningAI"));
+      const duplicate = page("Shared solar scene");
+      const distinct = page("Scene " + calls);
+      return new Response(JSON.stringify({
+        query: { pages: { 1: duplicate, 2: distinct } }
+      }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+  );
+  assert.equal(calls, 5);
+  assert.equal(result.ready, true);
+  assert.equal(result.assets.length, 5);
+  assert.equal(new Set(result.assets.map(asset => asset.assetId)).size, 5);
+  assert.ok(result.assets.every(asset => asset.commercialUse && asset.modificationsAllowed && asset.licenseVerified));
+  assert.ok(result.assets.every(asset => asset.attributionRequired && asset.attributionText.includes("Creator One")));
+  assert.equal(result.assets[0].provider, "Wikimedia Commons");
+});
+
+test("rejects non-commercial, no-derivatives, low-resolution and uncredited files", async () => {
+  const cases = [
+    page("NC image", "CC BY-NC 4.0"),
+    page("ND image", "CC BY-ND 4.0"),
+    page("Tiny image", "CC BY 4.0", 640, 480),
+    { ...page("No artist"), imageinfo: [{ ...page("No artist").imageinfo[0], extmetadata: {
+      LicenseShortName: { value: "CC BY 4.0" }, LicenseUrl: { value: "https://creativecommons.org/licenses/by/4.0/" }
+    }}] }
+  ];
+  const result = await searchCommonsSceneVisuals(
+    ["scene one with specific visual details", "scene two with specific visual details", "scene three with specific visual details", "scene four with specific visual details", "scene five with specific visual details"],
+    async (_url, _options) => new Response(JSON.stringify({ query: { pages: Object.fromEntries(cases.map((item, index) => [index, item])) } }), { status: 200 })
+  );
+  assert.equal(result.ready, false);
+  assert.equal(result.assets.length, 0);
+  assert.deepEqual(result.missingSceneIndexes, [0, 1, 2, 3, 4]);
+});
+
+test("rejects invalid scene manifests and provider failures", async () => {
+  await assert.rejects(() => searchCommonsSceneVisuals(["too short"]), /SCENE_VISUAL_BRIEFS_INVALID/);
+  await assert.rejects(() => searchCommonsSceneVisuals(
+    Array(5).fill("a detailed visual brief for a documentary scene"),
+    async () => new Response("{}", { status: 503 })
+  ), /COMMONS_SEARCH_FAILED_503/);
+});
