@@ -23,3 +23,6 @@ database_id = "SET_AFTER_CREATE_D1_DATABASE"
 crons = ["* * * * *"]
 
 # Harmless configuration touch to trigger the GitHub Actions deployment workflow.
+
+[ai]
+binding = "AI"
