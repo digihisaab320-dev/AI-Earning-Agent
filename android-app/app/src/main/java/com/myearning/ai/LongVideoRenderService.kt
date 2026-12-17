@@ -49,7 +49,11 @@ class LongVideoRenderService : Service() {
             val power = getSystemService(android.os.PowerManager::class.java)
             renderWakeLock = power.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "$packageName:LongVideoRender").apply { setReferenceCounted(false); acquire() }
             val artifact = JSONObject(artifactJson)
-            LongVideoRenderer(applicationContext).render(artifact) { file, message ->
+            Thread({
+                LongVideoRenderer(
+                    applicationContext,
+                    AgentApiClient(AgentConnectionStore(applicationContext))
+                ).render(artifact) { file, message ->
                 val status = if (file != null) "complete" else "failed"
                 val result = JSONObject().put("status", status)
                     .put("message", message)
@@ -65,7 +69,8 @@ class LongVideoRenderService : Service() {
                 releaseRenderWakeLock()
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf(startId)
-            }
+                }
+            }, "MyEarningLongVideoRender").start()
         } catch (error: Exception) {
             val message = error.message ?: "Long-video rendering could not start."
             val result = JSONObject().put("status", "failed").put("message", message).put("filePath", "")
