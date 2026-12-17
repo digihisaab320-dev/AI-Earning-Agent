@@ -83,7 +83,7 @@ class ShortVideoRenderer(context: Context, private val api: AgentApiClient) {
                 } catch (_: Exception) {
                     false
                 }
-                if (mediaIsValid) {
+                if (mediaIsValid && output.optJSONArray("mediaAssets")?.length() == 5 && output.optString("description").contains("Visual credits (Wikimedia Commons)")) {
                     callback(videoFile, "Previously rendered Short under 40 seconds with video and narration audio is ready.")
                     return
                 }
