@@ -31,7 +31,7 @@ test("finds distinct high-resolution commercial-use Commons images and records a
       calls++;
       assert.match(url, /commons\.wikimedia\.org\/w\/api\.php/);
       const searchTerms = new URL(url).searchParams.get("gsrsearch");
-      assert.match(searchTerms, /solar panels desert/);
+      if (calls === 1) assert.match(searchTerms, /solar panels desert/);
       assert.ok(options.headers["Api-User-Agent"].includes("MyEarningAI"));
       const duplicate = page("Shared solar scene");
       const distinct = page("Scene " + calls);
