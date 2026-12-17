@@ -164,6 +164,56 @@ class AgentApiClient(private val store: AgentConnectionStore) {
     fun quotaMonitor(): JSONObject = request("/v2/quota-monitor", "GET", null, true)
     fun dashboardSnapshot(): JSONObject = request("/v2/dashboard", "GET", null, true)
     fun researchSnapshot(): JSONObject = request("/v2/research", "GET", null, true)
+    fun findSceneVisuals(briefs: List<String>): JSONObject {
+        require(briefs.size in 5..12 && briefs.all { it.trim().length in 12..500 }) { "SCENE_VISUAL_BRIEFS_INVALID" }
+        val scenes = JSONArray()
+        briefs.forEach { scenes.put(it.trim()) }
+        return request("/v2/scene-visuals", "POST", JSONObject().put("scenes", scenes), true)
+    }
+
+    fun downloadSceneVisual(imageUrl: String, destination: java.io.File) {
+        val url = URL(imageUrl)
+        require(url.protocol.equals("https", true) && url.host.equals("upload.wikimedia.org", true)) {
+            "SCENE_VISUAL_HOST_NOT_ALLOWED"
+        }
+        val connection = (url.openConnection() as HttpURLConnection).apply {
+            connectTimeout = 20000
+            readTimeout = 60000
+            instanceFollowRedirects = true
+            setRequestProperty("Accept", "image/jpeg,image/png,image/webp")
+            setRequestProperty("User-Agent", "MyEarningAI/1.0")
+        }
+        try {
+            val code = connection.responseCode
+            require(code in 200..299) { "SCENE_VISUAL_DOWNLOAD_FAILED_HTTP_$code" }
+            val mime = connection.contentType.orEmpty().substringBefore(';').trim().lowercase()
+            require(mime in setOf("image/jpeg", "image/png", "image/webp")) { "SCENE_VISUAL_MIME_NOT_ALLOWED" }
+            val length = connection.contentLengthLong
+            require(length in 1..(15L * 1024L * 1024L)) { "SCENE_VISUAL_FILE_SIZE_INVALID" }
+            var total = 0L
+            connection.inputStream.use { input ->
+                java.io.FileOutputStream(destination).use { output ->
+                    val buffer = ByteArray(16 * 1024)
+                    while (true) {
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        total += count
+                        require(total <= 15L * 1024L * 1024L) { "SCENE_VISUAL_FILE_SIZE_INVALID" }
+                        output.write(buffer, 0, count)
+                    }
+                }
+            }
+            require(total > 20_000L && android.graphics.BitmapFactory.decodeFile(destination.absolutePath) != null) {
+                "SCENE_VISUAL_IMAGE_INVALID"
+            }
+        } catch (error: Exception) {
+            destination.delete()
+            throw error
+        } finally {
+            connection.disconnect()
+        }
+    }
+
     fun generateNarration(text: String, voice: String, style: String): ByteArray {
         require(text.isNotBlank() && text.length <= 5000) { "NARRATION_TEXT_MUST_BE_1_TO_5000_CHARACTERS" }
         val response = request("/v2/narration", "POST", JSONObject()
