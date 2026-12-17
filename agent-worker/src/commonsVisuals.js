@@ -120,7 +120,7 @@ function parseOpenverseAsset(item, sceneIndex, retrievedAt) {
     mime: String(item.filetype || "image/jpeg")
   };
 }
-async function searchOpenverseScene(brief, sceneIndex, retrievedAt, fetchImpl) {
+async function searchOpenverseScene(brief, sceneIndex, retrievedAt, fetchImpl, seen) {
   const url = new URL("https://api.openverse.org/v1/images/");
   url.searchParams.set("q", commonsSearchTerms(brief));
   url.searchParams.set("license", "cc0,by,pdm");
@@ -135,7 +135,7 @@ async function searchOpenverseScene(brief, sceneIndex, retrievedAt, fetchImpl) {
   const payload = await response.json();
   const results = Array.isArray(payload?.results) ? payload.results : [];
   return results.map(item => parseOpenverseAsset(item, sceneIndex, retrievedAt))
-    .find(asset => asset && commonsBriefMatchesAsset(brief, asset));
+    .find(asset => asset && !seen.has(asset.assetId) && !seen.has(asset.imageUrl) && commonsBriefMatchesAsset(brief, asset));
 }
 export async function searchCommonsSceneVisuals(sceneBriefs, fetchImpl = fetch) {
   if (!Array.isArray(sceneBriefs) || sceneBriefs.length < 5 || sceneBriefs.length > 12 ||
@@ -179,7 +179,8 @@ export async function searchCommonsSceneVisuals(sceneBriefs, fetchImpl = fetch) 
         commonsUnavailable = true;
       }
     }
-    if (!candidate) candidate = await searchOpenverseScene(sceneBriefs[sceneIndex], sceneIndex, retrievedAt, fetchImpl);
+    if (candidate && (seen.has(candidate.assetId) || seen.has(candidate.imageUrl))) candidate = null;
+    if (!candidate) candidate = await searchOpenverseScene(sceneBriefs[sceneIndex], sceneIndex, retrievedAt, fetchImpl, seen);
     if (candidate && !seen.has(candidate.assetId) && !seen.has(candidate.imageUrl)) {
       seen.add(candidate.assetId);
       seen.add(candidate.imageUrl);
