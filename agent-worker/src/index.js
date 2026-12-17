@@ -1507,6 +1507,76 @@ async function generateUserNarration(env, userId, body) {
   return requestGeminiTtsAudio(credential.apiKey, text, voice, style);
 }
 
+async function authorizeDraftCleanup(request, env) {
+  const expected = String(env.OWNER_MIGRATION_TOKEN || "");
+  const supplied = String(request.headers.get("x-owner-migration-token") || "");
+  if (expected.length < 32 || supplied.length < 32) return false;
+  const [expectedHash, suppliedHash] = await Promise.all([
+    crypto.subtle.digest("SHA-256", new TextEncoder().encode(expected)),
+    crypto.subtle.digest("SHA-256", new TextEncoder().encode(supplied))
+  ]);
+  const a = new Uint8Array(expectedHash), b = new Uint8Array(suppliedHash);
+  let diff = a.length ^ b.length;
+  for (let i = 0; i < a.length; i++) diff |= a[i] ^ b[i];
+  return diff === 0;
+}
+const PENDING_DRAFT_CANDIDATE_WHERE =
+  "status='ready_for_review' AND review_decision IS NULL AND studio IN ('product','shorts','book') " +
+  "AND NOT EXISTS (SELECT 1 FROM user_publish_jobs p WHERE p.user_id=user_jobs.user_id AND p.source_job_id=user_jobs.id) " +
+  "AND NOT EXISTS (SELECT 1 FROM user_gumroad_drafts g WHERE g.user_id=user_jobs.user_id AND g.source_job_id=user_jobs.id)";
+async function handleDraftCleanup(request, env) {
+  if (!await authorizeDraftCleanup(request, env)) return json({ error: "DRAFT_CLEANUP_UNAUTHORIZED" }, 403);
+  const counts = await env.DB.prepare(
+    "SELECT user_id AS accountId,studio,COUNT(*) AS drafts FROM user_jobs WHERE " +
+    PENDING_DRAFT_CANDIDATE_WHERE + " GROUP BY user_id,studio ORDER BY user_id,studio"
+  ).all();
+  const eligible = counts.results || [];
+  const total = eligible.reduce((sum, row) => sum + Number(row.drafts || 0), 0);
+  const protectedRows = await env.DB.prepare(
+    "SELECT COUNT(*) AS total FROM user_jobs WHERE status='ready_for_review' AND review_decision IS NULL " +
+    "AND studio IN ('product','shorts','book') AND (" +
+    "EXISTS (SELECT 1 FROM user_publish_jobs p WHERE p.user_id=user_jobs.user_id AND p.source_job_id=user_jobs.id) " +
+    "OR EXISTS (SELECT 1 FROM user_gumroad_drafts g WHERE g.user_id=user_jobs.user_id AND g.source_job_id=user_jobs.id))"
+  ).first();
+  if (request.method === "GET") return json({
+    ok: true, dryRun: true, eligibleDrafts: total, byAccountAndStudio: eligible,
+    protectedLinkedDrafts: Number(protectedRows?.total || 0),
+    scope: "unreviewed ready_for_review drafts across product, shorts (including long videos), and book studios; publishing-linked records are protected",
+    automationChanged: false
+  });
+  if (request.method !== "POST") return json({ error: "METHOD_NOT_ALLOWED" }, 405);
+  let body;
+  try { body = await request.json(); } catch { return json({ error: "INVALID_JSON" }, 400); }
+  if (body?.confirm !== "DELETE_ALL_PENDING_DRAFTS_FOR_ALL_ACCOUNTS") {
+    return json({ error: "EXPLICIT_CLEANUP_CONFIRMATION_REQUIRED" }, 400);
+  }
+  const active = await env.DB.prepare(
+    "SELECT COUNT(*) AS total FROM user_agent_settings WHERE automation_paused=0 OR emergency_stop!=0"
+  ).first();
+  if (Number(active?.total || 0) > 0) return json({ error: "ALL_ACCOUNTS_MUST_REMAIN_PAUSED" }, 409);
+  if (total === 0) return json({ ok: true, deletedDrafts: 0, remainingEligibleDrafts: 0, byAccountAndStudio: [], idempotent: true });
+  const stamp = now();
+  const statements = eligible.map(row => env.DB.prepare(
+    "INSERT INTO user_audit_log(user_id,event,detail_json,created_at) VALUES(?,?,?,?)"
+  ).bind(row.accountId, "pending_draft_cleanup", JSON.stringify({
+    studio: row.studio, eligibleDrafts: Number(row.drafts), scope: "all_accounts_pending_drafts",
+    protectedPublishingRecords: true
+  }), stamp));
+  statements.push(env.DB.prepare("DELETE FROM user_jobs WHERE " + PENDING_DRAFT_CANDIDATE_WHERE));
+  const results = await env.DB.batch(statements);
+  const deletedDrafts = Number(results[results.length - 1]?.meta?.changes || 0);
+  const remaining = await env.DB.prepare(
+    "SELECT COUNT(*) AS total FROM user_jobs WHERE " + PENDING_DRAFT_CANDIDATE_WHERE
+  ).first();
+  const remainingEligibleDrafts = Number(remaining?.total || 0);
+  return json({
+    ok: remainingEligibleDrafts === 0 && deletedDrafts === total,
+    deletedDrafts, remainingEligibleDrafts, byAccountAndStudio: eligible,
+    protectedLinkedDrafts: Number(protectedRows?.total || 0),
+    idempotent: true, automationChanged: false
+  }, remainingEligibleDrafts === 0 && deletedDrafts === total ? 200 : 500);
+}
+
 async function handleUserApi(request, env, url, user) {
   if (url.pathname === "/v2/scene-visuals" && request.method === "POST") {
     let body;
