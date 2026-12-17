@@ -18,7 +18,8 @@ internal object MediaLicenseGate {
         val modificationsAllowed: Boolean,
         val attributionRequired: Boolean,
         val attributionText: String,
-        val licenseVerified: Boolean
+        val licenseVerified: Boolean,
+        val rightsReviewRequired: Boolean = false
     )
 
     data class Result(val accepted: Boolean, val checkedAssets: Int, val message: String)
@@ -45,6 +46,8 @@ internal object MediaLicenseGate {
                     asset.assetId.startsWith("File:", ignoreCase = true)
                 "Openverse" -> asset.sourceUrl.startsWith("https://", ignoreCase = true) &&
                     asset.assetId.isNotBlank()
+                "Pixabay" -> asset.sourceUrl.startsWith("https://pixabay.com/", ignoreCase = true) &&
+                    asset.assetId.all { it.isDigit() }
                 else -> false
             }
             if (!traceableSource) {
@@ -57,6 +60,9 @@ internal object MediaLicenseGate {
                     asset.licenseUrl.startsWith("https://creativecommons.org/licenses/by/4.0")
                 "Public domain" -> asset.licenseVersion == "Public Domain" &&
                     (asset.licenseUrl.isBlank() || asset.licenseUrl.startsWith("https://creativecommons.org/publicdomain/mark/1.0"))
+                "Pixabay Content License" -> asset.licenseVersion == "2026-10-20" &&
+                    !asset.attributionRequired &&
+                    asset.licenseUrl == "https://pixabay.com/service/license-summary/"
                 else -> false
             }
             if (!allowedLicense) {
@@ -75,7 +81,10 @@ internal object MediaLicenseGate {
                 return Result(false, index, "Media asset ${index + 1} license is unverified; use original graphics or a verified asset.")
             }
         }
-        return Result(true, assets.size, "Verified provenance recorded for ${assets.size} media asset(s).")
+        val pixabayReview = assets.any { it.provider == "Pixabay" && it.rightsReviewRequired }
+        return Result(true, assets.size, if (pixabayReview)
+            "Verified Pixabay license recorded. Before publishing, review visible trademarks, recognizable people, and third-party rights."
+        else "Verified provenance recorded for ${assets.size} media asset(s).")
     }
 
     fun validate(assets: JSONArray?): Result {
@@ -97,7 +106,8 @@ internal object MediaLicenseGate {
                 modificationsAllowed = item.optBoolean("modificationsAllowed", false),
                 attributionRequired = item.optBoolean("attributionRequired", true),
                 attributionText = item.optString("attributionText"),
-                licenseVerified = item.optBoolean("licenseVerified", false)
+                licenseVerified = item.optBoolean("licenseVerified", false),
+                rightsReviewRequired = item.optBoolean("rightsReviewRequired", false)
             )
         }
         return validateAssets(parsed)
