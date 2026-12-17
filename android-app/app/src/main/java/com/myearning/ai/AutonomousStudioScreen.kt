@@ -109,7 +109,7 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
                         } catch (_: Exception) { false }
                         if (saved?.optString("status") == "complete" && savedFile.isFile &&
                             savedFile.length() > 300_000L && savedMediaValid &&
-                            savedDescription.contains("Visual credits (Wikimedia Commons)") &&
+                            savedDescription.contains("Visual credits (") &&
                             savedAssets != null && savedAssets.length() == expectedScenes) {
                             output.put("description", savedDescription)
                             output.put("mediaAssets", savedAssets)
@@ -123,6 +123,7 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
                         LongVideoRenderService.start(context, job.id, artifact)
                     } else {
                         executor.execute {
+                            artifact.put("jobId", job.id)
                             ShortVideoRenderer(context, api).render(artifact) { file, result ->
                                 android.os.Handler(android.os.Looper.getMainLooper()).post {
                                     preparingIds = preparingIds - job.id

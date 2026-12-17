@@ -66,12 +66,6 @@ internal object CinematicPhotoFrame {
         }
         canvas.drawText(title.take(64).uppercase(), horizontal, height * 0.09f, titlePaint)
 
-        val markerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0xD6FFFFFF.toInt()
-            textSize = width * 0.022f
-            typeface = Typeface.create("sans-serif", Typeface.NORMAL)
-        }
-        canvas.drawText("SCENE " + (sceneIndex + 1).toString().padStart(2, '0'), horizontal, height * 0.125f, markerPaint)
 
         val captionPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
