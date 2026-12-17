@@ -169,34 +169,20 @@ class AgentApiClient(private val store: AgentConnectionStore) {
         require(briefs.size in 5..12 && briefs.all { it.trim().length in 12..500 }) { "SCENE_VISUAL_BRIEFS_INVALID" }
         val generated = arrayOfNulls<JSONObject>(briefs.size)
         val missing = mutableListOf<Int>()
-        briefs.forEachIndexed { index, brief ->
-            try {
-                val response = request("/v2/scene-visuals/generate", "POST",
-                    JSONObject().put("prompt", brief.trim()).put("sceneIndex", index), true)
-                var visual = response.optJSONObject("visual")
-                if (visual?.optString("status") == "queued") {
-                    val jobId = visual.optString("jobId")
-                    require(jobId.isNotBlank()) { "HORDE_IMAGE_JOB_ID_MISSING" }
-                    val deadline = System.currentTimeMillis() + 12L * 60L * 1000L
-                    visual = null
-                    while (System.currentTimeMillis() < deadline) {
-                        Thread.sleep(5000L)
-                        val status = request("/v2/scene-visuals/horde/$jobId", "GET", null, true)
-                        when (status.optString("status")) {
-                            "complete" -> {
-                                visual = status.optJSONObject("asset")
-                                break
-                            }
-                            "failed" -> error(status.optString("error", "HORDE_IMAGE_GENERATION_FAILED"))
-                        }
-                    }
-                    require(visual != null) { "HORDE_IMAGE_QUEUE_TIMEOUT" }
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(minOf(4, briefs.size))
+        try {
+            val tasks = briefs.mapIndexed { index, brief ->
+                java.util.concurrent.Callable {
+                    index to try { generateSceneVisual(brief.trim(), index) } catch (_: Exception) { null }
                 }
-                require(!visual?.optString("imageUrl").isNullOrBlank()) { "GENERATED_SCENE_IMAGE_MISSING" }
-                generated[index] = visual
-            } catch (_: Exception) {
-                missing += index
             }
+            val futures = pool.invokeAll(tasks, 13L, java.util.concurrent.TimeUnit.MINUTES)
+            futures.forEachIndexed { index, future ->
+                val visual = try { if (future.isCancelled) null else future.get().second } catch (_: Exception) { null }
+                if (visual == null) missing += index else generated[index] = visual
+            }
+        } finally {
+            pool.shutdownNow()
         }
 
         var stockResponse: JSONObject? = null
@@ -229,6 +215,32 @@ class AgentApiClient(private val store: AgentConnectionStore) {
             .put("requiredScenes", briefs.size)
             .put("missingSceneIndexes", JSONArray())
             .put("providerDiagnostics", stockResponse?.optJSONArray("providerDiagnostics") ?: JSONArray())
+    }
+
+    private fun generateSceneVisual(prompt: String, sceneIndex: Int): JSONObject {
+        val response = request("/v2/scene-visuals/generate", "POST",
+            JSONObject().put("prompt", prompt).put("sceneIndex", sceneIndex), true)
+        var visual = response.optJSONObject("visual")
+        if (visual?.optString("status") == "queued") {
+            val jobId = visual.optString("jobId")
+            require(jobId.isNotBlank()) { "HORDE_IMAGE_JOB_ID_MISSING" }
+            val deadline = System.currentTimeMillis() + 12L * 60L * 1000L
+            visual = null
+            while (System.currentTimeMillis() < deadline) {
+                Thread.sleep(5000L)
+                val status = request("/v2/scene-visuals/horde/$jobId", "GET", null, true)
+                when (status.optString("status")) {
+                    "complete" -> {
+                        visual = status.optJSONObject("asset")
+                        break
+                    }
+                    "failed" -> error(status.optString("error", "HORDE_IMAGE_GENERATION_FAILED"))
+                }
+            }
+            require(visual != null) { "HORDE_IMAGE_QUEUE_TIMEOUT" }
+        }
+        require(!visual?.optString("imageUrl").isNullOrBlank()) { "GENERATED_SCENE_IMAGE_MISSING" }
+        return visual!!
     }
 
     fun downloadSceneVisual(imageUrl: String, destination: java.io.File) {
