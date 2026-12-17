@@ -124,7 +124,7 @@ async function downloadHordeImage(url, fetchImpl) {
   let parsed;
   try { parsed = new URL(url); } catch { throw new Error("HORDE_IMAGE_URL_INVALID"); }
   const host = parsed.hostname.toLowerCase();
-  const isIpLiteral = /^\\d{1,3}(?:\\.\\d{1,3}){3}$/.test(host) || host.includes(":");
+  const isIpLiteral = /^\d{1,3}(?:\.\d{1,3}){3}$/.test(host) || host.includes(":");
   if (parsed.protocol !== "https:" || parsed.username || parsed.password || isIpLiteral ||
       host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local") ||
       host.endsWith(".internal") || !host.includes(".")) {
