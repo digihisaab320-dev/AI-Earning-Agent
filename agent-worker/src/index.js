@@ -1,5 +1,6 @@
 import { routeUserAuth, authenticateUser, sessionRejectionCode, loadUserProviderCredential, encryptUserProviderCredential } from "./auth.js";
 import { reserveUniqueContent } from "./duplicateGuard.js";
+import { searchCommonsSceneVisuals } from "./commonsVisuals.js";
 import { routePublishing } from "./publishing.js";
 import { inspectProductZip } from "./productExport.js";
 import { oauthConnectPage } from "./oauthConnectPage.js";
@@ -1440,6 +1441,22 @@ async function generateUserNarration(env, userId, body) {
 }
 
 async function handleUserApi(request, env, url, user) {
+  if (url.pathname === "/v2/scene-visuals" && request.method === "POST") {
+    let body;
+    try {
+      const raw = await request.text();
+      if (new TextEncoder().encode(raw).byteLength > 8192) return json({ error: "BODY_TOO_LARGE" }, 413);
+      body = JSON.parse(raw);
+    } catch { return json({ error: "INVALID_JSON" }, 400); }
+    try {
+      const result = await searchCommonsSceneVisuals(body?.scenes);
+      return json(result);
+    } catch (error) {
+      const code = safeText(error?.message || "SCENE_VISUAL_SEARCH_FAILED", 120);
+      const status = code === "SCENE_VISUAL_BRIEFS_INVALID" ? 400 : 502;
+      return json({ error: code, visualsReady: false }, status);
+    }
+  }
   if (url.pathname === "/v2/narration" && request.method === "POST") {
     let body;
     try {
