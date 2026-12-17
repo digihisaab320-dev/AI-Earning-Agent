@@ -248,7 +248,7 @@ test("retries Pixabay with broader scene keywords when the precise search has no
       const parsed = new URL(url);
       assert.notEqual(parsed.searchParams.get("editors_choice"), "true");
       const q = parsed.searchParams.get("q");
-      const words = q.split(/\\s+/);
+      const words = q.split(/\s+/);
       if (words.length > 3) {
         return new Response(JSON.stringify({ hits: [] }), { status: 200, headers: { "content-type": "application/json" } });
       }
