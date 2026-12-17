@@ -1623,7 +1623,8 @@ async function handleUserApi(request, env, url, user) {
         error: code,
         visualsReady: false,
         retryable: rateLimited,
-        ...(rateLimited ? { retryAfterSeconds: Math.max(1, Math.min(300, Number(error?.retryAfterSeconds) || 30)) } : {})
+        ...(rateLimited ? { retryAfterSeconds: Math.max(1, Math.min(300, Number(error?.retryAfterSeconds) || 30)) } : {}),
+        ...(Array.isArray(error?.providerDiagnostics) ? { providerDiagnostics: error.providerDiagnostics } : {})
       }, status, rateLimited ? { "retry-after": String(Math.max(1, Math.min(300, Number(error?.retryAfterSeconds) || 30))) } : {});
     }
   }
