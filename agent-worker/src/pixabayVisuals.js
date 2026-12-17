@@ -56,8 +56,11 @@ function parseHit(hit, sceneIndex, retrievedAt) {
 function isRelevant(brief, asset) {
   const wanted = termsFor(brief).split(/\s+/).filter(Boolean);
   const haystack = asset.description.toLowerCase();
+  // Pixabay already ranks results against the submitted query. Requiring two
+  // tags from the full five-word brief rejected useful results returned by
+  // progressively broader 2- and 3-word fallback searches.
   const matches = wanted.filter(term => haystack.includes(term)).length;
-  return wanted.length > 0 && matches >= Math.min(2, wanted.length);
+  return wanted.length > 0 && matches >= 1;
 }
 export async function searchPixabayScene(brief, sceneIndex, retrievedAt, env, fetchImpl, userId, seen = new Set()) {
   if (!env?.PIXABAY_API_KEY || !env?.SCENE_VISUALS_BUCKET || !userId) return null;

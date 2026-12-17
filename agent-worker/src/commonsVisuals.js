@@ -46,7 +46,10 @@ function commonsBriefMatchesAsset(brief, asset) {
   const matches = subjectTerms.filter(term =>
     [...metadataWords].some(word => word === term || (term.length >= 5 && word.startsWith(term)))
   ).length;
-  return matches >= (subjectTerms.length >= 3 ? 2 : 1);
+  // Search engines rank the candidate against the full query. One distinctive
+  // subject match is sufficient here; the previous two-term threshold caused
+  // otherwise relevant narrative photos to be discarded when metadata was sparse.
+  return matches >= 1;
 }
 function metadataValue(metadata, key, max = 500) {
   return plain(metadata?.[key]?.value ?? "", max);
@@ -247,7 +250,8 @@ export async function searchCommonsSceneVisuals(sceneBriefs, fetchImpl = fetch, 
           const payload = await response.json();
           const pages = Array.isArray(payload?.query?.pages) ? payload.query.pages : Object.values(payload?.query?.pages || {});
           candidate = pages.map(page => parseCommonsAsset(page, sceneIndex, retrievedAt))
-            .find(asset => asset && commonsBriefMatchesAsset(sceneBriefs[sceneIndex], asset));
+            .find(asset => asset && !seen.has(asset.assetId) && !seen.has(asset.imageUrl) &&
+              commonsBriefMatchesAsset(sceneBriefs[sceneIndex], asset));
           diagnostic.commons = candidate ? "matched" : "no_relevant_asset";
         }
       } catch (error) {
