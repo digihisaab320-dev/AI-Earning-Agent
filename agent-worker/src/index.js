@@ -424,7 +424,7 @@ function validateDigitalProduct(value) {
     const name = safeText(file?.name, 100), content = String(file?.content ?? "").trim();
     const mime = safeText(file?.mime, 80).toLowerCase().split(";")[0].trim();
     const extension = name.slice(name.lastIndexOf(".")).toLowerCase();
-    if (!name || name.includes("/") || name.includes("\\\\") || name === "." || name === ".." ||
+    if (!name || name.includes("/") || name.includes("\\") || name === "." || name === ".." ||
         names.has(name.toLowerCase()) || !allowed.has(extension) || allowed.get(extension) !== mime ||
         content.length < 200 || content.length > 30000) throw new Error("PRODUCT_OUTPUT_INCOMPLETE");
     names.add(name.toLowerCase()); formats.add(extension);
