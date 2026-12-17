@@ -419,7 +419,7 @@ function validateDigitalProduct(value) {
   const files = Array.isArray(value.files) ? value.files : [];
   const allowed = new Map([[".md","text/markdown"],[".csv","text/csv"],[".html","text/html"],[".txt","text/plain"],[".json","application/json"]]);
   const names = new Set(), formats = new Set(), contents = new Set(), fileChecks = [];
-  const placeholderPattern = /\\b(?:lorem ipsum|todo|tbd|coming soon|sample text|insert (?:text|content|details) here|your (?:text|content) here|placeholder)\\b/i;
+  const placeholderPattern = /\b(?:lorem ipsum|todo|tbd|coming soon|sample text|insert (?:text|content|details) here|your (?:text|content) here|placeholder)\b/i;
   for (const file of files) {
     const name = safeText(file?.name, 100), content = String(file?.content ?? "").trim();
     const mime = safeText(file?.mime, 80).toLowerCase().split(";")[0].trim();
@@ -428,16 +428,16 @@ function validateDigitalProduct(value) {
         names.has(name.toLowerCase()) || !allowed.has(extension) || allowed.get(extension) !== mime ||
         content.length < 200 || content.length > 30000) throw new Error("PRODUCT_OUTPUT_INCOMPLETE");
     names.add(name.toLowerCase()); formats.add(extension);
-    const normalized = content.toLowerCase().replace(/[^\\p{L}\\p{N}]+/gu, " ").trim();
+    const normalized = content.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
     if (!normalized || contents.has(normalized)) throw new Error("PRODUCT_FILES_NOT_DISTINCT");
     contents.add(normalized);
-    const words = normalized.split(/\\s+/).filter(Boolean);
+    const words = normalized.split(/\s+/).filter(Boolean);
     if (words.length < 35 || new Set(words).size / Math.max(1, words.length) < 0.3) throw new Error("PRODUCT_FILE_CONTENT_TOO_THIN");
     if (placeholderPattern.test(content)) throw new Error("PRODUCT_PLACEHOLDER_CONTENT_FOUND");
-    const meaningfulLines = content.split(/\\r?\\n/).map(line => line.trim()).filter(line => line.length >= 24);
-    const uniqueLines = new Set(meaningfulLines.map(line => line.toLowerCase().replace(/\\s+/g, " ")));
+    const meaningfulLines = content.split(/\r?\n/).map(line => line.trim()).filter(line => line.length >= 24);
+    const uniqueLines = new Set(meaningfulLines.map(line => line.toLowerCase().replace(/\s+/g, " ")));
     if (meaningfulLines.length >= 5 && uniqueLines.size / meaningfulLines.length < 0.75) throw new Error("PRODUCT_REPEATED_CONTENT_FOUND");
-    if (extension === ".md" && (content.match(/^#{1,3}\\s+.+$/gm) || []).length < 2) throw new Error("PRODUCT_MARKDOWN_STRUCTURE_INVALID");
+    if (extension === ".md" && (content.match(/^#{1,3}\s+.+$/gm) || []).length < 2) throw new Error("PRODUCT_MARKDOWN_STRUCTURE_INVALID");
     if (extension === ".csv") {
       const parsed = parseProductCsv(content);
       const columns = parsed.map(row => row.length);
@@ -447,7 +447,7 @@ function validateDigitalProduct(value) {
       if (parsed.slice(1).some(row => row.some(cell => !cell))) throw new Error("PRODUCT_CSV_EMPTY_CELL");
       if (parsed.slice(1).some(row => row.length !== header.length)) throw new Error("PRODUCT_CSV_ROW_INVALID");
     }
-    if (extension === ".html" && (!/<html\\b/i.test(content) || !/<body\\b/i.test(content) || !/<\\/body\\s*>/i.test(content))) throw new Error("PRODUCT_HTML_STRUCTURE_INVALID");
+    if (extension === ".html" && (!/<html\b/i.test(content) || !/<body\b/i.test(content) || !/<\/body\s*>/i.test(content))) throw new Error("PRODUCT_HTML_STRUCTURE_INVALID");
     if (extension === ".json") {
       let parsed; try { parsed = JSON.parse(content); } catch { throw new Error("PRODUCT_JSON_INVALID"); }
       if (!parsed || typeof parsed !== "object" || (Array.isArray(parsed) && parsed.length === 0)) throw new Error("PRODUCT_JSON_EMPTY");
@@ -463,7 +463,7 @@ function validateDigitalProduct(value) {
       instructions.length < 100 || listingDescription.length < 180 || keywords.length < 3 || qaChecklist.length < 4) throw new Error("PRODUCT_LISTING_INCOMPLETE");
   const instructionLower = instructions.toLowerCase();
   if (files.some(file => !instructionLower.includes(safeText(file.name, 100).toLowerCase()))) throw new Error("PRODUCT_FILE_INSTRUCTIONS_INCOMPLETE");
-  const actionPattern = /^(?:open|check|confirm|verify|review|test|compare|enter|add|remove|update|save|export|import|calculate|record|complete|customize|configure|print|read|follow|ensure|validate)\\b/i;
+  const actionPattern = /^(?:open|check|confirm|verify|review|test|compare|enter|add|remove|update|save|export|import|calculate|record|complete|customize|configure|print|read|follow|ensure|validate)\b/i;
   if (qaChecklist.some(item => !actionPattern.test(item))) throw new Error("PRODUCT_QA_CHECKLIST_NOT_ACTIONABLE");
   const checks = [
     { id: "content_completeness", weight: 20, passed: files.length >= 2 && fileChecks.every(file => file.passed), evidence: "All deliverables passed minimum content, placeholder, repetition and format-specific checks." },
