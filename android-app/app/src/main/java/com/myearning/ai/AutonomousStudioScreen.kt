@@ -85,6 +85,24 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
                 if (studioKey == "shorts") {
                     val output = artifact.optJSONObject("output") ?: JSONObject()
                     if (output.optString("format") == "youtube_long") {
+                        // Restore the completed render and its photo-license credits after the Activity was closed.
+                        val saved = LongVideoRenderService.savedResult(context, job.id)
+                        val savedPath = saved?.optString("filePath").orEmpty()
+                        val savedFile = File(savedPath)
+                        val savedDescription = saved?.optString("description").orEmpty()
+                        val savedAssets = saved?.optJSONArray("mediaAssets")
+                        val expectedScenes = output.optJSONArray("scenes")?.length() ?: 0
+                        if (saved?.optString("status") == "complete" && savedFile.isFile &&
+                            savedFile.length() > 300_000L && savedDescription.contains("Visual credits (Wikimedia Commons)") &&
+                            savedAssets != null && savedAssets.length() == expectedScenes) {
+                            output.put("description", savedDescription)
+                            output.put("mediaAssets", savedAssets)
+                            output.put("visualsReady", true)
+                            preparedFiles = preparedFiles + (job.id to savedFile)
+                            preparationMessages = preparationMessages + (job.id to saved.optString("message"))
+                            preparingIds = preparingIds - job.id
+                            return@forEach
+                        }
                         // Long-form TTS and MP4 export run in a foreground service, not the Activity.
                         LongVideoRenderService.start(context, job.id, artifact)
                     } else {
