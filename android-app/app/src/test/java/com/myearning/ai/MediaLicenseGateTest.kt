@@ -53,6 +53,43 @@ class MediaLicenseGateTest {
         assertTrue(result.accepted)
     }
 
+    @Test fun acceptsPixabayContentLicenseSeparatelyAndFlagsThirdPartyRightsReview() {
+        val result = MediaLicenseGate.validateAssets(listOf(asset(
+            sourceUrl = "https://pixabay.com/photos/golden-retriever-dog-98765/",
+            provider = "Pixabay",
+            assetId = "98765",
+            licenseName = "Pixabay Content License",
+            licenseVersion = "2026-10-20",
+            licenseUrl = "https://pixabay.com/service/license-summary/",
+            attributionRequired = false,
+            attributionText = "Creator One via Pixabay",
+            rightsReviewRequired = true
+        )))
+        assertTrue(result.accepted)
+        assertTrue(result.message.contains("trademarks"))
+    }
+
+    @Test fun rejectsPixabayAssetsWithUnknownLicenseVersionOrUntraceableSource() {
+        assertFalse(MediaLicenseGate.validateAssets(listOf(asset(
+            sourceUrl = "https://pixabay.com/photos/sample-123/",
+            provider = "Pixabay",
+            assetId = "123",
+            licenseName = "Pixabay Content License",
+            licenseVersion = "unknown",
+            licenseUrl = "https://pixabay.com/service/license-summary/",
+            attributionRequired = false
+        ))).accepted)
+        assertFalse(MediaLicenseGate.validateAssets(listOf(asset(
+            sourceUrl = "https://example.com/sample",
+            provider = "Pixabay",
+            assetId = "123",
+            licenseName = "Pixabay Content License",
+            licenseVersion = "2026-10-20",
+            licenseUrl = "https://pixabay.com/service/license-summary/",
+            attributionRequired = false
+        ))).accepted)
+    }
+
     private fun asset(
         sourceUrl: String = "https://commons.wikimedia.org/wiki/File:sample.jpg",
         creator: String = "Creator",
@@ -64,7 +101,8 @@ class MediaLicenseGateTest {
         attributionText: String = "Creator | File:sample.jpg | CC BY 4.0 | https://creativecommons.org/licenses/by/4.0/ | https://commons.wikimedia.org/wiki/File:sample.jpg",
         licenseName: String = "CC BY 4.0",
         licenseVersion: String = "4.0",
-        licenseUrl: String = "https://creativecommons.org/licenses/by/4.0/"
+        licenseUrl: String = "https://creativecommons.org/licenses/by/4.0/",
+        rightsReviewRequired: Boolean = false
     ) = MediaLicenseGate.Asset(
         sourceUrl = sourceUrl,
         creator = creator,
@@ -78,6 +116,7 @@ class MediaLicenseGateTest {
         modificationsAllowed = true,
         attributionRequired = attributionRequired,
         attributionText = attributionText,
-        licenseVerified = licenseVerified
+        licenseVerified = licenseVerified,
+        rightsReviewRequired = rightsReviewRequired
     )
 }
