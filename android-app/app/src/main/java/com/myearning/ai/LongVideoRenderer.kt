@@ -123,7 +123,7 @@ class LongVideoRenderer(context: Context, private val api: AgentApiClient) {
         val sceneDurations = ArrayList<Long>(parts.size)
         var totalDurationMs = 0L
         chunks.forEachIndexed { chunkIndex, chunk ->
-            val text = chunk.joinToString("\\n\\n").trim()
+            val text = chunk.joinToString("\n\n").trim()
             require(text.isNotBlank() && text.length <= 5000) {
                 "Narration chunk ${chunkIndex + 1} is empty or exceeds the supported length."
             }
@@ -138,7 +138,7 @@ class LongVideoRenderer(context: Context, private val api: AgentApiClient) {
             require(files[chunkIndex].length() > 1024 && chunkDurationMs >= 15_000L) {
                 "Gemini narration audio is missing or too short in chunk ${chunkIndex + 1}."
             }
-            val wordCounts = chunk.map { it.split(Regex("\\\\s+")).count(String::isNotBlank) }
+            val wordCounts = chunk.map { it.split(Regex("\\s+")).count(String::isNotBlank) }
             val totalWords = wordCounts.sum()
             require(totalWords > 0) { "Narration chunk ${chunkIndex + 1} contains no spoken words." }
             var assignedMs = 0L
