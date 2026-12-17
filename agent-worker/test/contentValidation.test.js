@@ -27,7 +27,8 @@ function shortDraft() {
     description: "An original short explaining a useful science fact.",
     hashtags: ["#science", "#knowledge", "#shorts"],
     scenes: Array.from({ length: 5 }, (_, i) => ({
-      seconds: 6, visualBrief: photoBrief(i), caption: "Scene " + i
+      seconds: 6, visualBrief: photoBrief(i), caption: "Scene " + i,
+      voiceover: words(90).split(" ").slice(i * 18, (i + 1) * 18).join(" ")
     }))
   };
 }
@@ -65,7 +66,9 @@ test("accepts complete Shorts packages with durations below 40 seconds", () => {
   assert.equal(result.title, "A useful science fact");
   const shorter = shortDraft();
   shorter.script = words(12);
-  shorter.scenes = Array.from({ length: 5 }, (_, i) => ({ seconds: 1, visualBrief: photoBrief(i), caption: "Scene " + i }));
+  const shortWords = words(12).split(" ");
+  shorter.scenes = Array.from({ length: 5 }, (_, i) => ({ seconds: 1, visualBrief: photoBrief(i), caption: "Scene " + i,
+    voiceover: shortWords.slice(Math.floor(i * shortWords.length / 5), Math.floor((i + 1) * shortWords.length / 5)).join(" ") }));
   assert.equal(validateOutput("shorts", shorter).title, "A useful science fact");
   const atForty = shortDraft();
   atForty.scenes[4].seconds = 16;
@@ -83,9 +86,23 @@ test("rejects repeated or generic icon-style scene visuals", () => {
   assert.throws(() => validateOutput("shorts", nonEnglish), /SHORTS_OUTPUT_INCOMPLETE_OR_INVALID_DURATION/);
 });
 
+test("Short render script is reconstructed from authoritative scene voiceovers", () => {
+  const draft = shortDraft();
+  draft.script = "This unrelated script must never be rendered.";
+  const result = validateOutput("shorts", draft);
+  assert.equal(result.script, draft.scenes.map(scene => scene.voiceover).join(" "));
+});
+
+test("rejects Shorts when any scene is missing its spoken narration", () => {
+  const draft = shortDraft();
+  draft.scenes[2].voiceover = "";
+  assert.throws(() => validateOutput("shorts", draft), /SHORTS_OUTPUT_INCOMPLETE_OR_INVALID_DURATION/);
+});
+
 test("rejects Shorts with insufficient narration or invalid scene duration", () => {
   const short = shortDraft();
   short.script = words(5);
+  short.scenes = short.scenes.map((scene, index) => ({ ...scene, voiceover: index === 0 ? words(5) : "" }));
   assert.throws(() => validateOutput("shorts", short), /SHORTS_OUTPUT_INCOMPLETE_OR_INVALID_DURATION/);
   const wrongTiming = shortDraft();
   wrongTiming.scenes[4].seconds = 0;
@@ -180,7 +197,9 @@ test("Shorts output must match the account's saved target duration", () => {
   const preferences = { durationSeconds: 25, categoryDescription: "History stories explained simply", language: "Hindi" };
   const draft = shortDraft();
   draft.script = words(60);
-  draft.scenes = Array.from({ length: 5 }, (_, i) => ({ seconds: 5, visualBrief: photoBrief(i), caption: "दृश्य " + i }));
+  const narrationWords = words(60).split(" ");
+  draft.scenes = Array.from({ length: 5 }, (_, i) => ({ seconds: 5, visualBrief: photoBrief(i), caption: "दृश्य " + i,
+    voiceover: narrationWords.slice(i * 12, (i + 1) * 12).join(" ") }));
   assert.equal(validateOutput("shorts", draft, preferences).title, "A useful science fact");
   draft.scenes[4].seconds = 6;
   assert.throws(() => validateOutput("shorts", draft, preferences), /SHORTS_OUTPUT_INCOMPLETE_OR_INVALID_DURATION/);
