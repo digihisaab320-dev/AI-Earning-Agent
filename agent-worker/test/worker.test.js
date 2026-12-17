@@ -997,7 +997,7 @@ test("Shorts preferences GET and PUT are private to the authenticated account", 
   assert.equal(typeof modeWrite.values[3], "string");
 });
 
-test("Shorts preferences endpoint rejects unsupported language and 40-second duration", async () => {
+test("Shorts preferences endpoint rejects unsupported duration and Urdu narration language", async () => {
   const token = "shorts-invalid-preferences-token";
   const tokenHash = createHash("sha256").update(token).digest("base64");
   const env = { DB: {
@@ -1015,4 +1015,12 @@ test("Shorts preferences endpoint rejects unsupported language and 40-second dur
   }), env);
   assert.equal(response.status, 400);
   assert.equal((await response.json()).error, "SHORTS_DURATION_MUST_BE_5_TO_39_SECONDS");
+
+  const languageResponse = await worker.fetch(new Request("https://agent.example/v2/shorts/preferences", {
+    method: "PUT",
+    headers: { authorization: "Bearer " + token, "content-type": "application/json" },
+    body: JSON.stringify({ durationSeconds: 30, categoryDescription: "Science facts", language: "Urdu" })
+  }), env);
+  assert.equal(languageResponse.status, 400);
+  assert.equal((await languageResponse.json()).error, "SHORTS_LANGUAGE_NOT_SUPPORTED");
 });
