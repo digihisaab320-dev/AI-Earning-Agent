@@ -1840,7 +1840,7 @@ async function handleUserApi(request, env, url, user) {
       .bind(user.id, job.id, "product_export_verified", JSON.stringify({ bytes: report.bytes, sha256: report.sha256, entries: report.entries.length }), verifiedAt).run();
     return json({ ok: true, verified: true, qualityChecks: qa, exportVerification: artifact.exportVerification });
   }
-  const deleteMatch = url.pathname.match(/^\\/v2\\/jobs\\/([a-f0-9-]+)$/i);
+  const deleteMatch = url.pathname.match(/^\/v2\/jobs\/([a-f0-9-]+)$/i);
   if (deleteMatch && request.method === "DELETE") {
     const jobId = deleteMatch[1];
     const existing = await env.DB.prepare(
