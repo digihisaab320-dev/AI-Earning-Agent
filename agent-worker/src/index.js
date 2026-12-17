@@ -511,11 +511,11 @@ function validateOutput(studio, value, shortPreferences = null, topicHint = "", 
   }
   if (studio === "book" && (!safeText(value.subtitle, 240) || !safeText(value.audience, 500) ||
       !safeText(value.positioning, 1000) || safeText(value.description, 5000).length < 200 ||
-      !Array.isArray(value.keywords) || value.keywords.filter(item => safeText(item, 80)).length < 3 ||
+      !Array.isArray(value.keywords) || new Set(value.keywords.map(item => safeText(item, 80).toLowerCase()).filter(Boolean)).size < 3 ||
       !Array.isArray(value.chapters) || value.chapters.length < 4 || value.chapters.length > 6 ||
       value.chapters.some(chapter => !safeText(chapter.title, 160) ||
         safeText(chapter.body, 30000).split(/\s+/).filter(Boolean).length < 700) ||
-      !Array.isArray(value.sourceNotes) || value.sourceNotes.length < 1)) {
+      !Array.isArray(value.sourceNotes) || !value.sourceNotes.some(item => safeText(item, 500)))) {
     throw new Error("BOOK_OUTPUT_INCOMPLETE");
   }
   if (studio === "product") value = validateDigitalProduct(value);
