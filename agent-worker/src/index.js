@@ -1499,7 +1499,7 @@ function narrationRetryDelay(response, attempt) {
   return [350, 900][attempt] || 900;
 }
 
-async function requestGeminiTtsAudioWithModel(apiKey, text, voice = "Kore", style = "Natural, warm, conversational narrator; varied emphasis and clear pacing.") {
+async function requestGeminiTtsAudioWithModel(apiKey, text, voice = "Kore", style = "Natural, warm, conversational narrator; varied emphasis and clear pacing.", model = GEMINI_TTS_MODEL) {
   const transcript = String(text || "").trim();
   if (!apiKey || typeof apiKey !== "string") throw new Error("AI_PROVIDER_NOT_CONFIGURED");
   if (!transcript || transcript.length > 5000) throw new Error("NARRATION_TEXT_MUST_BE_1_TO_5000_CHARACTERS");
