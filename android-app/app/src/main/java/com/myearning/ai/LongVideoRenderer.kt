@@ -97,6 +97,9 @@ class LongVideoRenderer(context: Context, private val api: AgentApiClient) {
 
     private fun readablePreviewError(error: Exception, fallback: String): String {
         val raw = error.message.orEmpty()
+        if (raw.contains("Provider diagnostics:", ignoreCase = true)) {
+            return raw.take(1800)
+        }
         if (raw.contains("OPENVERSE_RATE_LIMITED") || raw.contains("OPENVERSE_SEARCH_FAILED_429")) {
             val wait = Regex("Retry after (\\d+) seconds", RegexOption.IGNORE_CASE)
                 .find(raw)?.groupValues?.getOrNull(1)?.toIntOrNull()?.coerceIn(1, 300) ?: 60
