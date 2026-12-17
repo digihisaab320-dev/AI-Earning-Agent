@@ -218,9 +218,9 @@ class ShortVideoRenderer(context: Context, private val api: AgentApiClient) {
         if (credits.isNotEmpty()) {
             val existing = output.optString("description").trim()
             if (!existing.contains("Visual credits (Wikimedia Commons)")) {
-                val creditBlock = "Visual credits (Wikimedia Commons):\\n" + credits.joinToString("\\n")
+                val creditBlock = "Visual credits (Wikimedia Commons):\\n" + credits.joinToString("\n")
                 val mainText = existing.take((4400 - creditBlock.length - 2).coerceAtLeast(0))
-                output.put("description", (mainText + "\\n\\n" + creditBlock).trim())
+                output.put("description", (mainText + "\n\n" + creditBlock).trim())
             }
         }
     }
@@ -287,7 +287,7 @@ class ShortVideoRenderer(context: Context, private val api: AgentApiClient) {
     }
 
     private fun drawWrapped(canvas: Canvas, text: String, x: Float, startY: Float, maxWidth: Float, paint: Paint, lineHeight: Float, maxLines: Int) {
-        val words = text.replace("\\n", " ").split(Regex("\\s+"))
+        val words = text.replace("\n", " ").split(Regex("\\s+"))
         var line = ""
         var y = startY
         var count = 0
