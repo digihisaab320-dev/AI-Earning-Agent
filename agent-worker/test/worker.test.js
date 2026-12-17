@@ -1,7 +1,7 @@
 import test from "node:test";
 import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
-import worker, { validateOutput, mergeBookCatalogEvidence, localClock, scheduledTaskResult, buildDailyReport, isBookPublishingDay, maxDemandCandidates, processNextUserScheduledTask, remainingUserDailySlots, nextStudioInSequence, nextAvailableStudio, runSharedSequence, nextSharedDailyStudio, sequenceStudioAt, SEQUENCE_STEPS, shouldWaitForQuotaReset, isTransientProviderError, nextGeminiDailyReset, sequencePositionForTask, isSequenceLongVideoTask, rejectionReplacementBlockReason } from "../src/index.js";
+import worker, { validateOutput, mergeBookCatalogEvidence, localClock, scheduledTaskResult, buildDailyReport, isBookPublishingDay, maxDemandCandidates, processNextUserScheduledTask, remainingUserDailySlots, nextStudioInSequence, nextAvailableStudio, runSharedSequence, nextSharedDailyStudio, nextSharedDailySequencePosition, sequenceStudioAt, SEQUENCE_STEPS, shouldWaitForQuotaReset, isTransientProviderError, nextGeminiDailyReset, sequencePositionForTask, isSequenceLongVideoTask, rejectionReplacementBlockReason } from "../src/index.js";
 import { reserveUniqueContent } from "../src/duplicateGuard.js";
 import { trustedAccountEmails } from "../src/auth.js";
 
@@ -806,6 +806,36 @@ test("continuous shared sequence cycles product, shorts, and book without quota 
   assert.equal(nextAvailableStudio("shorts"), "shorts");
   assert.equal(nextAvailableStudio("book"), "book");
   assert.equal(nextAvailableStudio("unknown"), "product");
+});
+
+test("per-account 24-hour generation caps distinguish Shorts from long videos", async () => {
+  const calls = [];
+  const env = { DB: { prepare(sql) { return { bind(...args) { this.args = args; return this; }, async all() {
+    calls.push({ sql, args: this.args });
+    return { results: [{ category: "product", total: 2 }, { category: "shorts", total: 1 }] };
+  } }; } } };
+  assert.equal(await nextSharedDailySequencePosition(env, "account-A", 0), 3);
+  assert.equal(calls[0].args[0], "account-A");
+  assert.ok(calls[0].sql.includes("'-24 hours'"));
+  assert.ok(calls[0].sql.includes("job.created_at >= strftime('%Y-%m-%dT%H:%M:%SZ','now','-24 hours')"));
+  assert.ok(!calls[0].sql.includes("job.status='ready_for_review'"));
+  assert.ok(calls[0].sql.includes("task.reason LIKE '%LONG_VIDEO%'"));
+});
+
+test("per-account sequence allows the second product, then one Short, then one long video", async () => {
+  const cases = [
+    [{ product: 1 }, 1, 1],
+    [{ product: 2 }, 0, 2],
+    [{ product: 2, shorts: 1 }, 0, 3],
+    [{ product: 2, shorts: 1, long: 1 }, 0, null],
+    [{ product: 2, shorts: 1 }, 3, 3]
+  ];
+  for (const [counts, start, expected] of cases) {
+    const env = { DB: { prepare() { return { bind() { return this; }, async all() {
+      return { results: Object.entries(counts).map(([category, total]) => ({ category, total })) };
+    } }; } } };
+    assert.equal(await nextSharedDailySequencePosition(env, "account-A", start), expected);
+  }
 });
 
 

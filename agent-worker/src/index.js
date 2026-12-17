@@ -995,6 +995,27 @@ async function nextSharedDailyStudio(env, userId, localDate, startingStudio = "p
   const ordered = STUDIO_SEQUENCE.map((_, index) => STUDIO_SEQUENCE[(Math.max(0, start) + index) % STUDIO_SEQUENCE.length]);
   return ordered.find(name => Number(approved.get(name) || 0) < SHARED_DAILY_STUDIO_LIMITS[name] && !pending.has(name)) || null;
 }
+export async function nextSharedDailySequencePosition(env, userId, startingPosition = 0) {
+  // Count generation attempts strictly within the rolling 24-hour window.
+  // Each account gets its own product, Short, and long-video allowance.
+  const rows = await env.DB.prepare(
+    "SELECT CASE WHEN job.studio='product' THEN 'product' " +
+    "WHEN job.studio='shorts' AND (json_extract(job.artifact_json,'$.output.videoMode')='long' OR json_extract(job.artifact_json,'$.output.format')='youtube_long' OR task.reason LIKE '%LONG_VIDEO%') THEN 'long' " +
+    "WHEN job.studio='shorts' THEN 'shorts' END AS category,COUNT(*) AS total " +
+    "FROM user_jobs job LEFT JOIN user_scheduled_tasks task ON task.job_id=job.id AND task.user_id=job.user_id " +
+    "WHERE job.user_id=? AND job.studio IN ('product','shorts') " +
+    "AND job.created_at >= strftime('%Y-%m-%dT%H:%M:%SZ','now','-24 hours') " +
+    "GROUP BY category"
+  ).bind(userId).all();
+  const counts = new Map((rows.results || []).map(row => [row.category, Number(row.total || 0)]));
+  const limits = { product: 2, shorts: 1, long: 1 };
+  for (let offset = 0; offset < SEQUENCE_STEPS.length; offset++) {
+    const position = ((Number(startingPosition) || 0) + offset) % SEQUENCE_STEPS.length;
+    const step = SEQUENCE_STEPS[position];
+    if (Number(counts.get(step) || 0) < limits[step]) return position;
+  }
+  return null;
+}
 async function runSharedSequence(env) {
   const clock = localClock();
   const state = await env.DB.prepare("SELECT * FROM shared_automation_state WHERE id=1").first();
@@ -1014,6 +1035,23 @@ async function runSharedSequence(env) {
       await env.DB.prepare("UPDATE shared_automation_state SET active_task_id=NULL,active_user_id=NULL,active_studio=NULL,active_topic=NULL,updated_at=? WHERE id=1")
         .bind(now()).run();
       return { status: "recovered_missing_task" };
+    }
+    const activeSettings = await env.DB.prepare("SELECT automation_paused,emergency_stop FROM user_agent_settings WHERE user_id=?").bind(userId).first();
+    if (!activeSettings || Number(activeSettings.automation_paused || 0) !== 0 || Number(activeSettings.emergency_stop || 0) !== 0) {
+      return { status: "paused", reason: "ACCOUNT_AUTOMATION_PAUSED", taskId: task.id };
+    }
+    if (!task.job_id && !isMonthlyEbookTask(task)) {
+      const taskPosition = sequencePositionForTask(task);
+      const availablePosition = await nextSharedDailySequencePosition(env, userId, taskPosition ?? sequencePosition);
+      const taskCategory = taskPosition === null ? null : SEQUENCE_STEPS[taskPosition];
+      const availableCategory = availablePosition === null ? null : SEQUENCE_STEPS[availablePosition];
+      if (availablePosition === null || availableCategory !== taskCategory) {
+        await env.DB.prepare("UPDATE user_scheduled_tasks SET status='failed',error_code='WAITING_FOR_24H_GENERATION_LIMIT',finished_at=? WHERE id=? AND user_id=?")
+          .bind(now(), task.id, userId).run();
+        await env.DB.prepare("UPDATE shared_automation_state SET active_task_id=NULL,active_user_id=NULL,active_studio=NULL,active_topic=NULL,updated_at=? WHERE id=1")
+          .bind(now()).run();
+        return { status: "deferred", reason: "WAITING_FOR_24H_GENERATION_LIMIT", taskId: task.id };
+      }
     }
     if (shouldWaitForQuotaReset(task, clock.date)) {
       return { status: "deferred", taskId: task.id, reason: "WAITING_FOR_FREE_QUOTA", resumeAfterLocalDate: clock.date };
@@ -1085,15 +1123,21 @@ async function runSharedSequence(env) {
       ).bind(task.id, userId, topic, now()).first();
       if (!lock) return { status: "busy" };
     } else {
-      const account = await env.DB.prepare(
+      const accounts = await env.DB.prepare(
         "SELECT settings.user_id FROM user_agent_settings settings " +
         "JOIN provider_credentials credentials ON credentials.user_id=settings.user_id AND credentials.provider='gemini' " +
         "WHERE settings.selected_provider='gemini' AND settings.automation_paused=0 AND settings.emergency_stop=0 " +
-        "ORDER BY CASE WHEN settings.user_id=? THEN 1 ELSE 0 END, settings.updated_at ASC LIMIT 1"
-      ).bind(state.last_user_id || "").first();
-      if (!account) return { status: "idle", reason: "NO_ACTIVE_GEMINI_ACCOUNTS" };
-      userId = account.user_id;
-      const position = sequencePosition;
+        "ORDER BY CASE WHEN settings.user_id=? THEN 1 ELSE 0 END, settings.updated_at ASC"
+      ).bind(state.last_user_id || "").all();
+      if (!(accounts.results || []).length) return { status: "idle", reason: "NO_ACTIVE_GEMINI_ACCOUNTS" };
+      let selectedAccount = null;
+      for (const candidate of accounts.results) {
+        const availablePosition = await nextSharedDailySequencePosition(env, candidate.user_id, sequencePosition);
+        if (availablePosition !== null) { selectedAccount = { user_id: candidate.user_id, position: availablePosition }; break; }
+      }
+      if (!selectedAccount) return { status: "idle", reason: "ALL_ACCOUNTS_AT_24_HOUR_GENERATION_LIMIT" };
+      userId = selectedAccount.user_id;
+      const position = selectedAccount.position;
       const sequenceStep = SEQUENCE_STEPS[position] || "product";
       studio = sequenceStep === "long" ? "shorts" : sequenceStep;
       forceLongVideo = sequenceStep === "long";
@@ -1756,6 +1800,12 @@ async function handleUserApi(request, env, url, user) {
         let rejectedArtifact = {};
         try { rejectedArtifact = JSON.parse(existing.artifact_json || "{}"); } catch {}
         const rejectedOutput = rejectedArtifact.output || {};
+        const replacementMode = existing.studio === "shorts" && (rejectedOutput.videoMode === "long" || rejectedOutput.format === "youtube_long") ? "long" : existing.studio;
+        const replacementStart = replacementMode === "product" ? 0 : replacementMode === "shorts" ? 2 : 3;
+        const replacementPosition = await nextSharedDailySequencePosition(env, user.id, replacementStart);
+        if (replacementPosition === null || SEQUENCE_STEPS[replacementPosition] !== replacementMode) {
+          replacementReason = "DAILY_24_HOUR_GENERATION_LIMIT_REACHED";
+        } else {
         const avoidPrevious = JSON.stringify({ title: existing.title, summary: existing.summary, topic: rejectedOutput.topic || rejectedOutput.title || "" });
         const replacementJob = {
           id: id(), user_id: user.id, studio: existing.studio,
@@ -1767,6 +1817,7 @@ async function handleUserApi(request, env, url, user) {
         await generateJob(env, replacementJob);
         replacement = await getJob(env, replacementJob.id, user.id);
         if (replacement?.status !== "ready_for_review") replacementReason = replacement?.errorCode || "REPLACEMENT_GENERATION_FAILED";
+        }
       }
     }
     const replacementQueued = replacement?.status === "ready_for_review";
