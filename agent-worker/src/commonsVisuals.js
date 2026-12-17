@@ -32,10 +32,10 @@ function commonsSearchTerms(brief) {
   return terms.join(" ");
 }
 function commonsBriefMatchesAsset(brief, asset) {
-  const subjectTerms = commonsSearchTerms(brief).split(/\\s+/).filter(Boolean).slice(0, 5);
+  const subjectTerms = commonsSearchTerms(brief).split(/\s+/).filter(Boolean).slice(0, 5);
   if (!subjectTerms.length) return false;
   const haystack = (String(asset.assetId || "") + " " + String(asset.description || "")).toLowerCase();
-  const metadataWords = new Set(haystack.match(/[\\p{L}\\p{N}]+/gu) || []);
+  const metadataWords = new Set(haystack.match(/[\p{L}\p{N}]+/gu) || []);
   const matches = subjectTerms.filter(term =>
     [...metadataWords].some(word => word === term || (term.length >= 5 && word.startsWith(term)))
   ).length;
