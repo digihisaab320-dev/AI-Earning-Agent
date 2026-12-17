@@ -85,6 +85,19 @@ test("rejects repeated or generic icon-style scene visuals", () => {
   assert.throws(() => validateOutput("shorts", nonEnglish), /SHORTS_OUTPUT_INCOMPLETE_OR_INVALID_DURATION/);
 });
 
+test("Short render script is reconstructed from authoritative scene voiceovers", () => {
+  const draft = shortDraft();
+  draft.script = "This unrelated script must never be rendered.";
+  const result = validateOutput("shorts", draft);
+  assert.equal(result.script, draft.scenes.map(scene => scene.voiceover).join(" "));
+});
+
+test("rejects Shorts when any scene is missing its spoken narration", () => {
+  const draft = shortDraft();
+  draft.scenes[2].voiceover = "";
+  assert.throws(() => validateOutput("shorts", draft), /SHORTS_OUTPUT_INCOMPLETE_OR_INVALID_DURATION/);
+});
+
 test("rejects Shorts with insufficient narration or invalid scene duration", () => {
   const short = shortDraft();
   short.script = words(5);
