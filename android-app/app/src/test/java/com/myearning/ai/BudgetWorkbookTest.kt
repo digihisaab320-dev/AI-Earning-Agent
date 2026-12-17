@@ -71,7 +71,11 @@ class BudgetWorkbookTest {
             "xl/_rels/workbook.xml.rels" to "rels",
             "xl/styles.xml" to "styles"
         )
-        (1..5).forEach { valid["xl/worksheets/sheet$it.xml"] = "<f>SUM(A1:A2)</f><f>MAX(B1-C1,0)</f>" }
+        (1..5).forEach { sheet ->
+            valid["xl/worksheets/sheet$sheet.xml"] = if (sheet == 1) {
+                "<f>SUM(A1:A2)</f><f>MAX(B1-C1,0)</f><f>'Monthly Budget'!B4</f><f>'Savings Goals'!D4</f>"
+            } else "<f>SUM(A1:A2)</f><f>MAX(B1-C1,0)</f>"
+        }
         BudgetWorkbook.validateParts(valid)
         val missingSheet = valid.toMutableMap().apply { remove("xl/worksheets/sheet5.xml") }
         org.junit.Assert.assertThrows(IllegalArgumentException::class.java) { BudgetWorkbook.validateParts(missingSheet) }
