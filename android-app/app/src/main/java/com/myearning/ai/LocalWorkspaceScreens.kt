@@ -128,7 +128,7 @@ fun ApprovalCenterScreen(openStudio: (String) -> Unit) {
             if (job.id in shortPreviews || job.id in preparingShorts) return
             preparingShorts = preparingShorts + job.id
             executor.execute {
-                ShortVideoRenderer(context).render(artifact) { file, result ->
+                ShortVideoRenderer(context, api).render(artifact) { file, result ->
                     Handler(Looper.getMainLooper()).post {
                         preparingShorts = preparingShorts - job.id
                         if (file != null) shortPreviews = shortPreviews + (job.id to file)
