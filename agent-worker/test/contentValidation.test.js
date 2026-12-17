@@ -129,18 +129,19 @@ test("requires two distinct file formats", () => {
   assert.throws(() => validateOutput("product", sameFormat), /PRODUCT_REQUIRES_TWO_DISTINCT_FORMATS/);
 });
 
-test("Shorts preferences accept only supported languages and durations below 40 seconds", () => {
+test("Shorts preferences accept only free-TTS-supported languages and durations below 40 seconds", () => {
   assert.deepEqual(normalizeShortsPreferences({
     durationSeconds: 24,
-    categoryDescription: "Urdu science facts for curious learners",
-    language: "Urdu"
+    categoryDescription: "Hindi science facts for curious learners",
+    language: "Hindi"
   }), {
     videoMode: "shorts",
     durationSeconds: 24,
     longDurationMinutes: 5,
-    categoryDescription: "Urdu science facts for curious learners",
-    language: "Urdu"
+    categoryDescription: "Hindi science facts for curious learners",
+    language: "Hindi"
   });
+  assert.throws(() => normalizeShortsPreferences({ durationSeconds: 24, categoryDescription: "Urdu science facts", language: "Urdu" }), /SHORTS_LANGUAGE_NOT_SUPPORTED/);
   assert.throws(() => normalizeShortsPreferences({ durationSeconds: 40, categoryDescription: "Science facts", language: "English" }), /SHORTS_DURATION_MUST_BE_5_TO_39_SECONDS/);
   assert.throws(() => normalizeShortsPreferences({ durationSeconds: 20, categoryDescription: "Science facts", language: "Arabic" }), /SHORTS_LANGUAGE_NOT_SUPPORTED/);
   assert.throws(() => normalizeShortsPreferences({ durationSeconds: 20, categoryDescription: "x", language: "Hindi" }), /SHORTS_CATEGORY_DESCRIPTION_REQUIRED/);
