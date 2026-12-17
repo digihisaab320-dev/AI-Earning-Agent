@@ -77,6 +77,21 @@ export async function encryptUserProviderCredential(env, provider, apiKey) {
   return encryptSecret(env, apiKey.trim());
 }
 
+export async function loadUserFluxCredentials(env, userId) {
+  if (!userId) throw new Error("USER_ID_REQUIRED");
+  const row = await env.DB.prepare(
+    "SELECT cloudflare_account_id,encrypted_api_token FROM user_flux_accounts WHERE user_id=?"
+  ).bind(userId).first();
+  if (!row) throw new Error("FLUX_ACCOUNT_NOT_CONFIGURED");
+  let credentials;
+  try { credentials = JSON.parse(await decryptSecret(env, row.encrypted_api_token)); }
+  catch { throw new Error("FLUX_CREDENTIAL_DECRYPTION_FAILED"); }
+  if (credentials?.accountId !== row.cloudflare_account_id || typeof credentials?.apiToken !== "string") {
+    throw new Error("FLUX_CREDENTIALS_INVALID");
+  }
+  return { accountId: row.cloudflare_account_id, apiToken: credentials.apiToken };
+}
+
 // Load only the authenticated user's provider credential. The plaintext key
 // remains server-side and is returned only to the calling Worker function.
 export async function loadUserProviderCredential(env, userId) {
@@ -667,10 +682,69 @@ async function providerRoute(request, env, url, user) {
   }
   return null;
 }
+async function fluxCredentialRoute(request, env, url, user) {
+  if (url.pathname === "/v2/flux/credentials" && request.method === "GET") {
+    const row = await env.DB.prepare("SELECT cloudflare_account_id,connected_at FROM user_flux_accounts WHERE user_id=?").bind(user.id).first();
+    return reply({ configured: Boolean(row), accountId: row?.cloudflare_account_id || null, connectedAt: row?.connected_at || null, provider: "FLUX.2 Klein 4B", freeOnly: true, paidFallback: false });
+  }
+  if (url.pathname === "/v2/flux/credentials" && request.method === "PUT") {
+    const body = await readJson(request);
+    if (!body) return reply({ error: "INVALID_JSON" }, 400);
+    const accountId = String(body.accountId || "").trim().toLowerCase();
+    const apiToken = typeof body.apiToken === "string" ? body.apiToken.trim() : "";
+    if (!/^[a-f0-9]{32}$/.test(accountId)) return reply({ error: "FLUX_ACCOUNT_ID_INVALID" }, 400);
+    if (apiToken.length < 20 || apiToken.length > 512 || /[\r\n]/.test(apiToken)) return reply({ error: "FLUX_API_TOKEN_INVALID" }, 400);
+    let encrypted;
+    try { encrypted = await encryptSecret(env, JSON.stringify({ accountId, apiToken })); }
+    catch { return reply({ error: "CREDENTIAL_ENCRYPTION_FAILED" }, 503); }
+    // Verify both the token and its access to this account's Workers AI catalog
+    // without generating an image or consuming inference neurons.
+    let verification;
+    try {
+      verification = await fetch("https://api.cloudflare.com/client/v4/accounts/" + accountId + "/ai/models/search?search=" + encodeURIComponent("@cf/black-forest-labs/flux-2-klein-4b"), {
+        method: "GET", headers: { Authorization: "Bearer " + apiToken, Accept: "application/json" },
+        redirect: "error", cache: "no-store"
+      });
+    } catch { return reply({ error: "FLUX_ACCOUNT_VERIFY_NETWORK_ERROR" }, 502); }
+    let verificationBody = {};
+    try { verificationBody = await verification.json(); } catch {}
+    if (!verification.ok || verificationBody.success !== true) {
+      const status = verification.status === 401 || verification.status === 403 ? 401 : verification.status === 429 ? 429 : 400;
+      return reply({ error: status === 401 ? "FLUX_ACCOUNT_AUTH_FAILED" : status === 429 ? "FLUX_ACCOUNT_RATE_LIMITED" : "FLUX_ACCOUNT_ACCESS_DENIED" }, status);
+    }
+    const models = Array.isArray(verificationBody.result) ? verificationBody.result : [];
+    const modelFound = models.some(item => String(item?.name || item?.id || "").includes("flux-2-klein-4b"));
+    if (!modelFound) return reply({ error: "FLUX_MODEL_NOT_AVAILABLE_IN_ACCOUNT" }, 409);
+    const connectedAt = new Date().toISOString();
+    try {
+      await env.DB.prepare(
+        "INSERT INTO user_flux_accounts(user_id,cloudflare_account_id,encrypted_api_token,connected_at) VALUES(?,?,?,?) " +
+        "ON CONFLICT(user_id) DO UPDATE SET cloudflare_account_id=excluded.cloudflare_account_id,encrypted_api_token=excluded.encrypted_api_token,connected_at=excluded.connected_at"
+      ).bind(user.id, accountId, encrypted, connectedAt).run();
+    } catch (error) {
+      const message = String(error?.message || "");
+      if (/UNIQUE|unique/i.test(message)) return reply({ error: "FLUX_ACCOUNT_ALREADY_LINKED_TO_ANOTHER_USER" }, 409);
+      throw error;
+    }
+    return reply({ ok: true, configured: true, accountId, connectedAt, provider: "FLUX.2 Klein 4B", freeOnly: true, paidFallback: false });
+  }
+  if (url.pathname === "/v2/flux/credentials" && request.method === "DELETE") {
+    await env.DB.prepare("DELETE FROM user_flux_accounts WHERE user_id=?").bind(user.id).run();
+    return reply({ ok: true, configured: false, freeOnly: true, paidFallback: false });
+  }
+  return null;
+}
+
 export async function routeUserAuth(request, env, url) {
   try {
     const auth = await authRoute(request, env, url);
     if (auth) return auth;
+    if (url.pathname.startsWith("/v2/flux/")) {
+      const user = await authenticateUser(request, env);
+      if (!user) return reply({ error: "UNAUTHORIZED", diagnostic: await sessionRejectionCode(request, env) }, 401);
+      const flux = await fluxCredentialRoute(request, env, url, user);
+      if (flux) return flux;
+    }
     if (url.pathname.startsWith("/v1/providers")) {
       const user = await authenticateUser(request, env);
       if (!user) return reply({ error: "UNAUTHORIZED", diagnostic: await sessionRejectionCode(request, env) }, 401);
