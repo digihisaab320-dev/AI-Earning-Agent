@@ -59,6 +59,16 @@ async function loadReference(env, userId, key) {
   if (!["image/png","image/jpeg","image/webp"].includes(mime)) throw new Error("FLUX_REFERENCE_MIME_INVALID");
   return new Blob([await object.arrayBuffer()], { type: mime });
 }
+export function estimateFluxNeurons(width, height, referenceCount = 0) {
+  const w = Number(width), h = Number(height), refs = Number(referenceCount);
+  if (!Number.isInteger(w) || !Number.isInteger(h) || w < 256 || h < 256 ||
+      !Number.isInteger(refs) || refs < 0 || refs > MAX_REFERENCES) {
+    throw new Error("FLUX_ESTIMATE_INPUT_INVALID");
+  }
+  return Number((tiles(w, h) * NEURONS_PER_OUTPUT_TILE +
+    refs * NEURONS_PER_INPUT_TILE).toFixed(2));
+}
+
 export async function generateFluxSceneImage({ prompt, sceneIndex, userId, env, referenceAssetKeys = [] }) {
   if (!env?.AI || !env?.DB || !env?.SCENE_VISUALS_BUCKET) throw new Error("FLUX_IMAGE_ENGINE_NOT_CONFIGURED");
   const cleanPrompt = safePrompt(prompt);
