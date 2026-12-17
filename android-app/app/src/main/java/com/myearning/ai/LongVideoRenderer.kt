@@ -101,8 +101,12 @@ class LongVideoRenderer(context: Context, private val api: AgentApiClient) {
         }.distinct().map { it.take(360) }
         if (credits.isNotEmpty()) {
             val existing = output.optString("description").trim()
-            if (!existing.contains("Visual credits (Wikimedia Commons)")) {
-                val creditBlock = "Visual credits (Wikimedia Commons):\n" + credits.joinToString("\n")
+            if (!existing.contains("Visual credits (")) {
+                val providers = (0 until assets.length()).mapNotNull { index ->
+                    assets.optJSONObject(index)?.optString("provider")?.takeIf { it.isNotBlank() }
+                }.distinct()
+                val sourceLabel = providers.joinToString(" + ").ifBlank { "Licensed media" }
+                val creditBlock = "Visual credits ($sourceLabel):\n" + credits.joinToString("\n")
                 val mainText = existing.take((4400 - creditBlock.length - 2).coerceAtLeast(0))
                 output.put("description", (mainText + "\n\n" + creditBlock).trim())
             }
