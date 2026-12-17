@@ -76,26 +76,18 @@ class LongVideoRenderer(context: Context, private val api: AgentApiClient) {
                 require(compressed && file.length() > 20_000L) { "Photo scene ${i + 1} could not be saved at publish quality." }
                 file
             }
-            val audio = data.indices.map { File(dir, "voice_" + suffix + "_" + it + ".wav") }
-            val narrationMessage = synthesize(data.map { it.optString("voiceover").trim() }, audio, lang)
+            val voiceParts = data.map { it.optString("voiceover").trim() }
+            val voiceChunks = voiceParts.chunked(3)
+            val audio = voiceChunks.indices.map { File(dir, "voice_chunk_" + suffix + "_" + it + ".wav") }
             try {
-                val sceneDurationsMs = audio.map { mediaDuration(it) }
-                var musicOffsetMs = 0L
-                audio.forEachIndexed { index, file ->
-                    OriginalMusicBed.mixInPlace(
-                        file,
-                        startOffsetMs = musicOffsetMs,
-                        fadeInEnabled = index == 0,
-                        fadeOutEnabled = index == audio.lastIndex
-                    )
-                    musicOffsetMs += sceneDurationsMs[index]
-                }
-                val actualDuration = sceneDurationsMs.sum()
+                val narration = synthesize(voiceParts, audio, lang)
+                val sceneDurationsMs = narration.sceneDurationsMs
+                val actualDuration = narration.totalDurationMs
                 if (actualDuration !in 300_000L..600_000L || actualDuration < target * 0.88 || actualDuration > target * 1.12)
                     error("Narration duration does not match the selected 5–10 minute target. Regenerate the scene voiceovers.")
                 export(images, audio, sceneDurationsMs, actualDuration, video) { file, result ->
                     images.forEach { it.delete() }; audio.forEach { it.delete() }
-                    callback(file, result + " Original ambient music mixed under narration. " + narrationMessage)
+                    callback(file, result + " Original ambient music mixed under narration. " + narration.message)
                 }
             } catch (e: Exception) {
                 images.forEach { it.delete() }; audio.forEach { it.delete() }; callback(null, e.message ?: "Narration validation failed.")
@@ -117,25 +109,62 @@ class LongVideoRenderer(context: Context, private val api: AgentApiClient) {
         }
     }
 
-    private fun synthesize(parts: List<String>, files: List<File>, language: String): String {
-        require(parts.size == files.size && parts.isNotEmpty()) { "Long-video narration scenes are incomplete." }
-        parts.forEachIndexed { index, part ->
-            require(part.isNotBlank() && part.length <= 5000) {
-                "Scene ${index + 1} narration is empty or exceeds the supported length."
+    private data class NarrationResult(
+        val sceneDurationsMs: List<Long>,
+        val totalDurationMs: Long,
+        val message: String
+    )
+
+    private fun synthesize(parts: List<String>, files: List<File>, language: String): NarrationResult {
+        val chunks = parts.chunked(3)
+        require(parts.size in 8..12 && files.size == chunks.size && chunks.size <= 4) {
+            "Long-video narration must be split into no more than four quota-conscious chunks."
+        }
+        val sceneDurations = ArrayList<Long>(parts.size)
+        var totalDurationMs = 0L
+        chunks.forEachIndexed { chunkIndex, chunk ->
+            val text = chunk.joinToString("\\n\\n").trim()
+            require(text.isNotBlank() && text.length <= 5000) {
+                "Narration chunk ${chunkIndex + 1} is empty or exceeds the supported length."
             }
             val audio = api.generateNarration(
-                part,
+                text,
                 "Charon",
                 "Natural, warm documentary storyteller. Fluent native-language delivery, varied emphasis, clear diction, measured conversational pace, natural pauses, never flat or robotic.",
                 language
             )
-            FileOutputStream(files[index]).use { it.write(audio) }
-            val duration = mediaDuration(files[index])
-            require(files[index].length() > 1024 && duration >= 1_000L) {
-                "Gemini narration audio is missing or too short for scene ${index + 1}."
+            FileOutputStream(files[chunkIndex]).use { it.write(audio) }
+            val chunkDurationMs = mediaDuration(files[chunkIndex])
+            require(files[chunkIndex].length() > 1024 && chunkDurationMs >= 15_000L) {
+                "Gemini narration audio is missing or too short in chunk ${chunkIndex + 1}."
             }
+            val wordCounts = chunk.map { it.split(Regex("\\\\s+")).count(String::isNotBlank) }
+            val totalWords = wordCounts.sum()
+            require(totalWords > 0) { "Narration chunk ${chunkIndex + 1} contains no spoken words." }
+            var assignedMs = 0L
+            wordCounts.forEachIndexed { sceneIndex, words ->
+                val duration = if (sceneIndex == wordCounts.lastIndex) chunkDurationMs - assignedMs
+                    else (chunkDurationMs * words.toLong() / totalWords.toLong())
+                require(duration >= 5_000L) { "A narrated scene is too short to carry its visual story." }
+                sceneDurations += duration
+                assignedMs += duration
+            }
+            OriginalMusicBed.mixInPlace(
+                files[chunkIndex],
+                startOffsetMs = totalDurationMs,
+                fadeInEnabled = chunkIndex == 0,
+                fadeOutEnabled = chunkIndex == chunks.lastIndex
+            )
+            totalDurationMs += chunkDurationMs
         }
-        return "Gemini 3.8 Flash TTS expressive narration generated for all ${parts.size} scenes."
+        require(sceneDurations.size == parts.size && sceneDurations.sum() == totalDurationMs) {
+            "Narration-to-scene timing could not be synchronized."
+        }
+        return NarrationResult(
+            sceneDurations,
+            totalDurationMs,
+            "Gemini 3.8 Flash TTS generated continuous narration in ${chunks.size} quota-conscious audio chunks."
+        )
     }
 
     @OptIn(UnstableApi::class)
