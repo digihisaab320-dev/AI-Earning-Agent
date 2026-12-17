@@ -94,8 +94,8 @@ class BudgetWorkbookTest {
         val valid = linkedMapOf(
             "[Content_Types].xml" to "types",
             "_rels/.rels" to "rels",
-            "xl/workbook.xml" to "Dashboard Monthly Budget Savings Goals Debt Tracker Monthly Review Start Here",
-            "xl/_rels/workbook.xml.rels" to "rels",
+            "xl/workbook.xml" to "<workbook><sheets><sheet name=\"Dashboard\"/><sheet name=\"Monthly Budget\"/><sheet name=\"Savings Goals\"/><sheet name=\"Debt Tracker\"/><sheet name=\"Monthly Review\"/><sheet name=\"Start Here\"/></sheets></workbook>",
+            "xl/_rels/workbook.xml.rels" to "<Relationships><Relationship Id=\"rId1\" Target=\"worksheets/sheet1.xml\"/><Relationship Id=\"rId2\" Target=\"worksheets/sheet2.xml\"/><Relationship Id=\"rId3\" Target=\"worksheets/sheet3.xml\"/><Relationship Id=\"rId4\" Target=\"worksheets/sheet4.xml\"/><Relationship Id=\"rId5\" Target=\"worksheets/sheet5.xml\"/><Relationship Id=\"rId6\" Target=\"worksheets/sheet6.xml\"/><Relationship Id=\"rId7\" Target=\"styles.xml\"/></Relationships>",
             "xl/styles.xml" to "styles"
         )
         (1..6).forEach { sheet ->
