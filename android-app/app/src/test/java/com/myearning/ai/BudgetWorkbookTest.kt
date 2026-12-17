@@ -124,4 +124,22 @@ class BudgetWorkbookTest {
         assertTrue(budget.contains("ht=\"34\" customHeight=\"1\""))
         assertTrue(dashboard.contains("s=\"3\""))
     }
+
+    @Test
+    fun addsVisualDataBarsToDashboardAndMonthlyVariance() {
+        val parts = linkedMapOf<String, String>()
+        ZipInputStream(ByteArrayInputStream(BudgetWorkbook.createXlsx())).use { zip ->
+            while (true) {
+                val entry = zip.nextEntry ?: break
+                parts[entry.name] = String(zip.readBytes(), Charsets.UTF_8)
+                zip.closeEntry()
+            }
+        }
+        val dashboard = parts.getValue("xl/worksheets/sheet1.xml")
+        val monthly = parts.getValue("xl/worksheets/sheet2.xml")
+        assertTrue(dashboard.contains("conditionalFormatting sqref=\\"B4:B10\\""))
+        assertTrue(dashboard.contains("type=\\"dataBar\\""))
+        assertTrue(monthly.contains("conditionalFormatting sqref=\\"D4:D10\\""))
+        assertTrue(monthly.contains("FF70AD47"))
+    }
 }
