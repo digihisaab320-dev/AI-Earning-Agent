@@ -25,11 +25,6 @@ class LongVideoRenderer(context: Context, private val api: AgentApiClient) {
     fun render(artifact: JSONObject, callback: (File?, String) -> Unit) {
         try {
             val out = artifact.optJSONObject("output") ?: error("Long-video artifact is missing.")
-            val mediaRights = MediaLicenseGate.validateArtifact(out)
-            require(mediaRights.accepted) { mediaRights.message }
-            require((out.optJSONArray("mediaAssets")?.length() ?: 0) == 0) {
-                "This renderer currently uses original illustrations only; third-party footage ingestion is not enabled."
-            }
             require(out.optString("format") == "youtube_long") { "This is not a long-form video draft." }
             val scenes = out.optJSONArray("scenes") ?: error("Scene plan is missing.")
             require(scenes.length() in 8..12) { "Long videos need 8–12 scenes." }
@@ -46,13 +41,33 @@ class LongVideoRenderer(context: Context, private val api: AgentApiClient) {
             val locale = when (lang) { "Urdu" -> Locale.forLanguageTag("ur-PK"); "Hindi" -> Locale.forLanguageTag("hi-IN"); else -> Locale.US }
             val dir = File(app.getExternalFilesDir(Environment.DIRECTORY_MOVIES) ?: app.filesDir, "MyEarningLongVideos").apply { mkdirs() }
             val suffix = artifact.optString("jobId").filter { it.isLetterOrDigit() || it == '-' }.take(16).ifBlank { System.currentTimeMillis().toString() }
-            val video = File(dir, "MyEarning_Long_" + suffix + ".mp4")
+            val video = File(dir, "MyEarning_Long_Cinematic_" + suffix + ".mp4")
             if (video.exists() && verify(video, target)) { callback(video, "Verified 16:9 narrated long-form MP4."); return }
             video.delete()
+            val visualResponse = api.findSceneVisuals(data.map { it.optString("visualBrief") })
+            val visualAssets = visualResponse.optJSONArray("assets") ?: JSONArray()
+            require(visualResponse.optBoolean("ready") && visualAssets.length() == data.size) {
+                "Distinct licensed photo visuals could not be found for every Long Video scene. Video remains blocked instead of using generic icons or text cards."
+            }
+            val visualRights = MediaLicenseGate.validate(visualAssets)
+            require(visualRights.accepted) { visualRights.message }
+            out.put("mediaAssets", visualAssets)
+            out.put("visualsReady", true)
+            appendVisualCredits(out, visualAssets)
             val images = data.mapIndexed { i, scene ->
-                val file = File(dir, "scene_" + suffix + "_" + i + ".png")
-                val bitmap = makeScene(out.optString("title"), scene.optString("caption"), scene.optString("visualBrief"), i)
-                FileOutputStream(file).use { bitmap.compress(Bitmap.CompressFormat.PNG, 92, it) }
+                val asset = visualAssets.getJSONObject(i)
+                val sourceFile = File(dir, "scene_source_" + suffix + "_" + i + ".img")
+                val file = File(dir, "scene_photo_" + suffix + "_" + i + ".png")
+                api.downloadSceneVisual(asset.optString("imageUrl"), sourceFile)
+                val source = BitmapFactory.decodeFile(sourceFile.absolutePath)
+                    ?: error("Licensed photo for scene ${i + 1} could not be decoded.")
+                val bitmap = try {
+                    CinematicPhotoFrame.render(source, out.optString("title"), scene.optString("caption"), 1920, 1080, i)
+                } finally {
+                    source.recycle()
+                    sourceFile.delete()
+                }
+                FileOutputStream(file).use { bitmap.compress(Bitmap.CompressFormat.PNG, 96, it) }
                 bitmap.recycle()
                 file
             }
@@ -81,6 +96,18 @@ class LongVideoRenderer(context: Context, private val api: AgentApiClient) {
                 images.forEach { it.delete() }; audio.forEach { it.delete() }; callback(null, e.message ?: "Narration validation failed.")
             }
         } catch (e: Exception) { callback(null, e.message ?: "Could not prepare long video.") }
+    }
+
+    private fun appendVisualCredits(output: JSONObject, assets: JSONArray) {
+        val credits = (0 until assets.length()).mapNotNull { index ->
+            assets.optJSONObject(index)?.optString("attributionText")?.takeIf { !it.isNullOrBlank() }
+        }.distinct()
+        if (credits.isNotEmpty()) {
+            val existing = output.optString("description").trim()
+            if (!existing.contains("Visual credits (Wikimedia Commons)")) {
+                output.put("description", existing + "\n\nVisual credits (Wikimedia Commons):\n" + credits.joinToString("\n"))
+            }
+        }
     }
 
     private fun synthesize(parts: List<String>, files: List<File>, language: String): String {
