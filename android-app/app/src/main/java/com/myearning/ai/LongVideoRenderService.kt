@@ -54,13 +54,13 @@ class LongVideoRenderService : Service() {
             return START_NOT_STICKY
         }
         activeJobId = jobId
-        val notification = notification("Preparing narration and rendering your long video…")
-        if (Build.VERSION.SDK_INT >= 35) {
-            startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROCESSING)
-        } else {
-            startForeground(NOTIFICATION_ID, notification)
-        }
         try {
+            val notification = notification("Preparing narration and rendering your long video…")
+            if (Build.VERSION.SDK_INT >= 35) {
+                startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROCESSING)
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
+            }
             val power = getSystemService(android.os.PowerManager::class.java)
             renderWakeLock = power.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "$packageName:LongVideoRender").apply { setReferenceCounted(false); acquire() }
             val artifact = JSONObject(artifactJson)
@@ -91,7 +91,7 @@ class LongVideoRenderService : Service() {
                 synchronized(renderLock) { if (activeRenderJobId == jobId) activeRenderJobId = null }
                 releaseRenderWakeLock()
                 stopForeground(STOP_FOREGROUND_REMOVE)
-                stopSelf(startId)
+                stopSelf()
                 }
             }, "MyEarningLongVideoRender").start()
         } catch (error: Exception) {
@@ -105,7 +105,7 @@ class LongVideoRenderService : Service() {
             synchronized(renderLock) { if (activeRenderJobId == jobId) activeRenderJobId = null }
             releaseRenderWakeLock()
             stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf(startId)
+            stopSelf()
         }
         return START_NOT_STICKY
     }
