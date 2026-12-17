@@ -79,6 +79,10 @@ test("AI Horde submits a single low-resolution queued image and stores owner-sco
   assert.equal(submitted.body.nsfw, false);
   assert.equal(submitted.body.censor_nsfw, true);
   assert.ok(statements.some(sql => sql.includes("INSERT INTO horde_image_jobs")));
+  const reservationSql = statements.find(sql => sql.includes("INSERT INTO horde_image_daily_usage"));
+  assert.match(reservationSql, /FROM users other/);
+  assert.match(reservationSql, /MAX\(0/);
+  assert.match(reservationSql, /disabled_at IS NULL/);
 });
 
 test("AI Horde request validation rejects short prompts before provider calls", async () => {
