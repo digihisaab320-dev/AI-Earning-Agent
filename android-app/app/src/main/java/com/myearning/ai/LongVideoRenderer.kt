@@ -44,7 +44,7 @@ class LongVideoRenderer(context: Context, private val api: AgentApiClient) {
             val suffix = artifact.optString("jobId").filter { it.isLetterOrDigit() || it == '-' }.take(16).ifBlank { System.currentTimeMillis().toString() }
             val video = File(dir, "MyEarning_Long_Cinematic_" + suffix + ".mp4")
             if (video.exists() && verify(video, target) && out.optJSONArray("mediaAssets")?.length() == data.size &&
-                out.optString("description").contains("Visual credits (Wikimedia Commons)")) {
+                out.optString("description").contains("Visual credits (")) {
                 callback(video, "Verified 16:9 long-form MP4 with Gemini narration and licensed photographic scenes.")
                 return
             }
