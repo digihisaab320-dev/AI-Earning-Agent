@@ -2,6 +2,25 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { normalizeLongVideoOutput } from "./index.js";
 
+const photoBrief = (index) => {
+  const subjects = [
+    "a scientist examining a glass beaker inside a research laboratory",
+    "solar panels across a dry desert plain at sunrise",
+    "a technician assembling a microchip at an electronics workbench",
+    "a coastal city skyline beside reflective water at blue hour",
+    "a farmer testing soil beside young crops in a field",
+    "a human hand holding a weathered map beside a compass",
+    "a doctor reviewing a medical scan in a modern clinic",
+    "an astronomer operating a telescope beneath a clear night sky",
+    "commuters crossing a busy train station platform",
+    "a worker sorting glass bottles on a recycling conveyor",
+    "a student building a small robot in a classroom",
+    "a mountain river flowing beside a hydroelectric dam"
+  ];
+  return "Documentary photograph of " + subjects[index % subjects.length] +
+    " with soft directional lighting, medium camera framing, and detailed real-world background visible.";
+};
+
 function makeLongVideo({ sceneCount = 8, wordsPerScene = 75, seconds = 1 } = {}) {
   return {
     title: "How everyday technology works",
@@ -9,7 +28,7 @@ function makeLongVideo({ sceneCount = 8, wordsPerScene = 75, seconds = 1 } = {})
     scenes: Array.from({ length: sceneCount }, (_, index) => ({
       seconds,
       caption: "Part " + (index + 1),
-      visualBrief: "Original explanatory footage illustrating part " + (index + 1),
+      visualBrief: photoBrief(index),
       voiceover: Array.from({ length: wordsPerScene }, (_, word) => "word" + (index + 1) + "_" + word).join(" ")
     }))
   };
