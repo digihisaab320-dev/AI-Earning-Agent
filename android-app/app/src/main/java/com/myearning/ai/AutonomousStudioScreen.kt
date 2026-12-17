@@ -91,9 +91,25 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
                         val savedFile = File(savedPath)
                         val savedDescription = saved?.optString("description").orEmpty()
                         val savedAssets = saved?.optJSONArray("mediaAssets")
-                        val expectedScenes = output.optJSONArray("scenes")?.length() ?: 0
+                        val sceneArray = output.optJSONArray("scenes")
+                        val expectedScenes = sceneArray?.length() ?: 0
+                        val expectedDurationMs = if (sceneArray == null) 0L else
+                            (0 until sceneArray.length()).sumOf { sceneArray.optJSONObject(it)?.optInt("seconds", 0)?.toLong() ?: 0L } * 1000L
+                        val savedMediaValid = try {
+                            android.media.MediaMetadataRetriever().run {
+                                try {
+                                    setDataSource(savedFile.absolutePath)
+                                    val duration = extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+                                    val hasVideo = extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_HAS_VIDEO) == "yes"
+                                    val hasAudio = extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO) == "yes"
+                                    hasVideo && hasAudio && duration in 300_000L..600_000L &&
+                                        duration >= expectedDurationMs * 88L / 100L && duration <= expectedDurationMs * 112L / 100L
+                                } finally { release() }
+                            }
+                        } catch (_: Exception) { false }
                         if (saved?.optString("status") == "complete" && savedFile.isFile &&
-                            savedFile.length() > 300_000L && savedDescription.contains("Visual credits (Wikimedia Commons)") &&
+                            savedFile.length() > 300_000L && savedMediaValid &&
+                            savedDescription.contains("Visual credits (Wikimedia Commons)") &&
                             savedAssets != null && savedAssets.length() == expectedScenes) {
                             output.put("description", savedDescription)
                             output.put("mediaAssets", savedAssets)
