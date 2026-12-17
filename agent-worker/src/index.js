@@ -546,7 +546,11 @@ function validateOutput(studio, value, shortPreferences = null, topicHint = "", 
         !sceneVisualBriefsAreSpecific(scenes) ||
         scenes.some(scene => !Number.isInteger(Number(scene.seconds)) || Number(scene.seconds) < 1 ||
           !safeText(scene.visualBrief, 500) || !safeText(scene.caption, 180))) {
-      throw new Error("SHORTS_OUTPUT_INCOMPLETE_OR_INVALID_DURATION");
+      throw new Error("SHORTS_OUTPUT_INCOMPLETE_OR_INVALID_DURATION:words_" + words +
+        "_expected_" + wordBounds.min + "_to_" + wordBounds.max +
+        "_scenes_" + scenes.length + "_seconds_" + sceneSeconds +
+        "_narration_" + scenes.filter(scene => safeText(scene?.voiceover, 2500)).length +
+        "_visuals_" + sceneVisualBriefsAreSpecific(scenes));
     }
     value = { ...value, script: sceneScript };
   }
