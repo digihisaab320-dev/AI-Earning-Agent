@@ -413,6 +413,64 @@ test("v2 job detail cannot read another user's job", async () => {
   assert.deepEqual(await response.json(), { error: "NOT_FOUND" });
 });
 
+test("v2 single-draft deletion is account-scoped and protects publishing-linked jobs", async () => {
+  const token = "session-token-delete-A";
+  const calls = [];
+  const env = { DB: {
+    prepare(sql) {
+      return {
+        bind(...values) {
+          calls.push({ sql, values });
+          if (sql.includes("FROM user_sessions")) return { first: async () => ({ id: "user-A", email: "a@example.com" }) };
+          if (sql.includes("SELECT id,studio,status,review_decision FROM user_jobs")) {
+            assert.deepEqual(values, ["a1b2c3d4-e5f6-7890-abcd-ef1234567890", "user-A"]);
+            return { first: async () => ({ id: values[0], studio: "product", status: "ready_for_review", review_decision: null }) };
+          }
+          if (sql.startsWith("DELETE FROM user_jobs")) {
+            assert.match(sql, /user_id=\?/);
+            assert.match(sql, /NOT EXISTS \(SELECT 1 FROM user_publish_jobs/);
+            assert.match(sql, /NOT EXISTS \(SELECT 1 FROM user_gumroad_drafts/);
+            assert.deepEqual(values, ["a1b2c3d4-e5f6-7890-abcd-ef1234567890", "user-A"]);
+            return { run: async () => ({ meta: { changes: 1 } }) };
+          }
+          if (sql.includes("INSERT INTO user_audit_log")) return { run: async () => ({ meta: { changes: 1 } }) };
+          throw new Error("Unexpected SQL: " + sql);
+        }
+      };
+    }
+  } };
+  const response = await worker.fetch(new Request("https://agent.example/v2/jobs/a1b2c3d4-e5f6-7890-abcd-ef1234567890", {
+    method: "DELETE", headers: { authorization: "Bearer " + token }
+  }), env);
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), {
+    ok: true, deleted: true, jobId: "a1b2c3d4-e5f6-7890-abcd-ef1234567890", publishingAuthorized: false
+  });
+  assert.equal(calls.filter(call => call.sql.startsWith("DELETE FROM user_jobs")).length, 1);
+});
+
+test("v2 single-draft deletion refuses records linked to publishing", async () => {
+  const env = { DB: {
+    prepare(sql) {
+      return {
+        bind() {
+          if (sql.includes("FROM user_sessions")) return { first: async () => ({ id: "user-A", email: "a@example.com" }) };
+          if (sql.includes("SELECT id,studio,status,review_decision FROM user_jobs")) {
+            return { first: async () => ({ id: "a1b2c3d4-e5f6-7890-abcd-ef1234567890", studio: "product", status: "ready_for_review", review_decision: "approved" }) };
+          }
+          if (sql.startsWith("DELETE FROM user_jobs")) return { run: async () => ({ meta: { changes: 0 } }) };
+          throw new Error("Unexpected SQL: " + sql);
+        }
+      };
+    }
+  } };
+  const response = await worker.fetch(new Request("https://agent.example/v2/jobs/a1b2c3d4-e5f6-7890-abcd-ef1234567890", {
+    method: "DELETE", headers: { authorization: "Bearer session-token-delete-A" }
+  }), env);
+  assert.equal(response.status, 409);
+  assert.deepEqual(await response.json(), { error: "JOB_PROTECTED_OR_ALREADY_CHANGED" });
+});
+
 test("v2 APIs reject requests without an account session", async () => {
   const response = await worker.fetch(new Request("https://agent.example/v2/control"), {});
   assert.equal(response.status, 401);
