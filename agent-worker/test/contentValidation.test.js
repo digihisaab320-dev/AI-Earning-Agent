@@ -75,6 +75,9 @@ test("rejects repeated or generic icon-style scene visuals", () => {
   const generic = shortDraft();
   generic.scenes[1].visualBrief = "A simple vector icon on a soft gradient background with a generic symbol and no real photographic subject.";
   assert.throws(() => validateOutput("shorts", generic), /SHORTS_OUTPUT_INCOMPLETE_OR_INVALID_DURATION/);
+  const nonEnglish = shortDraft();
+  nonEnglish.scenes[2].visualBrief = "एक किसान सुबह खेत में मिट्टी की जाँच कर रहा है और पीछे हरे पौधे दिखाई दे रहे हैं।";
+  assert.throws(() => validateOutput("shorts", nonEnglish), /SHORTS_OUTPUT_INCOMPLETE_OR_INVALID_DURATION/);
 });
 
 test("rejects Shorts with insufficient narration or invalid scene duration", () => {
