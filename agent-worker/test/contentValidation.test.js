@@ -27,7 +27,8 @@ function shortDraft() {
     description: "An original short explaining a useful science fact.",
     hashtags: ["#science", "#knowledge", "#shorts"],
     scenes: Array.from({ length: 5 }, (_, i) => ({
-      seconds: 6, visualBrief: photoBrief(i), caption: "Scene " + i
+      seconds: 6, visualBrief: photoBrief(i), caption: "Scene " + i,
+      voiceover: words(90).split(" ").slice(i * 18, (i + 1) * 18).join(" ")
     }))
   };
 }
@@ -65,7 +66,8 @@ test("accepts complete Shorts packages with durations below 40 seconds", () => {
   assert.equal(result.title, "A useful science fact");
   const shorter = shortDraft();
   shorter.script = words(12);
-  shorter.scenes = Array.from({ length: 5 }, (_, i) => ({ seconds: 1, visualBrief: photoBrief(i), caption: "Scene " + i }));
+  shorter.scenes = Array.from({ length: 5 }, (_, i) => ({ seconds: 1, visualBrief: photoBrief(i), caption: "Scene " + i,
+    voiceover: words(12).split(" ").slice(i * 3, (i + 1) * 3).join(" ") }));
   assert.equal(validateOutput("shorts", shorter).title, "A useful science fact");
   const atForty = shortDraft();
   atForty.scenes[4].seconds = 16;
