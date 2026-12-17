@@ -44,7 +44,7 @@ function commonsBriefMatchesAsset(brief, asset) {
   const haystack = (String(asset.assetId || "") + " " + String(asset.description || "")).toLowerCase();
   const metadataWords = new Set(haystack.match(/[\p{L}\p{N}]+/gu) || []);
   const matches = subjectTerms.filter(term =>
-    [...metadataWords].some(word => word === term || (term.length >= 5 && (word.startsWith(term) || term.startsWith(word))))
+    [...metadataWords].some(word => word === term || (term.length >= 5 && word.startsWith(term)))
   ).length;
   return matches >= (subjectTerms.length >= 3 ? 2 : 1);
 }
