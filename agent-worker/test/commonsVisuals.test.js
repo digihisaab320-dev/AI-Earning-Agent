@@ -291,15 +291,17 @@ test("removes cinematic mood and camera filler from narrative image search keywo
     "A family gathered around a dinner table sharing a meal at home"
   ];
   let firstQuery = "";
+  let requestCount = 0;
   const fetchImpl = async url => {
     if (url.includes("commons.wikimedia.org")) return new Response("Forbidden", { status: 403 });
     if (url.startsWith("https://pixabay.com/api/")) {
       const parsed = new URL(url);
+      requestCount++;
       if (!firstQuery) firstQuery = parsed.searchParams.get("q");
       const q = parsed.searchParams.get("q");
       return new Response(JSON.stringify({ hits: [{
-        id: 9900 + briefs.indexOf(briefs.find(item => item.includes("elderly"))), user: "Creator", tags: q,
-        pageURL: "https://pixabay.com/photos/narrative-scene/", largeImageURL: "https://cdn.pixabay.com/photo/2026/01/01/narrative.jpg",
+        id: 9900 + requestCount, user: "Creator", tags: q,
+        pageURL: "https://pixabay.com/photos/narrative-scene-" + requestCount + "/", largeImageURL: "https://cdn.pixabay.com/photo/2026/01/01/narrative-" + requestCount + ".jpg",
         imageWidth: 2400, imageHeight: 1600
       }] }), { status: 200, headers: { "content-type": "application/json" } });
     }
