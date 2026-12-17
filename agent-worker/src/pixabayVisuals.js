@@ -7,9 +7,22 @@ function clean(value, max = 300) {
   return String(value ?? "").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
 }
 function termsFor(brief) {
-  const stop = new Set(["the","and","with","from","into","over","under","wide","shot","scene","cinematic","photo","image","showing","visible"]);
+  const stop = new Set([
+    "the","and","with","from","into","over","under","wide","shot","scene","cinematic",
+    "photo","photograph","image","visual","showing","visible","camera","framing","lighting",
+    "background","foreground","documentary","realistic","beautiful","dramatic","emotional",
+    "inspiring","story","high","quality","natural","soft","warm","cool","detailed","specific",
+    "depict","depicts","show","shows","illustrate","illustrates","represent","represents"
+  ]);
   const words = String(brief || "").toLowerCase().match(/[\p{L}\p{N}]+/gu) || [];
-  return [...new Set(words.filter(word => word.length >= 3 && !stop.has(word)))].slice(0, 7).join(" ");
+  return [...new Set(words.filter(word => word.length >= 3 && !stop.has(word)))].slice(0, 5).join(" ");
+}
+function queryVariants(terms) {
+  const words = terms.split(/\s+/).filter(Boolean);
+  const variants = [words.slice(0, 5), words.slice(0, 3), words.slice(0, 2)]
+    .map(parts => parts.join(" "))
+    .filter((query, index, all) => query.length >= 3 && all.indexOf(query) === index);
+  return variants;
 }
 async function sha256(value) {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
