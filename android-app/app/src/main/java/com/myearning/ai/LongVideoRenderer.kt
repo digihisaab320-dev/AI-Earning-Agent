@@ -298,7 +298,6 @@ class LongVideoRenderer(context: Context, private val api: AgentApiClient) {
         SceneArtwork.draw(canvas, w, h, visual, index)
         p.color = 0x44FFFFFF; canvas.drawRoundRect(RectF(100f, 150f, 1820f, 930f), 48f, 48f, p)
         p.color = -1; p.typeface = Typeface.create("sans-serif-medium", Typeface.BOLD); p.textSize = 38f
-        canvas.drawText("MYEARNING AI  •  YOUTUBE VIDEO  •  SCENE " + (index + 1), 150f, 100f, p)
         p.textSize = 68f; drawLines(canvas, title, 160f, 350f, 1580f, p, 82f, 2)
         p.color = 0xFFFFD166.toInt(); p.textSize = 56f; drawLines(canvas, caption, 160f, 600f, 1580f, p, 68f, 3)
         p.color = 0xFFE6EAF5.toInt(); p.textSize = 32f; drawLines(canvas, visual, 160f, 820f, 1580f, p, 44f, 2)
