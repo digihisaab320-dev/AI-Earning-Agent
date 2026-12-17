@@ -86,6 +86,10 @@ test("FLUX generates and privately stores a scene using the same account's compa
   assert.ok(result.assetKey.startsWith("account-1/flux/"));
   assert.equal(mock.stored.size, 1);
   assert.ok(mock.statements.some(sql => sql.includes("INSERT INTO image_generation_daily_usage")));
+  const reservationSql = mock.statements.find(sql => sql.includes("INSERT INTO image_generation_daily_usage"));
+  assert.match(reservationSql, /FROM users other/);
+  assert.match(reservationSql, /MAX\(0/);
+  assert.match(reservationSql, /disabled_at IS NULL/);
 });
 
 test("FLUX rejects another account's identity reference before spending quota or calling inference", async () => {
