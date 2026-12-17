@@ -248,10 +248,9 @@ export async function searchCommonsSceneVisuals(sceneBriefs, fetchImpl = fetch, 
       try {
         const { searchPixabayScene } = await import("./pixabayVisuals.js");
         candidate = await searchPixabayScene(sceneBriefs[sceneIndex], sceneIndex, retrievedAt, env, fetchImpl, userId, seen);
-      } catch (error) {
-        if (error?.message === "PIXABAY_RATE_LIMITED") throw error;
-        // A malformed or unavailable Pixabay asset must not block the final
-        // verified Openverse fallback for this scene.
+      } catch (_) {
+        // Pixabay rate limits and malformed/unavailable assets must not block
+        // the final verified Openverse fallback for this scene.
       }
     }
     if (!candidate) candidate = await searchOpenverseScene(sceneBriefs[sceneIndex], sceneIndex, retrievedAt, fetchImpl, seen);
