@@ -137,9 +137,9 @@ class BudgetWorkbookTest {
         }
         val dashboard = parts.getValue("xl/worksheets/sheet1.xml")
         val monthly = parts.getValue("xl/worksheets/sheet2.xml")
-        assertTrue(dashboard.contains("conditionalFormatting sqref=\\"B4:B10\\""))
-        assertTrue(dashboard.contains("type=\\"dataBar\\""))
-        assertTrue(monthly.contains("conditionalFormatting sqref=\\"D4:D10\\""))
+        assertTrue(dashboard.contains("conditionalFormatting sqref=" + '"' + "B4:B10" + '"'))
+        assertTrue(dashboard.contains("type=" + '"' + "dataBar" + '"'))
+        assertTrue(monthly.contains("conditionalFormatting sqref=" + '"' + "D4:D10" + '"'))
         assertTrue(monthly.contains("FF70AD47"))
     }
 
@@ -155,7 +155,7 @@ class BudgetWorkbookTest {
         }
         val workbook = parts.getValue("xl/workbook.xml")
         val guide = parts.getValue("xl/worksheets/sheet6.xml")
-        assertTrue(workbook.contains("name=\\"Start Here\\""))
+        assertTrue(workbook.contains("name=" + '"' + "Start Here" + '"'))
         assertTrue(guide.contains("replace every sample amount"))
         assertTrue(guide.contains("educational planning tool"))
         assertTrue(guide.contains("Replace them before relying on the calculations"))
