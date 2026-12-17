@@ -1840,6 +1840,33 @@ async function handleUserApi(request, env, url, user) {
       .bind(user.id, job.id, "product_export_verified", JSON.stringify({ bytes: report.bytes, sha256: report.sha256, entries: report.entries.length }), verifiedAt).run();
     return json({ ok: true, verified: true, qualityChecks: qa, exportVerification: artifact.exportVerification });
   }
+  const deleteMatch = url.pathname.match(/^\/v2\/jobs\/([a-f0-9-]+)$/i);
+  if (deleteMatch && request.method === "DELETE") {
+    const jobId = deleteMatch[1];
+    const existing = await env.DB.prepare(
+      "SELECT id,studio,status,review_decision FROM user_jobs WHERE id=? AND user_id=?"
+    ).bind(jobId, user.id).first();
+    if (!existing) return json({ error: "JOB_NOT_FOUND" }, 404);
+    if (existing.status !== "ready_for_review" || ![null, "", "approved"].includes(existing.review_decision)) {
+      return json({ error: "JOB_NOT_ELIGIBLE_FOR_DELETION" }, 409);
+    }
+    const removed = await env.DB.prepare(
+      "DELETE FROM user_jobs WHERE id=? AND user_id=? AND status='ready_for_review' " +
+      "AND (review_decision IS NULL OR review_decision='' OR review_decision='approved') " +
+      "AND NOT EXISTS (SELECT 1 FROM user_publish_jobs p WHERE p.user_id=user_jobs.user_id AND p.source_job_id=user_jobs.id) " +
+      "AND NOT EXISTS (SELECT 1 FROM user_gumroad_drafts g WHERE g.user_id=user_jobs.user_id AND g.source_job_id=user_jobs.id)"
+    ).bind(jobId, user.id).run();
+    if (Number(removed.meta?.changes || 0) !== 1) {
+      return json({ error: "JOB_PROTECTED_OR_ALREADY_CHANGED" }, 409);
+    }
+    await env.DB.prepare(
+      "INSERT INTO user_audit_log(user_id,job_id,event,detail_json,created_at) VALUES(?,NULL,?,?,?)"
+    ).bind(user.id, "content_draft_deleted", JSON.stringify({
+      jobId, studio: existing.studio, previousReviewDecision: existing.review_decision || null,
+      note: "User deleted one draft from Approval Center; publishing-linked records are protected."
+    }), now()).run();
+    return json({ ok: true, deleted: true, jobId, publishingAuthorized: false });
+  }
   const match = url.pathname.match(new RegExp("^/v2/jobs/([a-f0-9-]+)(?:/(review))?$", "i"));
   if (match && request.method === "GET" && !match[2]) {
     const job = await getJob(env, match[1], user.id);

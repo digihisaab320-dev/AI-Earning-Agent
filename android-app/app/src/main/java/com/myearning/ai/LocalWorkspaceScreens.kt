@@ -93,6 +93,7 @@ fun ApprovalCenterScreen(openStudio: (String) -> Unit) {
     var detailLoadingIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var detailMessages by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var selectedVideoPreview by remember { mutableStateOf<Triple<String, File, Boolean>?>(null) }
+    var selectedDeleteJob by remember { mutableStateOf<AgentJob?>(null) }
 
     fun prepareJobPreview(job: AgentJob, retry: Boolean = false) {
         val artifact = job.artifact ?: return
@@ -279,6 +280,42 @@ fun ApprovalCenterScreen(openStudio: (String) -> Unit) {
         }
     }
 
+    fun deleteServerJob(job: AgentJob) {
+        selectedDeleteJob = null
+        reviewingId = job.id
+        executor.execute {
+            try {
+                api.deleteJob(job.id)
+                shortPreviews[job.id]?.delete()
+                longPreviews[job.id]?.delete()
+                LongVideoRenderService.deleteSavedResult(context, job.id)
+                Handler(Looper.getMainLooper()).post {
+                    serverJobs = serverJobs.filterNot { it.id == job.id }
+                    shortPreviews = shortPreviews - job.id
+                    longPreviews = longPreviews - job.id
+                    preparingShorts = preparingShorts - job.id
+                    preparingLongVideos = preparingLongVideos - job.id
+                    longPreviewMessages = longPreviewMessages - job.id
+                    detailMessages = detailMessages - job.id
+                    detailLoadingIds = detailLoadingIds - job.id
+                    reviewingId = null
+                    serverMessage = "Draft deleted from this account. Other accounts and publishing records were not changed."
+                }
+            } catch (error: Exception) {
+                Handler(Looper.getMainLooper()).post {
+                    reviewingId = null
+                    serverMessage = error.message ?: "Could not delete this draft."
+                }
+            }
+        }
+    }
+
+    fun previewServerJob(job: AgentJob) {
+        if (job.artifact == null) loadJobDetails(job)
+        else if (job.studio == "shorts") prepareJobPreview(job)
+        else serverMessage = "Full draft preview is displayed in this project card."
+    }
+
     val localQueue = remember(refresh) {
         try {
             val arr = JSONArray(prefs(context).getString("approval_queue", "[]") ?: "[]")
@@ -327,7 +364,7 @@ fun ApprovalCenterScreen(openStudio: (String) -> Unit) {
                         } else {
                             detailMessages[job.id]?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
                             OutlinedButton(onClick = { loadJobDetails(job) }, modifier = Modifier.fillMaxWidth()) {
-                                Text("Load full draft preview")
+                                Icon(Icons.Default.Visibility, null); Spacer(Modifier.width(8.dp)); Text("Preview full draft")
                             }
                         }
                     } else {
@@ -365,6 +402,14 @@ fun ApprovalCenterScreen(openStudio: (String) -> Unit) {
                         ArtifactPreview(job.studio, artifact)
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = { previewServerJob(job) }, enabled = reviewingId == null, modifier = Modifier.weight(1f)) {
+                            Icon(Icons.Default.Visibility, null); Spacer(Modifier.width(5.dp)); Text("Preview")
+                        }
+                        OutlinedButton(onClick = { selectedDeleteJob = job }, enabled = reviewingId == null && job.id !in preparingShorts && job.id !in preparingLongVideos, modifier = Modifier.weight(1f)) {
+                            Icon(Icons.Default.DeleteOutline, null); Spacer(Modifier.width(5.dp)); Text("Delete", color = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(onClick = { reviewServerJob(job, true) }, enabled = reviewingId == null && job.artifact != null, modifier = Modifier.weight(1f)) { Text(if (reviewingId == job.id) "Saving…" else "Approve draft") }
                         OutlinedButton(onClick = { reviewServerJob(job, false) }, enabled = reviewingId == null && job.artifact != null, modifier = Modifier.weight(1f)) { Text("Reject") }
                     }
@@ -396,6 +441,15 @@ fun ApprovalCenterScreen(openStudio: (String) -> Unit) {
                     Text(if (isLongVideo) "YOUTUBE LONG VIDEO" else job.studio.replace('_', ' ').uppercase(), color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelSmall)
                     if (job.summary.isNotBlank()) Text(job.summary, style = MaterialTheme.typography.bodySmall)
                     Text("✓ Approved • Publishing not yet authorized", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
+                    job.artifact?.let { ArtifactPreview(job.studio, it) }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = { previewServerJob(job) }, enabled = reviewingId == null, modifier = Modifier.weight(1f)) {
+                            Icon(Icons.Default.Visibility, null); Spacer(Modifier.width(5.dp)); Text("Preview")
+                        }
+                        OutlinedButton(onClick = { selectedDeleteJob = job }, enabled = reviewingId == null && job.id !in preparingShorts && job.id !in preparingLongVideos, modifier = Modifier.weight(1f)) {
+                            Icon(Icons.Default.DeleteOutline, null); Spacer(Modifier.width(5.dp)); Text("Delete", color = MaterialTheme.colorScheme.error)
+                        }
+                    }
                     Button(onClick = { openStudio(studioPage) }, modifier = Modifier.fillMaxWidth()) {
                         Icon(Icons.Default.ArrowForward, null)
                         Spacer(Modifier.width(8.dp))
@@ -425,6 +479,26 @@ fun ApprovalCenterScreen(openStudio: (String) -> Unit) {
                 }
             }
         }
+    }
+    selectedDeleteJob?.let { job ->
+        AlertDialog(
+            onDismissRequest = { if (reviewingId == null) selectedDeleteJob = null },
+            title = { Text("Delete this draft?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("This permanently removes only this project from your connected account.")
+                    Text(job.title.ifBlank { "Untitled generated draft" }, fontWeight = FontWeight.SemiBold)
+                    Text("Projects in other accounts and projects linked to Gumroad or YouTube publishing are protected.", style = MaterialTheme.typography.bodySmall)
+                    Text("This action cannot be undone.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                }
+            },
+            confirmButton = {
+                Button(enabled = reviewingId == null, colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error), onClick = { deleteServerJob(job) }) {
+                    Text(if (reviewingId == job.id) "Deleting…" else "Delete permanently")
+                }
+            },
+            dismissButton = { TextButton(enabled = reviewingId == null, onClick = { selectedDeleteJob = null }) { Text("Cancel") } }
+        )
     }
     selectedVideoPreview?.let { (jobId, previewFile, isLongVideo) ->
         androidx.compose.ui.window.Dialog(onDismissRequest = { selectedVideoPreview = null }, properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {

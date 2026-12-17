@@ -11,6 +11,7 @@ import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import org.json.JSONObject
+import java.io.File
 
 /**
  * Keeps long-form TTS + Media3 export alive when the Activity is backgrounded.
@@ -154,6 +155,15 @@ class LongVideoRenderService : Service() {
             val raw = context.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE)
                 .getString(RESULT_PREFIX + jobId, null) ?: return null
             return try { JSONObject(raw) } catch (_: Exception) { null }
+        }
+
+        fun deleteSavedResult(context: android.content.Context, jobId: String) {
+            val prefs = context.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE)
+            val saved = savedResult(context, jobId)
+            saved?.optString("filePath")?.takeIf { it.isNotBlank() }?.let { path ->
+                runCatching { File(path).delete() }
+            }
+            prefs.edit().remove(RESULT_PREFIX + jobId).apply()
         }
 
         fun start(context: android.content.Context, jobId: String, artifact: JSONObject) {
