@@ -79,14 +79,16 @@ test("rejects untrusted image hosts, unsupported MIME and oversized downloads", 
     ? new Response(JSON.stringify({ hits: [{ ...hit(), largeImageURL: "https://evil.example/image.jpg" }] }), { status: 200 })
     : new Response("bad", { status: 200 });
   assert.equal(await searchPixabayScene(brief, 0, new Date().toISOString(), env, badHost, "account-a"), null);
+  const envBadMime = { PIXABAY_API_KEY: "test-secret", SCENE_VISUALS_BUCKET: fakeBucket() };
   const badMime = async url => String(url).startsWith("https://pixabay.com/api/")
     ? new Response(JSON.stringify({ hits: [hit(111)] }), { status: 200 })
     : new Response("html", { status: 200, headers: { "content-type": "text/html" } });
-  await assert.rejects(() => searchPixabayScene(brief, 0, new Date().toISOString(), env, badMime, "account-a"), /PIXABAY_IMAGE_MIME_NOT_ALLOWED/);
+  await assert.rejects(() => searchPixabayScene(brief, 0, new Date().toISOString(), envBadMime, badMime, "account-a"), /PIXABAY_IMAGE_MIME_NOT_ALLOWED/);
+  const envTooLarge = { PIXABAY_API_KEY: "test-secret", SCENE_VISUALS_BUCKET: fakeBucket() };
   const tooLarge = async url => String(url).startsWith("https://pixabay.com/api/")
     ? new Response(JSON.stringify({ hits: [hit(222)] }), { status: 200 })
     : new Response(new Uint8Array(15 * 1024 * 1024 + 1), { status: 200, headers: { "content-type": "image/jpeg" } });
-  await assert.rejects(() => searchPixabayScene(brief, 0, new Date().toISOString(), env, tooLarge, "account-a"), /PIXABAY_IMAGE_TOO_LARGE/);
+  await assert.rejects(() => searchPixabayScene(brief, 0, new Date().toISOString(), envTooLarge, tooLarge, "account-a"), /PIXABAY_IMAGE_TOO_LARGE/);
 });
 
 test("maps Pixabay API rate limiting to a retryable error", async () => {
