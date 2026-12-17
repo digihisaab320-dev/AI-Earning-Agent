@@ -102,7 +102,12 @@ test("falls back to Openverse commercial-use images when Wikimedia Commons retur
     "battery storage facility with industrial equipment",
     "modern city skyline powered by renewable energy"
   ];
-  const result = await searchCommonsSceneVisuals(briefs, async (url) => {
+  const result = await searchCommonsSceneVisuals(briefs, async (url, options) => {
+    assert.deepEqual(options.cf, {
+      cacheEverything: true,
+      cacheTtl: 600,
+      cacheTtlByStatus: { "200-299": 600, "400-599": 0 }
+    }, "successful provider GETs should be cached at the Cloudflare edge without caching errors");
     if (url.includes("commons.wikimedia.org")) {
       commonsCalls++;
       return new Response("Forbidden", { status: 403 });

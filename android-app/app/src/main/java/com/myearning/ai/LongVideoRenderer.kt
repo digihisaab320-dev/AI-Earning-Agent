@@ -92,7 +92,17 @@ class LongVideoRenderer(context: Context, private val api: AgentApiClient) {
             } catch (e: Exception) {
                 images.forEach { it.delete() }; audio.forEach { it.delete() }; callback(null, e.message ?: "Narration validation failed.")
             }
-        } catch (e: Exception) { callback(null, e.message ?: "Could not prepare long video.") }
+        } catch (e: Exception) { callback(null, readablePreviewError(e, "Could not prepare long video.")) }
+    }
+
+    private fun readablePreviewError(error: Exception, fallback: String): String {
+        val raw = error.message.orEmpty()
+        if (raw.contains("OPENVERSE_RATE_LIMITED") || raw.contains("OPENVERSE_SEARCH_FAILED_429")) {
+            val wait = Regex("Retry after (\\d+) seconds", RegexOption.IGNORE_CASE)
+                .find(raw)?.groupValues?.getOrNull(1)?.toIntOrNull()?.coerceIn(1, 300) ?: 60
+            return "Free image search is temporarily busy. Please wait about $wait seconds, then retry Preview. Your project is safe."
+        }
+        return raw.ifBlank { fallback }
     }
 
     private fun appendVisualCredits(output: JSONObject, assets: JSONArray) {

@@ -454,10 +454,12 @@ class AgentApiClient(private val store: AgentConnectionStore) {
                 val missingConfiguration = parsed.optJSONArray("missingConfiguration")
                 val missingNames = if (missingConfiguration == null) emptyList() else (0 until missingConfiguration.length()).map { missingConfiguration.optString(it) }
                 val upstreamStatus = parsed.optInt("upstreamStatus", 0)
+                val retryAfterSeconds = parsed.optInt("retryAfterSeconds", 0)
                 val details = listOfNotNull(
                     diagnostic.takeIf { it.isNotBlank() },
                     missingNames.takeIf { it.isNotEmpty() }?.joinToString(prefix = "Missing Worker config: ", separator = ", "),
-                    upstreamStatus.takeIf { it > 0 }?.let { "Provider HTTP $it" }
+                    upstreamStatus.takeIf { it > 0 }?.let { "Provider HTTP $it" },
+                    retryAfterSeconds.takeIf { it > 0 }?.let { "Retry after $it seconds" }
                 )
                 throw IllegalStateException(if (details.isNotEmpty()) "$error:${details.joinToString("; ")}" else error)
             }

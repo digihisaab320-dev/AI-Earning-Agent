@@ -121,8 +121,18 @@ class ShortVideoRenderer(context: Context, private val api: AgentApiClient) {
             }
             synthesize(script, audioFile, videoFile, imageFiles, seconds, targetDurationMs, voiceLocale, language, callback)
         } catch (e: Exception) {
-            callback(null, e.message ?: "Could not prepare a Short.")
+            callback(null, readablePreviewError(e))
         }
+    }
+
+    private fun readablePreviewError(error: Exception): String {
+        val raw = error.message.orEmpty()
+        if (raw.contains("OPENVERSE_RATE_LIMITED") || raw.contains("OPENVERSE_SEARCH_FAILED_429")) {
+            val wait = Regex("Retry after (\\d+) seconds", RegexOption.IGNORE_CASE)
+                .find(raw)?.groupValues?.getOrNull(1)?.toIntOrNull()?.coerceIn(1, 300) ?: 60
+            return "Free image search is temporarily busy. Please wait about $wait seconds, then retry Preview. Your project is safe."
+        }
+        return raw.ifBlank { "Could not prepare a Short." }
     }
 
     private fun synthesize(script: String, audioFile: File, videoFile: File, images: List<File>, seconds: List<Int>, targetDurationMs: Long, voiceLocale: Locale, voiceLanguage: String, callback: (File?, String) -> Unit) {

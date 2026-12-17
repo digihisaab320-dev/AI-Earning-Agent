@@ -94,8 +94,11 @@ function nextAvailableStudio(current) {
   return STUDIO_SEQUENCE.includes(current) ? current : STUDIO_SEQUENCE[0];
 }
 
-function json(data, status = 200) {
-  return new Response(JSON.stringify(data), { status, headers: JSON_HEADERS });
+function json(data, status = 200, extraHeaders = {}) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: { ...JSON_HEADERS, ...extraHeaders }
+  });
 }
 function now() { return new Date().toISOString(); }
 const LOCAL_TIME_ZONE = "Asia/Riyadh";

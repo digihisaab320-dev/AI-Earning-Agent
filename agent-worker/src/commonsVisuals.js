@@ -166,7 +166,14 @@ async function searchOpenverseScene(brief, sceneIndex, retrievedAt, fetchImpl, s
       throw error;
     }
     const response = await fetchImpl(url.toString(), {
-      headers: { "Accept": "application/json" }
+      headers: { "Accept": "application/json" },
+      // Edge cache is shared beyond one isolate; isolate memory alone is not
+      // sufficient when Cloudflare routes retries to another isolate.
+      cf: {
+        cacheEverything: true,
+        cacheTtl: 600,
+        cacheTtlByStatus: { "200-299": 600, "400-599": 0 }
+      }
     });
     if (response.status === 429) {
       const retryAfterSeconds = openverseRetryDelay(response);
@@ -215,6 +222,14 @@ export async function searchCommonsSceneVisuals(sceneBriefs, fetchImpl = fetch) 
           headers: {
             "Api-User-Agent": "MyEarningAI/1.0 (https://github.com/digihisaab320-dev/AI-Earning-Agent)",
             "Accept": "application/json"
+          },
+          // Cache successful public search responses at Cloudflare's edge so
+          // separate Worker isolates/users in the same POP can reuse them.
+          // Never cache throttling or provider error responses.
+          cf: {
+            cacheEverything: true,
+            cacheTtl: 600,
+            cacheTtlByStatus: { "200-299": 600, "400-599": 0 }
           }
         });
         if (!response.ok) commonsUnavailable = true;
