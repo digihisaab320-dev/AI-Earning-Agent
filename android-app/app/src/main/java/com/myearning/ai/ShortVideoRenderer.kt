@@ -200,7 +200,7 @@ class ShortVideoRenderer(context: Context, private val api: AgentApiClient) {
                             } else if (!hasAudio || !hasVideo) {
                                 output.delete()
                                 callback(null, "Rendered MP4 is missing its narration audio or video track.")
-                            } else callback(output, "Verified MP4 under 40 seconds with narration audio, scene captions and five original illustrated scenes.")
+                            } else callback(output, "Verified MP4 under 40 seconds with Gemini narration, scene captions and five distinct licensed photographs.")
                         } catch (e: Exception) { output.delete(); callback(null, e.message ?: "Could not verify exported video.") }
                     }
                     override fun onError(composition: Composition, exportResult: ExportResult, exportException: ExportException) {
