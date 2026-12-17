@@ -108,6 +108,30 @@ test("accepts digital products with two distinct formats and validated files", (
   assert.deepEqual(result.productQuality.distinctFormats, ["md", "csv"]);
   assert.equal(result.productQuality.fileChecks.every(file => file.passed), true);
 });
+test("digital product validation rejects placeholders, vague QA and instructions that omit a deliverable", () => {
+  const placeholder = productDraft();
+  placeholder.files[0].content += "\n\nTODO: insert content here.";
+  assert.throws(() => validateOutput("product", placeholder), /PRODUCT_PLACEHOLDER_CONTENT_FOUND/);
+
+  const vagueQa = productDraft();
+  vagueQa.qaChecklist = ["Looks good", "Looks fine", "Seems okay", "Ready to go"];
+  assert.throws(() => validateOutput("product", vagueQa), /PRODUCT_QA_CHECKLIST_NOT_ACTIONABLE/);
+
+  const missingFileInstructions = productDraft();
+  missingFileInstructions.instructions = "Use the files to plan tasks and review your progress every week. Keep the tracker updated and save your changes after each session.";
+  assert.throws(() => validateOutput("product", missingFileInstructions), /PRODUCT_FILE_INSTRUCTIONS_INCOMPLETE/);
+});
+
+test("CSV quality validation correctly handles quoted commas and escaped quotes", () => {
+  const product = productDraft();
+  product.files[1].content = product.files[1].content.replace(
+    "Write three measurable goals and choose the most important first action for Monday morning.",
+    '"Write three measurable goals, then choose the most important first action for Monday morning."'
+  );
+  const result = validateOutput("product", product);
+  assert.equal(result.productQuality.fileChecks.find(file => file.format === "csv").passed, true);
+});
+
 test("rejects incomplete listing metadata", () => {
   const product = productDraft(); product.instructions = "";
   assert.throws(() => validateOutput("product", product), /PRODUCT_LISTING_INCOMPLETE/);
