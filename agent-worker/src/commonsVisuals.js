@@ -22,10 +22,12 @@ function plain(value, max = 500) {
 }
 function commonsSearchTerms(brief) {
   const stop = new Set([
-    "a","an","the","of","in","on","with","and","or","at","by","from","to","across","beside","behind",
+    "a","an","the","of","in","on","with","and","or","at","by","from","to","across","beside","behind","through","near","during","while",
     "visible","showing","shot","close","up","medium","wide","angle","camera","framing","lighting","light",
     "natural","soft","warm","cool","detailed","background","foreground","documentary","photograph","photo",
-    "real","world","scene","specific","setting","time","directional","view","focused","cinematic"
+    "real","world","scene","specific","setting","time","directional","view","focused","cinematic","elderly","young","old",
+    "quiet","peaceful","lonely","modern","rural","urban","bright","dark","golden","gentle","happy","sad","hopeful",
+    "meaningful","powerful","early","late","sunrise","sunset","dawn","dusk","daylight","evening","morning","afternoon"
   ]);
   const words = String(brief || "").toLowerCase().match(/[\p{L}\p{N}]+/gu) || [];
   const terms = [];
@@ -42,7 +44,7 @@ function commonsBriefMatchesAsset(brief, asset) {
   const haystack = (String(asset.assetId || "") + " " + String(asset.description || "")).toLowerCase();
   const metadataWords = new Set(haystack.match(/[\p{L}\p{N}]+/gu) || []);
   const matches = subjectTerms.filter(term =>
-    [...metadataWords].some(word => word === term || (term.length >= 5 && word.startsWith(term)))
+    [...metadataWords].some(word => word === term || (term.length >= 5 && (word.startsWith(term) || term.startsWith(word))))
   ).length;
   return matches >= (subjectTerms.length >= 3 ? 2 : 1);
 }
