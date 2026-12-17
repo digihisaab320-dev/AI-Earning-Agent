@@ -46,7 +46,10 @@ function commonsBriefMatchesAsset(brief, asset) {
   const matches = subjectTerms.filter(term =>
     [...metadataWords].some(word => word === term || (term.length >= 5 && word.startsWith(term)))
   ).length;
-  return matches >= (subjectTerms.length >= 3 ? 2 : 1);
+  // Search engines rank the candidate against the full query. One distinctive
+  // subject match is sufficient here; the previous two-term threshold caused
+  // otherwise relevant narrative photos to be discarded when metadata was sparse.
+  return matches >= 1;
 }
 function metadataValue(metadata, key, max = 500) {
   return plain(metadata?.[key]?.value ?? "", max);
