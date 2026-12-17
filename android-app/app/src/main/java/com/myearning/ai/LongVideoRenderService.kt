@@ -55,16 +55,23 @@ class LongVideoRenderService : Service() {
                     AgentApiClient(AgentConnectionStore(applicationContext))
                 ).render(artifact) { file, message ->
                 val status = if (file != null) "complete" else "failed"
+                val renderedOutput = artifact.optJSONObject("output")
+                val description = renderedOutput?.optString("description").orEmpty()
+                val mediaAssets = renderedOutput?.optJSONArray("mediaAssets")
                 val result = JSONObject().put("status", status)
                     .put("message", message)
                     .put("filePath", file?.absolutePath ?: "")
+                    .put("description", description)
+                    .put("mediaAssets", mediaAssets)
                 getSharedPreferences(PREFS, MODE_PRIVATE).edit()
                     .putString(RESULT_PREFIX + jobId, result.toString()).apply()
                 sendBroadcast(Intent(ACTION_RESULT).setPackage(packageName)
                     .putExtra(EXTRA_JOB_ID, jobId)
                     .putExtra(EXTRA_STATUS, status)
                     .putExtra(EXTRA_MESSAGE, message)
-                    .putExtra(EXTRA_FILE_PATH, file?.absolutePath ?: ""))
+                    .putExtra(EXTRA_FILE_PATH, file?.absolutePath ?: "")
+                    .putExtra(EXTRA_DESCRIPTION, description)
+                    .putExtra(EXTRA_MEDIA_ASSETS, mediaAssets?.toString().orEmpty()))
                 activeJobId = null
                 releaseRenderWakeLock()
                 stopForeground(STOP_FOREGROUND_REMOVE)
@@ -114,6 +121,8 @@ class LongVideoRenderService : Service() {
         const val EXTRA_STATUS = "status"
         const val EXTRA_MESSAGE = "message"
         const val EXTRA_FILE_PATH = "file_path"
+        const val EXTRA_DESCRIPTION = "description"
+        const val EXTRA_MEDIA_ASSETS = "media_assets"
         private const val EXTRA_ARTIFACT = "artifact_json"
         private const val CHANNEL_ID = "long_video_render"
         private const val NOTIFICATION_ID = 4207
