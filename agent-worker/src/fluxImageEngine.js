@@ -36,12 +36,11 @@ async function reserveUsage(db, userId, neurons) {
   const day = utcDay();
   const row = await db.prepare(
     "INSERT INTO image_generation_daily_usage(day_utc,user_id,neurons_reserved,images_generated,updated_at) " +
-    "SELECT ?,?,?,0,? WHERE ? <= ? AND (SELECT COALESCE(SUM(neurons_reserved),0) FROM image_generation_daily_usage WHERE day_utc=?) + ? <= ? " +
+    "SELECT ?,?,?,0,? WHERE (SELECT COALESCE(SUM(neurons_reserved),0) FROM image_generation_daily_usage WHERE day_utc=?) + ? <= ? " +
     "ON CONFLICT(day_utc,user_id) DO UPDATE SET neurons_reserved=neurons_reserved+excluded.neurons_reserved,updated_at=excluded.updated_at " +
-    "WHERE image_generation_daily_usage.neurons_reserved+excluded.neurons_reserved <= ? " +
-    "AND (SELECT COALESCE(SUM(neurons_reserved),0) FROM image_generation_daily_usage WHERE day_utc=excluded.day_utc) + excluded.neurons_reserved <= ? " +
+    "WHERE (SELECT COALESCE(SUM(neurons_reserved),0) FROM image_generation_daily_usage WHERE day_utc=excluded.day_utc) + excluded.neurons_reserved <= ? " +
     "RETURNING neurons_reserved"
-  ).bind(day,userId,neurons,new Date().toISOString(),neurons,ACCOUNT_DAILY_BUDGET,day,neurons,GLOBAL_DAILY_BUDGET,ACCOUNT_DAILY_BUDGET,GLOBAL_DAILY_BUDGET).first();
+  ).bind(day,userId,neurons,new Date().toISOString(),day,neurons,GLOBAL_DAILY_BUDGET,GLOBAL_DAILY_BUDGET).first();
   if (!row) throw new Error("FREE_IMAGE_QUOTA_EXHAUSTED");
   return { day, neurons };
 }
@@ -106,4 +105,4 @@ export async function generateFluxSceneImage({ prompt, sceneIndex, userId, env, 
     throw error;
   }
 }
-export const fluxImageEngineLimits = Object.freeze({globalDailyNeurons:GLOBAL_DAILY_BUDGET,accountDailyNeurons:ACCOUNT_DAILY_BUDGET,outputWidth:OUTPUT_WIDTH,outputHeight:OUTPUT_HEIGHT});
+export const fluxImageEngineLimits = Object.freeze({globalDailyNeurons:GLOBAL_DAILY_BUDGET,accountSoftDailyNeurons:ACCOUNT_DAILY_BUDGET,outputWidth:OUTPUT_WIDTH,outputHeight:OUTPUT_HEIGHT});
