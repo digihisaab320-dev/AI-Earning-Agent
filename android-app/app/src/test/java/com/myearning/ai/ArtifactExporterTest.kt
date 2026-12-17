@@ -83,23 +83,34 @@ class ArtifactExporterTest {
     }
 
     @Test
-    fun rejectsPlaceholderContentAndNonActionableProductQa() {
+    fun rejectsPlaceholderContentNonActionableQaAndMissingFileInstructions() {
         val markdown = "# Weekly Planner\n\n## Plan\n\nSet weekly priorities and write one practical next action for every important task. Review your progress at the end of each day and move unfinished work to the next planning period.\n\n## Review\n\nRecord what worked, identify blockers, and choose one improvement for the next week. Keep the plan realistic and update it consistently.\n"
         val csv = "date,priority,task,status,notes\n2026-01-01,high,Plan weekly goals,not started,Write three measurable goals and choose the most important first action.\n2026-01-02,medium,Review progress,in progress,Check completed work and record any blockers before changing the remaining task priorities.\n2026-01-03,low,Prepare next week,not started,Move unfinished tasks forward and write one practical improvement for the next planning cycle.\n"
         val files = listOf(Triple("planner.md", "text/markdown", markdown), Triple("tracker.csv", "text/csv", csv))
-        val base = arrayOf(
-            "Busy people need a clear weekly planning system to organize priorities and track next actions.",
-            "Busy individuals and independent learners",
-            "Open planner.md and add each task to tracker.csv. Review priorities and update each task status during the week.",
-            "A practical weekly planning kit for busy people. Includes a Markdown worksheet and a structured CSV tracker with date, priority, task, status and notes columns. Edit with a text editor or spreadsheet app.",
-            files,
-            listOf("planner", "weekly", "productivity")
-        )
+        val problem = "Busy people need a clear weekly planning system to organize priorities and track next actions."
+        val audience = "Busy individuals and independent learners"
+        val instructions = "Open planner.md and add each task to tracker.csv. Review priorities and update each task status during the week."
+        val listing = "A practical weekly planning kit for busy people. Includes a Markdown worksheet and a structured CSV tracker with date, priority, task, status and notes columns. Edit with a text editor or spreadsheet app."
+        val keywords = listOf("planner", "weekly", "productivity")
+        val qa = listOf("Check dates", "Review status values", "Update priorities", "Open in spreadsheet")
+
         assertThrows(IllegalArgumentException::class.java) {
             ArtifactExporter.validateProductContent(
-                base[0] as String, base[1] as String, base[2] as String, base[3] as String,
-                listOf(files[0].copy(third = markdown + "\\n\\nTODO: insert content here."), files[1]),
-                base[5] as List<String>, listOf("Looks good", "Looks fine", "Seems okay", "Ready to go")
+                problem, audience, instructions, listing,
+                listOf(files[0].copy(third = markdown + "\n\nTODO: insert content here."), files[1]),
+                keywords, qa
+            )
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            ArtifactExporter.validateProductContent(
+                problem, audience, instructions, listing, files, keywords,
+                listOf("Looks good", "Looks fine", "Seems okay", "Ready to go")
+            )
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            ArtifactExporter.validateProductContent(
+                problem, audience, "Use the planner to plan tasks and track your progress throughout the week.",
+                listing, files, keywords, qa
             )
         }
     }
