@@ -100,7 +100,7 @@ export async function generateFluxSceneImage({ prompt, sceneIndex, userId, env, 
     });
     await env.DB.prepare("UPDATE image_generation_daily_usage SET images_generated=images_generated+1,updated_at=? WHERE day_utc=? AND user_id=?")
       .bind(new Date().toISOString(),reservation.day,userId).run();
-    return {sceneIndex,provider:"FLUX.2 Klein 4B",model:MODEL,assetKey:key,imageUrl:"/v2/scene-visuals/assets/"+encodeURIComponent(key),mime,width:OUTPUT_WIDTH,height:OUTPUT_HEIGHT,estimatedNeurons};
+    return {sceneIndex,provider:"FLUX.2 Klein 4B",model:MODEL,assetKey:key,imageUrl:"/v2/scene-visuals/assets/"+encodeURIComponent(key),mime,width:OUTPUT_WIDTH,height:OUTPUT_HEIGHT,estimatedNeurons,sourceUrl:"https://huggingface.co/black-forest-labs/FLUX.2-klein-4B",creator:"Black Forest Labs",assetId:key,retrievedAt:new Date().toISOString(),licenseName:"Apache-2.0",licenseVersion:"2.0",licenseUrl:"https://www.apache.org/licenses/LICENSE-2.0",commercialUse:true,modificationsAllowed:true,attributionRequired:false,attributionText:"FLUX.2 Klein 4B by Black Forest Labs | Apache-2.0 | https://www.apache.org/licenses/LICENSE-2.0",licenseVerified:true};
   } catch (error) {
     await releaseUsage(env.DB,reservation).catch(()=>undefined);
     throw error;
