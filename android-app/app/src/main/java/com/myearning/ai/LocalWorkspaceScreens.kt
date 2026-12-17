@@ -363,8 +363,8 @@ fun ApprovalCenterScreen(openStudio: (String) -> Unit) {
                         ArtifactPreview(job.studio, artifact)
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = { reviewServerJob(job, true) }, enabled = reviewingId == null, modifier = Modifier.weight(1f)) { Text(if (reviewingId == job.id) "Saving…" else "Approve draft") }
-                        OutlinedButton(onClick = { reviewServerJob(job, false) }, enabled = reviewingId == null, modifier = Modifier.weight(1f)) { Text("Reject") }
+                        Button(onClick = { reviewServerJob(job, true) }, enabled = reviewingId == null && job.artifact != null, modifier = Modifier.weight(1f)) { Text(if (reviewingId == job.id) "Saving…" else "Approve draft") }
+                        OutlinedButton(onClick = { reviewServerJob(job, false) }, enabled = reviewingId == null && job.artifact != null, modifier = Modifier.weight(1f)) { Text("Reject") }
                     }
                 }
             }
