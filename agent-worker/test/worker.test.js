@@ -817,13 +817,13 @@ test("per-account 24-hour generation caps distinguish Shorts from long videos", 
   assert.equal(await nextSharedDailySequencePosition(env, "account-A", 0), 3);
   assert.equal(calls[0].args[0], "account-A");
   assert.ok(calls[0].sql.includes("'-24 hours'"));
-  assert.ok(calls[0].sql.includes("job.status='ready_for_review'"));
+  assert.ok(calls[0].sql.includes("job.status='ready_for_review' AND COALESCE(job.review_decision,'')=''"));
   assert.ok(calls[0].sql.includes("task.reason LIKE '%LONG_VIDEO%'"));
 });
 
 test("per-account sequence allows the second product, then one Short, then one long video", async () => {
   const cases = [
-    [{ product: 1 }, 0, 1],
+    [{ product: 1 }, 1, 1],
     [{ product: 2 }, 0, 2],
     [{ product: 2, shorts: 1 }, 0, 3],
     [{ product: 2, shorts: 1, long: 1 }, 0, null],
