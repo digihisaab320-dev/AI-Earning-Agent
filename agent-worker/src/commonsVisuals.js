@@ -22,7 +22,7 @@ function commonsSearchTerms(brief) {
     "natural","soft","warm","cool","detailed","background","foreground","documentary","photograph","photo",
     "real","world","scene","specific","setting","time","directional","view","focused","cinematic"
   ]);
-  const words = String(brief || "").toLowerCase().match(/[\\p{L}\\p{N}]+/gu) || [];
+  const words = String(brief || "").toLowerCase().match(/[\p{L}\p{N}]+/gu) || [];
   const terms = [];
   for (const word of words) {
     if (word.length < 3 || stop.has(word) || terms.includes(word)) continue;
