@@ -37,7 +37,8 @@ function metadataValue(metadata, key, max = 500) {
 function parseCommonsAsset(page, sceneIndex, retrievedAt) {
   const info = page?.imageinfo?.[0];
   if (!info || !/^image\/(jpeg|png|webp)$/i.test(info.mime || "")) return null;
-  if (Number(info.width || 0) < 1280 || Number(info.height || 0) < 720) return null;
+  const width = Number(info.width || 0), height = Number(info.height || 0);
+  if (Math.max(width, height) < 1280 || Math.min(width, height) < 720) return null;
   const meta = info.extmetadata || {};
   const licenseName = metadataValue(meta, "LicenseShortName", 100);
   const license = ALLOWED_LICENSES.get(licenseName.toLowerCase());
@@ -69,8 +70,8 @@ function parseCommonsAsset(page, sceneIndex, retrievedAt) {
     attributionRequired: license.attributionRequired,
     attributionText,
     licenseVerified: true,
-    width: Number(info.width),
-    height: Number(info.height),
+    width,
+    height,
     mime: info.mime
   };
 }
