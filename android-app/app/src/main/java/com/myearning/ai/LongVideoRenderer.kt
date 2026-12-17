@@ -133,7 +133,10 @@ class LongVideoRenderer(context: Context) {
         try {
             val videoItems = images.mapIndexed { i, file ->
                 val item = MediaItem.Builder().setUri(Uri.fromFile(file)).setImageDurationMs(sceneDurationsMs[i]).build()
-                EditedMediaItem.Builder(item).setFrameRate(30).build()
+                EditedMediaItem.Builder(item)
+                    .setFrameRate(30)
+                    .setEffects(Effects(emptyList(), listOf(CinematicMotionEffect.create(sceneDurationsMs[i], i))))
+                    .build()
             }
             val audioItems = audio.map { EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(it))).build() }
             val composition = Composition.Builder(listOf(EditedMediaItemSequence.withVideoFrom(videoItems), EditedMediaItemSequence.withAudioFrom(audioItems))).build()
