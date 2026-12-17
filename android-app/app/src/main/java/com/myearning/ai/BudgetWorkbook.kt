@@ -134,8 +134,16 @@ internal object BudgetWorkbook {
             (1..6).map { "xl/worksheets/sheet$it.xml" }
         require(required.all { parts.containsKey(it) }) { "Budget workbook package is missing required Office Open XML parts." }
         val workbook = parts.getValue("xl/workbook.xml")
-        require(listOf("Dashboard", "Monthly Budget", "Savings Goals", "Debt Tracker", "Monthly Review", "Start Here").all { it in workbook }) {
+        val sheetNames = listOf("Dashboard", "Monthly Budget", "Savings Goals", "Debt Tracker", "Monthly Review", "Start Here")
+        require(sheetNames.all { """name="$it"""" in workbook }) {
             "Budget workbook is missing a required worksheet."
+        }
+        val relationships = parts.getValue("xl/_rels/workbook.xml.rels")
+        require((1..6).all { """Id="rId$it"""" in relationships && """Target="worksheets/sheet$it.xml"""" in relationships }) {
+            "Budget workbook worksheet relationships are incomplete."
+        }
+        require("""Id="rId7"""" in relationships && """Target="styles.xml"""" in relationships) {
+            "Budget workbook styles relationship is missing."
         }
         val formulas = parts.filterKeys { it.startsWith("xl/worksheets/") }.values.joinToString("")
         require("<f>" in formulas && "SUM(" in formulas && "MAX(" in formulas &&
