@@ -79,6 +79,13 @@ export async function searchPixabayScene(brief, sceneIndex, retrievedAt, env, fe
   const candidate = hits.map(hit => parseHit(hit, sceneIndex, retrievedAt))
     .find(asset => asset && !seen.has(asset.assetId) && !seen.has(asset.imageUrl) && isRelevant(brief, asset));
   if (!candidate) return null;
+  const extensionHint = candidate.imageUrl.toLowerCase().includes(".png") ? "png" :
+    candidate.imageUrl.toLowerCase().includes(".webp") ? "webp" : "jpg";
+  const objectKey = userId + "/" + await sha256("pixabay:" + candidate.assetId) + "." + extensionHint;
+  const existingObject = await env.SCENE_VISUALS_BUCKET.get(objectKey);
+  if (existingObject?.customMetadata?.ownerUserId === userId) {
+    return { ...candidate, imageUrl: "/v2/scene-visuals/assets/" + encodeURIComponent(objectKey), mime: existingObject.httpMetadata?.contentType || "image/jpeg" };
+  }
   const imageResponse = await fetchImpl(candidate.imageUrl, { headers: { "Accept": "image/jpeg,image/png,image/webp" } });
   if (!imageResponse.ok) throw new Error("PIXABAY_IMAGE_DOWNLOAD_FAILED_" + imageResponse.status);
   if (!pixabayHostAllowed(imageResponse.url || candidate.imageUrl)) throw new Error("PIXABAY_IMAGE_HOST_NOT_ALLOWED");
@@ -89,8 +96,8 @@ export async function searchPixabayScene(brief, sceneIndex, retrievedAt, env, fe
   const bytes = await imageResponse.arrayBuffer();
   if (!bytes.byteLength || bytes.byteLength > MAX_IMAGE_BYTES) throw new Error("PIXABAY_IMAGE_TOO_LARGE");
   const extension = mime === "image/png" ? "png" : mime === "image/webp" ? "webp" : "jpg";
-  const objectKey = userId + "/" + await sha256("pixabay:" + candidate.assetId) + "." + extension;
-  await env.SCENE_VISUALS_BUCKET.put(objectKey, bytes, {
+  const finalObjectKey = userId + "/" + await sha256("pixabay:" + candidate.assetId) + "." + extension;
+  await env.SCENE_VISUALS_BUCKET.put(finalObjectKey, bytes, {
     httpMetadata: { contentType: mime, cacheControl: "private, max-age=31536000, immutable" },
     customMetadata: {
       ownerUserId: userId, provider: "Pixabay", assetId: candidate.assetId,
@@ -98,5 +105,5 @@ export async function searchPixabayScene(brief, sceneIndex, retrievedAt, env, fe
       licenseName: candidate.licenseName, licenseVersion: candidate.licenseVersion
     }
   });
-  return { ...candidate, imageUrl: "/v2/scene-visuals/assets/" + encodeURIComponent(objectKey), mime };
+  return { ...candidate, imageUrl: "/v2/scene-visuals/assets/" + encodeURIComponent(finalObjectKey), mime };
 }
