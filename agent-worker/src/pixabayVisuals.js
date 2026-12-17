@@ -41,7 +41,8 @@ function parseHit(hit, sceneIndex, retrievedAt) {
 function isRelevant(brief, asset) {
   const wanted = termsFor(brief).split(/\s+/).filter(Boolean);
   const haystack = asset.description.toLowerCase();
-  return wanted.length > 0 && wanted.some(term => haystack.includes(term));
+  const matches = wanted.filter(term => haystack.includes(term)).length;
+  return wanted.length > 0 && matches >= Math.min(2, wanted.length);
 }
 export async function searchPixabayScene(brief, sceneIndex, retrievedAt, env, fetchImpl, userId, seen = new Set()) {
   if (!env?.PIXABAY_API_KEY || !env?.SCENE_VISUALS_BUCKET || !userId) return null;
