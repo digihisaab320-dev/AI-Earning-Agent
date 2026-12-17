@@ -23,6 +23,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.transformer.Composition
 import androidx.media3.transformer.EditedMediaItem
 import androidx.media3.transformer.EditedMediaItemSequence
+import androidx.media3.transformer.Effects
 import androidx.media3.transformer.ExportException
 import androidx.media3.transformer.ExportResult
 import androidx.media3.transformer.Transformer
@@ -212,7 +213,10 @@ class ShortVideoRenderer(context: Context) {
         try {
             val videoItems = images.mapIndexed { index, file ->
                 val item = MediaItem.Builder().setUri(Uri.fromFile(file)).setImageDurationMs(seconds[index] * 1000L).build()
-                EditedMediaItem.Builder(item).setFrameRate(30).build()
+                EditedMediaItem.Builder(item)
+                    .setFrameRate(30)
+                    .setEffects(Effects(emptyList(), listOf(CinematicMotionEffect.create(seconds[index] * 1000L, index))))
+                    .build()
             }
             val videoSequence = EditedMediaItemSequence.withVideoFrom(videoItems)
             val audioMediaItem = MediaItem.Builder()
