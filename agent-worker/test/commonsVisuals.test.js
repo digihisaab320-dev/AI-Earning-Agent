@@ -274,3 +274,39 @@ test("retries Pixabay with broader scene keywords when the precise search has no
   assert.equal(imageCalls, 5);
   assert.equal(openverseCalls, 0);
 });
+
+
+test("removes cinematic mood and camera filler from narrative image search keywords", async () => {
+  const bucket = {
+    values: new Map(),
+    async get(key) { return this.values.get(key) || null; },
+    async put(key, value, options) { this.values.set(key, { json: async () => JSON.parse(value), value, options }); }
+  };
+  const env = { PIXABAY_API_KEY: "unit-test-secret", SCENE_VISUALS_BUCKET: bucket };
+  const briefs = [
+    "A beautiful cinematic close-up of an elderly man walking through a quiet village street at sunrise, warm natural light and distant houses in the background",
+    "A mother embracing her child beside a window in a family home during daylight",
+    "A woman sitting beside a hospital bed holding her father's hand in a quiet room",
+    "Old friends meeting again on a railway station platform in the evening",
+    "A family gathered around a dinner table sharing a meal at home"
+  ];
+  let firstQuery = "";
+  const fetchImpl = async url => {
+    if (url.includes("commons.wikimedia.org")) return new Response("Forbidden", { status: 403 });
+    if (url.startsWith("https://pixabay.com/api/")) {
+      const parsed = new URL(url);
+      if (!firstQuery) firstQuery = parsed.searchParams.get("q");
+      const q = parsed.searchParams.get("q");
+      return new Response(JSON.stringify({ hits: [{
+        id: 9900 + briefs.indexOf(briefs.find(item => item.includes("elderly"))), user: "Creator", tags: q,
+        pageURL: "https://pixabay.com/photos/narrative-scene/", largeImageURL: "https://cdn.pixabay.com/photo/2026/01/01/narrative.jpg",
+        imageWidth: 2400, imageHeight: 1600
+      }] }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    if (url.startsWith("https://cdn.pixabay.com/")) return new Response(new Uint8Array(40000), { status: 200, headers: { "content-type": "image/jpeg" } });
+    return new Response("{}", { status: 200 });
+  };
+  await searchCommonsSceneVisuals(briefs, fetchImpl, env, "private-account");
+  assert.match(firstQuery, /man|walking|village|street/);
+  assert.doesNotMatch(firstQuery, /cinematic|beautiful|close|elderly|quiet|sunrise/);
+});
