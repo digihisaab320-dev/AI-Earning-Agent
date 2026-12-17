@@ -178,8 +178,8 @@ class AgentApiClient(private val store: AgentConnectionStore) {
                 candidate.port !in listOf(-1, 443) || candidate.host.equals("localhost", true) ||
                 candidate.host.endsWith(".local", true) || candidate.host.endsWith(".internal", true)) return false
             return try {
-                InetAddress.getAllByName(candidate.host).isNotEmpty() &&
-                    InetAddress.getAllByName(candidate.host).all { address ->
+                val addresses = InetAddress.getAllByName(candidate.host)
+                addresses.isNotEmpty() && addresses.all { address ->
                         !address.isAnyLocalAddress && !address.isLoopbackAddress &&
                             !address.isLinkLocalAddress && !address.isSiteLocalAddress && !address.isMulticastAddress
                     }
