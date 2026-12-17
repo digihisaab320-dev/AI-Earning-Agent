@@ -216,12 +216,13 @@ class AgentApiClient(private val store: AgentConnectionStore) {
         }
     }
 
-    fun generateNarration(text: String, voice: String, style: String): ByteArray {
+    fun generateNarration(text: String, voice: String, style: String, language: String): ByteArray {
         require(text.isNotBlank() && text.length <= 5000) { "NARRATION_TEXT_MUST_BE_1_TO_5000_CHARACTERS" }
         val response = request("/v2/narration", "POST", JSONObject()
             .put("text", text)
             .put("voice", voice)
-            .put("style", style), true)
+            .put("style", style)
+            .put("language", language), true)
         val encoded = response.optString("audioBase64")
         require(encoded.isNotBlank()) { "NARRATION_AUDIO_MISSING" }
         val audio = Base64.decode(encoded, Base64.DEFAULT)
