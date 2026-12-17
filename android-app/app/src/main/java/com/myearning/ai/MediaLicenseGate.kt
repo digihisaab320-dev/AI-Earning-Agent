@@ -40,17 +40,23 @@ internal object MediaLicenseGate {
             if (missing.isNotEmpty()) {
                 return Result(false, index, "Media asset ${index + 1} is missing provenance: ${missing.joinToString()}.")
             }
-            if (asset.provider != "Wikimedia Commons" ||
-                !asset.sourceUrl.startsWith("https://commons.wikimedia.org/wiki/File:", ignoreCase = true) ||
-                !asset.assetId.startsWith("File:", ignoreCase = true)) {
-                return Result(false, index, "Media asset ${index + 1} is not a traceable Wikimedia Commons file.")
+            val traceableSource = when (asset.provider) {
+                "Wikimedia Commons" -> asset.sourceUrl.startsWith("https://commons.wikimedia.org/wiki/File:", ignoreCase = true) &&
+                    asset.assetId.startsWith("File:", ignoreCase = true)
+                "Openverse" -> asset.sourceUrl.startsWith("https://", ignoreCase = true) &&
+                    asset.assetId.isNotBlank()
+                else -> false
+            }
+            if (!traceableSource) {
+                return Result(false, index, "Media asset ${index + 1} is not a traceable approved media source.")
             }
             val allowedLicense = when (asset.licenseName) {
                 "CC0 1.0" -> asset.licenseVersion == "1.0" &&
                     asset.licenseUrl.startsWith("https://creativecommons.org/publicdomain/zero/1.0")
                 "CC BY 4.0" -> asset.licenseVersion == "4.0" && asset.attributionRequired &&
                     asset.licenseUrl.startsWith("https://creativecommons.org/licenses/by/4.0")
-                "Public domain" -> asset.licenseVersion == "Public Domain"
+                "Public domain" -> asset.licenseVersion == "Public Domain" &&
+                    (asset.licenseUrl.isBlank() || asset.licenseUrl.startsWith("https://creativecommons.org/publicdomain/mark/1.0"))
                 else -> false
             }
             if (!allowedLicense) {

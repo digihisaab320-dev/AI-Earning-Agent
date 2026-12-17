@@ -90,5 +90,52 @@ test("rejects invalid scene manifests and provider failures", async () => {
   await assert.rejects(() => searchCommonsSceneVisuals(
     Array(5).fill("a detailed visual brief for a documentary scene"),
     async () => new Response("{}", { status: 503 })
-  ), /COMMONS_SEARCH_FAILED_503/);
+  ), /OPENVERSE_SEARCH_FAILED_503/);
+});
+test("falls back to Openverse commercial-use images when Wikimedia Commons returns 403", async () => {
+  let commonsCalls = 0;
+  let openverseCalls = 0;
+  const briefs = [
+    "solar panels in a desert landscape at sunrise",
+    "engineers inspecting a solar farm in bright daylight",
+    "power lines crossing a mountain valley at sunset",
+    "battery storage facility with industrial equipment",
+    "modern city skyline powered by renewable energy"
+  ];
+  const result = await searchCommonsSceneVisuals(briefs, async (url) => {
+    if (url.includes("commons.wikimedia.org")) {
+      commonsCalls++;
+      return new Response("Forbidden", { status: 403 });
+    }
+    assert.match(url, /^https:\/\/api\.openverse\.org\/v1\/images\//);
+    const parsed = new URL(url);
+    assert.equal(parsed.searchParams.get("license"), "cc0,by,pdm");
+    assert.equal(parsed.searchParams.get("license_type"), "commercial,modification");
+    openverseCalls++;
+    const q = parsed.searchParams.get("q");
+    return new Response(JSON.stringify({
+      results: [{
+        id: "openverse-image-" + openverseCalls,
+        title: q + " documentary photograph",
+        creator: "Photographer " + openverseCalls,
+        url: "https://images.example.org/full-" + openverseCalls + ".jpg",
+        thumbnail: "https://images.example.org/thumb-" + openverseCalls + ".jpg",
+        foreign_landing_url: "https://source.example.org/image/" + openverseCalls,
+        license: "by",
+        license_version: "4.0",
+        license_url: "https://creativecommons.org/licenses/by/4.0/",
+        width: 2400,
+        height: 1600,
+        filetype: "image/jpeg",
+        tags: []
+      }]
+    }), { status: 200, headers: { "content-type": "application/json" } });
+  });
+  assert.equal(commonsCalls, 1);
+  assert.equal(openverseCalls, 5);
+  assert.equal(result.ready, true);
+  assert.equal(result.assets.length, 5);
+  assert.ok(result.assets.every(asset => asset.provider === "Openverse" && asset.licenseVerified &&
+    asset.commercialUse && asset.modificationsAllowed && asset.attributionRequired));
+  assert.equal(new Set(result.assets.map(asset => asset.assetId)).size, 5);
 });

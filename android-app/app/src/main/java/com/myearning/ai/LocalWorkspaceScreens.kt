@@ -122,7 +122,7 @@ fun ApprovalCenterScreen(openStudio: (String) -> Unit) {
             } catch (_: Exception) { false }
             if (saved?.optString("status") == "complete" && savedFile?.isFile == true &&
                 savedFile.length() > 300_000L && savedMediaValid &&
-                savedDescription.contains("Visual credits (Wikimedia Commons)") &&
+                savedDescription.contains("Visual credits (") &&
                 savedAssets != null && savedAssets.length() == expectedScenes) {
                 output?.put("description", savedDescription)
                 output?.put("mediaAssets", savedAssets)
@@ -311,9 +311,17 @@ fun ApprovalCenterScreen(openStudio: (String) -> Unit) {
     }
 
     fun previewServerJob(job: AgentJob) {
-        if (job.artifact == null) loadJobDetails(job)
-        else if (job.studio == "shorts") prepareJobPreview(job)
-        else serverMessage = "Full draft preview is displayed in this project card."
+        val artifact = job.artifact
+        if (artifact == null) {
+            loadJobDetails(job)
+            return
+        }
+        val format = artifact.optJSONObject("output")?.optString("format").orEmpty()
+        if (format == "youtube_long" || job.studio == "shorts") {
+            prepareJobPreview(job)
+        } else {
+            serverMessage = "Full draft preview is displayed in this project card."
+        }
     }
 
     val localQueue = remember(refresh) {

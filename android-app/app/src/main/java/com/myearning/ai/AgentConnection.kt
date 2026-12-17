@@ -9,6 +9,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.InetAddress
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -172,10 +173,20 @@ class AgentApiClient(private val store: AgentConnectionStore) {
     }
 
     fun downloadSceneVisual(imageUrl: String, destination: java.io.File) {
-        val url = URL(imageUrl)
-        require(url.protocol.equals("https", true) && url.host.equals("upload.wikimedia.org", true)) {
-            "SCENE_VISUAL_HOST_NOT_ALLOWED"
+        fun isPublicHttpsUrl(candidate: URL): Boolean {
+            if (!candidate.protocol.equals("https", true) || candidate.host.isBlank() ||
+                candidate.port !in listOf(-1, 443) || candidate.host.equals("localhost", true) ||
+                candidate.host.endsWith(".local", true) || candidate.host.endsWith(".internal", true)) return false
+            return try {
+                val addresses = InetAddress.getAllByName(candidate.host)
+                addresses.isNotEmpty() && addresses.all { address ->
+                        !address.isAnyLocalAddress && !address.isLoopbackAddress &&
+                            !address.isLinkLocalAddress && !address.isSiteLocalAddress && !address.isMulticastAddress
+                    }
+            } catch (_: Exception) { false }
         }
+        val url = URL(imageUrl)
+        require(isPublicHttpsUrl(url)) { "SCENE_VISUAL_HOST_NOT_ALLOWED" }
         val connection = (url.openConnection() as HttpURLConnection).apply {
             connectTimeout = 20000
             readTimeout = 60000
@@ -185,6 +196,8 @@ class AgentApiClient(private val store: AgentConnectionStore) {
         }
         try {
             val code = connection.responseCode
+            val finalUrl = connection.url
+            require(isPublicHttpsUrl(finalUrl)) { "SCENE_VISUAL_REDIRECT_HOST_NOT_ALLOWED" }
             require(code in 200..299) { "SCENE_VISUAL_DOWNLOAD_FAILED_HTTP_$code" }
             val mime = connection.contentType.orEmpty().substringBefore(';').trim().lowercase()
             require(mime in setOf("image/jpeg", "image/png", "image/webp")) { "SCENE_VISUAL_MIME_NOT_ALLOWED" }
