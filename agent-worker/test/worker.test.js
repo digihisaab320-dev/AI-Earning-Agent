@@ -204,6 +204,51 @@ test("Research endpoint returns fresh account-session public trend signals witho
   }
 });
 
+test("R2 scene assets are served only to the authenticated owning account", async () => {
+  const token = "r2-owner-session";
+  const tokenHash = createHash("sha256").update(token).digest("base64");
+  const objectKey = "r2-user/" + "a".repeat(64) + ".jpg";
+  let gets = 0;
+  const env = {
+    DB: { prepare(sql) {
+      return { bind(value) { assert.equal(value, tokenHash); return this; },
+        first: async () => sql.includes("FROM user_sessions") ? { id: "r2-user", email: "r2@example.com" } : null };
+    } },
+    SCENE_VISUALS_BUCKET: {
+      async get(key) {
+        gets++;
+        assert.equal(key, objectKey);
+        return {
+          customMetadata: { ownerUserId: "r2-user" },
+          writeHttpMetadata(headers) { headers.set("Content-Type", "image/jpeg"); },
+          body: new Uint8Array([1, 2, 3])
+        };
+      }
+    }
+  };
+  const path = "/v2/scene-visuals/assets/" + encodeURIComponent(objectKey);
+  const response = await worker.fetch(new Request("https://agent.example" + path, {
+    headers: { authorization: "Bearer " + token }
+  }), env);
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("content-type"), "image/jpeg");
+  assert.equal(response.headers.get("x-content-type-options"), "nosniff");
+  assert.deepEqual([...new Uint8Array(await response.arrayBuffer())], [1, 2, 3]);
+  assert.equal(gets, 1);
+
+  const crossAccount = await worker.fetch(new Request("https://agent.example" + path, {
+    headers: { authorization: "Bearer " + token }
+  }), {
+    ...env,
+    DB: { prepare(sql) {
+      return { bind(value) { assert.equal(value, tokenHash); return this; },
+        first: async () => sql.includes("FROM user_sessions") ? { id: "another-user", email: "other@example.com" } : null };
+    } }
+  });
+  assert.equal(crossAccount.status, 404);
+  assert.equal(gets, 1, "cross-account requests must be rejected before R2 access");
+});
+
 test("private jobs endpoint rejects requests without bearer token", async () => {
   const response = await worker.fetch(new Request("https://agent.example/v1/jobs"), {});
   assert.equal(response.status, 401);

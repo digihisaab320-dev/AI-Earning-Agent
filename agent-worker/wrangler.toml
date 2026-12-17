@@ -8,6 +8,10 @@ AUTH_EMAIL_FROM = "digitalhisaab.app@gmail.com"
 MAX_DAILY_JOBS = "20"
 GEMINI_FREE_TIER_ONLY = "true"
 
+[[r2_buckets]]
+binding = "SCENE_VISUALS_BUCKET"
+bucket_name = "myearning-scene-visuals"
+
 [[d1_databases]]
 binding = "DB"
 database_name = "myearning-agent"
