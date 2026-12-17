@@ -171,3 +171,50 @@ test("turns Openverse 429 into a retryable cooldown and avoids repeated provider
   );
   assert.equal(openverseCalls, 1, "cooldown should prevent immediate repeated requests");
 });
+
+
+test("uses Pixabay after Commons misses, stores selected images in account R2 and avoids Openverse when complete", async () => {
+  const bucket = {
+    values: new Map(),
+    async get(key) { return this.values.has(key) ? null : null; },
+    async put(key, value, options) { this.values.set(key, { value, options }); }
+  };
+  const env = { PIXABAY_API_KEY: "unit-test-secret", SCENE_VISUALS_BUCKET: bucket };
+  const briefs = [
+    "solar panels across a dry desert plain at sunrise",
+    "engineers inspecting a solar farm in bright daylight",
+    "power lines crossing a mountain valley at sunset",
+    "battery storage facility with industrial equipment",
+    "modern city skyline powered by renewable energy"
+  ];
+  let apiCalls = 0, imageCalls = 0, openverseCalls = 0;
+  const fetchImpl = async (url) => {
+    if (url.includes("commons.wikimedia.org")) return new Response("Forbidden", { status: 403 });
+    if (url.startsWith("https://pixabay.com/api/")) {
+      apiCalls++;
+      const q = new URL(url).searchParams.get("q");
+      return new Response(JSON.stringify({ hits: [{
+        id: 7000 + apiCalls, user: "Creator " + apiCalls,
+        tags: q, pageURL: "https://pixabay.com/photos/scene-" + apiCalls + "/",
+        largeImageURL: "https://cdn.pixabay.com/photo/2026/01/01/scene-" + apiCalls + ".jpg",
+        imageWidth: 2400, imageHeight: 1600
+      }] }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    if (url.startsWith("https://cdn.pixabay.com/")) {
+      imageCalls++;
+      return new Response(new Uint8Array(40_000), { status: 200, headers: { "content-type": "image/jpeg" } });
+    }
+    openverseCalls++;
+    throw new Error("Openverse should not be queried when Pixabay has a valid matching asset");
+  };
+  const result = await searchCommonsSceneVisuals(briefs, fetchImpl, env, "private-account");
+  assert.equal(result.ready, true);
+  assert.equal(result.assets.length, 5);
+  assert.ok(result.assets.every(asset => asset.provider === "Pixabay"));
+  assert.ok(result.assets.every(asset => asset.imageUrl.startsWith("/v2/scene-visuals/assets/")));
+  assert.ok(result.assets.every(asset => asset.licenseName === "Pixabay Content License" && asset.rightsReviewRequired));
+  assert.equal(apiCalls, 5);
+  assert.equal(imageCalls, 5);
+  assert.equal(openverseCalls, 0);
+  assert.equal([...bucket.values.keys()].filter(key => key.startsWith("private-account/")).length, 5);
+});
