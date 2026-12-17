@@ -1499,7 +1499,7 @@ function narrationRetryDelay(response, attempt) {
   return [350, 900][attempt] || 900;
 }
 
-export async function requestGeminiTtsAudio(apiKey, text, voice = "Kore", style = "Natural, warm, conversational narrator; varied emphasis and clear pacing.") {
+async function requestGeminiTtsAudioWithModel(apiKey, text, voice = "Kore", style = "Natural, warm, conversational narrator; varied emphasis and clear pacing.") {
   const transcript = String(text || "").trim();
   if (!apiKey || typeof apiKey !== "string") throw new Error("AI_PROVIDER_NOT_CONFIGURED");
   if (!transcript || transcript.length > 5000) throw new Error("NARRATION_TEXT_MUST_BE_1_TO_5000_CHARACTERS");
@@ -1507,7 +1507,7 @@ export async function requestGeminiTtsAudio(apiKey, text, voice = "Kore", style 
   const delivery = safeText(style, 160) || "Natural, warm, conversational narrator; varied emphasis and clear pacing.";
   const interactionsUrl = "https://generativelanguage.googleapis.com/v1beta/interactions";
   const interactionsBody = {
-    model: GEMINI_TTS_MODEL,
+    model: model,
     input: [{ type: "user_input", content: [{
       type: "text",
       text: transcript,
@@ -1528,7 +1528,7 @@ export async function requestGeminiTtsAudio(apiKey, text, voice = "Kore", style 
     });
     if (response.ok) {
       const audio = await readGeminiTtsResponse(response);
-      return { audioBase64: audio, mimeType: "audio/wav", model: GEMINI_TTS_MODEL, voice };
+      return { audioBase64: audio, mimeType: "audio/wav", model: model, voice };
     }
     if (response.status === 429 || response.status === 401 || response.status === 403 ||
         !GEMINI_TTS_TRANSIENT_STATUSES.has(response.status)) {
@@ -1541,7 +1541,7 @@ export async function requestGeminiTtsAudio(apiKey, text, voice = "Kore", style 
   // Same Gemini model, same user-owned key and same free-tier policy; only the
   // documented generateContent transport is used as a recovery path.
   const fallbackResponse = await fetch(
-    "https://generativelanguage.googleapis.com/v1beta/models/" + GEMINI_TTS_MODEL + ":generateContent",
+    "https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent",
     {
       method: "POST",
       headers: { "content-type": "application/json", "x-goog-api-key": apiKey },
@@ -1563,7 +1563,26 @@ export async function requestGeminiTtsAudio(apiKey, text, voice = "Kore", style 
     throw narrationProviderError(GEMINI_TTS_TRANSIENT_STATUSES.has(status) ? status : lastTransientStatus);
   }
   const audio = await readGeminiTtsResponse(fallbackResponse);
-  return { audioBase64: audio, mimeType: "audio/wav", model: GEMINI_TTS_MODEL, voice };
+  return { audioBase64: audio, mimeType: "audio/wav", model: model, voice };
+}
+
+
+export async function requestGeminiTtsAudio(apiKey, text, voice = "Kore", style = "Natural, warm, conversational narrator; varied emphasis and clear pacing.") {
+  try {
+    return await requestGeminiTtsAudioWithModel(apiKey, text, voice, style, "gemini-3.8-flash-tts");
+  } catch (error) {
+    if (String(error?.message || "") !== "NARRATION_FREE_TIER_QUOTA_EXCEEDED") throw error;
+    // TTS models have separate project quotas. Try the free Flash-Lite TTS
+    // model with the same user-owned key before reporting exhausted quota.
+    try {
+      return await requestGeminiTtsAudioWithModel(apiKey, text, voice, style, "gemini-3.8-flash-lite-tts");
+    } catch (fallbackError) {
+      if (String(fallbackError?.message || "") === "NARRATION_FREE_TIER_QUOTA_EXCEEDED") {
+        throw new Error("NARRATION_FREE_TIER_QUOTA_EXCEEDED");
+      }
+      throw fallbackError;
+    }
+  }
 }
 
 async function generateUserNarration(env, userId, body) {
