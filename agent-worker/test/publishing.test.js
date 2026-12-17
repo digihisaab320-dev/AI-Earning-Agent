@@ -503,8 +503,8 @@ test("Gumroad approved product flow creates an unpublished draft from the verifi
         method: "POST",
         headers: {
           "content-type": "application/zip", "x-source-job-id": "job-product",
-          "x-product-name": encodeURIComponent("Approved kit"),
-          "x-product-description": encodeURIComponent("An approved useful kit"),
+          "x-product-name": "Approved+kit",
+          "x-product-description": "An+approved+useful+kit",
           "x-product-price-minor": "999"
         },
         body: zip
