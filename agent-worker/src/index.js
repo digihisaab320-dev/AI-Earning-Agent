@@ -1390,7 +1390,75 @@ async function getGeminiQuotaMonitor(env, userId) {
     note: "Quota is shared by API keys belonging to the same Google Cloud project; this endpoint cannot identify whether different accounts use separate projects."
   };
 }
+const GEMINI_TTS_MODEL = "gemini-3.8-flash-tts";
+const GEMINI_TTS_VOICES = new Set(["Zephyr","Puck","Charon","Kore","Fenrir","Leda","Orus","Aoede","Callirrhoe","Autonoe","Enceladus","Iapetus","Umbriel","Algieba","Despina","Erinome","Algenib","Rasalgethi","Laomedeia","Achernar","Alnilam","Schedar","Gacrux","Pulcherrima","Achird","Zubenelgenubi","Vindemiatrix","Sadachbia","Sadaltager","Sulafat"]);
+
+export async function requestGeminiTtsAudio(apiKey, text, voice = "Kore", style = "Natural, warm, conversational narrator; varied emphasis and clear pacing.") {
+  const transcript = String(text || "").trim();
+  if (!apiKey || typeof apiKey !== "string") throw new Error("AI_PROVIDER_NOT_CONFIGURED");
+  if (!transcript || transcript.length > 5000) throw new Error("NARRATION_TEXT_MUST_BE_1_TO_5000_CHARACTERS");
+  if (!GEMINI_TTS_VOICES.has(voice)) throw new Error("NARRATION_VOICE_UNSUPPORTED");
+  const delivery = safeText(style, 160) || "Natural, warm, conversational narrator; varied emphasis and clear pacing.";
+  const response = await fetch("https://generativelanguage.googleapis.com/v1beta/interactions", {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-goog-api-key": apiKey },
+    body: JSON.stringify({
+      model: GEMINI_TTS_MODEL,
+      input: [{ type: "user_input", content: [{
+        type: "text",
+        text: transcript,
+        annotations: [{ type: "speech_metadata", style: delivery }]
+      }]}],
+      response_format: { type: "audio" },
+      generation_config: { speech_config: [{ voice }] }
+    })
+  });
+  if (!response.ok) {
+    const status = response.status;
+    throw new Error(status === 401 || status === 403 ? "NARRATION_PROVIDER_AUTH_OR_FREE_TIER_UNAVAILABLE" :
+      status === 429 ? "NARRATION_FREE_TIER_QUOTA_EXCEEDED" :
+      "NARRATION_PROVIDER_REQUEST_FAILED_" + status);
+  }
+  const payload = await response.json();
+  const audio = payload.output_audio?.data ||
+    [...(payload.steps || [])].reverse().flatMap(step => step.content || []).find(part => part.type === "audio" && part.data)?.data;
+  if (typeof audio !== "string" || audio.length < 100 || audio.length > 8_000_000) {
+    throw new Error("NARRATION_AUDIO_MISSING_OR_TOO_LARGE");
+  }
+  return { audioBase64: audio, mimeType: "audio/wav", model: GEMINI_TTS_MODEL, voice };
+}
+
+async function generateUserNarration(env, userId, body) {
+  const text = typeof body?.text === "string" ? body.text.trim() : "";
+  if (!text || text.length > 5000) throw new Error("NARRATION_TEXT_MUST_BE_1_TO_5000_CHARACTERS");
+  const voice = GEMINI_TTS_VOICES.has(body?.voice) ? body.voice : "Kore";
+  const style = safeText(body?.style || "Natural, warm, conversational narrator; varied emphasis and clear pacing.", 160);
+  const configured = await loadUserProviderCredential(env, userId);
+  const credential = [configured.primary, configured.fallback].find(item => item?.provider === "gemini");
+  if (!credential) throw new Error("AI_PROVIDER_NOT_CONFIGURED");
+  return requestGeminiTtsAudio(credential.apiKey, text, voice, style);
+}
+
 async function handleUserApi(request, env, url, user) {
+  if (url.pathname === "/v2/narration" && request.method === "POST") {
+    let body;
+    try {
+      const raw = await request.text();
+      if (new TextEncoder().encode(raw).byteLength > 8192) return json({ error: "BODY_TOO_LARGE" }, 413);
+      body = JSON.parse(raw);
+    } catch { return json({ error: "INVALID_JSON" }, 400); }
+    try {
+      const result = await generateUserNarration(env, user.id, body);
+      return json(result);
+    } catch (error) {
+      const code = safeText(error?.message || "NARRATION_GENERATION_FAILED", 120);
+      const status = code === "AI_PROVIDER_NOT_CONFIGURED" ? 503 :
+        code === "NARRATION_TEXT_MUST_BE_1_TO_5000_CHARACTERS" || code === "NARRATION_VOICE_UNSUPPORTED" ? 400 :
+        code.includes("QUOTA_EXCEEDED") ? 429 :
+        code.includes("AUTH_OR_FREE_TIER_UNAVAILABLE") ? 403 : 502;
+      return json({ error: code }, status);
+    }
+  }
   if (url.pathname === "/v2/shorts/preferences" && request.method === "GET") {
     const preferences = await loadShortsPreferences(env, user.id);
     const row = await env.DB.prepare("SELECT updated_at FROM user_shorts_preferences WHERE user_id=?").bind(user.id).first();
@@ -1779,4 +1847,4 @@ export default {
   }
 };
 
-export { mergeBookCatalogEvidence, openLibraryBookEvidence, validateOutput, normalizeShortsPreferences, loadShortsPreferences, parseShortsCategoryResearch, shortsCategoryEvidence, localClock, isLongVideoScheduleDay, scheduledTaskResult, buildDailyReport, callModel, isBookPublishingDay, maxDemandCandidates, nextSharedDailyStudio, createUserJob, processNextUserScheduledTask, runSharedSequence, nextStudioInSequence, nextAvailableStudio, sequenceStudioAt, SEQUENCE_STEPS, shouldWaitForQuotaReset, isTransientProviderError, nextGeminiDailyReset, sequencePositionForTask, isSequenceLongVideoTask, reserveUniqueContent, rejectionReplacementBlockReason, longVideoRepairTargets };
+export { mergeBookCatalogEvidence, openLibraryBookEvidence, validateOutput, normalizeShortsPreferences, requestGeminiTtsAudio, loadShortsPreferences, parseShortsCategoryResearch, shortsCategoryEvidence, localClock, isLongVideoScheduleDay, scheduledTaskResult, buildDailyReport, callModel, isBookPublishingDay, maxDemandCandidates, nextSharedDailyStudio, createUserJob, processNextUserScheduledTask, runSharedSequence, nextStudioInSequence, nextAvailableStudio, sequenceStudioAt, SEQUENCE_STEPS, shouldWaitForQuotaReset, isTransientProviderError, nextGeminiDailyReset, sequencePositionForTask, isSequenceLongVideoTask, reserveUniqueContent, rejectionReplacementBlockReason, longVideoRepairTargets };
