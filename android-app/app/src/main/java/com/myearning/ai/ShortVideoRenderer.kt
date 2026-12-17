@@ -69,6 +69,19 @@ class ShortVideoRenderer(context: Context, private val api: AgentApiClient) {
             val jobSuffix = artifact.optString("jobId").filter { it.isLetterOrDigit() || it == '-' || it == '_' }.take(12).ifBlank { System.currentTimeMillis().toString() }
             val audioFile = File(dir, "narration_${jobSuffix}.wav")
             val videoFile = File(dir, "MyEarning_Short_Cinematic_${jobSuffix}.mp4")
+            val cached = savedResult(app, artifact.optString("jobId"))
+            val cachedFile = cached?.optString("filePath").orEmpty().takeIf { it.isNotBlank() }?.let(::File)
+            val cachedAssets = cached?.optJSONArray("mediaAssets")
+            val cachedDescription = cached?.optString("description").orEmpty()
+            if (cached?.optString("status") == "complete" && cachedFile?.isFile == true &&
+                isValidShortFile(cachedFile) && cachedAssets?.length() == 5 &&
+                cachedDescription.contains("Visual credits (")) {
+                output.put("description", cachedDescription)
+                output.put("mediaAssets", cachedAssets)
+                output.put("visualsReady", true)
+                callback(cachedFile, "Previously rendered Short restored from saved preview; no narration or visual regeneration was needed.")
+                return
+            }
             if (videoFile.exists()) {
                 val mediaIsValid = try {
                     MediaMetadataRetriever().run {
@@ -158,7 +171,11 @@ class ShortVideoRenderer(context: Context, private val api: AgentApiClient) {
             val fittedDurationMs = fittedSeconds.sum() * 1000L
             exportVideo(audioFile, videoFile, images, fittedSeconds, fittedDurationMs) { file, result ->
                 cleanup(audioFile, images)
-                if (file == null) videoFile.delete()
+                if (file == null) {
+                    videoFile.delete()
+                } else {
+                    saveResult(app, artifact.optString("jobId"), file, output)
+                }
                 callback(file, result + " Gemini 3.8 Flash TTS expressive narration with original ambient music.")
             }
         } catch (e: Exception) {
@@ -316,8 +333,6 @@ class ShortVideoRenderer(context: Context, private val api: AgentApiClient) {
         paint.typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
         paint.textSize = 38f
         canvas.drawText("MYEARNING AI  •  KNOWLEDGE SHORT", 80f, 125f, paint)
-        paint.textSize = 30f
-        canvas.drawText("SCENE ${index + 1} / 5", 82f, 205f, paint)
         paint.textSize = 56f
         drawWrapped(canvas, title, 90f, 570f, 900f, paint, 66f, 3)
         paint.color = 0xFFFFD166.toInt()
@@ -349,4 +364,42 @@ class ShortVideoRenderer(context: Context, private val api: AgentApiClient) {
         }
         if (count < maxLines && line.isNotBlank()) canvas.drawText(line, x, y, paint)
     }
+    private fun isValidShortFile(file: File): Boolean = try {
+        MediaMetadataRetriever().run {
+            try {
+                setDataSource(file.absolutePath)
+                val duration = extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+                val hasVideo = extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_VIDEO) == "yes"
+                val hasAudio = extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO) == "yes"
+                file.length() > 100_000L && duration in 5_000L..39_999L && hasVideo && hasAudio
+            } finally { release() }
+        }
+    } catch (_: Exception) { false }
+
+    companion object {
+        private const val PREVIEW_PREFS = "short_video_preview_state"
+        private const val RESULT_PREFIX = "result_"
+
+        fun savedResult(context: Context, jobId: String): JSONObject? {
+            if (jobId.isBlank()) return null
+            val raw = context.getSharedPreferences(PREVIEW_PREFS, Context.MODE_PRIVATE)
+                .getString(RESULT_PREFIX + jobId, null) ?: return null
+            return try { JSONObject(raw) } catch (_: Exception) { null }
+        }
+
+        private fun saveResult(context: Context, jobId: String, file: File, output: JSONObject) {
+            if (jobId.isBlank()) return
+            val assets = output.optJSONArray("mediaAssets") ?: return
+            val description = output.optString("description")
+            if (assets.length() != 5 || !description.contains("Visual credits (")) return
+            val result = JSONObject()
+                .put("status", "complete")
+                .put("filePath", file.absolutePath)
+                .put("description", description)
+                .put("mediaAssets", assets)
+            context.getSharedPreferences(PREVIEW_PREFS, Context.MODE_PRIVATE)
+                .edit().putString(RESULT_PREFIX + jobId, result.toString()).apply()
+        }
+    }
+
 }
