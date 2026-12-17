@@ -15,6 +15,22 @@ function plain(value, max = 500) {
     .trim()
     .slice(0, max);
 }
+function commonsSearchTerms(brief) {
+  const stop = new Set([
+    "a","an","the","of","in","on","with","and","or","at","by","from","to","across","beside","behind",
+    "visible","showing","shot","close","up","medium","wide","angle","camera","framing","lighting","light",
+    "natural","soft","warm","cool","detailed","background","foreground","documentary","photograph","photo",
+    "real","world","scene","specific","setting","time","directional","view","focused","cinematic"
+  ]);
+  const words = String(brief || "").toLowerCase().match(/[\\p{L}\\p{N}]+/gu) || [];
+  const terms = [];
+  for (const word of words) {
+    if (word.length < 3 || stop.has(word) || terms.includes(word)) continue;
+    terms.push(word);
+    if (terms.length === 7) break;
+  }
+  return terms.join(" ");
+}
 function metadataValue(metadata, key, max = 500) {
   return plain(metadata?.[key]?.value ?? "", max);
 }
@@ -72,7 +88,7 @@ export async function searchCommonsSceneVisuals(sceneBriefs, fetchImpl = fetch) 
     url.searchParams.set("action", "query");
     url.searchParams.set("format", "json");
     url.searchParams.set("generator", "search");
-    url.searchParams.set("gsrsearch", "filetype:bitmap " + sceneBriefs[sceneIndex].trim().slice(0, 240));
+    url.searchParams.set("gsrsearch", "filetype:bitmap " + commonsSearchTerms(sceneBriefs[sceneIndex]));
     url.searchParams.set("gsrnamespace", "6");
     url.searchParams.set("gsrlimit", "10");
     url.searchParams.set("prop", "imageinfo");
