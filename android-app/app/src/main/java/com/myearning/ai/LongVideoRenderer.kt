@@ -126,7 +126,8 @@ class LongVideoRenderer(context: Context, private val api: AgentApiClient) {
             val audio = api.generateNarration(
                 part,
                 "Charon",
-                "Natural, warm documentary storyteller. Fluent native-language delivery, varied emphasis, clear diction, measured conversational pace, natural pauses, never flat or robotic."
+                "Natural, warm documentary storyteller. Fluent native-language delivery, varied emphasis, clear diction, measured conversational pace, natural pauses, never flat or robotic.",
+                language
             )
             FileOutputStream(files[index]).use { it.write(audio) }
             val duration = mediaDuration(files[index])
