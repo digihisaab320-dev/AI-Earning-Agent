@@ -51,6 +51,7 @@ test("rejects non-commercial, no-derivatives, low-resolution and uncredited file
   const cases = [
     page("NC image", "CC BY-NC 4.0"),
     page("ND image", "CC BY-ND 4.0"),
+    page("ShareAlike image", "CC BY-SA 4.0"),
     page("Tiny image", "CC BY 4.0", 640, 480),
     { ...page("No artist"), imageinfo: [{ ...page("No artist").imageinfo[0], extmetadata: {
       LicenseShortName: { value: "CC BY 4.0" }, LicenseUrl: { value: "https://creativecommons.org/licenses/by/4.0/" }
