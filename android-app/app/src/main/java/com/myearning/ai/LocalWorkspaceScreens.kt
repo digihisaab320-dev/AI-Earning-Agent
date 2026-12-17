@@ -262,7 +262,7 @@ fun ApprovalCenterScreen(openStudio: (String) -> Unit) {
                     serverJobs = allJobs
                     reviewingId = null
                     serverMessage = if (approve) {
-                        "Draft approved. Today's studio limit is now consumed; publishing still requires separate confirmation."
+                        "Draft approved. The 24-hour generation cap is tracked separately; publishing still requires separate confirmation."
                     } else if (reviewResult.optBoolean("replacementQueued")) {
                         "Draft rejected. A fresh replacement draft has been generated and added to Approval Center."
                     } else {
