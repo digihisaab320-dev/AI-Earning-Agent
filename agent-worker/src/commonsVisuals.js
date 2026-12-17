@@ -44,7 +44,7 @@ function parseCommonsAsset(page, sceneIndex, retrievedAt) {
   const license = ALLOWED_LICENSES.get(licenseName.toLowerCase());
   if (!license) return null;
   const creator = metadataValue(meta, "Artist", 80);
-  if (license.attributionRequired && /\\b(unknown|anonymous|unidentified)\\b/i.test(creator)) return null;
+  if (license.attributionRequired && /\b(unknown|anonymous|unidentified)\b/i.test(creator)) return null;
   const imageDescription = metadataValue(meta, "ImageDescription", 500);
   const imageUrl = info.thumburl || info.url;
   const sourceUrl = String(info.descriptionurl || "").slice(0, 180);
