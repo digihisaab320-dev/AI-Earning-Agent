@@ -12,7 +12,7 @@ import org.junit.Test
 
 class BudgetWorkbookTest {
     @Test
-    fun createsReadableOfficeOpenXmlPackageWithFiveBudgetSheets() {
+    fun createsReadableOfficeOpenXmlPackageWithSixBudgetSheets() {
         val parts = linkedMapOf<String, ByteArray>()
         ZipInputStream(ByteArrayInputStream(BudgetWorkbook.createXlsx())).use { zip ->
             while (true) {
@@ -26,6 +26,12 @@ class BudgetWorkbookTest {
         assertTrue(parts.containsKey("xl/workbook.xml"))
         assertTrue(parts.containsKey("xl/styles.xml"))
         assertEquals(6, (1..6).count { parts.containsKey("xl/worksheets/sheet$it.xml") })
+        val relationships = String(parts.getValue("xl/_rels/workbook.xml.rels"), Charsets.UTF_8)
+        (1..6).forEach { sheet ->
+            assertTrue(relationships.contains("""Id="rId$sheet""""))
+            assertTrue(relationships.contains("""Target="worksheets/sheet$sheet.xml""""))
+        }
+        assertTrue(relationships.contains("""Target="styles.xml""""))
         val workbook = String(parts.getValue("xl/workbook.xml"), Charsets.UTF_8)
         listOf("Dashboard", "Monthly Budget", "Savings Goals", "Debt Tracker", "Monthly Review", "Start Here").forEach {
             assertTrue("Missing worksheet $it", workbook.contains(it))
