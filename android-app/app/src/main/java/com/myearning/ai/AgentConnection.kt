@@ -185,12 +185,14 @@ class AgentApiClient(private val store: AgentConnectionStore) {
                     }
             } catch (_: Exception) { false }
         }
-        val url = URL(imageUrl)
-        require(isPublicHttpsUrl(url)) { "SCENE_VISUAL_HOST_NOT_ALLOWED" }
+        val authenticatedR2 = imageUrl.startsWith("/v2/scene-visuals/assets/")
+        val url = if (authenticatedR2) URL(store.endpoint() + imageUrl) else URL(imageUrl)
+        if (!authenticatedR2) require(isPublicHttpsUrl(url)) { "SCENE_VISUAL_HOST_NOT_ALLOWED" }
         val connection = (url.openConnection() as HttpURLConnection).apply {
             connectTimeout = 20000
             readTimeout = 60000
-            instanceFollowRedirects = true
+            instanceFollowRedirects = !authenticatedR2
+            if (authenticatedR2) setRequestProperty("Authorization", "Bearer ${store.token()}")
             setRequestProperty("Accept", "image/jpeg,image/png,image/webp")
             setRequestProperty("User-Agent", "MyEarningAI/1.0")
         }
