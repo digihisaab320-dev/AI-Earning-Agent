@@ -244,16 +244,25 @@ export async function searchCommonsSceneVisuals(sceneBriefs, fetchImpl = fetch, 
       }
     }
     if (candidate && (seen.has(candidate.assetId) || seen.has(candidate.imageUrl))) candidate = null;
+    let pixabayError = null;
     if (!candidate && env?.PIXABAY_API_KEY && env?.SCENE_VISUALS_BUCKET && userId) {
       try {
         const { searchPixabayScene } = await import("./pixabayVisuals.js");
         candidate = await searchPixabayScene(sceneBriefs[sceneIndex], sceneIndex, retrievedAt, env, fetchImpl, userId, seen);
-      } catch (_) {
-        // Pixabay rate limits and malformed/unavailable assets must not block
-        // the final verified Openverse fallback for this scene.
+      } catch (error) {
+        // Keep the real Pixabay failure available for diagnostics. If Openverse
+        // is also throttled, do not mask the primary configured-provider error.
+        pixabayError = error;
       }
     }
-    if (!candidate) candidate = await searchOpenverseScene(sceneBriefs[sceneIndex], sceneIndex, retrievedAt, fetchImpl, seen);
+    if (!candidate) {
+      try {
+        candidate = await searchOpenverseScene(sceneBriefs[sceneIndex], sceneIndex, retrievedAt, fetchImpl, seen);
+      } catch (openverseError) {
+        if (pixabayError) throw pixabayError;
+        throw openverseError;
+      }
+    }
     if (candidate && !seen.has(candidate.assetId) && !seen.has(candidate.imageUrl)) {
       seen.add(candidate.assetId);
       seen.add(candidate.imageUrl);
