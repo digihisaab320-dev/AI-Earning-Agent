@@ -198,33 +198,66 @@ class LongVideoRenderer(context: Context, private val api: AgentApiClient) {
 
     @OptIn(UnstableApi::class)
     private fun export(images: List<File>, audio: List<File>, sceneDurationsMs: List<Long>, target: Long, output: File, done: (File?, String) -> Unit) {
-        try {
-            val videoItems = images.mapIndexed { i, file ->
-                val item = MediaItem.Builder().setUri(Uri.fromFile(file)).setImageDurationMs(sceneDurationsMs[i]).build()
-                EditedMediaItem.Builder(item)
-                    .setFrameRate(30)
-                    .setEffects(Effects(emptyList(), listOf(CinematicMotionEffect.create(sceneDurationsMs[i], i))))
+        // Media3 Transformer is bound to the looper used to construct it.
+        // Long-video preparation and Gemini narration run off-main, so create,
+        // configure and start Transformer on the application main thread.
+        main.post {
+            try {
+                require(images.isNotEmpty() && images.size == sceneDurationsMs.size) {
+                    "Long-video scenes and narration timings do not match."
+                }
+                require(audio.isNotEmpty() && audio.all { it.isFile && it.length() > 1024L }) {
+                    "Narration audio chunks are missing before video export."
+                }
+                val videoItems = images.mapIndexed { i, file ->
+                    val item = MediaItem.Builder()
+                        .setUri(Uri.fromFile(file))
+                        .setImageDurationMs(sceneDurationsMs[i])
+                        .build()
+                    EditedMediaItem.Builder(item)
+                        .setFrameRate(30)
+                        .setEffects(Effects(emptyList(), listOf(CinematicMotionEffect.create(sceneDurationsMs[i], i))))
+                        .build()
+                }
+                val audioItems = audio.map { file ->
+                    EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(file))).build()
+                }
+                val composition = Composition.Builder(
+                    listOf(
+                        EditedMediaItemSequence.withVideoFrom(videoItems),
+                        EditedMediaItemSequence.withAudioFrom(audioItems)
+                    )
+                ).build()
+                val transformer = Transformer.Builder(app)
+                    .setVideoMimeType(MimeTypes.VIDEO_H264)
+                    .setAudioMimeType(MimeTypes.AUDIO_AAC)
+                    .setEncoderFactory(
+                        DefaultEncoderFactory.Builder(app)
+                            .setRequestedVideoEncoderSettings(VideoEncoderSettings.Builder().setBitrate(800_000).build())
+                            .build()
+                    )
+                    .addListener(object : Transformer.Listener {
+                        override fun onCompleted(composition: Composition, result: ExportResult) {
+                            if (verify(output, target)) {
+                                done(output, "Verified landscape MP4 with Gemini narration, scene captions and " + images.size + " distinct licensed photographs.")
+                            } else {
+                                output.delete()
+                                done(null, "Long-video export failed duration, audio/video or 16:9 verification.")
+                            }
+                        }
+
+                        override fun onError(composition: Composition, result: ExportResult, error: ExportException) {
+                            output.delete()
+                            done(null, "Long-video rendering failed: " + (error.message ?: "device encoder error"))
+                        }
+                    })
                     .build()
+                transformer.start(composition, output.absolutePath)
+            } catch (e: Exception) {
+                output.delete()
+                done(null, e.message ?: "Long-video export failed.")
             }
-            val audioItems = audio.map { EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(it))).build() }
-            val composition = Composition.Builder(listOf(EditedMediaItemSequence.withVideoFrom(videoItems), EditedMediaItemSequence.withAudioFrom(audioItems))).build()
-            val transformer = Transformer.Builder(app)
-                .setVideoMimeType(MimeTypes.VIDEO_H264)
-                .setAudioMimeType(MimeTypes.AUDIO_AAC)
-                .setEncoderFactory(DefaultEncoderFactory.Builder(app)
-                    .setRequestedVideoEncoderSettings(VideoEncoderSettings.Builder().setBitrate(800_000).build())
-                    .build())
-                .addListener(object : Transformer.Listener {
-                    override fun onCompleted(composition: Composition, result: ExportResult) {
-                        if (verify(output, target)) done(output, "Verified landscape MP4 with Gemini narration, scene captions and " + images.size + " distinct licensed photographs.")
-                        else { output.delete(); done(null, "Long-video export failed duration, audio/video or 16:9 verification.") }
-                    }
-                    override fun onError(composition: Composition, result: ExportResult, error: ExportException) {
-                        output.delete(); done(null, "Long-video rendering failed: " + (error.message ?: "device encoder error"))
-                    }
-                }).build()
-            transformer.start(composition, output.absolutePath)
-        } catch (e: Exception) { output.delete(); done(null, e.message ?: "Long-video export failed.") }
+        }
     }
 
     private fun verify(file: File, target: Long): Boolean = try {
