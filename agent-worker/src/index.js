@@ -1467,38 +1467,102 @@ export function validateGeminiTtsLanguage(language) {
 }
 const GEMINI_TTS_VOICES = new Set(["Zephyr","Puck","Charon","Kore","Fenrir","Leda","Orus","Aoede","Callirrhoe","Autonoe","Enceladus","Iapetus","Umbriel","Algieba","Despina","Erinome","Algenib","Rasalgethi","Laomedeia","Achernar","Alnilam","Schedar","Gacrux","Pulcherrima","Achird","Zubenelgenubi","Vindemiatrix","Sadachbia","Sadaltager","Sulafat"]);
 
+const GEMINI_TTS_TRANSIENT_STATUSES = new Set([500, 502, 503, 504]);
+
+function narrationProviderError(status) {
+  return new Error(status === 401 || status === 403 ? "NARRATION_PROVIDER_AUTH_OR_FREE_TIER_UNAVAILABLE" :
+    status === 429 ? "NARRATION_FREE_TIER_QUOTA_EXCEEDED" :
+    "NARRATION_PROVIDER_REQUEST_FAILED_" + status);
+}
+
+function extractGeminiTtsAudio(payload) {
+  const audio = payload.output_audio?.data ||
+    [...(payload.steps || [])].reverse().flatMap(step => step.content || []).find(part => part.type === "audio" && part.data)?.data ||
+    (payload.candidates || []).flatMap(candidate => candidate.content?.parts || [])
+      .find(part => (part.inlineData || part.inline_data)?.data)?.inlineData?.data ||
+    (payload.candidates || []).flatMap(candidate => candidate.content?.parts || [])
+      .find(part => (part.inlineData || part.inline_data)?.data)?.inline_data?.data;
+  if (typeof audio !== "string" || audio.length < 100 || audio.length > 8_000_000) {
+    throw new Error("NARRATION_AUDIO_MISSING_OR_TOO_LARGE");
+  }
+  return audio;
+}
+
+async function readGeminiTtsResponse(response) {
+  if (!response.ok) throw narrationProviderError(response.status);
+  return extractGeminiTtsAudio(await response.json());
+}
+
+function narrationRetryDelay(response, attempt) {
+  const retryAfter = Number(response.headers.get("retry-after"));
+  if (Number.isFinite(retryAfter) && retryAfter >= 0) return Math.min(1200, retryAfter * 1000);
+  return [350, 900][attempt] || 900;
+}
+
 export async function requestGeminiTtsAudio(apiKey, text, voice = "Kore", style = "Natural, warm, conversational narrator; varied emphasis and clear pacing.") {
   const transcript = String(text || "").trim();
   if (!apiKey || typeof apiKey !== "string") throw new Error("AI_PROVIDER_NOT_CONFIGURED");
   if (!transcript || transcript.length > 5000) throw new Error("NARRATION_TEXT_MUST_BE_1_TO_5000_CHARACTERS");
   if (!GEMINI_TTS_VOICES.has(voice)) throw new Error("NARRATION_VOICE_UNSUPPORTED");
   const delivery = safeText(style, 160) || "Natural, warm, conversational narrator; varied emphasis and clear pacing.";
-  const response = await fetch("https://generativelanguage.googleapis.com/v1beta/interactions", {
-    method: "POST",
-    headers: { "content-type": "application/json", "x-goog-api-key": apiKey },
-    body: JSON.stringify({
-      model: GEMINI_TTS_MODEL,
-      input: [{ type: "user_input", content: [{
-        type: "text",
-        text: transcript,
-        annotations: [{ type: "speech_metadata", style: delivery }]
-      }]}],
-      response_format: { type: "audio" },
-      generation_config: { speech_config: [{ voice }] }
-    })
-  });
-  if (!response.ok) {
-    const status = response.status;
-    throw new Error(status === 401 || status === 403 ? "NARRATION_PROVIDER_AUTH_OR_FREE_TIER_UNAVAILABLE" :
-      status === 429 ? "NARRATION_FREE_TIER_QUOTA_EXCEEDED" :
-      "NARRATION_PROVIDER_REQUEST_FAILED_" + status);
+  const interactionsUrl = "https://generativelanguage.googleapis.com/v1beta/interactions";
+  const interactionsBody = {
+    model: GEMINI_TTS_MODEL,
+    input: [{ type: "user_input", content: [{
+      type: "text",
+      text: transcript,
+      annotations: [{ type: "speech_metadata", style: delivery }]
+    }]}],
+    response_format: { type: "audio" },
+    generation_config: { speech_config: [{ voice }] }
+  };
+
+  // Keep the preferred expressive Interactions API, but recover from transient
+  // upstream 5xx responses before attempting the same model through generateContent.
+  let lastTransientStatus = 503;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const response = await fetch(interactionsUrl, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-goog-api-key": apiKey },
+      body: JSON.stringify(interactionsBody)
+    });
+    if (response.ok) {
+      const audio = await readGeminiTtsResponse(response);
+      return { audioBase64: audio, mimeType: "audio/wav", model: GEMINI_TTS_MODEL, voice };
+    }
+    if (response.status === 429 || response.status === 401 || response.status === 403 ||
+        !GEMINI_TTS_TRANSIENT_STATUSES.has(response.status)) {
+      throw narrationProviderError(response.status);
+    }
+    lastTransientStatus = response.status;
+    if (attempt < 2) await new Promise(resolve => setTimeout(resolve, narrationRetryDelay(response, attempt)));
   }
-  const payload = await response.json();
-  const audio = payload.output_audio?.data ||
-    [...(payload.steps || [])].reverse().flatMap(step => step.content || []).find(part => part.type === "audio" && part.data)?.data;
-  if (typeof audio !== "string" || audio.length < 100 || audio.length > 8_000_000) {
-    throw new Error("NARRATION_AUDIO_MISSING_OR_TOO_LARGE");
+
+  // Same Gemini model, same user-owned key and same free-tier policy; only the
+  // documented generateContent transport is used as a recovery path.
+  const fallbackResponse = await fetch(
+    "https://generativelanguage.googleapis.com/v1beta/models/" + GEMINI_TTS_MODEL + ":generateContent",
+    {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-goog-api-key": apiKey },
+      body: JSON.stringify({
+        contents: [{ role: "user", parts: [{
+          text: transcript,
+          speechMetadata: { style: delivery }
+        }]}],
+        generationConfig: {
+          responseModalities: ["AUDIO"],
+          speechConfig: { voiceConfig: { voice } }
+        }
+      })
+    }
+  );
+  if (!fallbackResponse.ok) {
+    const status = fallbackResponse.status;
+    if (status === 429 || status === 401 || status === 403) throw narrationProviderError(status);
+    throw narrationProviderError(GEMINI_TTS_TRANSIENT_STATUSES.has(status) ? status : lastTransientStatus);
   }
+  const audio = await readGeminiTtsResponse(fallbackResponse);
   return { audioBase64: audio, mimeType: "audio/wav", model: GEMINI_TTS_MODEL, voice };
 }
 

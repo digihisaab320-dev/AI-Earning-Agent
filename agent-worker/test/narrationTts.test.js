@@ -52,6 +52,55 @@ test("extracts WAV audio from the raw REST steps payload", async () => {
   }
 });
 
+
+test("retries transient 503 responses before succeeding with the same Gemini TTS request", async () => {
+  const originalFetch = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = async (_url, init) => {
+    calls++;
+    assert.equal(init.headers["x-goog-api-key"], "same-account-key");
+    if (calls === 1) return new Response("{}", { status: 503, headers: { "retry-after": "0" } });
+    return new Response(JSON.stringify({ output_audio: { data: "UklGRiQAAABX" + "C".repeat(180) } }), { status: 200 });
+  };
+  try {
+    const result = await requestGeminiTtsAudio("same-account-key", "A retry-safe narration request.");
+    assert.equal(calls, 2);
+    assert.equal(result.model, "gemini-3.8-flash-tts");
+    assert.equal(result.audioBase64, "UklGRiQAAABX" + "C".repeat(180));
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("falls back to Gemini generateContent after repeated Interactions API 503 without changing model or key", async () => {
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url, init });
+    if (url.endsWith("/v1beta/interactions")) {
+      return new Response("{}", { status: 503, headers: { "retry-after": "0" } });
+    }
+    return new Response(JSON.stringify({
+      candidates: [{ content: { parts: [{ inlineData: { mimeType: "audio/wav", data: "UklGRiQAAABX" + "D".repeat(180) } }] } }]
+    }), { status: 200 });
+  };
+  try {
+    const result = await requestGeminiTtsAudio("same-account-key", "A fallback narration request.", "Charon", "Documentary storyteller.");
+    assert.equal(calls.length, 4);
+    assert.equal(calls[3].url, "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash-tts:generateContent");
+    assert.equal(calls[3].init.headers["x-goog-api-key"], "same-account-key");
+    const body = JSON.parse(calls[3].init.body);
+    assert.equal(body.contents[0].parts[0].text, "A fallback narration request.");
+    assert.equal(body.contents[0].parts[0].speechMetadata.style, "Documentary storyteller.");
+    assert.deepEqual(body.generationConfig.responseModalities, ["AUDIO"]);
+    assert.equal(body.generationConfig.speechConfig.voiceConfig.voice, "Charon");
+    assert.equal(result.model, "gemini-3.8-flash-tts");
+    assert.equal(result.audioBase64, "UklGRiQAAABX" + "D".repeat(180));
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("rejects oversized narration and unknown voices before calling the provider", async () => {
   const originalFetch = globalThis.fetch;
   let called = false;
