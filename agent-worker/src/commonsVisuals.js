@@ -31,6 +31,16 @@ function commonsSearchTerms(brief) {
   }
   return terms.join(" ");
 }
+function commonsBriefMatchesAsset(brief, asset) {
+  const subjectTerms = commonsSearchTerms(brief).split(/\\s+/).filter(Boolean).slice(0, 5);
+  if (!subjectTerms.length) return false;
+  const haystack = (String(asset.assetId || "") + " " + String(asset.description || "")).toLowerCase();
+  const metadataWords = new Set(haystack.match(/[\\p{L}\\p{N}]+/gu) || []);
+  const matches = subjectTerms.filter(term =>
+    [...metadataWords].some(word => word === term || (term.length >= 5 && word.startsWith(term)))
+  ).length;
+  return matches >= (subjectTerms.length >= 3 ? 2 : 1);
+}
 function metadataValue(metadata, key, max = 500) {
   return plain(metadata?.[key]?.value ?? "", max);
 }
@@ -105,7 +115,8 @@ export async function searchCommonsSceneVisuals(sceneBriefs, fetchImpl = fetch) 
     const pages = Object.values(payload?.query?.pages || {});
     const candidate = pages
       .map(page => parseCommonsAsset(page, sceneIndex, retrievedAt))
-      .find(asset => asset && !seen.has(asset.assetId) && !seen.has(asset.imageUrl));
+      .find(asset => asset && commonsBriefMatchesAsset(sceneBriefs[sceneIndex], asset) &&
+        !seen.has(asset.assetId) && !seen.has(asset.imageUrl));
     if (candidate) {
       seen.add(candidate.assetId);
       seen.add(candidate.imageUrl);
