@@ -17,8 +17,8 @@ internal object BudgetWorkbook {
         """<c r="$ref" t="inlineStr" s="$style"><is><t xml:space="preserve">${xml(value)}</t></is></c>"""
     private fun numberCell(ref: String, value: Int, style: Int = 2) =
         """<c r="$ref" s="$style"><v>$value</v></c>"""
-    private fun formulaCell(ref: String, formula: String, style: Int = 2) =
-        """<c r="$ref" s="$style"><f>$formula</f><v>0</v></c>"""
+    private fun formulaCell(ref: String, formula: String, style: Int = 2, cachedValue: Int = 0) =
+        """<c r="$ref" s="$style"><f>$formula</f><v>$cachedValue</v></c>"""
     private fun row(index: Int, vararg cells: String) =
         """<row r="$index"${if (index == 1) " ht=\"34\" customHeight=\"1\"" else ""}>${cells.joinToString("")}</row>"""
     private fun sheet(vararg rows: String) =
@@ -33,13 +33,13 @@ internal object BudgetWorkbook {
         val dashboard = sheet(
             row(1, textCell("A1", "MONTHLY MONEY DASHBOARD", 3)),
             row(3, textCell("A3", "Metric", 1), textCell("B3", "Amount", 1)),
-            row(4, textCell("A4", "Planned income"), formulaCell("B4", "'Monthly Budget'!B4")),
-            row(5, textCell("A5", "Actual income"), formulaCell("B5", "'Monthly Budget'!C4")),
-            row(6, textCell("A6", "Planned expenses"), formulaCell("B6", "SUM('Monthly Budget'!B5:B10)")),
-            row(7, textCell("A7", "Actual expenses"), formulaCell("B7", "SUM('Monthly Budget'!C5:C10)")),
-            row(8, textCell("A8", "Money remaining"), formulaCell("B8", "B5-B7")),
-            row(9, textCell("A9", "Under / over plan"), formulaCell("B9", "B6-B7")),
-            row(10, textCell("A10", "Savings goals remaining"), formulaCell("B10", "SUM('Savings Goals'!D4:D8)")),
+            row(4, textCell("A4", "Planned income"), formulaCell("B4", "'Monthly Budget'!B4", cachedValue = 4000)),
+            row(5, textCell("A5", "Actual income"), formulaCell("B5", "'Monthly Budget'!C4", cachedValue = 0)),
+            row(6, textCell("A6", "Planned expenses"), formulaCell("B6", "SUM('Monthly Budget'!B5:B10)", cachedValue = 2500)),
+            row(7, textCell("A7", "Actual expenses"), formulaCell("B7", "SUM('Monthly Budget'!C5:C10)", cachedValue = 0)),
+            row(8, textCell("A8", "Money remaining"), formulaCell("B8", "B5-B7", cachedValue = 0)),
+            row(9, textCell("A9", "Under / over plan"), formulaCell("B9", "B6-B7", cachedValue = 2500)),
+            row(10, textCell("A10", "Savings goals remaining"), formulaCell("B10", "SUM('Savings Goals'!D4:D8)", cachedValue = 5000)),
             row(12, textCell("A12", "Enter your own amounts on the other sheets. Formula cells update in compatible spreadsheet apps."))
         )
         val dashboardWithDataBars = dashboard.replace(
@@ -52,16 +52,16 @@ internal object BudgetWorkbook {
         val categories = listOf("Income" to 4000, "Housing" to 1200, "Utilities" to 200, "Groceries" to 500, "Transport" to 250, "Health" to 100, "Other" to 250)
         categories.forEachIndexed { index, item ->
             val r = index + 4
-            budgetRows += row(r, textCell("A$r", item.first), numberCell("B$r", item.second), numberCell("C$r", 0), formulaCell("D$r", "C$r-B$r"))
+            budgetRows += row(r, textCell("A$r", item.first), numberCell("B$r", item.second), numberCell("C$r", 0), formulaCell("D$r", "C$r-B$r", cachedValue = -item.second))
         }
-        budgetRows += row(12, textCell("A12", "Planned expense total", 1), formulaCell("B12", "SUM(B5:B10)", 1), formulaCell("C12", "SUM(C5:C10)", 1), formulaCell("D12", "C12-B12", 1))
+        budgetRows += row(12, textCell("A12", "Planned expense total", 1), formulaCell("B12", "SUM(B5:B10)", 1, 2500), formulaCell("C12", "SUM(C5:C10)", 1, 0), formulaCell("D12", "C12-B12", 1, -2500))
         budgetRows += row(14, textCell("A14", "Replace the sample amounts with your own. Variance is Actual minus Planned."))
         val savingsRows = mutableListOf<String>()
         savingsRows += row(1, textCell("A1", "SAVINGS GOALS", 3))
         savingsRows += row(3, textCell("A3", "Goal", 1), textCell("B3", "Target", 1), textCell("C3", "Saved", 1), textCell("D3", "Remaining", 1))
         listOf("Emergency fund", "Travel", "Education", "Home", "Other").forEachIndexed { index, label ->
             val r = index + 4
-            savingsRows += row(r, textCell("A$r", label), numberCell("B$r", 1000), numberCell("C$r", 0), formulaCell("D$r", "MAX(B$r-C$r,0)"))
+            savingsRows += row(r, textCell("A$r", label), numberCell("B$r", 1000), numberCell("C$r", 0), formulaCell("D$r", "MAX(B$r-C$r,0)", cachedValue = 1000))
         }
         val debtRows = mutableListOf<String>()
         debtRows += row(1, textCell("A1", "DEBT & PAYMENT TRACKER", 3))
