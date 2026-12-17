@@ -405,6 +405,10 @@ class AgentApiClient(private val store: AgentConnectionStore) {
     fun publishingHistory(): JSONObject = request("/v2/publishing/history", "GET", null, true)
     fun listJobSummaries(studio: String): List<AgentJob> = parseJobs(request("/v2/jobs?studio=$studio&summary=1", "GET", null, true))
     fun listJobs(studio: String): List<AgentJob> = parseJobs(request("/v2/jobs?studio=$studio", "GET", null, true))
+    fun listJobSummaries(studio: String): List<AgentJob> =
+        parseJobs(request("/v2/jobs?studio=$studio&summary=1", "GET", null, true))
+    fun getJob(jobId: String): AgentJob =
+        parseJob(request("/v2/jobs/$jobId", "GET", null, true).getJSONObject("job"))
     private fun parseJobs(response: JSONObject): List<AgentJob> {
         val array = response.optJSONArray("jobs") ?: JSONArray()
         return (0 until array.length()).map { parseJob(array.getJSONObject(it)) }
