@@ -198,7 +198,7 @@ object ArtifactExporter {
                 val keywords = output.optJSONArray("keywords")?.let { a -> (0 until a.length()).joinToString(", ") { a.optString(it) } }.orEmpty()
                 val qa = output.optJSONArray("qaChecklist")?.let { a -> (0 until a.length()).joinToString("\n") { "- " + a.optString(it) } }.orEmpty()
                 val limitations = output.optJSONArray("limitations")?.let { a -> (0 until a.length()).joinToString("\n") { "- " + a.optString(it) } }.orEmpty()
-                val isBudgetKit = BudgetWorkbook.isBudgetKit(output)
+                val isBudgetKit = BudgetWorkbook.isBudgetKit(output.optString("title"), output.optString("customerProblem"), output.optString("listingDescription"), output.optString("summary"))
                 if (isBudgetKit) {
                     val workbook = BudgetWorkbook.createXlsx()
                     require(workbook.size > 5000) { "Budget workbook export is unexpectedly small." }
@@ -229,7 +229,7 @@ object ArtifactExporter {
                     entries.count { it.name.startsWith("product/") && it.name != "product/cover.jpg" } >= 2) {
                     "Digital product ZIP is missing its cover, instructions or source files."
                 }
-                if (BudgetWorkbook.isBudgetKit(output)) {
+                if (BudgetWorkbook.isBudgetKit(output.optString("title"), output.optString("customerProblem"), output.optString("listingDescription"), output.optString("summary"))) {
                     val workbookEntry = packageZip.getEntry("product/Zero-Friction-Budget-Workbook.xlsx")
                         ?: error("Budget workbook is missing from the customer package.")
                     val workbookBytes = packageZip.getInputStream(workbookEntry).use { it.readBytes() }
