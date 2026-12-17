@@ -36,7 +36,7 @@ test("AI Horde submits a single low-resolution queued image and stores owner-sco
   const db = {
     prepare(sql) {
       statements.push(sql);
-      return {
+      const result = {
         async run() { return { success: true }; },
         async first() {
           if (sql.startsWith("INSERT INTO horde_image_daily_usage")) return { requests_reserved: 1 };
@@ -45,6 +45,7 @@ test("AI Horde submits a single low-resolution queued image and stores owner-sco
           return null;
         }
       };
+      return { ...result, bind() { return result; } };
     }
   };
   let submitted = null;
