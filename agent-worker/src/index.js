@@ -1661,7 +1661,7 @@ async function handleUserApi(request, env, url, user) {
       return json({ error: code, freeOnly: true, paidFallback: false }, status);
     }
   }
-  const hordeStatusMatch = url.pathname.match(/^\\/v2\\/scene-visuals\\/horde\\/([a-f0-9-]+)$/i);
+  const hordeStatusMatch = url.pathname.match(/^\/v2\/scene-visuals\/horde\/([a-f0-9-]+)$/i);
   if (hordeStatusMatch && request.method === "GET") {
     const row = await env.DB.prepare(
       "SELECT id,status,scene_index AS sceneIndex,model_name AS modelName,license_expression AS licenseExpression,license_url AS licenseUrl,asset_key AS assetKey,error_code AS errorCode,updated_at AS updatedAt FROM horde_image_jobs WHERE id=? AND user_id=?"
