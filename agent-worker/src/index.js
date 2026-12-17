@@ -332,9 +332,9 @@ function sceneVisualBriefsAreSpecific(scenes) {
   const normalized = [];
   for (const scene of scenes) {
     const brief = safeText(scene?.visualBrief, 500);
-    const words = brief.match(/[\\p{L}\\p{N}]+/gu) || [];
-    if (words.length < 14 || /\\b(icon|vector|gradient|text card|title card|logo|generic abstract|infographic|symbol-only)\\b/i.test(brief)) return false;
-    const key = brief.toLowerCase().replace(/\\bscene\\s+\\d+\\b/g, "").replace(/[^\\p{L}\\p{N}]+/gu, "");
+    const words = brief.match(/[\p{L}\p{N}]+/gu) || [];
+    if (words.length < 14 || /\b(icon|vector|gradient|text card|title card|logo|generic abstract|infographic|symbol-only)\b/i.test(brief)) return false;
+    const key = brief.toLowerCase().replace(/\bscene\s+\d+\b/g, "").replace(/[^\p{L}\p{N}]+/gu, "");
     if (!key || normalized.includes(key)) return false;
     normalized.push(key);
   }
