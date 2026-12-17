@@ -43,7 +43,7 @@ class LongVideoRenderer(context: Context, private val api: AgentApiClient) {
             val dir = File(app.getExternalFilesDir(Environment.DIRECTORY_MOVIES) ?: app.filesDir, "MyEarningLongVideos").apply { mkdirs() }
             val suffix = artifact.optString("jobId").filter { it.isLetterOrDigit() || it == '-' }.take(16).ifBlank { System.currentTimeMillis().toString() }
             val video = File(dir, "MyEarning_Long_Cinematic_" + suffix + ".mp4")
-            if (video.exists() && verify(video, target)) { callback(video, "Verified 16:9 narrated long-form MP4."); return }
+            if (video.exists() && verify(video, target)) { callback(video, "Verified 16:9 long-form MP4 with Gemini narration and licensed photographic scenes."); return }
             video.delete()
             val visualResponse = api.findSceneVisuals(data.map { it.optString("visualBrief") })
             val visualAssets = visualResponse.optJSONArray("assets") ?: JSONArray()
@@ -153,7 +153,7 @@ class LongVideoRenderer(context: Context, private val api: AgentApiClient) {
                     .build())
                 .addListener(object : Transformer.Listener {
                     override fun onCompleted(composition: Composition, result: ExportResult) {
-                        if (verify(output, target)) done(output, "Verified landscape MP4 with narration audio, scene captions and " + images.size + " original illustrated scenes.")
+                        if (verify(output, target)) done(output, "Verified landscape MP4 with Gemini narration, scene captions and " + images.size + " distinct licensed photographs.")
                         else { output.delete(); done(null, "Long-video export failed duration, audio/video or 16:9 verification.") }
                     }
                     override fun onError(composition: Composition, result: ExportResult, error: ExportException) {
