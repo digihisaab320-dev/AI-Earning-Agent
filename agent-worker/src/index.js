@@ -1612,7 +1612,7 @@ async function handleUserApi(request, env, url, user) {
     const day = new Date().toISOString().slice(0,10);
     const rows = await env.DB.prepare("SELECT neurons_reserved,images_generated FROM image_generation_daily_usage WHERE day_utc=? AND user_id=?").bind(day,user.id).first();
     const total = await env.DB.prepare("SELECT COALESCE(SUM(neurons_reserved),0) AS neurons_reserved FROM image_generation_daily_usage WHERE day_utc=?").bind(day).first();
-    return json({provider:"FLUX.2 Klein 4B",freeOnly:true,dayUtc:day,account:{neuronsReserved:Number(rows?.neurons_reserved||0),imagesGenerated:Number(rows?.images_generated||0),dailyNeuronCap:fluxImageEngineLimits.accountDailyNeurons},shared:{neuronsReserved:Number(total?.neurons_reserved||0),dailyNeuronCap:fluxImageEngineLimits.globalDailyNeurons},paidFallback:false});
+    return json({provider:"FLUX.2 Klein 4B",freeOnly:true,dayUtc:day,account:{neuronsReserved:Number(rows?.neurons_reserved||0),imagesGenerated:Number(rows?.images_generated||0),softDailyNeuronAllocation:fluxImageEngineLimits.accountSoftDailyNeurons},shared:{neuronsReserved:Number(total?.neurons_reserved||0),dailyNeuronCap:fluxImageEngineLimits.globalDailyNeurons},paidFallback:false});
   }
   if (url.pathname === "/v2/scene-visuals/generate" && request.method === "POST") {
     let body;
