@@ -1587,6 +1587,24 @@ async function handleDraftCleanup(request, env) {
 
 async function handleUserApi(request, env, url, user) {
   if (url.pathname === "/v2/admin/draft-cleanup") return await handleDraftCleanup(request, env);
+  const sceneAssetPrefix = "/v2/scene-visuals/assets/";
+  if (url.pathname.startsWith(sceneAssetPrefix) && request.method === "GET") {
+    if (!env.SCENE_VISUALS_BUCKET) return json({ error: "SCENE_VISUAL_STORAGE_NOT_CONFIGURED" }, 503);
+    let objectKey;
+    try { objectKey = decodeURIComponent(url.pathname.slice(sceneAssetPrefix.length)); }
+    catch { return json({ error: "SCENE_VISUAL_ASSET_KEY_INVALID" }, 400); }
+    if (!objectKey || objectKey.includes("..") || objectKey.startsWith("/") || !objectKey.startsWith(user.id + "/")) {
+      return json({ error: "SCENE_VISUAL_ASSET_NOT_FOUND" }, 404);
+    }
+    const object = await env.SCENE_VISUALS_BUCKET.get(objectKey);
+    if (!object || object.customMetadata?.ownerUserId !== user.id) return json({ error: "SCENE_VISUAL_ASSET_NOT_FOUND" }, 404);
+    const headers = new Headers();
+    object.writeHttpMetadata(headers);
+    headers.set("Cache-Control", "private, max-age=3600");
+    headers.set("X-Content-Type-Options", "nosniff");
+    headers.set("Content-Disposition", "inline");
+    return new Response(object.body, { headers });
+  }
   if (url.pathname === "/v2/scene-visuals" && request.method === "POST") {
     let body;
     try {
@@ -1595,11 +1613,11 @@ async function handleUserApi(request, env, url, user) {
       body = JSON.parse(raw);
     } catch { return json({ error: "INVALID_JSON" }, 400); }
     try {
-      const result = await searchCommonsSceneVisuals(body?.scenes);
+      const result = await searchCommonsSceneVisuals(body?.scenes, fetch, env, user.id);
       return json(result);
     } catch (error) {
       const code = safeText(error?.message || "SCENE_VISUAL_SEARCH_FAILED", 120);
-      const rateLimited = code === "OPENVERSE_RATE_LIMITED";
+      const rateLimited = code === "OPENVERSE_RATE_LIMITED" || code === "PIXABAY_RATE_LIMITED";
       const status = code === "SCENE_VISUAL_BRIEFS_INVALID" ? 400 : rateLimited ? 429 : 502;
       return json({
         error: code,
