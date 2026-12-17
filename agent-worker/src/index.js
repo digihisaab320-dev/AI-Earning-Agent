@@ -1550,8 +1550,11 @@ async function handleDraftCleanup(request, env) {
   if (body?.confirm !== "DELETE_ALL_PENDING_DRAFTS_FOR_ALL_ACCOUNTS") {
     return json({ error: "EXPLICIT_CLEANUP_CONFIRMATION_REQUIRED" }, 400);
   }
+  const accountCount = await env.DB.prepare("SELECT COUNT(*) AS total FROM users").first();
+  if (Number(accountCount?.total || 0) < 3) return json({ error: "THREE_PRIVATE_ACCOUNTS_REQUIRED_FOR_GLOBAL_CLEANUP" }, 409);
   const active = await env.DB.prepare(
-    "SELECT COUNT(*) AS total FROM user_agent_settings WHERE automation_paused=0 OR emergency_stop!=0"
+    "SELECT COUNT(*) AS total FROM users u LEFT JOIN user_agent_settings s ON s.user_id=u.id " +
+    "WHERE s.user_id IS NULL OR COALESCE(s.automation_paused,0)!=1 OR COALESCE(s.emergency_stop,0)!=0"
   ).first();
   if (Number(active?.total || 0) > 0) return json({ error: "ALL_ACCOUNTS_MUST_REMAIN_PAUSED" }, 409);
   if (total === 0) return json({ ok: true, deletedDrafts: 0, remainingEligibleDrafts: 0, byAccountAndStudio: [], idempotent: true });
@@ -1578,6 +1581,7 @@ async function handleDraftCleanup(request, env) {
 }
 
 async function handleUserApi(request, env, url, user) {
+  if (url.pathname === "/v2/admin/draft-cleanup") return await handleDraftCleanup(request, env);
   if (url.pathname === "/v2/scene-visuals" && request.method === "POST") {
     let body;
     try {
