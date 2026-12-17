@@ -13,10 +13,15 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.core.content.ContextCompat
 import android.os.Handler
+import android.net.Uri
+import android.widget.MediaController
+import android.widget.VideoView
 import android.os.Looper
 import java.util.concurrent.Executors
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import org.json.JSONArray
@@ -319,6 +324,7 @@ fun ApprovalCenterScreen(openStudio: (String) -> Unit) {
                     Text(job.title.ifBlank { "Untitled generated draft" }, fontWeight = FontWeight.Bold)
                     Text(if (isLongVideo) "YOUTUBE LONG VIDEO" else job.studio.replace('_', ' ').uppercase(), color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelSmall)
                     if (job.summary.isNotBlank()) Text(job.summary, style = MaterialTheme.typography.bodySmall)
+                    if (job.studio == "shorts") ShortApprovalPreview(job)
                     Text("Status: Waiting for content review", fontWeight = FontWeight.SemiBold)
                     if (job.artifact == null) {
                         if (job.id in detailLoadingIds) {
@@ -395,6 +401,7 @@ fun ApprovalCenterScreen(openStudio: (String) -> Unit) {
                     Text(job.title.ifBlank { "Untitled generated draft" }, fontWeight = FontWeight.Bold)
                     Text(if (isLongVideo) "YOUTUBE LONG VIDEO" else job.studio.replace('_', ' ').uppercase(), color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelSmall)
                     if (job.summary.isNotBlank()) Text(job.summary, style = MaterialTheme.typography.bodySmall)
+                    if (job.studio == "shorts") ShortApprovalPreview(job)
                     Text("✓ Approved • Publishing not yet authorized", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
                     Button(onClick = { openStudio(studioPage) }, modifier = Modifier.fillMaxWidth()) {
                         Icon(Icons.Default.ArrowForward, null)
@@ -439,6 +446,85 @@ fun ApprovalCenterScreen(openStudio: (String) -> Unit) {
                         ShortVideoPreview(previewFile, autoPlay = false, landscape = isLongVideo, allowFullscreen = false)
                     }
                     Text("Use the video controls to play, pause and review before approving.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+    }
+}
+
+
+@Composable
+private fun ShortApprovalPreview(job: AgentJob) {
+    val context = LocalContext.current
+    var previewFile by remember(job.id) { mutableStateOf<java.io.File?>(null) }
+    var previewMessage by remember(job.id) { mutableStateOf("Prepare a playable video preview on this device before deciding.") }
+    var rendering by remember(job.id) { mutableStateOf(false) }
+    var showFullScreen by remember(job.id) { mutableStateOf(false) }
+
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text("Video preview", fontWeight = FontWeight.SemiBold)
+        if (previewFile != null) {
+            AndroidView(
+                factory = { viewContext ->
+                    VideoView(viewContext).apply {
+                        setVideoURI(Uri.fromFile(previewFile))
+                        setMediaController(MediaController(viewContext).also { it.setAnchorView(this) })
+                        setOnPreparedListener { player -> player.isLooping = true; start() }
+                    }
+                },
+                modifier = Modifier.fillMaxWidth().height(230.dp)
+            )
+            OutlinedButton(onClick = { showFullScreen = true }, modifier = Modifier.fillMaxWidth()) {
+                Icon(Icons.Default.Fullscreen, null); Spacer(Modifier.width(8.dp)); Text("Watch full screen")
+            }
+        } else {
+            Text(previewMessage, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+            Button(
+                onClick = {
+                    val artifact = job.artifact
+                    if (artifact == null) {
+                        previewMessage = "This Short has no video scene artifact to preview."
+                    } else {
+                        rendering = true
+                        previewMessage = "Rendering the preview on this phone…"
+                        val renderArtifact = JSONObject(artifact.toString()).put("jobId", job.id)
+                        Executors.newSingleThreadExecutor().execute {
+                            ShortVideoRenderer(context).render(renderArtifact) { file, result ->
+                                Handler(Looper.getMainLooper()).post {
+                                    previewFile = file
+                                    previewMessage = result
+                                    rendering = false
+                                }
+                            }
+                        }
+                    }
+                },
+                enabled = !rendering && job.artifact != null,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(Icons.Default.PlayArrow, null); Spacer(Modifier.width(8.dp))
+                Text(if (rendering) "Preparing preview…" else "Generate & play preview")
+            }
+        }
+    }
+
+    if (showFullScreen && previewFile != null) {
+        Dialog(onDismissRequest = { showFullScreen = false }, properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+            Surface(color = MaterialTheme.colorScheme.surface, shape = MaterialTheme.shapes.large, modifier = Modifier.fillMaxWidth().padding(12.dp)) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        TextButton(onClick = { showFullScreen = false }) { Text("Close preview") }
+                    }
+                    AndroidView(
+                        factory = { viewContext ->
+                            VideoView(viewContext).apply {
+                                setVideoURI(Uri.fromFile(previewFile))
+                                setMediaController(MediaController(viewContext).also { it.setAnchorView(this) })
+                                setOnPreparedListener { player -> player.isLooping = true; start() }
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth().height(620.dp)
+                    )
                 }
             }
         }
