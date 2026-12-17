@@ -66,8 +66,9 @@ test("accepts complete Shorts packages with durations below 40 seconds", () => {
   assert.equal(result.title, "A useful science fact");
   const shorter = shortDraft();
   shorter.script = words(12);
+  const shortWords = words(12).split(" ");
   shorter.scenes = Array.from({ length: 5 }, (_, i) => ({ seconds: 1, visualBrief: photoBrief(i), caption: "Scene " + i,
-    voiceover: words(12).split(" ").slice(i * 3, (i + 1) * 3).join(" ") }));
+    voiceover: shortWords.slice(Math.floor(i * shortWords.length / 5), Math.floor((i + 1) * shortWords.length / 5)).join(" ") }));
   assert.equal(validateOutput("shorts", shorter).title, "A useful science fact");
   const atForty = shortDraft();
   atForty.scenes[4].seconds = 16;
@@ -101,6 +102,7 @@ test("rejects Shorts when any scene is missing its spoken narration", () => {
 test("rejects Shorts with insufficient narration or invalid scene duration", () => {
   const short = shortDraft();
   short.script = words(5);
+  short.scenes = short.scenes.map((scene, index) => ({ ...scene, voiceover: index === 0 ? words(5) : "" }));
   assert.throws(() => validateOutput("shorts", short), /SHORTS_OUTPUT_INCOMPLETE_OR_INVALID_DURATION/);
   const wrongTiming = shortDraft();
   wrongTiming.scenes[4].seconds = 0;
@@ -195,7 +197,9 @@ test("Shorts output must match the account's saved target duration", () => {
   const preferences = { durationSeconds: 25, categoryDescription: "History stories explained simply", language: "Hindi" };
   const draft = shortDraft();
   draft.script = words(60);
-  draft.scenes = Array.from({ length: 5 }, (_, i) => ({ seconds: 5, visualBrief: photoBrief(i), caption: "दृश्य " + i }));
+  const narrationWords = words(60).split(" ");
+  draft.scenes = Array.from({ length: 5 }, (_, i) => ({ seconds: 5, visualBrief: photoBrief(i), caption: "दृश्य " + i,
+    voiceover: narrationWords.slice(i * 12, (i + 1) * 12).join(" ") }));
   assert.equal(validateOutput("shorts", draft, preferences).title, "A useful science fact");
   draft.scenes[4].seconds = 6;
   assert.throws(() => validateOutput("shorts", draft, preferences), /SHORTS_OUTPUT_INCOMPLETE_OR_INVALID_DURATION/);
