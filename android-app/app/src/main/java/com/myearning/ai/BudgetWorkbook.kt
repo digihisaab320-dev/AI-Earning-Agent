@@ -24,9 +24,8 @@ internal object BudgetWorkbook {
     private fun sheet(vararg rows: String) =
         """<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0"><pane ySplit="3" topLeftCell="A4" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><sheetFormatPr defaultRowHeight="20"/><sheetData>${rows.joinToString("")}</sheetData><autoFilter ref="A3:E10"/></worksheet>"""
 
-    fun isBudgetKit(output: org.json.JSONObject): Boolean {
-        val text = listOf("title", "customerProblem", "listingDescription", "summary")
-            .joinToString(" ") { output.optString(it) }.lowercase()
+    fun isBudgetKit(title: String, customerProblem: String = "", listingDescription: String = "", summary: String = ""): Boolean {
+        val text = listOf(title, customerProblem, listingDescription, summary).joinToString(" ").lowercase()
         return "budget" in text || "budgeting" in text
     }
 
