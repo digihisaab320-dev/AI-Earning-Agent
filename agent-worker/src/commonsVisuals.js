@@ -120,19 +120,68 @@ function parseOpenverseAsset(item, sceneIndex, retrievedAt) {
     mime: String(item.filetype || "image/jpeg")
   };
 }
+// Best-effort isolate cache: reduces repeated anonymous requests without storing
+// user content or relying on a paid/shared cache service.
+const OPENVERSE_CACHE = new Map();
+const OPENVERSE_CACHE_TTL_MS = 10 * 60 * 1000;
+const OPENVERSE_CACHE_MAX_ENTRIES = 64;
+let openverseCooldownUntil = 0;
+
+function openverseRetryDelay(response) {
+  const raw = response?.headers?.get?.("retry-after");
+  if (raw) {
+    const seconds = Number(raw);
+    if (Number.isFinite(seconds) && seconds >= 0) return Math.min(300, Math.max(1, Math.ceil(seconds)));
+    const date = Date.parse(raw);
+    if (Number.isFinite(date)) return Math.min(300, Math.max(1, Math.ceil((date - Date.now()) / 1000)));
+  }
+  return 30;
+}
+
 async function searchOpenverseScene(brief, sceneIndex, retrievedAt, fetchImpl, seen) {
+  const terms = commonsSearchTerms(brief);
   const url = new URL("https://api.openverse.org/v1/images/");
-  url.searchParams.set("q", commonsSearchTerms(brief));
+  url.searchParams.set("q", terms);
   url.searchParams.set("license", "cc0,by,pdm");
   url.searchParams.set("license_type", "commercial,modification");
   url.searchParams.set("filter_dead", "true");
   url.searchParams.set("mature", "false");
   url.searchParams.set("page_size", "20");
-  const response = await fetchImpl(url.toString(), {
-    headers: { "Accept": "application/json" }
-  });
-  if (!response.ok) throw new Error("OPENVERSE_SEARCH_FAILED_" + response.status);
-  const payload = await response.json();
+  const cacheKey = terms.toLowerCase();
+  let payload = null;
+  const cached = OPENVERSE_CACHE.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) {
+    payload = cached.payload;
+    OPENVERSE_CACHE.delete(cacheKey);
+    OPENVERSE_CACHE.set(cacheKey, cached);
+  } else if (cached) {
+    OPENVERSE_CACHE.delete(cacheKey);
+  }
+  if (!payload) {
+    const now = Date.now();
+    if (now < openverseCooldownUntil) {
+      const retryAfterSeconds = Math.max(1, Math.ceil((openverseCooldownUntil - now) / 1000));
+      const error = new Error("OPENVERSE_RATE_LIMITED");
+      error.retryAfterSeconds = retryAfterSeconds;
+      throw error;
+    }
+    const response = await fetchImpl(url.toString(), {
+      headers: { "Accept": "application/json" }
+    });
+    if (response.status === 429) {
+      const retryAfterSeconds = openverseRetryDelay(response);
+      openverseCooldownUntil = Date.now() + retryAfterSeconds * 1000;
+      const error = new Error("OPENVERSE_RATE_LIMITED");
+      error.retryAfterSeconds = retryAfterSeconds;
+      throw error;
+    }
+    if (!response.ok) throw new Error("OPENVERSE_SEARCH_FAILED_" + response.status);
+    payload = await response.json();
+    OPENVERSE_CACHE.set(cacheKey, { payload, expiresAt: Date.now() + OPENVERSE_CACHE_TTL_MS });
+    while (OPENVERSE_CACHE.size > OPENVERSE_CACHE_MAX_ENTRIES) {
+      OPENVERSE_CACHE.delete(OPENVERSE_CACHE.keys().next().value);
+    }
+  }
   const results = Array.isArray(payload?.results) ? payload.results : [];
   return results.map(item => parseOpenverseAsset(item, sceneIndex, retrievedAt))
     .find(asset => asset && !seen.has(asset.assetId) && !seen.has(asset.imageUrl) && commonsBriefMatchesAsset(brief, asset));
