@@ -34,13 +34,17 @@ async function ensureUsageTable(db) {
 async function reserveUsage(db, userId, neurons) {
   await ensureUsageTable(db);
   const day = utcDay();
+  const otherUnused = `(SELECT COALESCE(SUM(MAX(0, ${ACCOUNT_DAILY_BUDGET} - COALESCE(other_usage.neurons_reserved,0))),0) FROM users other LEFT JOIN image_generation_daily_usage other_usage ON other_usage.day_utc=? AND other_usage.user_id=other.id WHERE other.id<>? AND other.disabled_at IS NULL)`;
   const row = await db.prepare(
     "INSERT INTO image_generation_daily_usage(day_utc,user_id,neurons_reserved,images_generated,updated_at) " +
     "SELECT ?,?,?,0,? WHERE (SELECT COALESCE(SUM(neurons_reserved),0) FROM image_generation_daily_usage WHERE day_utc=?) + ? <= ? " +
+    "AND ? <= " + ACCOUNT_DAILY_BUDGET + " + " + otherUnused + " " +
     "ON CONFLICT(day_utc,user_id) DO UPDATE SET neurons_reserved=neurons_reserved+excluded.neurons_reserved,updated_at=excluded.updated_at " +
     "WHERE (SELECT COALESCE(SUM(neurons_reserved),0) FROM image_generation_daily_usage WHERE day_utc=excluded.day_utc) + excluded.neurons_reserved <= ? " +
+    "AND (SELECT neurons_reserved FROM image_generation_daily_usage WHERE day_utc=excluded.day_utc AND user_id=excluded.user_id) + excluded.neurons_reserved <= " + ACCOUNT_DAILY_BUDGET +
+    " + (SELECT COALESCE(SUM(MAX(0, " + ACCOUNT_DAILY_BUDGET + " - COALESCE(other_usage.neurons_reserved,0))),0) FROM users other LEFT JOIN image_generation_daily_usage other_usage ON other_usage.day_utc=excluded.day_utc AND other_usage.user_id=other.id WHERE other.id<>excluded.user_id AND other.disabled_at IS NULL) " +
     "RETURNING neurons_reserved"
-  ).bind(day,userId,neurons,new Date().toISOString(),day,neurons,GLOBAL_DAILY_BUDGET,GLOBAL_DAILY_BUDGET).first();
+  ).bind(day,userId,neurons,new Date().toISOString(),day,neurons,GLOBAL_DAILY_BUDGET,neurons,day,userId,GLOBAL_DAILY_BUDGET).first();
   if (!row) throw new Error("FREE_IMAGE_QUOTA_EXHAUSTED");
   return { day, neurons };
 }
