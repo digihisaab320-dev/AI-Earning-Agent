@@ -533,7 +533,7 @@ function validateOutput(studio, value, shortPreferences = null, topicHint = "", 
     // Rebuild the render script from them so narration cannot drift from the
     // scene-by-scene story supplied to the visual renderer.
     const sceneScript = scenes.map(scene => safeText(scene?.voiceover, 2500))
-      .filter(Boolean).join(" ").replace(/\\s+/g, " ").trim();
+      .filter(Boolean).join(" ").replace(/\s+/g, " ").trim();
     const words = sceneScript.split(/\\s+/).filter(Boolean).length;
     const sceneSeconds = scenes.reduce((sum, scene) => sum + Number(scene?.seconds || 0), 0);
     const durationForWordBounds = shortPreferences?.durationSeconds ?? Math.min(39, Math.max(5, sceneSeconds));
