@@ -18,7 +18,7 @@ import java.io.FileOutputStream
 import java.util.Locale
 
 /** Local 16:9 narrated MP4 renderer. Narration is synthesized per scene to stay within Android TTS limits. */
-class LongVideoRenderer(context: Context) {
+class LongVideoRenderer(context: Context, private val api: AgentApiClient) {
     private val app = context.applicationContext
     private val main = Handler(Looper.getMainLooper())
 
@@ -57,75 +57,50 @@ class LongVideoRenderer(context: Context) {
                 file
             }
             val audio = data.indices.map { File(dir, "voice_" + suffix + "_" + it + ".wav") }
-            synthesize(data.map { it.optString("voiceover").trim() }, audio, locale, lang) { ok, message ->
-                if (!ok) { images.forEach { it.delete() }; audio.forEach { it.delete() }; callback(null, message) }
-                else {
-                    try {
-                        val sceneDurationsMs = audio.map { mediaDuration(it) }
-                        // Keep the generated music continuous across scene boundaries; fade only at video edges.
-                        var musicOffsetMs = 0L
-                        audio.forEachIndexed { index, file ->
-                            OriginalMusicBed.mixInPlace(
-                                file,
-                                startOffsetMs = musicOffsetMs,
-                                fadeInEnabled = index == 0,
-                                fadeOutEnabled = index == audio.lastIndex
-                            )
-                            musicOffsetMs += sceneDurationsMs[index]
-                        }
-                        val actualDuration = sceneDurationsMs.sum()
-                        if (actualDuration !in 300_000L..600_000L || actualDuration < target * 0.88 || actualDuration > target * 1.12)
-                            error("Narration duration does not match the selected 5–10 minute target. Regenerate the scene voiceovers.")
-                        export(images, audio, sceneDurationsMs, actualDuration, video) { file, result ->
-                            images.forEach { it.delete() }; audio.forEach { it.delete() }
-                            callback(file, result + " Original ambient music mixed under narration. " + message)
-                        }
-                    } catch (e: Exception) {
-                        images.forEach { it.delete() }; audio.forEach { it.delete() }; callback(null, e.message ?: "Narration validation failed.")
-                    }
+            val narrationMessage = synthesize(data.map { it.optString("voiceover").trim() }, audio, lang)
+            try {
+                val sceneDurationsMs = audio.map { mediaDuration(it) }
+                var musicOffsetMs = 0L
+                audio.forEachIndexed { index, file ->
+                    OriginalMusicBed.mixInPlace(
+                        file,
+                        startOffsetMs = musicOffsetMs,
+                        fadeInEnabled = index == 0,
+                        fadeOutEnabled = index == audio.lastIndex
+                    )
+                    musicOffsetMs += sceneDurationsMs[index]
                 }
+                val actualDuration = sceneDurationsMs.sum()
+                if (actualDuration !in 300_000L..600_000L || actualDuration < target * 0.88 || actualDuration > target * 1.12)
+                    error("Narration duration does not match the selected 5–10 minute target. Regenerate the scene voiceovers.")
+                export(images, audio, sceneDurationsMs, actualDuration, video) { file, result ->
+                    images.forEach { it.delete() }; audio.forEach { it.delete() }
+                    callback(file, result + " Original ambient music mixed under narration. " + narrationMessage)
+                }
+            } catch (e: Exception) {
+                images.forEach { it.delete() }; audio.forEach { it.delete() }; callback(null, e.message ?: "Narration validation failed.")
             }
         } catch (e: Exception) { callback(null, e.message ?: "Could not prepare long video.") }
     }
 
-    private fun synthesize(parts: List<String>, files: List<File>, locale: Locale, language: String, done: (Boolean, String) -> Unit) {
-        lateinit var tts: TextToSpeech
-        var index = 0
-        var finished = false
-        fun finish(ok: Boolean, message: String) { if (!finished) { finished = true; tts.shutdown(); done(ok, message) } }
-        tts = TextToSpeech(app) { status ->
-            if (status != TextToSpeech.SUCCESS) { main.post { finish(false, "Android text-to-speech is unavailable.") }; return@TextToSpeech }
-            val state = tts.setLanguage(locale)
-            if (state == TextToSpeech.LANG_MISSING_DATA || state == TextToSpeech.LANG_NOT_SUPPORTED) {
-                main.post { finish(false, "Install the " + language + " TTS voice in Android settings and retry.") }; return@TextToSpeech
+    private fun synthesize(parts: List<String>, files: List<File>, language: String): String {
+        require(parts.size == files.size && parts.isNotEmpty()) { "Long-video narration scenes are incomplete." }
+        parts.forEachIndexed { index, part ->
+            require(part.isNotBlank() && part.length <= 5000) {
+                "Scene ${index + 1} narration is empty or exceeds the supported length."
             }
-            val voiceSelection = NarrationVoiceQuality.select(tts, locale)
-            if ((voiceSelection.voice?.quality ?: Voice.QUALITY_LOW) < Voice.QUALITY_HIGH) {
-                main.post { finish(false, "A high-quality " + language + " voice is not installed. Install a high-quality voice in Android Text-to-speech settings before generating a publishable long video.") }
-                return@TextToSpeech
+            val audio = api.generateNarration(
+                part,
+                "Charon",
+                "Natural, warm documentary storyteller. Fluent native-language delivery, varied emphasis, clear diction, measured conversational pace, natural pauses, never flat or robotic."
+            )
+            FileOutputStream(files[index]).use { it.write(audio) }
+            val duration = mediaDuration(files[index])
+            require(files[index].length() > 1024 && duration >= 1_000L) {
+                "Gemini narration audio is missing or too short for scene ${index + 1}."
             }
-            // Keep a natural, measured pace while using the best installed voice for this language.
-            tts.setSpeechRate(0.98f)
-            lateinit var next: () -> Unit
-            next = {
-                if (index == parts.size) finish(true, "Scene narration synthesized using " + voiceSelection.description + ".")
-                else if (parts[index].length > 3500) finish(false, "A scene narration is too long for Android TTS. Regenerate shorter scene narration.")
-                else {
-                    val current = index
-                    tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                        override fun onStart(id: String) = Unit
-                        override fun onDone(id: String) { main.post {
-                            if (!files[current].exists() || files[current].length() < 512) finish(false, "Narration audio missing for scene " + (current + 1))
-                            else { index++; next() }
-                        } }
-                        override fun onError(id: String) { main.post { finish(false, "TTS failed in scene " + (current + 1)) } }
-                    })
-                    if (tts.synthesizeToFile(parts[current], Bundle(), files[current], "long_scene_" + current) == TextToSpeech.ERROR)
-                        finish(false, "Could not synthesize scene " + (current + 1))
-                }
-            }
-            main.post { next() }
         }
+        return "Gemini 3.8 Flash TTS expressive narration generated for all ${parts.size} scenes."
     }
 
     @OptIn(UnstableApi::class)
