@@ -149,7 +149,7 @@ test("Shorts output must match the account's saved target duration", () => {
   const preferences = { durationSeconds: 25, categoryDescription: "History stories explained simply", language: "Hindi" };
   const draft = shortDraft();
   draft.script = words(60);
-  draft.scenes = Array.from({ length: 5 }, (_, i) => ({ seconds: 5, visualBrief: "Scene " + i, caption: "दृश्य " + i }));
+  draft.scenes = Array.from({ length: 5 }, (_, i) => ({ seconds: 5, visualBrief: photoBrief(i), caption: "दृश्य " + i }));
   assert.equal(validateOutput("shorts", draft, preferences).title, "A useful science fact");
   draft.scenes[4].seconds = 6;
   assert.throws(() => validateOutput("shorts", draft, preferences), /SHORTS_OUTPUT_INCOMPLETE_OR_INVALID_DURATION/);
@@ -174,7 +174,7 @@ test("Shorts narration word limits scale with the selected duration", () => {
   assert.deepEqual(shortsScriptWordBounds(39), { min: 59, max: 124 });
   const tooLongForFiveSeconds = shortDraft();
   tooLongForFiveSeconds.script = words(17);
-  tooLongForFiveSeconds.scenes = Array.from({ length: 5 }, (_, i) => ({ seconds: 1, visualBrief: "Scene " + i, caption: "Scene " + i }));
+  tooLongForFiveSeconds.scenes = Array.from({ length: 5 }, (_, i) => ({ seconds: 1, visualBrief: photoBrief(i), caption: "Scene " + i }));
   assert.throws(() => validateOutput("shorts", tooLongForFiveSeconds), /SHORTS_OUTPUT_INCOMPLETE_OR_INVALID_DURATION/);
 });
 
