@@ -218,7 +218,7 @@ class ShortVideoRenderer(context: Context, private val api: AgentApiClient) {
         if (credits.isNotEmpty()) {
             val existing = output.optString("description").trim()
             if (!existing.contains("Visual credits (Wikimedia Commons)")) {
-                output.put("description", (existing + "\\n\\nVisual credits (Wikimedia Commons):\\n" + credits.joinToString("\\n")).trim())
+                output.put("description", (existing + "\n\nVisual credits (Wikimedia Commons):\n" + credits.joinToString("\n")).trim())
             }
         }
     }
