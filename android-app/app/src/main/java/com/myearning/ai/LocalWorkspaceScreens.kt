@@ -157,6 +157,7 @@ fun ApprovalCenterScreen(openStudio: (String) -> Unit) {
             try {
                 executor.execute {
                     try {
+                        artifact.put("jobId", job.id)
                         ShortVideoRenderer(context, api).render(artifact) { file, result ->
                             Handler(Looper.getMainLooper()).post {
                                 preparingShorts = preparingShorts - job.id
