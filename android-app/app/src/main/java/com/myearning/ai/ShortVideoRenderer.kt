@@ -91,7 +91,7 @@ class ShortVideoRenderer(context: Context, private val api: AgentApiClient) {
                 videoFile.delete()
                 audioFile.delete()
             }
-            val visualResponse = api.findSceneVisuals(sceneData.map { it.optString("visualBrief") })
+            val visualResponse = api.findSceneVisuals(sceneData.map { it.optString("visualBrief") }, output.optJSONObject("characterBible")?.optString("description"))
             val visualAssets = visualResponse.optJSONArray("assets") ?: JSONArray()
             require(visualResponse.optBoolean("ready") && visualAssets.length() == sceneData.size) {
                 "Distinct licensed photo visuals could not be found for every Short scene. Video remains blocked instead of using generic icons or text cards."

@@ -165,11 +165,99 @@ class AgentApiClient(private val store: AgentConnectionStore) {
     fun quotaMonitor(): JSONObject = request("/v2/quota-monitor", "GET", null, true)
     fun dashboardSnapshot(): JSONObject = request("/v2/dashboard", "GET", null, true)
     fun researchSnapshot(): JSONObject = request("/v2/research", "GET", null, true)
-    fun findSceneVisuals(briefs: List<String>): JSONObject {
+    fun findSceneVisuals(briefs: List<String>, characterDescription: String? = null): JSONObject {
         require(briefs.size in 5..12 && briefs.all { it.trim().length in 12..500 }) { "SCENE_VISUAL_BRIEFS_INVALID" }
-        val scenes = JSONArray()
-        briefs.forEach { scenes.put(it.trim()) }
-        return request("/v2/scene-visuals", "POST", JSONObject().put("scenes", scenes), true)
+        // FLUX multi-reference inputs must be below 512x512. Create one private identity image.
+        val referenceKeys = if (!characterDescription.isNullOrBlank() && characterDescription.trim().length in 30..500) {
+            try {
+                val reference = generateSceneVisual(
+                    "Photorealistic neutral character identity reference portrait, head and shoulders, plain softly lit background. Preserve this exact fictional character identity for later scenes: " +
+                        characterDescription.trim() + ". No text, no collage, no watermark.",
+                    0, emptyList(), 384, 384
+                )
+                val key = reference.optString("assetKey")
+                if (key.startsWith(store.userId() + "/") && reference.optInt("width") in 256..511 && reference.optInt("height") in 256..511) listOf(key) else emptyList()
+            } catch (_: Exception) { emptyList() }
+        } else emptyList()
+        val generated = arrayOfNulls<JSONObject>(briefs.size)
+        val missing = mutableListOf<Int>()
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(minOf(4, briefs.size))
+        try {
+            val tasks = briefs.mapIndexed { index, brief ->
+                java.util.concurrent.Callable {
+                    index to try {
+                        val scenePrompt = if (!characterDescription.isNullOrBlank()) "Recurring protagonist identity: " + characterDescription.trim() + ". If a character reference image is supplied, match it; otherwise follow this identity description. " + brief.trim() else brief.trim()
+                        generateSceneVisual(scenePrompt, index, referenceKeys)
+                    } catch (_: Exception) { null }
+                }
+            }
+            val futures = pool.invokeAll(tasks, 13L, java.util.concurrent.TimeUnit.MINUTES)
+            futures.forEachIndexed { index, future ->
+                val visual = try { if (future.isCancelled) null else future.get().second } catch (_: Exception) { null }
+                if (visual == null) missing += index else generated[index] = visual
+            }
+        } finally {
+            pool.shutdownNow()
+        }
+
+        var stockResponse: JSONObject? = null
+        if (missing.isNotEmpty()) {
+            val scenes = JSONArray()
+            briefs.forEach { scenes.put(it.trim()) }
+            stockResponse = try {
+                request("/v2/scene-visuals", "POST", JSONObject().put("scenes", scenes), true)
+            } catch (error: Exception) {
+                if (generated.all { it == null }) throw error
+                null
+            }
+            val stockAssets = stockResponse?.optJSONArray("assets") ?: JSONArray()
+            for (i in 0 until stockAssets.length()) {
+                val asset = stockAssets.optJSONObject(i) ?: continue
+                val sceneIndex = asset.optInt("sceneIndex", -1)
+                if (sceneIndex in missing && generated[sceneIndex] == null && !asset.optString("imageUrl").isNullOrBlank()) {
+                    generated[sceneIndex] = asset
+                }
+            }
+        }
+        val assets = JSONArray()
+        generated.forEachIndexed { index, asset ->
+            require(asset != null) { "SCENE_VISUAL_UNAVAILABLE: scene ${index + 1}; all free visual providers are unavailable or returned no relevant licensed match." }
+            assets.put(asset)
+        }
+        return JSONObject()
+            .put("ready", true)
+            .put("assets", assets)
+            .put("requiredScenes", briefs.size)
+            .put("missingSceneIndexes", JSONArray())
+            .put("providerDiagnostics", stockResponse?.optJSONArray("providerDiagnostics") ?: JSONArray())
+    }
+
+    private fun generateSceneVisual(prompt: String, sceneIndex: Int, referenceAssetKeys: List<String> = emptyList(), width: Int = 1024, height: Int = 768): JSONObject {
+        val body = JSONObject().put("prompt", prompt).put("sceneIndex", sceneIndex).put("width", width).put("height", height)
+        if (referenceAssetKeys.isNotEmpty()) body.put("referenceAssetKeys", JSONArray(referenceAssetKeys))
+        if (width < 512 && height < 512) body.put("referenceOnly", true)
+        val response = request("/v2/scene-visuals/generate", "POST", body, true)
+        var visual = response.optJSONObject("visual")
+        if (visual?.optString("status") == "queued") {
+            val jobId = visual.optString("jobId")
+            require(jobId.isNotBlank()) { "HORDE_IMAGE_JOB_ID_MISSING" }
+            val deadline = System.currentTimeMillis() + 12L * 60L * 1000L
+            visual = null
+            while (System.currentTimeMillis() < deadline) {
+                Thread.sleep(5000L)
+                val status = request("/v2/scene-visuals/horde/$jobId", "GET", null, true)
+                when (status.optString("status")) {
+                    "complete" -> {
+                        visual = status.optJSONObject("asset")
+                        break
+                    }
+                    "failed" -> error(status.optString("error", "HORDE_IMAGE_GENERATION_FAILED"))
+                }
+            }
+            require(visual != null) { "HORDE_IMAGE_QUEUE_TIMEOUT" }
+        }
+        require(!visual?.optString("imageUrl").isNullOrBlank()) { "GENERATED_SCENE_IMAGE_MISSING" }
+        return visual!!
     }
 
     fun downloadSceneVisual(imageUrl: String, destination: java.io.File) {

@@ -1,6 +1,8 @@
 import { routeUserAuth, authenticateUser, sessionRejectionCode, loadUserProviderCredential, encryptUserProviderCredential } from "./auth.js";
 import { reserveUniqueContent } from "./duplicateGuard.js";
 import { searchCommonsSceneVisuals } from "./commonsVisuals.js";
+import { generateFluxSceneImage, fluxImageEngineLimits } from "./fluxImageEngine.js";
+import { submitHordeSceneImage, processHordeImageQueue } from "./hordeImageEngine.js";
 import { routePublishing } from "./publishing.js";
 import { inspectProductZip } from "./productExport.js";
 import { oauthConnectPage } from "./oauthConnectPage.js";
@@ -599,9 +601,9 @@ async function generateJob(env, job) {
       const preferredSceneCount = 10;
       const targetWordsPerScene = Math.ceil(((bounds.min + bounds.max) / 2) / preferredSceneCount);
       const minimumWordsPerScene = Math.ceil(bounds.min / preferredSceneCount);
-      prompt = common + "\nCreate ONE original YouTube long-form video for this saved channel brief: " + shortPreferences.categoryDescription + ". Research the topic carefully using supplied sources; regional trends are discovery signals only, not proof of demand. If evidence is weak, choose a useful evergreen educational angle and disclose limitations. Output language MUST be " + shortPreferences.language + ". Target duration MUST be exactly " + shortPreferences.longDurationMinutes + " minutes (" + durationSeconds + " seconds). Create a complete, coherent narration with substantial explanations, examples and transitions; never return a short outline or compressed summary. Design for viewer retention without clickbait: open with a vivid cold-open moment and a clear central question, establish why it matters, build a logical story arc with escalating discoveries and concrete examples, introduce a meaningful curiosity beat or new piece of information in every scene, vary sentence rhythm and scene energy, resolve the opening question with a satisfying evidence-based payoff, and end with a concise useful takeaway. Remove filler, repeated explanations and long generic introductions. Every scene must move the story forward. Prefer exactly 10 scenes. Aim for about " + targetWordsPerScene + " natural narration words per scene and never fewer than " + minimumWordsPerScene + " words per scene; the combined scene voiceovers MUST independently total " + bounds.min + "–" + bounds.max + " words. JSON fields: format='youtube_long',title,summary,topic,script,description,hashtags(array),language,thumbnailBrief,chapters(array of 4-8 {title,startSeconds}),scenes(array of 8-12 {seconds,visualBrief,caption,voiceover}),factChecks(array),sourceSuggestions(array of real source URLs or empty),limitations(array). The script field must exactly match all scene voiceovers combined. Scene seconds must sum to exactly " + durationSeconds + ". For every scene, visualBrief MUST be an ENGLISH 20–35 word searchable documentary-photo brief (write it in English even when narration is Hindi), naming one concrete real-world subject and action, specific setting, time/light, camera framing and visible background. Every scene must describe a different photographable moment with concrete search terms. Never request icons, vector art, gradients, generic abstract symbols, screenshots, logos or text panels. Do not invent sources, statistics or quotations. No copyrighted characters, clips, music or copied scripts.";
+      prompt = common + "\nCreate ONE original YouTube long-form video for this saved channel brief: " + shortPreferences.categoryDescription + ". Research the topic carefully using supplied sources; regional trends are discovery signals only, not proof of demand. If evidence is weak, choose a useful evergreen educational angle and disclose limitations. Output language MUST be " + shortPreferences.language + ". Target duration MUST be exactly " + shortPreferences.longDurationMinutes + " minutes (" + durationSeconds + " seconds). Create a complete, coherent narration with substantial explanations, examples and transitions; never return a short outline or compressed summary. Design for viewer retention without clickbait: open with a vivid cold-open moment and a clear central question, establish why it matters, build a logical story arc with escalating discoveries and concrete examples, introduce a meaningful curiosity beat or new piece of information in every scene, vary sentence rhythm and scene energy, resolve the opening question with a satisfying evidence-based payoff, and end with a concise useful takeaway. Remove filler, repeated explanations and long generic introductions. Every scene must move the story forward. Prefer exactly 10 scenes. Aim for about " + targetWordsPerScene + " natural narration words per scene and never fewer than " + minimumWordsPerScene + " words per scene; the combined scene voiceovers MUST independently total " + bounds.min + "–" + bounds.max + " words. JSON fields: format='youtube_long',title,summary,topic,script,description,hashtags(array),language,thumbnailBrief,characterBible({description:English 40-70 word stable visual identity of the recurring protagonist} or null when no recurring character),chapters(array of 4-8 {title,startSeconds}),scenes(array of 8-12 {seconds,visualBrief,caption,voiceover}),factChecks(array),sourceSuggestions(array of real source URLs or empty),limitations(array). If a recurring protagonist exists, keep their age range, facial features, hair, skin tone, body build and signature clothing identical in every scene visualBrief; change only pose, expression and environment. The script field must exactly match all scene voiceovers combined. Scene seconds must sum to exactly " + durationSeconds + ". For every scene, visualBrief MUST be an ENGLISH 20–35 word searchable documentary-photo brief (write it in English even when narration is Hindi), naming one concrete real-world subject and action, specific setting, time/light, camera framing and visible background. Every scene must describe a different photographable moment with concrete search terms. Never request icons, vector art, gradients, generic abstract symbols, screenshots, logos or text panels. Do not invent sources, statistics or quotations. No copyrighted characters, clips, music or copied scripts.";
     } else if (job.studio === "shorts") {
-      prompt = common + "\nCreate ONE original YouTube Short for this saved channel brief: " + shortPreferences.categoryDescription + ". Treat this brief as the channel niche and apply it to every topic; use the localized shorts_category_research article results as the primary topic-specific research, cross-check claims against trustworthy sources, and use localized category articles as primary research, use regional trends only as secondary discovery signals, and treat broader news as general discovery rather than trend evidence. If category research is unavailable or empty, choose a cautious evergreen topic and disclose that limitation rather than pretending it was researched. Output language MUST be " + shortPreferences.language + " (natural native-language script, captions, hook, description and voiceover; do not mix languages except proper nouns). Target duration MUST be exactly " + shortPreferences.durationSeconds + " seconds, strictly below 40 seconds. JSON fields: title,summary,topic,hook,script,description,hashtags(array),language,scenes(array of 5 objects with seconds,visualBrief,caption,voiceover),factChecks(array),sourceSuggestions(array of real source URLs or empty),limitations(array). Script word count must be between " + shortsScriptWordBounds(shortPreferences.durationSeconds).min + " and " + shortsScriptWordBounds(shortPreferences.durationSeconds).max + " words, paced for natural narration. Start with an immediate curiosity-driven hook in the first sentence, create an unanswered question or surprising contrast, deliver a fresh reveal or useful fact in each scene, avoid filler and repeated points, and finish with a clear payoff that rewards watching; no misleading clickbait. Scene seconds must sum to exactly " + shortPreferences.durationSeconds + " seconds. For every scene, visualBrief MUST be an ENGLISH 20–35 word searchable documentary-photo brief (write it in English even when narration is Hindi) naming one concrete real-world subject and action, specific setting, time/light, camera framing and visible background. Every scene must describe a different photographable moment with concrete search terms. Never request icons, vector art, gradients, generic abstract symbols, screenshots, logos or text panels. No copyrighted characters, clips, music or copied scripts.";
+      prompt = common + "\nCreate ONE original YouTube Short for this saved channel brief: " + shortPreferences.categoryDescription + ". Treat this brief as the channel niche and apply it to every topic; use the localized shorts_category_research article results as the primary topic-specific research, cross-check claims against trustworthy sources, and use localized category articles as primary research, use regional trends only as secondary discovery signals, and treat broader news as general discovery rather than trend evidence. If category research is unavailable or empty, choose a cautious evergreen topic and disclose that limitation rather than pretending it was researched. Output language MUST be " + shortPreferences.language + " (natural native-language script, captions, hook, description and voiceover; do not mix languages except proper nouns). Target duration MUST be exactly " + shortPreferences.durationSeconds + " seconds, strictly below 40 seconds. JSON fields: title,summary,topic,hook,script,description,hashtags(array),language,characterBible({description:English 40-70 word stable visual identity of a recurring protagonist} or null when no recurring character),scenes(array of 5 objects with seconds,visualBrief,caption,voiceover),factChecks(array),sourceSuggestions(array of real source URLs or empty),limitations(array). If a recurring protagonist exists, repeat their exact age range, facial features, hair, skin tone, body build and signature clothing in every scene visualBrief; change only pose, expression and setting. Script word count must be between " + shortsScriptWordBounds(shortPreferences.durationSeconds).min + " and " + shortsScriptWordBounds(shortPreferences.durationSeconds).max + " words, paced for natural narration. Start with an immediate curiosity-driven hook in the first sentence, create an unanswered question or surprising contrast, deliver a fresh reveal or useful fact in each scene, avoid filler and repeated points, and finish with a clear payoff that rewards watching; no misleading clickbait. Scene seconds must sum to exactly " + shortPreferences.durationSeconds + " seconds. For every scene, visualBrief MUST be an ENGLISH 20–35 word searchable documentary-photo brief (write it in English even when narration is Hindi) naming one concrete real-world subject and action, specific setting, time/light, camera framing and visible background. Every scene must describe a different photographable moment with concrete search terms. Never request icons, vector art, gradients, generic abstract symbols, screenshots, logos or text panels. No copyrighted characters, clips, music or copied scripts.";
     } else if (job.studio === "book") {
       prompt = common + `\nCreate a book around this selected opportunity: "${topic}". Use regional trend signals only when present; broader news is discovery research, not regional trend evidence or proof of demand. If only evergreen fallback ideas are available, create a useful evergreen practical ebook and clearly disclose that live trend evidence was unavailable. Do not claim proven demand. Create a complete original practical ebook package with exactly 4-6 substantial chapters, each body at least 700 words, clear actionable content, worked examples, practical exercises, a useful conclusion, and sourceNotes containing only verifiable source URLs or explicit "needs manual verification". Include a clear audience, distinctive positioning, a store description of at least 200 characters and at least 3 relevant keywords. JSON fields: title,summary,subtitle,audience,positioning,chapters(array title/body),description,keywords(array),sourceNotes(array),limitations(array). Catalog signals: ${JSON.stringify(books)}`;
     } else {
@@ -1605,6 +1607,94 @@ async function handleUserApi(request, env, url, user) {
     headers.set("Content-Disposition", "inline");
     return new Response(object.body, { headers });
   }
+  if (url.pathname === "/v2/image-generation/quota" && request.method === "GET") {
+    await env.DB.prepare("CREATE TABLE IF NOT EXISTS image_generation_daily_usage (day_utc TEXT NOT NULL, user_id TEXT NOT NULL, neurons_reserved REAL NOT NULL DEFAULT 0, images_generated INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL, PRIMARY KEY(day_utc,user_id))").run();
+    const day = new Date().toISOString().slice(0,10);
+    const rows = await env.DB.prepare("SELECT neurons_reserved,images_generated FROM image_generation_daily_usage WHERE day_utc=? AND user_id=?").bind(day,user.id).first();
+    const total = await env.DB.prepare("SELECT COALESCE(SUM(neurons_reserved),0) AS neurons_reserved FROM image_generation_daily_usage WHERE day_utc=?").bind(day).first();
+    return json({provider:"FLUX.2 Klein 4B",freeOnly:true,dayUtc:day,account:{neuronsReserved:Number(rows?.neurons_reserved||0),imagesGenerated:Number(rows?.images_generated||0),softDailyNeuronAllocation:fluxImageEngineLimits.accountSoftDailyNeurons},shared:{neuronsReserved:Number(total?.neurons_reserved||0),dailyNeuronCap:fluxImageEngineLimits.globalDailyNeurons},paidFallback:false});
+  }
+  if (url.pathname === "/v2/scene-visuals/generate" && request.method === "POST") {
+    let body;
+    try {
+      const raw = await request.text();
+      if (new TextEncoder().encode(raw).byteLength > 12000) return json({error:"BODY_TOO_LARGE"},413);
+      body = JSON.parse(raw);
+    } catch { return json({error:"INVALID_JSON"},400); }
+    try {
+      const result = await generateFluxSceneImage({
+        prompt: body?.prompt,
+        sceneIndex: Number(body?.sceneIndex),
+        userId: user.id,
+        env,
+        width: Number(body?.width || 1024),
+        height: Number(body?.height || 768),
+        referenceAssetKeys: Array.isArray(body?.referenceAssetKeys) ? body.referenceAssetKeys : []
+      });
+      return json({ok:true,visual:result,freeOnly:true,paidFallback:false});
+    } catch (error) {
+      const code = safeText(error?.message || "FLUX_IMAGE_GENERATION_FAILED",120);
+      const invalidInput = code === "FLUX_PROMPT_INVALID" || code === "FLUX_SCENE_INDEX_INVALID" || code === "FLUX_IMAGE_DIMENSIONS_INVALID" || code === "FLUX_REFERENCE_DIMENSIONS_INVALID" || code === "FLUX_REFERENCE_LIMIT_EXCEEDED" || code === "FLUX_REFERENCE_NOT_FOUND";
+      const retryableFluxFailure = code === "FREE_IMAGE_QUOTA_EXHAUSTED" || code === "FLUX_IMAGE_ENGINE_NOT_CONFIGURED" ||
+        /(?:429|5\d\d|RATE_LIMIT|TEMPORAR|UNAVAIL|OVERLOAD|QUOTA)/i.test(code);
+      if (!invalidInput && retryableFluxFailure && body?.referenceOnly !== true) {
+        try {
+          const fallback = await submitHordeSceneImage({
+            prompt: body?.prompt, sceneIndex: Number(body?.sceneIndex), userId: user.id, env
+          });
+          return json({ ok: true, visual: fallback, fallbackFrom: "FLUX", freeOnly: true, paidFallback: false }, 202);
+        } catch (hordeError) {
+          const fallbackCode = safeText(hordeError?.message || "HORDE_IMAGE_GENERATION_FAILED",140);
+          return json({ error: "ALL_FREE_IMAGE_PROVIDERS_UNAVAILABLE", fluxError: code, hordeError: fallbackCode, retryable: true, freeOnly: true, paidFallback: false }, 503);
+        }
+      }
+      const status = invalidInput ? 400 : code === "FREE_IMAGE_QUOTA_EXHAUSTED" ? 429 :
+        code === "FLUX_IMAGE_ENGINE_NOT_CONFIGURED" ? 503 : 502;
+      return json({error:code,freeOnly:true,paidFallback:false},status);
+    }
+  }
+  if (url.pathname === "/v2/scene-visuals/horde" && request.method === "POST") {
+    let body;
+    try {
+      const raw = await request.text();
+      if (new TextEncoder().encode(raw).byteLength > 12000) return json({ error: "BODY_TOO_LARGE" }, 413);
+      body = JSON.parse(raw);
+    } catch { return json({ error: "INVALID_JSON" }, 400); }
+    try {
+      const result = await submitHordeSceneImage({
+        prompt: body?.prompt,
+        sceneIndex: Number(body?.sceneIndex),
+        userId: user.id,
+        env
+      });
+      return json({ ok: true, visual: result, freeOnly: true, paidFallback: false }, 202);
+    } catch (error) {
+      const code = safeText(error?.message || "HORDE_IMAGE_GENERATION_FAILED", 140);
+      const status = code === "HORDE_PROMPT_INVALID" || code === "HORDE_SCENE_INDEX_INVALID" ? 400 :
+        code === "HORDE_IMAGE_ENGINE_NOT_CONFIGURED" || code === "HORDE_MODEL_CATALOG_UNAVAILABLE" ? 503 :
+        code === "HORDE_SHARED_DAILY_CAP_REACHED" ? 429 : 502;
+      return json({ error: code, freeOnly: true, paidFallback: false }, status);
+    }
+  }
+  const hordeStatusMatch = url.pathname.match(/^\/v2\/scene-visuals\/horde\/([a-f0-9-]+)$/i);
+  if (hordeStatusMatch && request.method === "GET") {
+    const row = await env.DB.prepare(
+      "SELECT id,horde_request_id AS hordeRequestId,status,scene_index AS sceneIndex,model_name AS modelName,license_expression AS licenseExpression,license_url AS licenseUrl,asset_key AS assetKey,error_code AS errorCode,created_at AS createdAt,updated_at AS updatedAt FROM horde_image_jobs WHERE id=? AND user_id=?"
+    ).bind(hordeStatusMatch[1], user.id).first();
+    if (!row) return json({ error: "HORDE_IMAGE_JOB_NOT_FOUND" }, 404);
+    const asset = row.status === "complete" && row.assetKey ? {
+      sceneIndex: Number(row.sceneIndex), provider: "AI Horde", model: row.modelName,
+      sourceUrl: "https://aihorde.net/api/v2/generate/status/" + row.hordeRequestId,
+      creator: "AI Horde community worker", assetId: row.hordeRequestId, retrievedAt: row.updatedAt,
+      licenseName: "AI Horde model license: " + row.licenseExpression, licenseVersion: "model-reference-v2",
+      licenseUrl: row.licenseUrl, licenseVerified: true, commercialUse: true, modificationsAllowed: true,
+      attributionRequired: true,
+      attributionText: "AI Horde model: " + row.modelName + " | Model license: " + row.licenseExpression + " | " + row.licenseUrl,
+      assetKey: row.assetKey,
+      imageUrl: "/v2/scene-visuals/assets/" + encodeURIComponent(row.assetKey)
+    } : null;
+    return json({ jobId: row.id, status: row.status, sceneIndex: Number(row.sceneIndex), model: row.modelName, asset, error: row.errorCode || null, updatedAt: row.updatedAt, freeOnly: true, paidFallback: false });
+  }
   if (url.pathname === "/v2/scene-visuals" && request.method === "POST") {
     let body;
     try {
@@ -2055,6 +2145,9 @@ export default {
   async scheduled(event, env, ctx) {
     if (!env.DB || env.GEMINI_FREE_TIER_ONLY !== "true") return;
     ctx.waitUntil(env.DB.prepare("DELETE FROM auth_rate_limits WHERE window_started_at < unixepoch()-86400").run().catch(() => undefined));
+    ctx.waitUntil(processHordeImageQueue(env).then(result => {
+      if (result.processed) console.log(JSON.stringify({ event: "horde_image_queue", ...result }));
+    }).catch(error => console.error(JSON.stringify({ event: "horde_image_queue_failed", errorCode: safeText(error?.message || "HORDE_QUEUE_FAILED", 120) }))));
     // Use the shared Product → Product → Short → Long Video sequence for every account.
     // Two eBooks per account are queued separately every 30 days. Active work is
     // preserved across Cron runs and quota-paused work resumes on the next local day.

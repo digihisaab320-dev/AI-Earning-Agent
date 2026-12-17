@@ -90,6 +90,34 @@ class MediaLicenseGateTest {
         ))).accepted)
     }
 
+
+    @Test fun acceptsTraceableApacheLicensedFluxKleinVisuals() {
+        val result = MediaLicenseGate.validateAssets(listOf(asset(
+            sourceUrl = "https://huggingface.co/black-forest-labs/FLUX.2-klein-4B",
+            provider = "FLUX.2 Klein 4B",
+            assetId = "account-1/flux/scene.png",
+            attributionRequired = false,
+            attributionText = "FLUX.2 Klein 4B by Black Forest Labs | Apache-2.0",
+            licenseName = "Apache-2.0",
+            licenseVersion = "2.0",
+            licenseUrl = "https://www.apache.org/licenses/LICENSE-2.0"
+        )))
+        assertTrue(result.accepted)
+    }
+
+    @Test fun acceptsTraceableCommercialUseApprovedAiHordeModelVisuals() {
+        val result = MediaLicenseGate.validateAssets(listOf(asset(
+            sourceUrl = "https://aihorde.net/api/v2/generate/status/12345678-1234-1234-1234-123456789012",
+            provider = "AI Horde",
+            assetId = "12345678-1234-1234-1234-123456789012",
+            attributionText = "AI Horde model: safe-model | Model license: Apache-2.0",
+            licenseName = "AI Horde model license: Apache-2.0",
+            licenseVersion = "model-reference-v2",
+            licenseUrl = "https://models.aihorde.net/api/model_references/v2/licensing/models/image_generation/safe-model"
+        )))
+        assertTrue(result.accepted)
+    }
+
     private fun asset(
         sourceUrl: String = "https://commons.wikimedia.org/wiki/File:sample.jpg",
         creator: String = "Creator",

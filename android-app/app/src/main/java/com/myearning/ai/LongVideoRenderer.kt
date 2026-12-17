@@ -44,12 +44,12 @@ class LongVideoRenderer(context: Context, private val api: AgentApiClient) {
             val suffix = artifact.optString("jobId").filter { it.isLetterOrDigit() || it == '-' }.take(16).ifBlank { System.currentTimeMillis().toString() }
             val video = File(dir, "MyEarning_Long_Cinematic_" + suffix + ".mp4")
             if (video.exists() && verify(video, target) && out.optJSONArray("mediaAssets")?.length() == data.size &&
-                out.optString("description").contains("Visual credits (Wikimedia Commons)")) {
+                out.optString("description").contains("Visual credits (")) {
                 callback(video, "Verified 16:9 long-form MP4 with Gemini narration and licensed photographic scenes.")
                 return
             }
             video.delete()
-            val visualResponse = api.findSceneVisuals(data.map { it.optString("visualBrief") })
+            val visualResponse = api.findSceneVisuals(data.map { it.optString("visualBrief") }, out.optJSONObject("characterBible")?.optString("description"))
             val visualAssets = visualResponse.optJSONArray("assets") ?: JSONArray()
             require(visualResponse.optBoolean("ready") && visualAssets.length() == data.size) {
                 "Distinct licensed photo visuals could not be found for every Long Video scene. Video remains blocked instead of using generic icons or text cards."
