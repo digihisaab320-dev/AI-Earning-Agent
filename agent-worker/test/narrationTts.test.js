@@ -114,11 +114,34 @@ test("rejects oversized narration and unknown voices before calling the provider
   }
 });
 
-test("surfaces free-tier quota and access errors without paid fallback", async () => {
+test("uses free Gemini Flash-Lite TTS with the same key when Flash TTS quota is exhausted", async () => {
   const originalFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url, init });
+    if (calls.length === 1) return new Response("{}", { status: 429 });
+    const body = JSON.parse(init.body);
+    assert.equal(body.model, "gemini-3.8-flash-lite-tts");
+    assert.equal(init.headers["x-goog-api-key"], "same-user-key");
+    return new Response(JSON.stringify({ output_audio: { data: "UklGRiQAAABX" + "L".repeat(180) } }), { status: 200 });
+  };
   try {
-    globalThis.fetch = async () => new Response("{}", { status: 429 });
+    const result = await requestGeminiTtsAudio("same-user-key", "A quota fallback narration.", "Kore");
+    assert.equal(calls.length, 2);
+    assert.equal(result.model, "gemini-3.8-flash-lite-tts");
+    assert.equal(result.audioBase64, "UklGRiQAAABX" + "L".repeat(180));
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("surfaces free-tier quota only when both free Gemini TTS models are exhausted", async () => {
+  const originalFetch = globalThis.fetch;
+  let calls = 0;
+  try {
+    globalThis.fetch = async () => { calls++; return new Response("{}", { status: 429 }); };
     await assert.rejects(() => requestGeminiTtsAudio("valid-key", "Hello"), /NARRATION_FREE_TIER_QUOTA_EXCEEDED/);
+    assert.equal(calls, 2);
     globalThis.fetch = async () => new Response("{}", { status: 403 });
     await assert.rejects(() => requestGeminiTtsAudio("valid-key", "Hello"), /NARRATION_PROVIDER_AUTH_OR_FREE_TIER_UNAVAILABLE/);
   } finally {
