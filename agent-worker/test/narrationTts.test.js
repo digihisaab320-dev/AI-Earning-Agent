@@ -39,6 +39,19 @@ test("requests expressive Gemini 3.8 TTS audio using only the supplied account k
   }
 });
 
+test("extracts WAV audio from the raw REST steps payload", async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response(JSON.stringify({
+    steps: [{ type: "model_output", content: [{ type: "audio", data: "UklGRiQAAABX" + "B".repeat(180) }] }]
+  }), { status: 200 });
+  try {
+    const result = await requestGeminiTtsAudio("user-key", "This is a natural narration test.");
+    assert.equal(result.audioBase64, "UklGRiQAAABX" + "B".repeat(180));
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("rejects oversized narration and unknown voices before calling the provider", async () => {
   const originalFetch = globalThis.fetch;
   let called = false;
