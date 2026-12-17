@@ -995,6 +995,28 @@ async function nextSharedDailyStudio(env, userId, localDate, startingStudio = "p
   const ordered = STUDIO_SEQUENCE.map((_, index) => STUDIO_SEQUENCE[(Math.max(0, start) + index) % STUDIO_SEQUENCE.length]);
   return ordered.find(name => Number(approved.get(name) || 0) < SHARED_DAILY_STUDIO_LIMITS[name] && !pending.has(name)) || null;
 }
+export async function nextSharedDailySequencePosition(env, userId, startingPosition = 0) {
+  // Count every generation attempt in the rolling 24-hour window, plus any
+  // older draft still waiting for review. This prevents quota resets from
+  // flooding the Approval Center with an unreviewed backlog.
+  const rows = await env.DB.prepare(
+    "SELECT CASE WHEN job.studio='product' THEN 'product' " +
+    "WHEN job.studio='shorts' AND (json_extract(job.artifact_json,'$.output.videoMode')='long' OR task.reason LIKE '%LONG_VIDEO%') THEN 'long' " +
+    "WHEN job.studio='shorts' THEN 'shorts' END AS category,COUNT(*) AS total " +
+    "FROM user_jobs job LEFT JOIN user_scheduled_tasks task ON task.job_id=job.id AND task.user_id=job.user_id " +
+    "WHERE job.user_id=? AND job.studio IN ('product','shorts') " +
+    "AND (job.created_at >= strftime('%Y-%m-%dT%H:%M:%SZ','now','-24 hours') OR job.status='ready_for_review') " +
+    "GROUP BY category"
+  ).bind(userId).all();
+  const counts = new Map((rows.results || []).map(row => [row.category, Number(row.total || 0)]));
+  const limits = { product: 2, shorts: 1, long: 1 };
+  for (let offset = 0; offset < SEQUENCE_STEPS.length; offset++) {
+    const position = ((Number(startingPosition) || 0) + offset) % SEQUENCE_STEPS.length;
+    const step = SEQUENCE_STEPS[position];
+    if (Number(counts.get(step) || 0) < limits[step]) return position;
+  }
+  return null;
+}
 async function runSharedSequence(env) {
   const clock = localClock();
   const state = await env.DB.prepare("SELECT * FROM shared_automation_state WHERE id=1").first();
@@ -1014,6 +1036,10 @@ async function runSharedSequence(env) {
       await env.DB.prepare("UPDATE shared_automation_state SET active_task_id=NULL,active_user_id=NULL,active_studio=NULL,active_topic=NULL,updated_at=? WHERE id=1")
         .bind(now()).run();
       return { status: "recovered_missing_task" };
+    }
+    const activeSettings = await env.DB.prepare("SELECT automation_paused,emergency_stop FROM user_agent_settings WHERE user_id=?").bind(userId).first();
+    if (!activeSettings || Number(activeSettings.automation_paused || 0) !== 0 || Number(activeSettings.emergency_stop || 0) !== 0) {
+      return { status: "paused", reason: "ACCOUNT_AUTOMATION_PAUSED", taskId: task.id };
     }
     if (shouldWaitForQuotaReset(task, clock.date)) {
       return { status: "deferred", taskId: task.id, reason: "WAITING_FOR_FREE_QUOTA", resumeAfterLocalDate: clock.date };
@@ -1085,15 +1111,21 @@ async function runSharedSequence(env) {
       ).bind(task.id, userId, topic, now()).first();
       if (!lock) return { status: "busy" };
     } else {
-      const account = await env.DB.prepare(
+      const accounts = await env.DB.prepare(
         "SELECT settings.user_id FROM user_agent_settings settings " +
         "JOIN provider_credentials credentials ON credentials.user_id=settings.user_id AND credentials.provider='gemini' " +
         "WHERE settings.selected_provider='gemini' AND settings.automation_paused=0 AND settings.emergency_stop=0 " +
-        "ORDER BY CASE WHEN settings.user_id=? THEN 1 ELSE 0 END, settings.updated_at ASC LIMIT 1"
-      ).bind(state.last_user_id || "").first();
-      if (!account) return { status: "idle", reason: "NO_ACTIVE_GEMINI_ACCOUNTS" };
-      userId = account.user_id;
-      const position = sequencePosition;
+        "ORDER BY CASE WHEN settings.user_id=? THEN 1 ELSE 0 END, settings.updated_at ASC"
+      ).bind(state.last_user_id || "").all();
+      if (!(accounts.results || []).length) return { status: "idle", reason: "NO_ACTIVE_GEMINI_ACCOUNTS" };
+      let selectedAccount = null;
+      for (const candidate of accounts.results) {
+        const availablePosition = await nextSharedDailySequencePosition(env, candidate.user_id, sequencePosition);
+        if (availablePosition !== null) { selectedAccount = { user_id: candidate.user_id, position: availablePosition }; break; }
+      }
+      if (!selectedAccount) return { status: "idle", reason: "ALL_ACCOUNTS_AT_24_HOUR_GENERATION_LIMIT" };
+      userId = selectedAccount.user_id;
+      const position = selectedAccount.position;
       const sequenceStep = SEQUENCE_STEPS[position] || "product";
       studio = sequenceStep === "long" ? "shorts" : sequenceStep;
       forceLongVideo = sequenceStep === "long";
