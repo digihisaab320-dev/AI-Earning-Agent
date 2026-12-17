@@ -20,7 +20,7 @@ test("AI Horde selects only online models whose reviewed metadata allows commerc
   const selected = await chooseLicensedOnlineModel(fetchImpl);
   assert.equal(selected.name, "safe-commercial-model");
   assert.equal(selected.licenseExpression, "Apache-2.0");
-  assert.equal(selected.licenseUrl, "https://example.org/LICENSE");
+  assert.equal(selected.licenseUrl, "https://models.aihorde.net/api/model_references/v2/licensing/models/image_generation/safe-commercial-model");
   assert.equal(calls.length, 2);
 });
 
