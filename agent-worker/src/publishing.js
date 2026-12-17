@@ -268,7 +268,7 @@ async function loadGumroadIdentity(env, userId) {
 }
 async function createGumroadDraft(request, env, user) {
   const jobId = safe(request.headers.get("x-source-job-id"), 80);
-  const decodeProductHeader = value => { try { return decodeURIComponent(String(value || "")); } catch { return ""; } };
+  const decodeProductHeader = value => { try { return decodeURIComponent(String(value || "").replace(/\+/g, " ")); } catch { return ""; } };
   const productName = safe(decodeProductHeader(request.headers.get("x-product-name")), 100);
   const description = safe(decodeProductHeader(request.headers.get("x-product-description")), 5000);
   const priceMinor = Number(request.headers.get("x-product-price-minor"));
