@@ -32,6 +32,7 @@ function parseCommonsAsset(page, sceneIndex, retrievedAt) {
   const sourceUrl = String(info.descriptionurl || "").slice(0, 180);
   if (!creator || !imageUrl?.startsWith("https://") || !sourceUrl?.startsWith("https://")) return null;
   const licenseUrl = metadataValue(meta, "LicenseUrl", 100);
+  if (license.attributionRequired && !licenseUrl.startsWith("https://creativecommons.org/licenses/by/4.0")) return null;
   const title = plain(page.title, 240);
   const attributionText = [creator, title, licenseName, licenseUrl, sourceUrl]
     .filter(Boolean).join(" | ").slice(0, 360);
