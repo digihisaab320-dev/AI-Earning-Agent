@@ -129,6 +129,12 @@ class LongVideoRenderService : Service() {
         const val PREFS = "long_video_render_state"
         const val RESULT_PREFIX = "result_"
 
+        fun savedResult(context: android.content.Context, jobId: String): JSONObject? {
+            val raw = context.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE)
+                .getString(RESULT_PREFIX + jobId, null) ?: return null
+            return try { JSONObject(raw) } catch (_: Exception) { null }
+        }
+
         fun start(context: android.content.Context, jobId: String, artifact: JSONObject) {
             val intent = Intent(context, LongVideoRenderService::class.java)
                 .putExtra(EXTRA_JOB_ID, jobId)
