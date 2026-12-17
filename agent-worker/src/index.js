@@ -1005,7 +1005,7 @@ export async function nextSharedDailySequencePosition(env, userId, startingPosit
     "WHEN job.studio='shorts' THEN 'shorts' END AS category,COUNT(*) AS total " +
     "FROM user_jobs job LEFT JOIN user_scheduled_tasks task ON task.job_id=job.id AND task.user_id=job.user_id " +
     "WHERE job.user_id=? AND job.studio IN ('product','shorts') " +
-    "AND (job.created_at >= strftime('%Y-%m-%dT%H:%M:%SZ','now','-24 hours') OR job.status='ready_for_review') " +
+    "AND (job.created_at >= strftime('%Y-%m-%dT%H:%M:%SZ','now','-24 hours') OR (job.status='ready_for_review' AND COALESCE(job.review_decision,'')='')) " +
     "GROUP BY category"
   ).bind(userId).all();
   const counts = new Map((rows.results || []).map(row => [row.category, Number(row.total || 0)]));
