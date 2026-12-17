@@ -8,11 +8,13 @@ function clean(value, max = 300) {
 }
 function termsFor(brief) {
   const stop = new Set([
-    "the","and","with","from","into","over","under","wide","shot","scene","cinematic",
-    "photo","photograph","image","visual","showing","visible","camera","framing","lighting",
-    "background","foreground","documentary","realistic","beautiful","dramatic","emotional",
-    "inspiring","story","high","quality","natural","soft","warm","cool","detailed","specific",
-    "depict","depicts","show","shows","illustrate","illustrates","represent","represents"
+    "a","an","the","and","or","of","in","on","at","to","by","with","from","into","over","under","through","beside","behind","near","across","during","while","wide","shot","scene","cinematic",
+    "photo","photograph","image","visual","showing","visible","camera","framing","lighting","close","up","medium",
+    "background","foreground","documentary","realistic","beautiful","dramatic","emotional","inspiring","story",
+    "high","quality","natural","soft","warm","cool","detailed","specific","depict","depicts","show","shows",
+    "illustrate","illustrates","represent","represents","elderly","young","old","quiet","peaceful","lonely",
+    "modern","rural","urban","bright","dark","golden","gentle","happy","sad","hopeful","meaningful","powerful",
+    "early","late","sunrise","sunset","dawn","dusk","daylight","evening","morning","afternoon"
   ]);
   const words = String(brief || "").toLowerCase().match(/[\p{L}\p{N}]+/gu) || [];
   return [...new Set(words.filter(word => word.length >= 3 && !stop.has(word)))].slice(0, 5).join(" ");
