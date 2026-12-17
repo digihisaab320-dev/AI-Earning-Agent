@@ -1,6 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { requestGeminiTtsAudio } from "../src/index.js";
+import { requestGeminiTtsAudio, validateGeminiTtsLanguage } from "../src/index.js";
+
+test("allows supported English and Hindi narration but blocks unsupported Urdu without fallback", () => {
+  assert.equal(validateGeminiTtsLanguage("English"), "English");
+  assert.equal(validateGeminiTtsLanguage("Hindi"), "Hindi");
+  assert.throws(() => validateGeminiTtsLanguage("Urdu"), /NARRATION_LANGUAGE_UNSUPPORTED/);
+  assert.throws(() => validateGeminiTtsLanguage("Arabic"), /NARRATION_LANGUAGE_UNSUPPORTED/);
+});
 
 test("requests expressive Gemini 3.8 TTS audio using only the supplied account key", async () => {
   const originalFetch = globalThis.fetch;
