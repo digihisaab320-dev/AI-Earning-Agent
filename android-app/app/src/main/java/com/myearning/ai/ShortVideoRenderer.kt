@@ -132,7 +132,7 @@ class ShortVideoRenderer(context: Context, private val api: AgentApiClient) {
                 require(compressed && file.length() > 20_000L) { "Photo scene ${index + 1} could not be saved at publish quality." }
                 file
             }
-            synthesize(script, audioFile, videoFile, imageFiles, seconds, targetDurationMs, voiceLocale, language, callback)
+            synthesize(script, audioFile, videoFile, imageFiles, seconds, targetDurationMs, voiceLocale, language, artifact.optString("jobId"), output, callback)
         } catch (e: Exception) {
             callback(null, readablePreviewError(e))
         }
@@ -148,7 +148,7 @@ class ShortVideoRenderer(context: Context, private val api: AgentApiClient) {
         return raw.ifBlank { "Could not prepare a Short." }
     }
 
-    private fun synthesize(script: String, audioFile: File, videoFile: File, images: List<File>, seconds: List<Int>, targetDurationMs: Long, voiceLocale: Locale, voiceLanguage: String, callback: (File?, String) -> Unit) {
+    private fun synthesize(script: String, audioFile: File, videoFile: File, images: List<File>, seconds: List<Int>, targetDurationMs: Long, voiceLocale: Locale, voiceLanguage: String, jobId: String, outputMetadata: JSONObject, callback: (File?, String) -> Unit) {
         try {
             val audio = api.generateNarration(
                 script,
@@ -174,7 +174,7 @@ class ShortVideoRenderer(context: Context, private val api: AgentApiClient) {
                 if (file == null) {
                     videoFile.delete()
                 } else {
-                    saveResult(app, artifact.optString("jobId"), file, output)
+                    saveResult(app, jobId, file, outputMetadata)
                 }
                 callback(file, result + " Gemini 3.8 Flash TTS expressive narration with original ambient music.")
             }
