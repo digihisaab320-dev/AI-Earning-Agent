@@ -49,11 +49,12 @@ async function releaseUsage(db, reservation) {
     .bind(reservation.neurons,new Date().toISOString(),reservation.day,reservation.userId).run();
 }
 async function loadReference(env, userId, key) {
-  if (typeof key !== "string" || !key.startsWith(userId + "/") || key.includes("..") || key.startsWith("/")) {
-    throw new Error("FLUX_REFERENCE_NOT_FOUND");
-  }
+  if (typeof key !== "string" || !key.startsWith(userId + "/") || key.includes("..") || key.startsWith("/")) throw new Error("FLUX_REFERENCE_NOT_FOUND");
   const object = await env.SCENE_VISUALS_BUCKET.get(key);
   if (!object || object.customMetadata?.ownerUserId !== userId) throw new Error("FLUX_REFERENCE_NOT_FOUND");
+  const width = Number(object.customMetadata?.width || 0);
+  const height = Number(object.customMetadata?.height || 0);
+  if (!Number.isInteger(width) || !Number.isInteger(height) || width < 1 || height < 1 || width >= 512 || height >= 512) throw new Error("FLUX_REFERENCE_DIMENSIONS_INVALID");
   const mime = object.httpMetadata?.contentType || "image/png";
   if (!["image/png","image/jpeg","image/webp"].includes(mime)) throw new Error("FLUX_REFERENCE_MIME_INVALID");
   return new Blob([await object.arrayBuffer()], { type: mime });
@@ -68,22 +69,23 @@ export function estimateFluxNeurons(width, height, referenceCount = 0) {
     refs * NEURONS_PER_INPUT_TILE).toFixed(2));
 }
 
-export async function generateFluxSceneImage({ prompt, sceneIndex, userId, env, referenceAssetKeys = [] }) {
+export async function generateFluxSceneImage({ prompt, sceneIndex, userId, env, referenceAssetKeys = [], width = OUTPUT_WIDTH, height = OUTPUT_HEIGHT }) {
   if (!env?.AI || !env?.DB || !env?.SCENE_VISUALS_BUCKET) throw new Error("FLUX_IMAGE_ENGINE_NOT_CONFIGURED");
   const cleanPrompt = safePrompt(prompt);
   if (cleanPrompt.length < 20) throw new Error("FLUX_PROMPT_INVALID");
   if (!Number.isInteger(sceneIndex) || sceneIndex < 0 || sceneIndex > 11) throw new Error("FLUX_SCENE_INDEX_INVALID");
+  if (!Number.isInteger(width) || !Number.isInteger(height) || width < 256 || height < 256 || width > 1920 || height > 1920) throw new Error("FLUX_IMAGE_DIMENSIONS_INVALID");
   if (!Array.isArray(referenceAssetKeys) || referenceAssetKeys.length > MAX_REFERENCES) throw new Error("FLUX_REFERENCE_LIMIT_EXCEEDED");
   const references = [];
   for (const key of referenceAssetKeys) references.push(await loadReference(env,userId,key));
-  const estimatedNeurons = estimateFluxNeurons(OUTPUT_WIDTH,OUTPUT_HEIGHT,references.length);
+  const estimatedNeurons = estimateFluxNeurons(width,height,references.length);
   const reservation = await reserveUsage(env.DB,userId,estimatedNeurons);
   reservation.userId = userId;
   try {
     const form = new FormData();
     form.append("prompt", cleanPrompt);
-    form.append("width", String(OUTPUT_WIDTH));
-    form.append("height", String(OUTPUT_HEIGHT));
+    form.append("width", String(width));
+    form.append("height", String(height));
     form.append("guidance", "3.5");
     references.forEach((blob,index) => form.append("input_image_" + index,blob,"reference-" + index + ".png"));
     const serialized = new Response(form);
@@ -95,11 +97,11 @@ export async function generateFluxSceneImage({ prompt, sceneIndex, userId, env, 
     const key = userId + "/flux/" + crypto.randomUUID() + ".png";
     await env.SCENE_VISUALS_BUCKET.put(key,bytes,{
       httpMetadata:{contentType:mime,cacheControl:"private, max-age=31536000, immutable"},
-      customMetadata:{ownerUserId:userId,provider:"Cloudflare Workers AI",model:MODEL,sceneIndex:String(sceneIndex),generatedAt:new Date().toISOString(),estimatedNeurons:String(estimatedNeurons)}
+      customMetadata:{ownerUserId:userId,provider:"Cloudflare Workers AI",model:MODEL,sceneIndex:String(sceneIndex),generatedAt:new Date().toISOString(),estimatedNeurons:String(estimatedNeurons),width:String(width),height:String(height)}
     });
     await env.DB.prepare("UPDATE image_generation_daily_usage SET images_generated=images_generated+1,updated_at=? WHERE day_utc=? AND user_id=?")
       .bind(new Date().toISOString(),reservation.day,userId).run();
-    return {sceneIndex,provider:"FLUX.2 Klein 4B",model:MODEL,assetKey:key,imageUrl:"/v2/scene-visuals/assets/"+encodeURIComponent(key),mime,width:OUTPUT_WIDTH,height:OUTPUT_HEIGHT,estimatedNeurons,sourceUrl:"https://huggingface.co/black-forest-labs/FLUX.2-klein-4B",creator:"Black Forest Labs",assetId:key,retrievedAt:new Date().toISOString(),licenseName:"Apache-2.0",licenseVersion:"2.0",licenseUrl:"https://www.apache.org/licenses/LICENSE-2.0",commercialUse:true,modificationsAllowed:true,attributionRequired:false,attributionText:"FLUX.2 Klein 4B by Black Forest Labs | Apache-2.0 | https://www.apache.org/licenses/LICENSE-2.0",licenseVerified:true};
+    return {sceneIndex,provider:"FLUX.2 Klein 4B",model:MODEL,assetKey:key,imageUrl:"/v2/scene-visuals/assets/"+encodeURIComponent(key),mime,width,height,estimatedNeurons,sourceUrl:"https://huggingface.co/black-forest-labs/FLUX.2-klein-4B",creator:"Black Forest Labs",assetId:key,retrievedAt:new Date().toISOString(),licenseName:"Apache-2.0",licenseVersion:"2.0",licenseUrl:"https://www.apache.org/licenses/LICENSE-2.0",commercialUse:true,modificationsAllowed:true,attributionRequired:false,attributionText:"FLUX.2 Klein 4B by Black Forest Labs | Apache-2.0 | https://www.apache.org/licenses/LICENSE-2.0",licenseVerified:true};
   } catch (error) {
     await releaseUsage(env.DB,reservation).catch(()=>undefined);
     throw error;
