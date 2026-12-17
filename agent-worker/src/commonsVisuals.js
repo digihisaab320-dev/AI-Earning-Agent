@@ -26,15 +26,15 @@ function parseCommonsAsset(page, sceneIndex, retrievedAt) {
   const licenseName = metadataValue(meta, "LicenseShortName", 100);
   const license = ALLOWED_LICENSES.get(licenseName.toLowerCase());
   if (!license) return null;
-  const creator = metadataValue(meta, "Artist", 300);
+  const creator = metadataValue(meta, "Artist", 80);
   const imageDescription = metadataValue(meta, "ImageDescription", 500);
   const imageUrl = info.thumburl || info.url;
-  const sourceUrl = info.descriptionurl;
+  const sourceUrl = String(info.descriptionurl || "").slice(0, 180);
   if (!creator || !imageUrl?.startsWith("https://") || !sourceUrl?.startsWith("https://")) return null;
-  const licenseUrl = metadataValue(meta, "LicenseUrl", 300);
+  const licenseUrl = metadataValue(meta, "LicenseUrl", 100);
   const title = plain(page.title, 240);
   const attributionText = [creator, title, licenseName, licenseUrl, sourceUrl]
-    .filter(Boolean).join(" — ");
+    .filter(Boolean).join(" | ").slice(0, 360);
   return {
     sceneIndex,
     provider: "Wikimedia Commons",
