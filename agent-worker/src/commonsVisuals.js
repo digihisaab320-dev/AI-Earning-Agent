@@ -250,7 +250,8 @@ export async function searchCommonsSceneVisuals(sceneBriefs, fetchImpl = fetch, 
           const payload = await response.json();
           const pages = Array.isArray(payload?.query?.pages) ? payload.query.pages : Object.values(payload?.query?.pages || {});
           candidate = pages.map(page => parseCommonsAsset(page, sceneIndex, retrievedAt))
-            .find(asset => asset && commonsBriefMatchesAsset(sceneBriefs[sceneIndex], asset));
+            .find(asset => asset && !seen.has(asset.assetId) && !seen.has(asset.imageUrl) &&
+              commonsBriefMatchesAsset(sceneBriefs[sceneIndex], asset));
           diagnostic.commons = candidate ? "matched" : "no_relevant_asset";
         }
       } catch (error) {
