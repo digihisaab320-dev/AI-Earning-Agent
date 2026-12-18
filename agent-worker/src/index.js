@@ -492,14 +492,14 @@ function validateDigitalProduct(value, marketResearch = null) {
   const actionPattern = /^(?:open|check|confirm|verify|review|test|compare|enter|add|remove|update|save|export|import|calculate|record|complete|customize|configure|print|read|follow|ensure|validate)\b/i;
   if (qaChecklist.some(item => !actionPattern.test(item.replace(/^(?:[-*•]|\d+[.)])\s*/, "")))) throw new Error("PRODUCT_QA_CHECKLIST_NOT_ACTIONABLE");
   const checks = [
-    { id: "content_completeness", weight: 20, passed: files.length >= 2 && fileChecks.every(file => file.passed), evidence: "All deliverables passed minimum content, placeholder, repetition and format-specific checks." },
-    { id: "technical_file_validation", weight: 20, passed: fileChecks.length === files.length, evidence: "Supported extensions, MIME types, safe filenames and file-specific parsers (including quoted CSV cells) were checked." },
-    { id: "customer_usability", weight: 15, passed: instructions.length >= 100 && qaChecklist.length >= 4, evidence: "Usage instructions name every deliverable and customer QA steps begin with actionable tasks." },
-    { id: "listing_readiness", weight: 15, passed: listingDescription.length >= 180 && keywords.length >= 3, evidence: "Listing description and distinct keywords are present; unsupported sales or revenue claims still require human review." },
-    { id: "audience_problem_fit", weight: 10, passed: safeText(value.customerProblem, 1000).length >= 30 && safeText(value.audience, 500).length >= 15, evidence: "Customer problem and intended audience are explicitly identified." },
-    { id: "deliverable_diversity", weight: 8, passed: formats.size >= 2, evidence: "At least two distinct supported formats are included." },
-    { id: "search_intent_alignment", weight: 10, passed: searchIntentKeywords.length >= 4 && (researchedTerms.size === 0 || researchKeywordMatches >= 2), evidence: "Product keywords are tied to public search suggestions where available; suggestions are not search-volume data." },
-    { id: "positioning_and_differentiation", weight: 4, passed: productPositioning.length >= 40 && differentiation.length >= 50, evidence: "The product has a defined positioning and a specific customer-value distinction." },
+    { id: "content_completeness", weight: 18, passed: files.length >= 2 && fileChecks.every(file => file.passed), evidence: "All deliverables passed minimum content, placeholder, repetition and format-specific checks." },
+    { id: "technical_file_validation", weight: 18, passed: fileChecks.length === files.length, evidence: "Supported extensions, MIME types, safe filenames and file-specific parsers (including quoted CSV cells) were checked." },
+    { id: "customer_usability", weight: 14, passed: instructions.length >= 100 && qaChecklist.length >= 4, evidence: "Usage instructions name every deliverable and customer QA steps begin with actionable tasks." },
+    { id: "listing_readiness", weight: 14, passed: listingDescription.length >= 180 && keywords.length >= 3, evidence: "Listing description and distinct keywords are present; unsupported sales or revenue claims still require human review." },
+    { id: "audience_problem_fit", weight: 9, passed: safeText(value.customerProblem, 1000).length >= 30 && safeText(value.audience, 500).length >= 15, evidence: "Customer problem and intended audience are explicitly identified." },
+    { id: "deliverable_diversity", weight: 7, passed: formats.size >= 2, evidence: "At least two distinct supported formats are included." },
+    { id: "search_intent_alignment", weight: 8, passed: searchIntentKeywords.length >= 4 && (researchedTerms.size === 0 || researchKeywordMatches >= 2), evidence: "Product keywords are tied to public search suggestions where available; suggestions are not search-volume data." },
+    { id: "positioning_and_differentiation", weight: 7, passed: productPositioning.length >= 40 && differentiation.length >= 50, evidence: "The product has a defined positioning and a specific customer-value distinction." },
     { id: "originality_provenance_review", weight: 5, passed: false, status: "human_review_required", evidence: "Automated originality checks cannot guarantee non-infringement; human source and asset review is required." },
     { id: "market_research_review", weight: 5, passed: false, status: "evidence_limited", evidence: "Public discovery signals are not verified sales, conversion or purchase intent; competitor and customer review is still required." }
   ];
