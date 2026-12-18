@@ -1085,7 +1085,7 @@ export async function nextSharedDailySequencePosition(env, userId, startingPosit
   }
   return null;
 }
-async function runSharedSequence(env) {
+async function runSharedSequence(env, dependencies = {}) {
   const clock = localClock();
   const state = await env.DB.prepare("SELECT * FROM shared_automation_state WHERE id=1").first();
   const sequenceState = await env.DB.prepare("SELECT sequence_position FROM shared_automation_sequence WHERE id=1").first();
@@ -1261,7 +1261,7 @@ async function runSharedSequence(env) {
       studio = sequenceStep === "long" ? "shorts" : sequenceStep;
       forceLongVideo = sequenceStep === "long";
       let evidence;
-      try { evidence = await trendEvidence(); }
+      try { evidence = await (dependencies.trendEvidence || trendEvidence)(); }
       catch (error) { return { status: "deferred", reason: safeText(error?.message || "TREND_SOURCE_UNAVAILABLE", 180) }; }
       const topics = evidence.filter(item => ["trend_feed", "broad_research_feed", "evergreen_fallback"].includes(item.kind)).flatMap(feed => feed.topics || []);
       if (!topics.length) return { status: "deferred", reason: "NO_RESEARCH_TOPICS_AVAILABLE" };
@@ -1290,7 +1290,7 @@ async function runSharedSequence(env) {
   try {
     const job = task.job_id
       ? await retryUserJob(env, userId, task.job_id, topic, forceLongVideo)
-      : await createUserJob(env, userId, studio, "continuous_sequence", topic, { forceLongVideo });
+      : await (dependencies.createUserJob || createUserJob)(env, userId, studio, "continuous_sequence", topic, { forceLongVideo });
     if (job?.status === "ready_for_review") {
       await env.DB.prepare("UPDATE user_scheduled_tasks SET status='completed',job_id=?,error_code=NULL,finished_at=? WHERE id=? AND user_id=?")
         .bind(job.id, now(), task.id, userId).run();
