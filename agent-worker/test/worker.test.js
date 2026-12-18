@@ -1134,7 +1134,7 @@ test("Shorts preferences GET and PUT are private to the authenticated account", 
   assert.equal(defaults.preferences.durationSeconds, 30);
   assert.equal(defaults.preferences.language, "English");
   assert.equal(defaults.preferences.videoMode, "shorts");
-  assert.equal(defaults.preferences.longDurationMinutes, 5);
+  assert.equal(defaults.preferences.longDurationMinutes, 7);
 
   const put = await worker.fetch(new Request("https://agent.example/v2/shorts/preferences", {
     method: "PUT",
@@ -1147,13 +1147,13 @@ test("Shorts preferences GET and PUT are private to the authenticated account", 
   assert.equal(saved.preferences.durationSeconds, 22);
   assert.equal(saved.preferences.language, "Hindi");
   assert.equal(saved.preferences.videoMode, "long");
-  assert.equal(saved.preferences.longDurationMinutes, 8);
+  assert.equal(saved.preferences.longDurationMinutes, 7);
   assert.equal(writes.length, 2);
   const shortsWrite = writes.find(item => item.sql.includes("user_shorts_preferences"));
   const modeWrite = writes.find(item => item.sql.includes("user_youtube_video_preferences"));
   assert.equal(shortsWrite.values[0], "user-A");
   assert.deepEqual(shortsWrite.values.slice(1, 4), [22, "Hindi history mysteries explained clearly", "Hindi"]);
-  assert.deepEqual(modeWrite.values, ["user-A", "long", 8, modeWrite.values[3]]);
+  assert.deepEqual(modeWrite.values, ["user-A", "long", 7, modeWrite.values[3]]);
   assert.equal(typeof modeWrite.values[3], "string");
 });
 

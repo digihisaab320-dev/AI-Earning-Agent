@@ -17,14 +17,14 @@ const photoBrief = (index) => [
   "Wide documentary photograph of a mountain river flowing past a hydroelectric dam, misty morning light, forested slopes and water visible."
 ][index % 12];
 
-function makeDraft(minutes, sceneCount) {
-  const bounds = longVideoScriptWordBounds(minutes);
-  const wordsPerScene = Math.ceil(bounds.min / sceneCount);
+function makeDraft(sceneCount = 10, wordCount = 1300) {
+  const wordsPerScene = Math.floor(wordCount / sceneCount);
+  const remainder = wordCount - wordsPerScene * sceneCount;
   const scenes = Array.from({ length: sceneCount }, (_, index) => ({
     seconds: 20 + index,
     caption: "Chapter " + (index + 1),
     visualBrief: photoBrief(index),
-    voiceover: Array.from({ length: wordsPerScene }, (_, word) => "narration" + word).join(" ")
+    voiceover: Array.from({ length: wordsPerScene + (index < remainder ? 1 : 0) }, (_, word) => "narration" + word).join(" ")
   }));
   return {
     title: "A useful original explainer",
@@ -34,32 +34,32 @@ function makeDraft(minutes, sceneCount) {
   };
 }
 
-for (const [minutes, count] of [[5, 8], [10, 12]]) {
-  test(minutes + "-minute long video normalizes narration and scene timings", () => {
-    const result = normalizeLongVideoOutput(makeDraft(minutes, count), minutes);
+test("long video uses one fixed word target and internal 420-second scene baseline", () => {
+  assert.deepEqual(longVideoScriptWordBounds(5), { min: 1200, max: 1400, target: 1300 });
+  assert.deepEqual(longVideoScriptWordBounds(10), { min: 1200, max: 1400, target: 1300 });
+  for (const sceneCount of [8, 10, 12]) {
+    const result = normalizeLongVideoOutput(makeDraft(sceneCount), 7);
     assert.equal(result.format, "youtube_long");
-    assert.equal(result.scenes.length, count);
-    assert.equal(result.scenes.reduce((sum, scene) => sum + scene.seconds, 0), minutes * 60);
+    assert.equal(result.scenes.length, sceneCount);
+    assert.equal(result.scenes.reduce((sum, scene) => sum + scene.seconds, 0), 420);
     assert.ok(result.scenes.every(scene => scene.seconds >= 10));
     assert.ok(result.script.includes(result.scenes[0].voiceover));
     assert.equal(result.chapters.length, 4);
     const words = result.script.trim().split(/\s+/).filter(Boolean).length;
-    const bounds = longVideoScriptWordBounds(minutes);
-    assert.ok(words >= bounds.min && words <= bounds.max);
+    assert.ok(words >= 1200 && words <= 1400);
     assert.ok(result.hashtags.length >= 3);
-  });
-}
-
-test("long video rejects missing scene narration instead of fabricating content", () => {
-  const draft = makeDraft(5, 8);
-  draft.scenes[2].voiceover = "";
-  assert.throws(() => normalizeLongVideoOutput(draft, 5), /LONG_VIDEO_OUTPUT_INCOMPLETE_OR_INVALID_DURATION/);
+  }
 });
 
-test("long video rejects narration outside the requested duration range", () => {
-  const draft = makeDraft(5, 8);
-  draft.scenes = draft.scenes.map(scene => ({ ...scene, voiceover: "too few words ".repeat(20) }));
-  assert.throws(() => normalizeLongVideoOutput(draft, 5), /LONG_VIDEO_OUTPUT_INCOMPLETE_OR_INVALID_DURATION/);
+test("long video rejects missing scene narration instead of fabricating content", () => {
+  const draft = makeDraft();
+  draft.scenes[2].voiceover = "";
+  assert.throws(() => normalizeLongVideoOutput(draft, 7), /LONG_VIDEO_OUTPUT_INCOMPLETE_OR_INVALID_DURATION/);
+});
+
+test("long video rejects 773-word narration and requires automatic expansion", () => {
+  const draft = makeDraft(10, 773);
+  assert.throws(() => normalizeLongVideoOutput(draft, 7), /narration_words_773_expected_1200_to_1400/);
 });
 
 test("saved YouTube video preference cannot change a scheduled Shorts task type", () => {

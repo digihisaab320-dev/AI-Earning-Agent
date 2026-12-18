@@ -181,7 +181,7 @@ test("Shorts preferences accept only free-TTS-supported languages and durations 
   }), {
     videoMode: "shorts",
     durationSeconds: 24,
-    longDurationMinutes: 5,
+    longDurationMinutes: 7,
     categoryDescription: "Hindi science facts for curious learners",
     language: "Hindi"
   });
@@ -189,7 +189,7 @@ test("Shorts preferences accept only free-TTS-supported languages and durations 
   assert.throws(() => normalizeShortsPreferences({ durationSeconds: 40, categoryDescription: "Science facts", language: "English" }), /SHORTS_DURATION_MUST_BE_5_TO_39_SECONDS/);
   assert.throws(() => normalizeShortsPreferences({ durationSeconds: 20, categoryDescription: "Science facts", language: "Arabic" }), /SHORTS_LANGUAGE_NOT_SUPPORTED/);
   assert.throws(() => normalizeShortsPreferences({ durationSeconds: 20, categoryDescription: "x", language: "Hindi" }), /SHORTS_CATEGORY_DESCRIPTION_REQUIRED/);
-  assert.throws(() => normalizeShortsPreferences({ durationSeconds: 20, longDurationMinutes: 11, categoryDescription: "Science facts", language: "English" }), /LONG_VIDEO_DURATION_MUST_BE_5_TO_10_MINUTES/);
+  assert.equal(normalizeShortsPreferences({ durationSeconds: 20, longDurationMinutes: 11, categoryDescription: "Science facts", language: "English" }).longDurationMinutes, 7);
   assert.throws(() => normalizeShortsPreferences({ durationSeconds: 20, videoMode: "live", categoryDescription: "Science facts", language: "English" }), /YOUTUBE_VIDEO_MODE_INVALID/);
 });
 
@@ -231,26 +231,25 @@ test("Shorts narration word limits scale with the selected duration", () => {
 });
 
 
-test("long-form YouTube preferences are account-scoped, bounded to 5–10 minutes and preserve Shorts defaults", () => {
+test("long-form YouTube preferences use automatic duration and preserve Shorts defaults", () => {
   assert.deepEqual(normalizeShortsPreferences({
     videoMode: "long", durationSeconds: 30, longDurationMinutes: 8,
     categoryDescription: "Educational explainers for beginners", language: "English"
   }), {
-    videoMode: "long", durationSeconds: 30, longDurationMinutes: 8,
+    videoMode: "long", durationSeconds: 30, longDurationMinutes: 7,
     categoryDescription: "Educational explainers for beginners", language: "English"
   });
-  assert.deepEqual(longVideoScriptWordBounds(5), { min: 810, max: 960 });
-  assert.deepEqual(longVideoScriptWordBounds(10), { min: 1620, max: 1920 });
-  assert.throws(() => longVideoScriptWordBounds(4), /LONG_VIDEO_DURATION_MUST_BE_5_TO_10_MINUTES/);
+  assert.deepEqual(longVideoScriptWordBounds(5), { min: 1200, max: 1400, target: 1300 });
+  assert.deepEqual(longVideoScriptWordBounds(10), { min: 1200, max: 1400, target: 1300 });
 });
 
 test("long-form YouTube drafts require a full narrated 16:9 scene plan, chapters and matching script", () => {
-  const preferences = { videoMode: "long", durationSeconds: 30, longDurationMinutes: 5, categoryDescription: "Science explainers", language: "English" };
-  const sceneText = words(85);
+  const preferences = { videoMode: "long", durationSeconds: 30, longDurationMinutes: 7, categoryDescription: "Science explainers", language: "English" };
+  const sceneText = words(130);
   const draft = {
     format: "youtube_long",
     title: "How the human brain learns",
-    summary: "A researched five-minute explainer.",
+    summary: "An automatically timed long-form explainer.",
     topic: "Learning and memory",
     script: Array(10).fill(sceneText).join(" "),
     description: "An educational video about learning and memory.",
@@ -259,7 +258,7 @@ test("long-form YouTube drafts require a full narrated 16:9 scene plan, chapters
     thumbnailBrief: "A bright split-screen brain and book illustration.",
     chapters: Array.from({ length: 5 }, (_, i) => ({ title: "Chapter " + i, startSeconds: i * 60 })),
     scenes: Array.from({ length: 10 }, (_, i) => ({
-      seconds: 30, visualBrief: photoBrief(i), caption: "Chapter point " + i, voiceover: sceneText
+      seconds: 42, visualBrief: photoBrief(i), caption: "Chapter point " + i, voiceover: sceneText
     }))
   };
   assert.throws(() => validateOutput("shorts", draft, preferences), /SHORTS_OUTPUT_INCOMPLETE_OR_INVALID_DURATION/);
@@ -268,9 +267,9 @@ test("long-form YouTube drafts require a full narrated 16:9 scene plan, chapters
   noNarration.scenes[0].voiceover = "too short";
   assert.throws(() => validateOutput("shorts", noNarration, preferences, "", true), /LONG_VIDEO_OUTPUT_INCOMPLETE_OR_INVALID_DURATION/);
   const wrongSceneTiming = structuredClone(draft);
-  wrongSceneTiming.scenes[9].seconds = 29;
+  wrongSceneTiming.scenes[9].seconds = 41;
   const normalizedTiming = validateOutput("shorts", wrongSceneTiming, preferences, "", true);
-  assert.equal(normalizedTiming.scenes.reduce((sum, scene) => sum + scene.seconds, 0), 300);
+  assert.equal(normalizedTiming.scenes.reduce((sum, scene) => sum + scene.seconds, 0), 420);
   const missingChapter = structuredClone(draft);
   missingChapter.chapters = [];
   assert.equal(validateOutput("shorts", missingChapter, preferences, "", true).chapters.length, 4);

@@ -46,7 +46,7 @@ class LongVideoRenderer(context: Context, private val api: AgentApiClient) {
             val dir = File(app.getExternalFilesDir(Environment.DIRECTORY_MOVIES) ?: app.filesDir, "MyEarningLongVideos").apply { mkdirs() }
             val suffix = artifact.optString("jobId").filter { it.isLetterOrDigit() || it == '-' }.take(16).ifBlank { System.currentTimeMillis().toString() }
             val video = File(dir, "MyEarning_Long_Cinematic_" + suffix + ".mp4")
-            if (video.exists() && verify(video, target) && out.optJSONArray("mediaAssets")?.length() == data.size &&
+            if (video.exists() && verify(video) && out.optJSONArray("mediaAssets")?.length() == data.size &&
                 out.optString("description").contains("Visual credits (")) {
                 callback(video, "Verified 16:9 long-form MP4 with Gemini narration and licensed photographic scenes.")
                 return
@@ -242,7 +242,7 @@ class LongVideoRenderer(context: Context, private val api: AgentApiClient) {
                     )
                     .addListener(object : Transformer.Listener {
                         override fun onCompleted(composition: Composition, result: ExportResult) {
-                            if (verify(output, target)) {
+                            if (verify(output)) {
                                 done(output, "Verified landscape MP4 with Gemini narration, scene captions and " + images.size + " distinct licensed photographs.")
                             } else {
                                 output.delete()
@@ -264,7 +264,7 @@ class LongVideoRenderer(context: Context, private val api: AgentApiClient) {
         }
     }
 
-    private fun verify(file: File, target: Long): Boolean = try {
+    private fun verify(file: File): Boolean = try {
         if (!file.isFile || file.length() < 300_000L) false else {
             val r = MediaMetadataRetriever()
             try {
@@ -275,7 +275,7 @@ class LongVideoRenderer(context: Context, private val api: AgentApiClient) {
                 val width = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
                 val height = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
                 val aspectRatio = if (height > 0) width.toDouble() / height.toDouble() else 0.0
-                duration in (target - 1500L)..(target + 1500L) && audio && video &&
+                duration in 300_000L..600_000L && audio && video &&
                     aspectRatio in 1.75..1.82 && width >= 1280 && height >= 720
             } finally { r.release() }
         }

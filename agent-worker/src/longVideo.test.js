@@ -21,7 +21,7 @@ const photoBrief = (index) => {
     " with soft directional lighting, medium camera framing, and detailed real-world background visible.";
 };
 
-function makeLongVideo({ sceneCount = 8, wordsPerScene = 105, seconds = 1 } = {}) {
+function makeLongVideo({ sceneCount = 8, wordsPerScene = 163, seconds = 1 } = {}) {
   return {
     title: "How everyday technology works",
     summary: "A practical explanation of familiar technology.",
@@ -34,15 +34,15 @@ function makeLongVideo({ sceneCount = 8, wordsPerScene = 105, seconds = 1 } = {}
   };
 }
 
-test("normalizes long-video scene durations to the selected target", () => {
+test("normalizes long-video scene timing placeholders independently of actual narration duration", () => {
   const output = normalizeLongVideoOutput(makeLongVideo(), 5);
   assert.equal(output.format, "youtube_long");
   assert.equal(output.scenes.length, 8);
-  assert.equal(output.scenes.reduce((sum, scene) => sum + scene.seconds, 0), 300);
+  assert.equal(output.scenes.reduce((sum, scene) => sum + scene.seconds, 0), 420);
   assert.ok(output.scenes.every(scene => Number.isInteger(scene.seconds) && scene.seconds >= 10));
   assert.equal(output.chapters.length, 4);
   assert.equal(output.hashtags.length, 3);
-  assert.equal(output.script.split(/\s+/).filter(Boolean).length, 840);
+  assert.equal(output.script.split(/\s+/).filter(Boolean).length, 1304);
 });
 
 test("reports an actionable scene-count diagnostic", () => {
@@ -55,7 +55,7 @@ test("reports an actionable scene-count diagnostic", () => {
 test("reports narration word-count diagnostics instead of a generic duration error", () => {
   assert.throws(
     () => normalizeLongVideoOutput(makeLongVideo({ wordsPerScene: 20 }), 5),
-    /LONG_VIDEO_OUTPUT_INCOMPLETE_OR_INVALID_DURATION:narration_words_160_expected_810_to_960/
+    /LONG_VIDEO_OUTPUT_INCOMPLETE_OR_INVALID_DURATION:narration_words_160_expected_1200_to_1400/
   );
 });
 
@@ -72,15 +72,15 @@ test("calculates concrete per-scene narration targets for a short long-video dra
   assert.deepEqual(longVideoRepairTargets(6, 8, 516), {
     sceneCount: 8,
     currentWords: 516,
-    minimumWords: 972,
-    maximumWords: 1152,
-    additionalWordsRequired: 456,
-    minimumWordsPerScene: 122,
-    targetWordsPerScene: 133
+    minimumWords: 1200,
+    maximumWords: 1400,
+    additionalWordsRequired: 684,
+    minimumWordsPerScene: 150,
+    targetWordsPerScene: 163
   });
 });
 
 test("uses TTS-safe narration word bounds for 5- and 10-minute videos", () => {
-  assert.deepEqual(longVideoScriptWordBounds(5), { min: 810, max: 960 });
-  assert.deepEqual(longVideoScriptWordBounds(10), { min: 1620, max: 1920 });
+  assert.deepEqual(longVideoScriptWordBounds(5), { min: 1200, max: 1400, target: 1300 });
+  assert.deepEqual(longVideoScriptWordBounds(10), { min: 1200, max: 1400, target: 1300 });
 });

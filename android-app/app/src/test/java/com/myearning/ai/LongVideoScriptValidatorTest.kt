@@ -5,19 +5,22 @@ import org.junit.Assert.assertThrows
 import org.junit.Test
 
 class LongVideoScriptValidatorTest {
-    @Test fun acceptsSixMinuteNarrationFromSceneVoiceovers() {
-        val scenes = List(10) { index -> List(100) { "scene${index}word" }.joinToString(" ") }
-        assertEquals(1000, LongVideoScriptValidator.validate(scenes, 360_000L))
+    @Test fun acceptsFixedTargetFromSceneVoiceovers() {
+        val scenes = List(10) { index -> List(130) { "scene${index}word" }.joinToString(" ") }
+        assertEquals(1300, LongVideoScriptValidator.validate(scenes, 420_000L))
     }
 
-    @Test fun rejectsNarrationBelowTargetWithUsefulDiagnostics() {
-        val scenes = List(10) { List(90) { "word" }.joinToString(" ") }
-        val error = assertThrows(IllegalArgumentException::class.java) { LongVideoScriptValidator.validate(scenes, 360_000L) }
-        assertEquals(true, error.message!!.contains("900 words; expected 972–1152"))
+    @Test fun rejectsTheReported773WordFailureWithFixedTargetDiagnostics() {
+        val scenes = List(10) { index -> List(if (index < 3) 78 else 77) { "word" }.joinToString(" ") }
+        val error = assertThrows(IllegalArgumentException::class.java) { LongVideoScriptValidator.validate(scenes, 420_000L) }
+        assertEquals(true, error.message!!.contains("773 words; expected 1200–1400"))
     }
 
-    @Test fun matchesWorkerBoundsAtFiveAndTenMinutes() {
-        assertEquals(810, LongVideoScriptValidator.validate(listOf(List(810) { "word" }.joinToString(" ")), 300_000L))
-        assertEquals(1920, LongVideoScriptValidator.validate(listOf(List(1920) { "word" }.joinToString(" ")), 600_000L))
+    @Test fun acceptsBothWordCountBoundariesAndRejectsOutOfRangeAudio() {
+        assertEquals(1200, LongVideoScriptValidator.validate(listOf(List(1200) { "word" }.joinToString(" ")), 300_000L))
+        assertEquals(1400, LongVideoScriptValidator.validate(listOf(List(1400) { "word" }.joinToString(" ")), 600_000L))
+        assertThrows(IllegalArgumentException::class.java) {
+            LongVideoScriptValidator.validate(listOf(List(1300) { "word" }.joinToString(" ")), 601_000L)
+        }
     }
 }
