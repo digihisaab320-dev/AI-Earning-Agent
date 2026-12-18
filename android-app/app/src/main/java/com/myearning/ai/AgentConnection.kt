@@ -18,6 +18,11 @@ import javax.crypto.spec.GCMParameterSpec
 
 internal fun missingSceneVisualIndexes(visuals: List<JSONObject?>): List<Int> = visuals.indices.filter { visuals[it] == null }
 
+internal fun sceneVisualFailureSummary(failures: Map<Int, String>, limit: Int = 6): String =
+    failures.toSortedMap().entries.take(limit).joinToString(" | ") { (index, reason) ->
+        "Scene ${index + 1}: ${reason.replace(Regex("\\s+"), " ").take(220)}"
+    }
+
 internal fun sceneVisualRetryDelaySeconds(message: String): Int? {
     val normalized = message.uppercase()
     if (!normalized.contains("PIXABAY_RATE_LIMITED") &&
@@ -194,19 +199,29 @@ class AgentApiClient(private val store: AgentConnectionStore) {
         } else emptyList()
         val generated = arrayOfNulls<JSONObject>(briefs.size)
         val missing = mutableListOf<Int>()
-        val pool = java.util.concurrent.Executors.newFixedThreadPool(minOf(4, briefs.size))
+        val sceneFailures = java.util.concurrent.ConcurrentHashMap<Int, String>()
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(minOf(2, briefs.size))
         try {
             val tasks = briefs.mapIndexed { index, brief ->
                 java.util.concurrent.Callable {
                     index to try {
                         val scenePrompt = if (!characterDescription.isNullOrBlank()) "Recurring protagonist identity: " + characterDescription.trim() + ". If a character reference image is supplied, match it; otherwise follow this identity description. " + brief.trim() else brief.trim()
                         generateSceneVisual(scenePrompt, index, referenceKeys)
-                    } catch (_: Exception) { null }
+                    } catch (error: Exception) {
+                        sceneFailures[index] = error.cause?.message ?: error.message ?: error.javaClass.simpleName
+                        null
+                    }
                 }
             }
             val futures = pool.invokeAll(tasks, 13L, java.util.concurrent.TimeUnit.MINUTES)
             futures.forEachIndexed { index, future ->
-                val visual = try { if (future.isCancelled) null else future.get().second } catch (_: Exception) { null }
+                val visual = try {
+                    if (future.isCancelled) { sceneFailures[index] = "SCENE_GENERATION_TIMEOUT_13_MIN"; null }
+                    else future.get().second
+                } catch (error: Exception) {
+                    sceneFailures[index] = error.cause?.message ?: error.message ?: error.javaClass.simpleName
+                    null
+                }
                 if (visual == null) missing += index else generated[index] = visual
             }
         } finally {
@@ -263,13 +278,23 @@ class AgentApiClient(private val store: AgentConnectionStore) {
                                         briefs[index].trim()
                                 } else briefs[index].trim()
                                 generateSceneVisual(scenePrompt, index, referenceKeys)
-                            } catch (_: Exception) { null }
+                            } catch (error: Exception) {
+                                sceneFailures[index] = error.cause?.message ?: error.message ?: error.javaClass.simpleName
+                                null
+                            }
                         }
                     }
                     val retryFutures = retryPool.invokeAll(retryTasks, 13L, java.util.concurrent.TimeUnit.MINUTES)
                     retryFutures.forEachIndexed { retryIndex, future ->
-                        val result = try { if (future.isCancelled) null else future.get().second } catch (_: Exception) { null }
-                        if (result != null) generated[remaining[retryIndex]] = result
+                        val sceneIndex = remaining[retryIndex]
+                        val result = try {
+                            if (future.isCancelled) { sceneFailures[sceneIndex] = "SCENE_RETRY_TIMEOUT_13_MIN"; null }
+                            else future.get().second
+                        } catch (error: Exception) {
+                            sceneFailures[sceneIndex] = error.cause?.message ?: error.message ?: error.javaClass.simpleName
+                            null
+                        }
+                        if (result != null) { generated[sceneIndex] = result; sceneFailures.remove(sceneIndex) }
                     }
                 } finally {
                     retryPool.shutdownNow()
@@ -280,7 +305,8 @@ class AgentApiClient(private val store: AgentConnectionStore) {
         val stillMissing = missingSceneVisualIndexes(generated.toList())
         require(stillMissing.isEmpty()) {
             "SCENE_VISUAL_UNAVAILABLE: scenes ${stillMissing.joinToString { (it + 1).toString() }}; free FLUX and AI Horde retry plus licensed stock fallback could not supply every scene." +
-                if (stockFailure.isNotBlank()) " Provider diagnostics: ${stockFailure.take(900)}" else ""
+                (sceneVisualFailureSummary(sceneFailures.filterKeys { it in stillMissing }).takeIf { it.isNotBlank() }?.let { " Generation diagnostics: $it" } ?: "") +
+                if (stockFailure.isNotBlank()) " Stock diagnostics: ${stockFailure.take(650)}" else ""
         }
         generated.forEach { asset -> assets.put(asset!!) }
         return JSONObject()
