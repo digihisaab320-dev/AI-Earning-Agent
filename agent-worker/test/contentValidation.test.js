@@ -52,6 +52,10 @@ function productDraft() {
     title: "Weekly Planner Kit", summary: "A practical planning kit.",
     customerProblem: "Busy people need a clear weekly planning system to organize priorities and track their next actions.",
     audience: "Busy individuals and independent learners",
+    productPositioning: "A lightweight weekly planning system for busy people who need a repeatable routine.",
+    differentiation: "Pairs a short planning guide with a structured tracker and a weekly review workflow so the customer can start immediately without a complex app.",
+    marketResearchSummary: "Search suggestions are used to ground related planning phrases. These public suggestions are discovery signals only and do not establish search volume, sales or purchase intent.",
+    searchIntentKeywords: ["weekly planner template", "weekly task tracker", "simple productivity checklist", "weekly planning for beginners"],
     files: [{ name: "planner.md", mime: "text/markdown", content: markdown }, { name: "tracker.csv", mime: "text/csv", content: csv }],
     instructions: "Open planner.md and write your weekly priorities in the Plan section. Add each task to tracker.csv, set its date and priority, then update the status as you work. Review unfinished tasks at the end of the week.",
     listingDescription: "A simple weekly planning kit for busy people who want to organize priorities and follow through. Includes a Markdown planning worksheet and a structured CSV task tracker with date, priority, task, status and notes columns. Edit the files with any text editor or spreadsheet app.",
@@ -124,7 +128,16 @@ test("accepts digital products with two distinct formats and validated files", (
   assert.equal(result.files.length, 2);
   assert.deepEqual(result.productQuality.distinctFormats, ["md", "csv"]);
   assert.equal(result.productQuality.fileChecks.every(file => file.passed), true);
+  assert.equal(result.productQuality.score, 90);
 });
+test("digital product search phrases must be grounded in available autocomplete evidence", () => {
+  const draft = productDraft();
+  const weakEvidence = { searchIntent: { suggestions: ["budget calculator", "expense organizer"] } };
+  assert.throws(() => validateOutput("product", draft, null, "", false, weakEvidence), /PRODUCT_SEARCH_INTENT_NOT_GROUNDED/);
+  const matchingEvidence = { searchIntent: { suggestions: ["weekly planner template", "weekly task tracker"] } };
+  assert.equal(validateOutput("product", draft, null, "", false, matchingEvidence).productQuality.researchKeywordMatches, 2);
+});
+
 test("digital product validation rejects placeholders, vague QA and instructions that omit a deliverable", () => {
   const placeholder = productDraft();
   placeholder.files[0].content += "\n\nTODO: insert content here.";
