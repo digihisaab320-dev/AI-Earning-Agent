@@ -32,3 +32,13 @@ test("product market research collects autocomplete, marketplace and discussion 
   assert.match(result.scoreMeaning, /not search volume, sales, conversion/);
   assert.equal(result.recommendedDecision, "research_informed_concept_requires_human_review");
 });
+
+test("product market research degrades safely when public sources are unavailable", async (t) => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => { throw new Error("network unavailable"); };
+  t.after(() => { globalThis.fetch = originalFetch; });
+  const result = await collectProductMarketResearch("simple home inventory");
+  assert.equal(result.confidence, "weak_or_unavailable");
+  assert.equal(result.recommendedDecision, "evergreen_fallback_requires_human_review");
+  assert.ok(result.researchLimitations.length >= 3);
+});
