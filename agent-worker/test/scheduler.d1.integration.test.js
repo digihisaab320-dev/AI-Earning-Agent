@@ -1,0 +1,126 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync, readdirSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { dirname, join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { runSharedSequence } from "../src/index.js";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const workerRoot = dirname(here);
+
+function createSqliteD1() {
+  const db = new DatabaseSync(":memory:");
+  db.exec(readFileSync(join(workerRoot, "schema.sql"), "utf8"));
+  const migrations = readdirSync(join(workerRoot, "migrations"))
+    .filter(name => /^\d+.*\.sql$/.test(name)).sort();
+  for (const migration of migrations) {
+    db.exec(readFileSync(join(workerRoot, "migrations", migration), "utf8"));
+  }
+  const DB = {
+    prepare(sql) {
+      let values = [];
+      return {
+        bind(...args) { values = args; return this; },
+        async first() { return db.prepare(sql).get(...values) ?? null; },
+        async all() { return { results: db.prepare(sql).all(...values) }; },
+        async run() {
+          const result = db.prepare(sql).run(...values);
+          return { meta: { changes: Number(result.changes || 0), last_row_id: Number(result.lastInsertRowid || 0) } };
+        }
+      };
+    }
+  };
+  return { db, DB };
+}
+
+function seedAccounts(db, accounts) {
+  for (const userId of accounts) {
+    db.prepare("INSERT INTO users(id,email,password_hash,password_salt,created_at) VALUES(?,?,?,?,?)")
+      .run(userId, userId + "@example.test", "test-hash", "test-salt", new Date().toISOString());
+    db.prepare("INSERT INTO user_agent_settings(user_id,automation_paused,emergency_stop,selected_provider,updated_at) VALUES(?,0,0,'gemini',?)")
+      .run(userId, new Date().toISOString());
+    db.prepare("INSERT INTO provider_credentials(user_id,provider,encrypted_api_key,updated_at) VALUES(?,'gemini','test-encrypted-key',?)")
+      .run(userId, new Date().toISOString());
+  }
+}
+
+function generationDependencies(accounts, observed, options = {}) {
+  let topicNumber = 0;
+  return {
+    trendEvidence: async () => {
+      if (options.trendBarrier) await options.trendBarrier();
+      topicNumber++;
+      return [{ kind: "evergreen_fallback", topics: ["SQLite integration topic " + topicNumber] }];
+    },
+    createUserJob: async (_env, userId, studio, _trigger, _topic, generationOptions) => {
+      observed.push({ userId, studio, long: generationOptions.forceLongVideo === true });
+      if (options.generationBarrier) await options.generationBarrier();
+      if (!accounts.includes(userId)) throw new Error("unexpected account selected");
+      return { id: "sqlite-job-" + observed.length, status: "ready_for_review" };
+    }
+  };
+}
+
+test("SQLite/D1 integration: twelve real SQL-backed scheduler turns rotate three accounts in four-task batches", async () => {
+  const accounts = ["account-A", "account-B", "account-C"];
+  const { db, DB } = createSqliteD1();
+  seedAccounts(db, accounts);
+  const observed = [];
+  const env = { DB };
+
+  for (let turn = 0; turn < 12; turn++) {
+    const result = await runSharedSequence(env, generationDependencies(accounts, observed));
+    assert.equal(result.status, "completed", "scheduler turn " + (turn + 1));
+  }
+
+  assert.deepEqual(observed.map(item => item.userId), [
+    "account-A", "account-A", "account-A", "account-A",
+    "account-B", "account-B", "account-B", "account-B",
+    "account-C", "account-C", "account-C", "account-C"
+  ]);
+  for (const account of accounts) {
+    const rows = db.prepare("SELECT studio,reason,status FROM user_scheduled_tasks WHERE user_id=? ORDER BY created_at,id").all(account);
+    assert.equal(rows.length, 4);
+    assert.deepEqual(rows.map(row => row.studio), ["product", "product", "shorts", "shorts"]);
+    assert.deepEqual(rows.map(row => row.status), ["completed", "completed", "completed", "completed"]);
+    assert.equal(rows.filter(row => row.reason.endsWith(":LONG_VIDEO")).length, 1);
+  }
+  const state = db.prepare("SELECT * FROM shared_automation_state WHERE id=1").get();
+  assert.equal(state.active_task_id, null);
+  assert.equal(state.batch_user_id, null);
+  assert.equal(state.batch_completed_count, 0);
+  assert.equal(db.prepare("SELECT COUNT(*) AS count FROM user_scheduled_tasks WHERE status='running'").get().count, 0);
+  db.close();
+});
+
+test("SQLite/D1 integration: overlapping scheduler invocations cannot both acquire the global heavy-task lock", async () => {
+  const accounts = ["account-A", "account-B", "account-C"];
+  const { db, DB } = createSqliteD1();
+  seedAccounts(db, accounts);
+  let arrivals = 0;
+  let releaseBarrier;
+  const barrier = new Promise(resolve => { releaseBarrier = resolve; });
+  const trendBarrier = async () => {
+    arrivals++;
+    if (arrivals === 2) releaseBarrier();
+    await barrier;
+  };
+  const observed = [];
+  const dependencies = generationDependencies(accounts, observed, { trendBarrier });
+  const env = { DB };
+
+  const results = await Promise.all([
+    runSharedSequence(env, dependencies),
+    runSharedSequence(env, dependencies)
+  ]);
+
+  assert.equal(arrivals, 2, "both Cron-like invocations reached the same pre-lock point");
+  assert.equal(results.filter(result => result.status === "completed").length, 1);
+  assert.equal(results.filter(result => result.status === "busy").length, 1);
+  assert.equal(observed.length, 1, "only the lock owner may start heavy generation");
+  assert.equal(db.prepare("SELECT COUNT(*) AS count FROM user_scheduled_tasks WHERE status='completed'").get().count, 1);
+  assert.equal(db.prepare("SELECT COUNT(*) AS count FROM user_scheduled_tasks WHERE status='queued'").get().count, 0);
+  assert.equal(db.prepare("SELECT active_task_id FROM shared_automation_state WHERE id=1").get().active_task_id, null);
+  db.close();
+});
