@@ -66,7 +66,13 @@ jobs:
           npx --yes wrangler@4 d1 execute myearning-agent --remote --file=migrations/0014_sequential_studios_and_monthly_ebooks.sql
           npx --yes wrangler@4 d1 execute myearning-agent --remote --file=migrations/0015_gumroad_draft_account_identity.sql
           npx --yes wrangler@4 d1 execute myearning-agent --remote --file=migrations/0016_horde_image_generation.sql
-          npx --yes wrangler@4 d1 execute myearning-agent --remote --file=migrations/0017_fair_account_batch_rotation.sql
+          # This migration adds columns, so guard it: this workflow replays the
+          # historical idempotent schema files on every manual deployment.
+          if ! npx --yes wrangler@4 d1 execute myearning-agent --remote --command "SELECT batch_user_id,batch_completed_count FROM shared_automation_state LIMIT 0" >/dev/null 2>&1; then
+            npx --yes wrangler@4 d1 execute myearning-agent --remote --file=migrations/0017_fair_account_batch_rotation.sql
+          else
+            echo "Fair account batch migration already applied."
+          fi
 
           if [ -n "${TWELVE_DATA_API_KEY:-}" ] && [ -n "${XAU_PERSONAL_USER_ID:-}" ]; then
             printf '%s' "$TWELVE_DATA_API_KEY" | npx --yes wrangler@4 secret put TWELVE_DATA_API_KEY
