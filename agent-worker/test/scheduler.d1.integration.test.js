@@ -46,12 +46,10 @@ function seedAccounts(db, accounts) {
 }
 
 function generationDependencies(accounts, observed, options = {}) {
-  let topicNumber = 0;
   return {
     trendEvidence: async () => {
       if (options.trendBarrier) await options.trendBarrier();
-      topicNumber++;
-      return [{ kind: "evergreen_fallback", topics: ["SQLite integration topic " + topicNumber] }];
+      return [{ kind: "evergreen_fallback", topics: ["same repeated research topic"] }];
     },
     createUserJob: async (env, userId, studio, _trigger, _topic, generationOptions) => {
       observed.push({ userId, studio, long: generationOptions.forceLongVideo === true });
