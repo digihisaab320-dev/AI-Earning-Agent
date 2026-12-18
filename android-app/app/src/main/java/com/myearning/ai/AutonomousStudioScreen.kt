@@ -56,7 +56,6 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
     var publishPrivacy by remember { mutableStateOf("private") }
     var shortsDuration by remember { mutableStateOf(30) }
     val youtubeVideoMode = "shorts"
-    var longVideoDurationMinutes by remember { mutableStateOf(5) }
     var shortsCategory by remember { mutableStateOf("Educational facts, science, history and technology explained simply.") }
     var shortsLanguage by remember { mutableStateOf("English") }
     var shortsLanguageExpanded by remember { mutableStateOf(false) }
@@ -93,8 +92,6 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
                         val savedAssets = saved?.optJSONArray("mediaAssets")
                         val sceneArray = output.optJSONArray("scenes")
                         val expectedScenes = sceneArray?.length() ?: 0
-                        val expectedDurationMs = if (sceneArray == null) 0L else
-                            (0 until sceneArray.length()).sumOf { sceneArray.optJSONObject(it)?.optInt("seconds", 0)?.toLong() ?: 0L } * 1000L
                         val savedMediaValid = try {
                             android.media.MediaMetadataRetriever().run {
                                 try {
@@ -102,8 +99,7 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
                                     val duration = extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
                                     val hasVideo = extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_HAS_VIDEO) == "yes"
                                     val hasAudio = extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO) == "yes"
-                                    hasVideo && hasAudio && duration in 300_000L..600_000L &&
-                                        duration >= expectedDurationMs * 88L / 100L && duration <= expectedDurationMs * 112L / 100L
+                                    hasVideo && hasAudio && duration in 300_000L..600_000L
                                 } finally { release() }
                             }
                         } catch (_: Exception) { false }
@@ -189,7 +185,6 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
                     shortsCategory = prefs.optString("categoryDescription", "Educational facts, science, history and technology explained simply.")
                     shortsLanguage = prefs.optString("language", "English")
                     
-                    longVideoDurationMinutes = prefs.optInt("longDurationMinutes", 5).coerceIn(5, 10)
                     shortsPreferencesSaved = shortsPrefs.optBoolean("saved", false)
                 }
                 scheduleInfo = schedule
@@ -207,11 +202,11 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
         savingShortsPreferences = true
         executor.execute {
             try {
-                val response = api.saveShortsPreferences(shortsDuration, shortsCategory.trim(), shortsLanguage, youtubeVideoMode, longVideoDurationMinutes)
+                val response = api.saveShortsPreferences(shortsDuration, shortsCategory.trim(), shortsLanguage, youtubeVideoMode, 7)
                 android.os.Handler(android.os.Looper.getMainLooper()).post {
                     shortsPreferencesSaved = response.optBoolean("saved", true)
                     savingShortsPreferences = false
-                    message = if (isLongVideoStudio) "Long Video preferences saved. Scheduled long-form tasks will target " + longVideoDurationMinutes + " minutes in 16:9." else "Shorts preferences saved. Future Shorts will follow this topic, language and duration."
+                    message = if (isLongVideoStudio) "Long Video preferences saved. Stories use a fixed 1,200–1,400 word target and automatic 5–10 minute audio duration." else "Shorts preferences saved. Future Shorts will follow this topic, language and duration."
                 }
             } catch (e: Exception) {
                 android.os.Handler(android.os.Looper.getMainLooper()).post {
@@ -273,9 +268,8 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
                         Text(if (isLongVideoStudio) "Long Video preferences" else "Shorts preferences", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                         Text(if (isLongVideoStudio) "These settings apply only to Long Video tasks. Shorts remain independent." else "These settings apply only to Shorts tasks. Long videos use their separate Studio.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         if (isLongVideoStudio) {
-                            Text("Target duration: $longVideoDurationMinutes minutes", fontWeight = FontWeight.SemiBold)
-                            Slider(value = longVideoDurationMinutes.toFloat(), onValueChange = { longVideoDurationMinutes = it.toInt().coerceIn(5, 10); shortsPreferencesSaved = false }, valueRange = 5f..10f, steps = 4)
-                            Text("Landscape 16:9 • Full natural narration • 8–12 scenes • chapters • thumbnail brief", style = MaterialTheme.typography.bodySmall)
+                            Text("Automatic duration • approximately 5–10 minutes", fontWeight = FontWeight.SemiBold)
+                            Text("Fixed 1,200–1,400 word story • Landscape 16:9 • 8–12 scenes • chapters • thumbnail brief", style = MaterialTheme.typography.bodySmall)
                         } else {
                             Text("Target duration: $shortsDuration seconds", fontWeight = FontWeight.SemiBold)
                             Slider(value = shortsDuration.toFloat(), onValueChange = { shortsDuration = it.toInt().coerceIn(5, 39); shortsPreferencesSaved = false }, valueRange = 5f..39f, steps = 33)
