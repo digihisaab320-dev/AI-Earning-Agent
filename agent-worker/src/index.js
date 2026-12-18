@@ -65,7 +65,7 @@ export function longVideoScriptWordBounds(durationMinutes) {
   const seconds = minutes * 60;
   // Android Gemini TTS can speak a 600-word minimum in about four minutes.
   // Keep a buffer so the synthesized audio reliably clears the hard 5-minute floor.
-  return { min: Math.ceil(seconds * 2.7), max: Math.floor(seconds * 3.2) };
+  return { min: Math.ceil(seconds * 2.7 - 1e-9), max: Math.floor(seconds * 3.2 + 1e-9) };
 }
 
 function longVideoRepairTargets(durationMinutes, sceneCount, currentWords) {
