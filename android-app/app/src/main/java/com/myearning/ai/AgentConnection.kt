@@ -16,6 +16,17 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
+internal fun sceneVisualRetryDelaySeconds(message: String): Int? {
+    val normalized = message.uppercase()
+    if (!normalized.contains("PIXABAY_RATE_LIMITED") &&
+        !normalized.contains("OPENVERSE_RATE_LIMITED") &&
+        !normalized.contains("PIXABAY_SEARCH_FAILED_429") &&
+        !normalized.contains("OPENVERSE_SEARCH_FAILED_429")) return null
+    val seconds = Regex("Retry after (\\d+) seconds", RegexOption.IGNORE_CASE)
+        .find(message)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 60
+    return seconds.coerceIn(1, 120)
+}
+
 data class AgentJob(
     val id: String,
     val studio: String,
@@ -205,7 +216,21 @@ class AgentApiClient(private val store: AgentConnectionStore) {
             val scenes = JSONArray()
             briefs.forEach { scenes.put(it.trim()) }
             stockResponse = try {
-                request("/v2/scene-visuals", "POST", JSONObject().put("scenes", scenes), true)
+                var attempt = 0
+                var response: JSONObject? = null
+                while (response == null) {
+                    try {
+                        response = request("/v2/scene-visuals", "POST", JSONObject().put("scenes", scenes), true)
+                    } catch (error: Exception) {
+                        val retryDelay = sceneVisualRetryDelaySeconds(error.message.orEmpty())
+                        if (attempt >= 1 || retryDelay == null) throw error
+                        // Provider 429s are temporary. Keep this preview alive and retry once
+                        // after the provider's Retry-After window instead of failing on both phones.
+                        Thread.sleep(retryDelay * 1000L)
+                        attempt++
+                    }
+                }
+                response
             } catch (error: Exception) {
                 if (generated.all { it == null }) throw error
                 null
