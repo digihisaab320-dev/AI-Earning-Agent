@@ -953,7 +953,8 @@ test("per-account 24-hour generation caps distinguish Shorts from long videos", 
 
 test("per-account sequence allows the second product, then one Short, then one long video", async () => {
   const cases = [
-    [{ product: 1 }, 0, 0],
+    [{}, 0, 0],
+    [{ product: 1 }, 0, 1],
     [{ product: 2 }, 0, 2],
     [{ product: 2, shorts: 1 }, 0, 3],
     [{ product: 2, shorts: 1, long: 1 }, 0, null],
@@ -1184,6 +1185,126 @@ test("Shorts preferences endpoint rejects unsupported duration and Urdu narratio
   assert.equal((await languageResponse.json()).error, "SHORTS_LANGUAGE_NOT_SUPPORTED");
 });
 
+
+test("runSharedSequence completes twelve scheduler turns and rotates three accounts in four-task batches", async () => {
+  const accounts = ["account-A", "account-B", "account-C"];
+  const state = {
+    id: 1, batch_user_id: null, batch_completed_count: 0, last_user_id: null,
+    active_task_id: null, active_user_id: null, active_studio: null, active_topic: null
+  };
+  const sequence = { sequence_position: 0 };
+  const tasks = new Map();
+  const generatedByAccount = new Map(accounts.map(account => [account, { product: 0, shorts: 0, long: 0 }]));
+  const observed = [];
+  let taskNumber = 0;
+  const DB = {
+    prepare(sql) {
+      let values = [];
+      return {
+        bind(...args) { values = args; return this; },
+        async first() {
+          if (sql.includes("SELECT * FROM shared_automation_state")) return { ...state };
+          if (sql.includes("SELECT sequence_position FROM shared_automation_sequence")) return { ...sequence };
+          if (sql.includes("SELECT monthly.user_id")) return null;
+          if (sql.includes("SELECT task.id,task.user_id,task.local_date") &&
+              (sql.includes("MONTHLY_EBOOK_BATCH") || sql.includes("SEQUENCE_STEP") || sql.includes("PROVIDER_REQUEST_FAILED"))) return null;
+          if (sql.includes("UPDATE shared_automation_state SET active_task_id=?")) {
+            if (state.active_task_id) return null;
+            state.active_task_id = values[0];
+            state.active_user_id = values[1];
+            state.active_studio = values[2];
+            state.active_topic = values[3];
+            return { id: 1 };
+          }
+          if (sql.includes("SELECT * FROM user_scheduled_tasks WHERE id=?")) return tasks.get(values[0]) || null;
+          return null;
+        },
+        async all() {
+          if (sql.includes("SELECT settings.user_id FROM user_agent_settings")) {
+            const batchOwner = values[0];
+            const lastUser = values[1];
+            return { results: accounts.slice().sort((a, b) => {
+              const rank = id => id === batchOwner ? 0 : id === lastUser ? 2 : 1;
+              return rank(a) - rank(b) || accounts.indexOf(a) - accounts.indexOf(b);
+            }).map(user_id => ({ user_id })) };
+          }
+          if (sql.includes("SELECT CASE WHEN job.studio='product'")) {
+            const counts = generatedByAccount.get(values[0]);
+            return { results: [
+              { category: "product", total: counts.product },
+              { category: "shorts", total: counts.shorts },
+              { category: "long", total: counts.long }
+            ] };
+          }
+          return { results: [] };
+        },
+        async run() {
+          if (sql.startsWith("INSERT OR IGNORE INTO user_scheduled_tasks")) {
+            const [id, user_id, local_date, studio, topic, reason] = values;
+            tasks.set(id, { id, user_id, local_date, studio, topic, reason, status: "queued", job_id: null, error_code: null });
+            return { meta: { changes: 1 } };
+          }
+          if (sql.startsWith("UPDATE user_scheduled_tasks SET status='running'")) {
+            const task = tasks.get(values[1]);
+            if (task) task.status = "running";
+          } else if (sql.startsWith("UPDATE user_scheduled_tasks SET status='completed'")) {
+            const task = tasks.get(values[2]);
+            if (task) { task.status = "completed"; task.job_id = values[0]; }
+          } else if (sql.startsWith("UPDATE shared_automation_sequence SET sequence_position=")) {
+            sequence.sequence_position = values[0];
+          } else if (sql.startsWith("UPDATE shared_automation_state SET next_studio=")) {
+            state.last_user_id = values[1];
+            state.batch_user_id = values[2];
+            state.batch_completed_count = values[3];
+            state.active_task_id = null;
+            state.active_user_id = null;
+            state.active_studio = null;
+            state.active_topic = null;
+          } else if (sql.startsWith("UPDATE shared_automation_state SET active_task_id=NULL")) {
+            state.active_task_id = null;
+            state.active_user_id = null;
+            state.active_studio = null;
+            state.active_topic = null;
+          }
+          return { meta: { changes: 1 } };
+        }
+      };
+    }
+  };
+  const env = { DB };
+  const dependencies = {
+    trendEvidence: async () => [{ kind: "evergreen_fallback", topics: ["test topic"] }],
+    createUserJob: async (_env, userId, studio, _trigger, _topic, options) => {
+      const counts = generatedByAccount.get(userId);
+      const category = options.forceLongVideo ? "long" : studio;
+      counts[category]++;
+      const jobId = "simulated-job-" + (++taskNumber);
+      observed.push({ userId, studio, category, forceLongVideo: options.forceLongVideo, jobId });
+      return { id: jobId, status: "ready_for_review" };
+    }
+  };
+
+  for (let turn = 0; turn < 12; turn++) {
+    const result = await runSharedSequence(env, dependencies);
+    assert.equal(result.status, "completed", "scheduler turn " + (turn + 1) + " should complete");
+  }
+
+  assert.deepEqual(observed.map(item => item.userId), [
+    "account-A", "account-A", "account-A", "account-A",
+    "account-B", "account-B", "account-B", "account-B",
+    "account-C", "account-C", "account-C", "account-C"
+  ]);
+  for (const account of accounts) {
+    assert.deepEqual(generatedByAccount.get(account), { product: 2, shorts: 1, long: 1 });
+  }
+  assert.deepEqual(observed.slice(0, 4).map(item => item.category), ["product", "product", "shorts", "long"]);
+  assert.deepEqual(observed.slice(4, 8).map(item => item.category), ["product", "product", "shorts", "long"]);
+  assert.deepEqual(observed.slice(8, 12).map(item => item.category), ["product", "product", "shorts", "long"]);
+  assert.equal(state.batch_user_id, null);
+  assert.equal(state.batch_completed_count, 0);
+  assert.equal(state.active_task_id, null, "global heavy-task lock must be released after every completion");
+  assert.equal([...tasks.values()].filter(task => task.status === "completed").length, 12);
+});
 
 test("scheduler rotates complete four-task batches across three accounts", () => {
   const accounts = ["account-A", "account-B", "account-C"];

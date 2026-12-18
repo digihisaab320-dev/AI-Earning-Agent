@@ -1081,11 +1081,15 @@ export async function nextSharedDailySequencePosition(env, userId, startingPosit
   for (let offset = 0; offset < SEQUENCE_STEPS.length; offset++) {
     const position = ((Number(startingPosition) || 0) + offset) % SEQUENCE_STEPS.length;
     const step = SEQUENCE_STEPS[position];
-    if (Number(counts.get(step) || 0) < limits[step]) return position;
+    // The sequence contains "product" twice. Skip the already-consumed
+    // occurrence instead of repeatedly selecting the first product slot.
+    const occurrenceIndex = SEQUENCE_STEPS.slice(0, position).filter(item => item === step).length;
+    const completedForStep = Number(counts.get(step) || 0);
+    if (completedForStep <= occurrenceIndex && completedForStep < limits[step]) return position;
   }
   return null;
 }
-async function runSharedSequence(env) {
+async function runSharedSequence(env, dependencies = {}) {
   const clock = localClock();
   const state = await env.DB.prepare("SELECT * FROM shared_automation_state WHERE id=1").first();
   const sequenceState = await env.DB.prepare("SELECT sequence_position FROM shared_automation_sequence WHERE id=1").first();
@@ -1261,25 +1265,30 @@ async function runSharedSequence(env) {
       studio = sequenceStep === "long" ? "shorts" : sequenceStep;
       forceLongVideo = sequenceStep === "long";
       let evidence;
-      try { evidence = await trendEvidence(); }
+      try { evidence = await (dependencies.trendEvidence || trendEvidence)(); }
       catch (error) { return { status: "deferred", reason: safeText(error?.message || "TREND_SOURCE_UNAVAILABLE", 180) }; }
       const topics = evidence.filter(item => ["trend_feed", "broad_research_feed", "evergreen_fallback"].includes(item.kind)).flatMap(feed => feed.topics || []);
       if (!topics.length) return { status: "deferred", reason: "NO_RESEARCH_TOPICS_AVAILABLE" };
-      topic = safeText(topics[0], 120) + (forceLongVideo ? " — long video" : " — " + studio);
-      const taskId = id();
+      topic = safeText(topics[0], 120) + (forceLongVideo ? " — long video" : " — " + studio) + " — step " + (position + 1);
+      const proposedTaskId = id();
       const reason = "SEQUENCE_STEP:" + position + (forceLongVideo ? ":LONG_VIDEO" : "");
       const inserted = await env.DB.prepare(
-        "INSERT INTO user_scheduled_tasks(id,user_id,local_date,studio,topic,reason,priority,status,created_at) VALUES(?,?,?,?,?,?,50,'queued',?)"
-      ).bind(taskId, userId, clock.date, studio, topic, reason, now()).run();
-      if (Number(inserted.meta?.changes || 0) !== 1) return { status: "deferred", reason: "TASK_INSERT_NOT_CONFIRMED" };
+        "INSERT OR IGNORE INTO user_scheduled_tasks(id,user_id,local_date,studio,topic,reason,priority,status,created_at) VALUES(?,?,?,?,?,?,50,'queued',?)"
+      ).bind(proposedTaskId, userId, clock.date, studio, topic, reason, now()).run();
+      const createdTask = Number(inserted.meta?.changes || 0) === 1;
+      const existingTask = createdTask ? null : await env.DB.prepare(
+        "SELECT id,status,job_id FROM user_scheduled_tasks WHERE user_id=? AND local_date=? AND studio=? AND topic=? AND reason=? AND status IN ('queued','running')"
+      ).bind(userId, clock.date, studio, topic, reason).first();
+      const taskId = createdTask ? proposedTaskId : existingTask?.id;
+      if (!taskId) return { status: "deferred", reason: "TASK_ALREADY_EXISTS_FOR_SEQUENCE_STEP" };
       const lock = await env.DB.prepare(
         "UPDATE shared_automation_state SET active_task_id=?,active_user_id=?,active_studio=?,active_topic=?,updated_at=? WHERE id=1 AND active_task_id IS NULL RETURNING id"
       ).bind(taskId, userId, studio, topic, now()).first();
       if (!lock) {
-        await env.DB.prepare("DELETE FROM user_scheduled_tasks WHERE id=? AND user_id=? AND status='queued'").bind(taskId, userId).run();
+        if (createdTask) await env.DB.prepare("DELETE FROM user_scheduled_tasks WHERE id=? AND user_id=? AND status='queued'").bind(taskId, userId).run();
         return { status: "busy" };
       }
-      task = { id: taskId, user_id: userId, local_date: clock.date, studio, topic, reason, status: "queued", job_id: null };
+      task = { id: taskId, user_id: userId, local_date: clock.date, studio, topic, reason, status: existingTask?.status || "queued", job_id: existingTask?.job_id || null };
       }
       }
     }
@@ -1290,7 +1299,7 @@ async function runSharedSequence(env) {
   try {
     const job = task.job_id
       ? await retryUserJob(env, userId, task.job_id, topic, forceLongVideo)
-      : await createUserJob(env, userId, studio, "continuous_sequence", topic, { forceLongVideo });
+      : await (dependencies.createUserJob || createUserJob)(env, userId, studio, "continuous_sequence", topic, { forceLongVideo });
     if (job?.status === "ready_for_review") {
       await env.DB.prepare("UPDATE user_scheduled_tasks SET status='completed',job_id=?,error_code=NULL,finished_at=? WHERE id=? AND user_id=?")
         .bind(job.id, now(), task.id, userId).run();
