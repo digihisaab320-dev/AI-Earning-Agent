@@ -136,6 +136,7 @@ const OPENVERSE_CACHE = new Map();
 const OPENVERSE_CACHE_TTL_MS = 10 * 60 * 1000;
 const OPENVERSE_CACHE_MAX_ENTRIES = 64;
 let openverseCooldownUntil = 0;
+let pixabayCooldownUntil = 0;
 
 function openverseRetryDelay(response) {
   const raw = response?.headers?.get?.("retry-after");
@@ -262,16 +263,25 @@ export async function searchCommonsSceneVisuals(sceneBriefs, fetchImpl = fetch, 
     if (candidate && (seen.has(candidate.assetId) || seen.has(candidate.imageUrl))) { candidate = null; diagnostic.commons = "duplicate"; }
     let pixabayError = null;
     if (!candidate && env?.PIXABAY_API_KEY && env?.SCENE_VISUALS_BUCKET && userId) {
-      diagnostic.pixabay = "searching";
-      try {
-        const { searchPixabayScene } = await import("./pixabayVisuals.js");
-        candidate = await searchPixabayScene(sceneBriefs[sceneIndex], sceneIndex, retrievedAt, env, fetchImpl, userId, seen);
-        diagnostic.pixabay = candidate ? "matched_and_stored" : "no_relevant_asset";
-      } catch (error) {
-        // Keep the real Pixabay failure available for diagnostics. If Openverse
-        // is also throttled, do not mask the primary configured-provider error.
-        pixabayError = error;
-        diagnostic.pixabay = safeProviderError(error);
+      if (Date.now() < pixabayCooldownUntil) {
+        diagnostic.pixabay = "rate_limited_cooldown";
+      } else {
+        diagnostic.pixabay = "searching";
+        try {
+          const { searchPixabayScene } = await import("./pixabayVisuals.js");
+          candidate = await searchPixabayScene(sceneBriefs[sceneIndex], sceneIndex, retrievedAt, env, fetchImpl, userId, seen);
+          diagnostic.pixabay = candidate ? "matched_and_stored" : "no_relevant_asset";
+        } catch (error) {
+          // A single Pixabay 429 applies to the rest of this preview too. Stop
+          // querying it for later scenes instead of amplifying the rate limit.
+          pixabayError = error;
+          const retrySeconds = Math.min(300, Math.max(1, Number(error?.retryAfterSeconds) || 60));
+          if (String(error?.message || "").includes("PIXABAY_RATE_LIMITED") ||
+              String(error?.message || "").includes("PIXABAY_SEARCH_FAILED_429")) {
+            pixabayCooldownUntil = Date.now() + retrySeconds * 1000;
+          }
+          diagnostic.pixabay = safeProviderError(error);
+        }
       }
     } else if (!candidate) {
       diagnostic.pixabay = !env?.PIXABAY_API_KEY ? "missing_api_key" : !env?.SCENE_VISUALS_BUCKET ? "missing_r2_binding" : "missing_user_id";
@@ -284,8 +294,13 @@ export async function searchCommonsSceneVisuals(sceneBriefs, fetchImpl = fetch, 
         diagnostic.openverse = safeProviderError(openverseError);
         providerDiagnostics.push(diagnostic);
         const failure = pixabayError || openverseError;
-        failure.providerDiagnostics = providerDiagnostics;
-        throw failure;
+        // Keep already discovered and stored scene assets. One provider 429
+        // must not discard successful images for earlier scenes in this batch.
+        if (assets.length === 0) {
+          failure.providerDiagnostics = providerDiagnostics;
+          throw failure;
+        }
+        continue;
       }
     }
     if (candidate && !seen.has(candidate.assetId) && !seen.has(candidate.imageUrl)) {
