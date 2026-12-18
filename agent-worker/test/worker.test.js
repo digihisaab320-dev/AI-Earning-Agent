@@ -1176,6 +1176,57 @@ test("Shorts preferences endpoint rejects unsupported duration and Urdu narratio
 });
 
 
+test("scheduler rotates complete four-task batches across three accounts", () => {
+  const accounts = ["account-A", "account-B", "account-C"];
+  let batchUserId = null;
+  let completedCount = 0;
+  let lastUserId = null;
+  const observed = [];
+  for (let index = 0; index < 12; index++) {
+    const selected = batchUserId || accounts[(accounts.indexOf(lastUserId) + 1 + accounts.length) % accounts.length];
+    observed.push(selected);
+    const next = nextAccountBatchState(batchUserId, completedCount, selected);
+    batchUserId = next.batchUserId;
+    completedCount = next.completedCount;
+    lastUserId = selected;
+  }
+  assert.deepEqual(observed, [
+    "account-A", "account-A", "account-A", "account-A",
+    "account-B", "account-B", "account-B", "account-B",
+    "account-C", "account-C", "account-C", "account-C"
+  ]);
+  assert.equal(batchUserId, null);
+  assert.equal(completedCount, 0);
+});
+
+test("scheduler defers transient 5xx retries for 15 minutes so another account can run", async () => {
+  const statements = [];
+  const state = { id: 1, batch_user_id: "account-A", batch_completed_count: 2,
+    active_task_id: null, active_user_id: null, active_studio: null, active_topic: null, last_user_id: "account-A" };
+  const env = { DB: { prepare(sql) {
+    const entry = { sql, values: [] }; statements.push(entry);
+    return { bind(...values) { entry.values = values; return this; },
+      first: async () => {
+        if (sql.includes("SELECT * FROM shared_automation_state")) return state;
+        if (sql.includes("SELECT sequence_position FROM shared_automation_sequence")) return { sequence_position: 0 };
+        if (sql.includes("SELECT monthly.user_id")) return null;
+        if (sql.includes("SELECT task.id,task.user_id,task.local_date")) return null;
+        return null;
+      },
+      all: async () => ({ results: [] }),
+      run: async () => ({ meta: { changes: 1 } })
+    };
+  } } };
+  const result = await runSharedSequence(env);
+  assert.equal(result.status, "idle");
+  const retryQuery = statements.find(item => item.sql.includes("PROVIDER_REQUEST_FAILED_5%"));
+  assert.ok(retryQuery, "scheduler should query deferred provider failures");
+  assert.ok(retryQuery.sql.includes("task.started_at IS NOT NULL"));
+  assert.ok(retryQuery.sql.includes("'-15 minutes'"));
+  assert.deepEqual(retryQuery.values, [retryQuery.values[0], "account-A", "account-A"]);
+  assert.equal(state.active_task_id, null);
+});
+
 test("paused active account releases the global lock and requeues its unfinished task", async () => {
   const statements = [];
   const state = { batch_user_id: "account-A", batch_completed_count: 2, active_task_id: "task-A",
