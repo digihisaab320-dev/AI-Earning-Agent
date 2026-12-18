@@ -1,7 +1,7 @@
 import test from "node:test";
 import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
-import worker, { validateOutput, mergeBookCatalogEvidence, localClock, scheduledTaskResult, buildDailyReport, isBookPublishingDay, maxDemandCandidates, processNextUserScheduledTask, remainingUserDailySlots, nextStudioInSequence, nextAvailableStudio, runSharedSequence, nextSharedDailyStudio, nextSharedDailySequencePosition, sequenceStudioAt, SEQUENCE_STEPS, shouldWaitForQuotaReset, isTransientProviderError, nextGeminiDailyReset, sequencePositionForTask, isSequenceLongVideoTask, rejectionReplacementBlockReason } from "../src/index.js";
+import worker, { validateOutput, mergeBookCatalogEvidence, localClock, scheduledTaskResult, buildDailyReport, isBookPublishingDay, maxDemandCandidates, processNextUserScheduledTask, remainingUserDailySlots, nextStudioInSequence, nextAvailableStudio, runSharedSequence, nextSharedDailyStudio, nextSharedDailySequencePosition, sequenceStudioAt, nextAccountBatchState, SEQUENCE_STEPS, shouldWaitForQuotaReset, isTransientProviderError, nextGeminiDailyReset, sequencePositionForTask, isSequenceLongVideoTask, rejectionReplacementBlockReason } from "../src/index.js";
 import { reserveUniqueContent } from "../src/duplicateGuard.js";
 import { trustedAccountEmails } from "../src/auth.js";
 
@@ -896,6 +896,22 @@ test("quota-paused sequence task waits until the next Saudi local date before re
   assert.equal(shouldWaitForQuotaReset(task, "2026-12-16"), false);
   assert.equal(shouldWaitForQuotaReset({ ...task, error_code: "OTHER_ERROR" }, "2026-12-15"), false);
 });
+test("account batch keeps one user for four successful main-sequence tasks", () => {
+  let state = { batchUserId: null, completedCount: 0 };
+  for (let count = 1; count <= 3; count++) {
+    state = nextAccountBatchState(state.batchUserId, state.completedCount, "account-A");
+    assert.deepEqual(state, { batchUserId: "account-A", completedCount: count });
+  }
+  state = nextAccountBatchState(state.batchUserId, state.completedCount, "account-A");
+  assert.deepEqual(state, { batchUserId: null, completedCount: 0 });
+});
+
+test("monthly eBook tasks do not consume or reset the main account batch", () => {
+  assert.deepEqual(nextAccountBatchState("account-B", 2, "account-A", true), {
+    batchUserId: "account-B", completedCount: 2
+  });
+});
+
 test("main automation sequence is two products, one Short, then one long video", () => {
   assert.deepEqual(SEQUENCE_STEPS, ["product", "product", "shorts", "long"]);
   assert.deepEqual([0, 1, 2, 3].map(sequenceStudioAt), ["product", "product", "shorts", "shorts"]);
