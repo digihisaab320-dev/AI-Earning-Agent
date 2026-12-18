@@ -42,7 +42,7 @@ test("normalizes long-video scene durations to the selected target", () => {
   assert.ok(output.scenes.every(scene => Number.isInteger(scene.seconds) && scene.seconds >= 10));
   assert.equal(output.chapters.length, 4);
   assert.equal(output.hashtags.length, 3);
-  assert.equal(output.script.split(/\\s+/).filter(Boolean).length, 840);
+  assert.equal(output.script.split(/\s+/).filter(Boolean).length, 840);
 });
 
 test("reports an actionable scene-count diagnostic", () => {
