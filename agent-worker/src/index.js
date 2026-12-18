@@ -1103,7 +1103,16 @@ async function runSharedSequence(env) {
     }
     const activeSettings = await env.DB.prepare("SELECT automation_paused,emergency_stop FROM user_agent_settings WHERE user_id=?").bind(userId).first();
     if (!activeSettings || Number(activeSettings.automation_paused || 0) !== 0 || Number(activeSettings.emergency_stop || 0) !== 0) {
-      return { status: "paused", reason: "ACCOUNT_AUTOMATION_PAUSED", taskId: task.id };
+      // A paused account must not retain the global scheduler lock. Re-queue its
+      // unfinished task so it can resume when that account is enabled again.
+      await env.DB.prepare("UPDATE user_scheduled_tasks SET status='queued',started_at=NULL WHERE id=? AND user_id=? AND status='running'")
+        .bind(task.id, userId).run();
+      await env.DB.prepare(
+        "UPDATE shared_automation_state SET last_user_id=?,batch_user_id=NULL,batch_completed_count=0," +
+        "active_task_id=NULL,active_user_id=NULL,active_studio=NULL,active_topic=NULL,updated_at=? " +
+        "WHERE id=1 AND active_task_id=?"
+      ).bind(userId, now(), task.id).run();
+      return { status: "paused", reason: "ACCOUNT_AUTOMATION_PAUSED", taskId: task.id, lockReleased: true };
     }
     if (!task.job_id && !isMonthlyEbookTask(task)) {
       const taskPosition = sequencePositionForTask(task);
