@@ -53,11 +53,15 @@ function generationDependencies(accounts, observed, options = {}) {
       topicNumber++;
       return [{ kind: "evergreen_fallback", topics: ["SQLite integration topic " + topicNumber] }];
     },
-    createUserJob: async (_env, userId, studio, _trigger, _topic, generationOptions) => {
+    createUserJob: async (env, userId, studio, _trigger, _topic, generationOptions) => {
       observed.push({ userId, studio, long: generationOptions.forceLongVideo === true });
       if (options.generationBarrier) await options.generationBarrier();
       if (!accounts.includes(userId)) throw new Error("unexpected account selected");
-      return { id: "sqlite-job-" + observed.length, status: "ready_for_review" };
+      const jobId = "sqlite-job-" + observed.length;
+      const timestamp = new Date().toISOString();
+      await env.DB.prepare("INSERT INTO user_jobs(id,user_id,studio,trigger_type,status,created_at,updated_at) VALUES(?,?,?,'daily_schedule','ready_for_review',?,?)")
+        .bind(jobId, userId, studio, timestamp, timestamp).run();
+      return { id: jobId, status: "ready_for_review" };
     }
   };
 }
@@ -71,7 +75,7 @@ test("SQLite/D1 integration: twelve real SQL-backed scheduler turns rotate three
 
   for (let turn = 0; turn < 12; turn++) {
     const result = await runSharedSequence(env, generationDependencies(accounts, observed));
-    assert.equal(result.status, "completed", "scheduler turn " + (turn + 1));
+    assert.equal(result.status, "completed", "scheduler turn " + (turn + 1) + ": " + JSON.stringify(result));
   }
 
   assert.deepEqual(observed.map(item => item.userId), [
