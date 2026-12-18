@@ -16,6 +16,8 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
+internal fun missingSceneVisualIndexes(visuals: List<JSONObject?>): List<Int> = visuals.indices.filter { visuals[it] == null }
+
 internal fun sceneVisualRetryDelaySeconds(message: String): Int? {
     val normalized = message.uppercase()
     if (!normalized.contains("PIXABAY_RATE_LIMITED") &&
@@ -288,8 +290,6 @@ class AgentApiClient(private val store: AgentConnectionStore) {
             .put("missingSceneIndexes", JSONArray())
             .put("providerDiagnostics", stockResponse?.optJSONArray("providerDiagnostics") ?: JSONArray())
     }
-
-    internal fun missingSceneVisualIndexes(visuals: List<JSONObject?>): List<Int> = visuals.indices.filter { visuals[it] == null }
 
     private fun generateSceneVisual(prompt: String, sceneIndex: Int, referenceAssetKeys: List<String> = emptyList(), width: Int = 1024, height: Int = 768): JSONObject {
         val body = JSONObject().put("prompt", prompt).put("sceneIndex", sceneIndex).put("width", width).put("height", height)
