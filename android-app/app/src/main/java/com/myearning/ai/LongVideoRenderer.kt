@@ -36,8 +36,11 @@ class LongVideoRenderer(context: Context, private val api: AgentApiClient) {
             }
             val target = data.sumOf { it.optInt("seconds").toLong() } * 1000L
             require(target in 300_000L..600_000L) { "Long video must be 5–10 minutes." }
-            val words = out.optString("script").trim().split(Regex("\\s+")).size
-            require(words in (target / 1000L * 2.7).toInt()..(target / 1000L * 3.2).toInt()) { "Script length does not match the 5–10 minute narration target." }
+            // Scene voiceovers are the actual text sent to Gemini TTS. The top-level
+            // script field is display metadata and may be stale or formatted differently.
+            // Validate the exact narration source used below, with the same bounds as Worker.
+            val narrationParts = data.map { it.optString("voiceover").trim() }
+            LongVideoScriptValidator.validate(narrationParts, target)
             val lang = out.optString("language", "English")
             val locale = when (lang) { "Urdu" -> Locale.forLanguageTag("ur-PK"); "Hindi" -> Locale.forLanguageTag("hi-IN"); else -> Locale.US }
             val dir = File(app.getExternalFilesDir(Environment.DIRECTORY_MOVIES) ?: app.filesDir, "MyEarningLongVideos").apply { mkdirs() }
