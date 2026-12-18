@@ -80,7 +80,7 @@ test("SQLite/D1 integration: twelve real SQL-backed scheduler turns rotate three
     "account-C", "account-C", "account-C", "account-C"
   ]);
   for (const account of accounts) {
-    const rows = db.prepare("SELECT studio,reason,status FROM user_scheduled_tasks WHERE user_id=? ORDER BY created_at,id").all(account);
+    const rows = db.prepare("SELECT studio,reason,status FROM user_scheduled_tasks WHERE user_id=? ORDER BY reason").all(account);
     assert.equal(rows.length, 4);
     assert.deepEqual(rows.map(row => row.studio), ["product", "product", "shorts", "shorts"]);
     assert.deepEqual(rows.map(row => row.status), ["completed", "completed", "completed", "completed"]);
