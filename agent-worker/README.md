@@ -42,7 +42,7 @@ Also required:
 - Cloudflare API token with minimum Workers Scripts Edit and D1 Edit permissions; never use the Global API Key.
 - Cron Trigger */15 * * * *.
 
-The deployment workflow applies schema.sql and additive migrations 0002 through 0015 before deploying. It is manual-only; do not run it until the owner approves the reviewed rollout. Do not manually run the deployment workflow or apply production migrations until the feature branch is reviewed and the owner has explicitly approved the rollout.
+The deployment workflow applies schema.sql and additive migrations 0002 through 0017 before deploying. It is manual-only; do not run it until the owner approves the reviewed rollout. Do not manually run the deployment workflow or apply production migrations until the feature branch is reviewed and the owner has explicitly approved the rollout.
 
 ## Current rollout status
 
