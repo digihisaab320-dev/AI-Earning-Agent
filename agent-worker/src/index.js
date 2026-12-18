@@ -1265,21 +1265,26 @@ async function runSharedSequence(env, dependencies = {}) {
       catch (error) { return { status: "deferred", reason: safeText(error?.message || "TREND_SOURCE_UNAVAILABLE", 180) }; }
       const topics = evidence.filter(item => ["trend_feed", "broad_research_feed", "evergreen_fallback"].includes(item.kind)).flatMap(feed => feed.topics || []);
       if (!topics.length) return { status: "deferred", reason: "NO_RESEARCH_TOPICS_AVAILABLE" };
-      topic = safeText(topics[0], 120) + (forceLongVideo ? " — long video" : " — " + studio);
-      const taskId = id();
+      topic = safeText(topics[0], 120) + (forceLongVideo ? " — long video" : " — " + studio) + " — step " + (position + 1);
+      const proposedTaskId = id();
       const reason = "SEQUENCE_STEP:" + position + (forceLongVideo ? ":LONG_VIDEO" : "");
       const inserted = await env.DB.prepare(
-        "INSERT INTO user_scheduled_tasks(id,user_id,local_date,studio,topic,reason,priority,status,created_at) VALUES(?,?,?,?,?,?,50,'queued',?)"
-      ).bind(taskId, userId, clock.date, studio, topic, reason, now()).run();
-      if (Number(inserted.meta?.changes || 0) !== 1) return { status: "deferred", reason: "TASK_INSERT_NOT_CONFIRMED" };
+        "INSERT OR IGNORE INTO user_scheduled_tasks(id,user_id,local_date,studio,topic,reason,priority,status,created_at) VALUES(?,?,?,?,?,?,50,'queued',?)"
+      ).bind(proposedTaskId, userId, clock.date, studio, topic, reason, now()).run();
+      const createdTask = Number(inserted.meta?.changes || 0) === 1;
+      const existingTask = createdTask ? null : await env.DB.prepare(
+        "SELECT id,status,job_id FROM user_scheduled_tasks WHERE user_id=? AND local_date=? AND studio=? AND topic=? AND reason=? AND status IN ('queued','running')"
+      ).bind(userId, clock.date, studio, topic, reason).first();
+      const taskId = createdTask ? proposedTaskId : existingTask?.id;
+      if (!taskId) return { status: "deferred", reason: "TASK_ALREADY_EXISTS_FOR_SEQUENCE_STEP" };
       const lock = await env.DB.prepare(
         "UPDATE shared_automation_state SET active_task_id=?,active_user_id=?,active_studio=?,active_topic=?,updated_at=? WHERE id=1 AND active_task_id IS NULL RETURNING id"
       ).bind(taskId, userId, studio, topic, now()).first();
       if (!lock) {
-        await env.DB.prepare("DELETE FROM user_scheduled_tasks WHERE id=? AND user_id=? AND status='queued'").bind(taskId, userId).run();
+        if (createdTask) await env.DB.prepare("DELETE FROM user_scheduled_tasks WHERE id=? AND user_id=? AND status='queued'").bind(taskId, userId).run();
         return { status: "busy" };
       }
-      task = { id: taskId, user_id: userId, local_date: clock.date, studio, topic, reason, status: "queued", job_id: null };
+      task = { id: taskId, user_id: userId, local_date: clock.date, studio, topic, reason, status: existingTask?.status || "queued", job_id: existingTask?.job_id || null };
       }
       }
     }
