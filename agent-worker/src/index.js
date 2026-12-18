@@ -1303,10 +1303,10 @@ async function runSharedSequence(env) {
     }
     if (isTransientProviderError(errorCode)) {
       await env.DB.prepare("UPDATE user_scheduled_tasks SET status='queued',job_id=?,error_code=?,started_at=?,finished_at=NULL WHERE id=? AND user_id=?")
-        .bind(job?.id || task.job_id || null, errorCode, task.id, userId).run();
+        .bind(job?.id || task.job_id || null, errorCode, now(), task.id, userId).run();
       await env.DB.prepare("UPDATE shared_automation_state SET last_user_id=?,batch_user_id=NULL,batch_completed_count=0,active_task_id=NULL,active_user_id=NULL,active_studio=NULL,active_topic=NULL,updated_at=? WHERE id=1 AND active_task_id=?")
         .bind(userId, now(), task.id).run();
-      return { status: "deferred", studio, taskId: task.id, reason: errorCode, retryOnNextCron: true };
+      return { status: "deferred", studio, taskId: task.id, reason: errorCode, retryOnNextCron: true, retryAfterMinutes: 15 };
     }
     await env.DB.prepare("UPDATE user_scheduled_tasks SET status='failed',job_id=?,error_code=?,finished_at=? WHERE id=? AND user_id=?")
       .bind(job?.id || task.job_id || null, errorCode, now(), task.id, userId).run();
@@ -1321,7 +1321,7 @@ async function runSharedSequence(env) {
       return { status: "deferred", studio, taskId: task.id, reason: "WAITING_FOR_FREE_QUOTA" };
     }
     if (isTransientProviderError(code)) {
-      await env.DB.prepare("UPDATE user_scheduled_tasks SET status='queued',error_code=?,started_at=?,finished_at=NULL WHERE id=? AND user_id=?").bind(code, task.id, userId).run();
+      await env.DB.prepare("UPDATE user_scheduled_tasks SET status='queued',error_code=?,started_at=?,finished_at=NULL WHERE id=? AND user_id=?").bind(code, now(), task.id, userId).run();
       await env.DB.prepare("UPDATE shared_automation_state SET last_user_id=?,batch_user_id=NULL,batch_completed_count=0,active_task_id=NULL,active_user_id=NULL,active_studio=NULL,active_topic=NULL,updated_at=? WHERE id=1 AND active_task_id=?").bind(userId, now(), task.id).run();
       return { status: "deferred", studio, taskId: task.id, reason: code, retryOnNextCron: true };
     }
