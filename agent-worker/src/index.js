@@ -1204,7 +1204,7 @@ async function runSharedSequence(env) {
         "FROM user_scheduled_tasks task JOIN user_agent_settings settings ON settings.user_id=task.user_id " +
         "JOIN provider_credentials credentials ON credentials.user_id=task.user_id AND credentials.provider='gemini' " +
         "WHERE task.status='queued' AND task.reason NOT LIKE 'MONTHLY_EBOOK_BATCH:%' " +
-        "AND ((task.error_code='WAITING_FOR_FREE_QUOTA' AND task.local_date<?) OR task.error_code LIKE 'PROVIDER_REQUEST_FAILED_5%') " +
+        "AND ((task.error_code='WAITING_FOR_FREE_QUOTA' AND task.local_date<?) OR (task.error_code LIKE 'PROVIDER_REQUEST_FAILED_5%' AND task.started_at IS NOT NULL AND task.started_at<=strftime('%Y-%m-%dT%H:%M:%SZ','now','-15 minutes'))) " +
         "AND settings.selected_provider='gemini' AND settings.automation_paused=0 AND settings.emergency_stop=0 " +
         "AND (?='' OR task.user_id=?) ORDER BY task.created_at ASC LIMIT 1"
       ).bind(clock.date, batchUserId || "", batchUserId || "").first();
@@ -1302,7 +1302,7 @@ async function runSharedSequence(env) {
       return { status: "deferred", studio, taskId: task.id, reason: "WAITING_FOR_FREE_QUOTA" };
     }
     if (isTransientProviderError(errorCode)) {
-      await env.DB.prepare("UPDATE user_scheduled_tasks SET status='queued',job_id=?,error_code=?,started_at=NULL,finished_at=NULL WHERE id=? AND user_id=?")
+      await env.DB.prepare("UPDATE user_scheduled_tasks SET status='queued',job_id=?,error_code=?,started_at=?,finished_at=NULL WHERE id=? AND user_id=?")
         .bind(job?.id || task.job_id || null, errorCode, task.id, userId).run();
       await env.DB.prepare("UPDATE shared_automation_state SET last_user_id=?,batch_user_id=NULL,batch_completed_count=0,active_task_id=NULL,active_user_id=NULL,active_studio=NULL,active_topic=NULL,updated_at=? WHERE id=1 AND active_task_id=?")
         .bind(userId, now(), task.id).run();
@@ -1321,7 +1321,7 @@ async function runSharedSequence(env) {
       return { status: "deferred", studio, taskId: task.id, reason: "WAITING_FOR_FREE_QUOTA" };
     }
     if (isTransientProviderError(code)) {
-      await env.DB.prepare("UPDATE user_scheduled_tasks SET status='queued',error_code=?,started_at=NULL,finished_at=NULL WHERE id=? AND user_id=?").bind(code, task.id, userId).run();
+      await env.DB.prepare("UPDATE user_scheduled_tasks SET status='queued',error_code=?,started_at=?,finished_at=NULL WHERE id=? AND user_id=?").bind(code, task.id, userId).run();
       await env.DB.prepare("UPDATE shared_automation_state SET last_user_id=?,batch_user_id=NULL,batch_completed_count=0,active_task_id=NULL,active_user_id=NULL,active_studio=NULL,active_topic=NULL,updated_at=? WHERE id=1 AND active_task_id=?").bind(userId, now(), task.id).run();
       return { status: "deferred", studio, taskId: task.id, reason: code, retryOnNextCron: true };
     }
