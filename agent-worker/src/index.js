@@ -1197,8 +1197,8 @@ async function runSharedSequence(env) {
         "WHERE task.status='queued' AND task.reason NOT LIKE 'MONTHLY_EBOOK_BATCH:%' " +
         "AND ((task.error_code='WAITING_FOR_FREE_QUOTA' AND task.local_date<?) OR task.error_code LIKE 'PROVIDER_REQUEST_FAILED_5%') " +
         "AND settings.selected_provider='gemini' AND settings.automation_paused=0 AND settings.emergency_stop=0 " +
-        "ORDER BY CASE WHEN task.user_id=? THEN 1 ELSE 0 END,task.created_at ASC LIMIT 1"
-      ).bind(clock.date, state.last_user_id || "").first();
+        "AND (?='' OR task.user_id=?) ORDER BY task.created_at ASC LIMIT 1"
+      ).bind(clock.date, batchUserId || "", batchUserId || "").first();
       if (deferredTask) {
         userId = deferredTask.user_id; studio = deferredTask.studio; topic = deferredTask.topic || "";
         task = deferredTask; forceLongVideo = isSequenceLongVideoTask(task);
