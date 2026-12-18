@@ -1,24 +1,22 @@
 package com.myearning.ai
 
-import kotlin.math.ceil
-import kotlin.math.floor
-
 /**
- * Validates the exact scene voiceovers sent to Gemini TTS.
- * Bounds intentionally match agent-worker/src/index.js longVideoScriptWordBounds().
+ * Validates the fixed long-form narration target used by the Worker.
+ * Duration is automatic; actual synthesized audio is independently gated to 5–10 minutes.
  */
 object LongVideoScriptValidator {
+    const val MIN_WORDS = 1200
+    const val MAX_WORDS = 1400
+    const val TARGET_WORDS = 1300
+
     fun wordCount(parts: List<String>): Int =
         parts.joinToString("\n\n").trim().split(Regex("\\s+")).count { it.isNotBlank() }
 
     fun validate(parts: List<String>, targetDurationMs: Long): Int {
         require(targetDurationMs in 300_000L..600_000L) { "Long video must be 5–10 minutes." }
-        val seconds = targetDurationMs / 1000.0
-        val minimum = ceil(seconds * 2.7 - 1e-9).toInt()
-        val maximum = floor(seconds * 3.2 + 1e-9).toInt()
         val words = wordCount(parts)
-        require(words in minimum..maximum) {
-            "Scene narration contains $words words; expected $minimum–$maximum words for a ${targetDurationMs / 60_000L}-minute video."
+        require(words in MIN_WORDS..MAX_WORDS) {
+            "Scene narration contains $words words; expected $MIN_WORDS–$MAX_WORDS words for automatic 5–10 minute narration."
         }
         return words
     }
