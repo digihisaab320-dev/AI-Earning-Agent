@@ -5,6 +5,7 @@ import { generateFluxSceneImage, fluxImageEngineLimits } from "./fluxImageEngine
 import { submitHordeSceneImage, processHordeImageQueue } from "./hordeImageEngine.js";
 import { routePublishing } from "./publishing.js";
 import { inspectProductZip } from "./productExport.js";
+import { collectProductMarketResearch } from "./productResearch.js";
 import { oauthConnectPage } from "./oauthConnectPage.js";
 import { passphraseSetupPage } from "./passphraseSetupPage.js";
 import { getXauMarketSnapshot } from "./xauMarket.js";
@@ -427,7 +428,7 @@ function parseProductCsv(content) {
   if (row.some(value => value)) rows.push(row);
   return rows;
 }
-function validateDigitalProduct(value) {
+function validateDigitalProduct(value, marketResearch = null) {
   const files = Array.isArray(value.files) ? value.files : [];
   const allowed = new Map([[".md","text/markdown"],[".csv","text/csv"],[".html","text/html"],[".txt","text/plain"],[".json","application/json"]]);
   const names = new Set(), formats = new Set(), contents = new Set(), fileChecks = [];
@@ -470,9 +471,22 @@ function validateDigitalProduct(value) {
   const qaChecklist = Array.isArray(value.qaChecklist) ? [...new Set(value.qaChecklist.map(item => safeText(item, 180)).filter(Boolean))] : [];
   const instructions = safeText(value.instructions, 5000);
   const listingDescription = safeText(value.listingDescription, 5000);
+  const productPositioning = safeText(value.productPositioning, 1200);
+  const differentiation = safeText(value.differentiation, 1800);
+  const marketResearchSummary = safeText(value.marketResearchSummary, 1800);
+  const searchIntentKeywords = Array.isArray(value.searchIntentKeywords)
+    ? [...new Set(value.searchIntentKeywords.map(item => safeText(item, 100).toLowerCase()).filter(Boolean))]
+    : [];
   if (files.length < 2 || formats.size < 2) throw new Error("PRODUCT_REQUIRES_TWO_DISTINCT_FORMATS");
   if (safeText(value.customerProblem, 1000).length < 30 || safeText(value.audience, 500).length < 15 ||
-      instructions.length < 100 || listingDescription.length < 180 || keywords.length < 3 || qaChecklist.length < 4) throw new Error("PRODUCT_LISTING_INCOMPLETE");
+      instructions.length < 100 || listingDescription.length < 180 || keywords.length < 3 || qaChecklist.length < 4 ||
+      productPositioning.length < 40 || differentiation.length < 50 || marketResearchSummary.length < 100 ||
+      searchIntentKeywords.length < 4) throw new Error("PRODUCT_LISTING_INCOMPLETE");
+  const researchedTerms = new Set((marketResearch?.searchIntent?.suggestions || []).map(item => safeText(item, 180).toLowerCase()));
+  const researchKeywordMatches = searchIntentKeywords.filter(keyword =>
+    researchedTerms.size === 0 || [...researchedTerms].some(term => term.includes(keyword) || keyword.includes(term))
+  ).length;
+  if (researchedTerms.size > 0 && researchKeywordMatches < 2) throw new Error("PRODUCT_SEARCH_INTENT_NOT_GROUNDED");
   const instructionLower = instructions.toLowerCase();
   if (files.some(file => !instructionLower.includes(safeText(file.name, 100).toLowerCase()))) throw new Error("PRODUCT_FILE_INSTRUCTIONS_INCOMPLETE");
   const actionPattern = /^(?:open|check|confirm|verify|review|test|compare|enter|add|remove|update|save|export|import|calculate|record|complete|customize|configure|print|read|follow|ensure|validate)\b/i;
@@ -483,20 +497,24 @@ function validateDigitalProduct(value) {
     { id: "customer_usability", weight: 15, passed: instructions.length >= 100 && qaChecklist.length >= 4, evidence: "Usage instructions name every deliverable and customer QA steps begin with actionable tasks." },
     { id: "listing_readiness", weight: 15, passed: listingDescription.length >= 180 && keywords.length >= 3, evidence: "Listing description and distinct keywords are present; unsupported sales or revenue claims still require human review." },
     { id: "audience_problem_fit", weight: 10, passed: safeText(value.customerProblem, 1000).length >= 30 && safeText(value.audience, 500).length >= 15, evidence: "Customer problem and intended audience are explicitly identified." },
-    { id: "deliverable_diversity", weight: 10, passed: formats.size >= 2, evidence: "At least two distinct supported formats are included." },
-    { id: "originality_provenance_review", weight: 5, passed: false, status: "human_review_required", evidence: "Automated checks cannot guarantee originality or licensing; human source and asset review is required." },
-    { id: "market_research_review", weight: 5, passed: false, status: "evidence_limited", evidence: "Public trend signals are not verified sales or conversion data; unsupported demand claims must be removed." }
+    { id: "deliverable_diversity", weight: 8, passed: formats.size >= 2, evidence: "At least two distinct supported formats are included." },
+    { id: "search_intent_alignment", weight: 10, passed: searchIntentKeywords.length >= 4 && (researchedTerms.size === 0 || researchKeywordMatches >= 2), evidence: "Product keywords are tied to public search suggestions where available; suggestions are not search-volume data." },
+    { id: "positioning_and_differentiation", weight: 4, passed: productPositioning.length >= 40 && differentiation.length >= 50, evidence: "The product has a defined positioning and a specific customer-value distinction." },
+    { id: "originality_provenance_review", weight: 5, passed: false, status: "human_review_required", evidence: "Automated originality checks cannot guarantee non-infringement; human source and asset review is required." },
+    { id: "market_research_review", weight: 5, passed: false, status: "evidence_limited", evidence: "Public discovery signals are not verified sales, conversion or purchase intent; competitor and customer review is still required." }
   ];
   const score = checks.filter(check => check.passed).reduce((sum, check) => sum + check.weight, 0);
   if (score < 90 || checks.some(check => check.critical && !check.passed)) throw new Error("PRODUCT_QUALITY_SCORE_BELOW_THRESHOLD");
   return { ...value, instructions, listingDescription, keywords, qaChecklist,
+    productPositioning, differentiation, marketResearchSummary, searchIntentKeywords,
     productQuality: { status: "automated_checks_passed_human_review_required", score, threshold: 90,
-      scoreMeaning: "Structural and basic usability checks only; this is not a guarantee of commercial quality, originality, factual accuracy or market demand.",
+      scoreMeaning: "Structural, search-alignment and basic usability checks only; this is not a guarantee of commercial quality, originality, factual accuracy or market demand.",
       commercialReadiness: "human_review_required", checks,
       fileCount: files.length, distinctFormats: [...formats].map(item => item.slice(1)), fileChecks,
-      listingFields: ["customerProblem","audience","instructions","listingDescription","keywords","qaChecklist"] } };
+      researchKeywordMatches, researchSuggestionCount: researchedTerms.size,
+      listingFields: ["customerProblem","audience","productPositioning","differentiation","marketResearchSummary","searchIntentKeywords","instructions","listingDescription","keywords","qaChecklist"] } };
 }
-function validateOutput(studio, value, shortPreferences = null, topicHint = "", forceLongVideo = false) {
+function validateOutput(studio, value, shortPreferences = null, topicHint = "", forceLongVideo = false, marketResearch = null) {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("INVALID_OUTPUT");
   // Gemini may omit display metadata while still returning the requested payload.
   // Derive metadata from real generated content; studio completeness checks below
@@ -575,7 +593,7 @@ function validateOutput(studio, value, shortPreferences = null, topicHint = "", 
       !Array.isArray(value.sourceNotes) || !value.sourceNotes.some(item => safeText(item, 500)))) {
     throw new Error("BOOK_OUTPUT_INCOMPLETE");
   }
-  if (studio === "product") value = validateDigitalProduct(value);
+  if (studio === "product") value = validateDigitalProduct(value, marketResearch);
   return { ...value, title, summary };
 }
 async function updateJobRow(env, job, assignments, values) {
@@ -629,6 +647,8 @@ async function generateJob(env, job) {
     const trendTopics = evidence.filter(item => item.kind === "trend_feed").flatMap(feed => feed.topics || []);
     const candidateTopics = [...trendTopics, ...broadTopics].length ? [...trendTopics, ...broadTopics] : (evidence.find(item => item.kind === "evergreen_fallback")?.topics || ["Practical personal budgeting for beginners", "Simple productivity systems for busy people", "Digital organization and file management"]);
     const topic = safeText(job.topicHint || candidateTopics[0], 160);
+    const productResearch = job.studio === "product" ? await collectProductMarketResearch(topic) : null;
+    if (productResearch) evidence.push(productResearch);
     if (job.studio === "book") {
       const queries = [...new Set([topic, ...candidateTopics])].slice(0, 3);
       const googleSets = await Promise.all(queries.map(async query => ({ query, results: await bookEvidence(query) })));
@@ -659,7 +679,7 @@ async function generateJob(env, job) {
     } else if (job.studio === "book") {
       prompt = common + `\nCreate a book around this selected opportunity: "${topic}". Use regional trend signals only when present; broader news is discovery research, not regional trend evidence or proof of demand. If only evergreen fallback ideas are available, create a useful evergreen practical ebook and clearly disclose that live trend evidence was unavailable. Do not claim proven demand. Create a complete original practical ebook package with exactly 4-6 substantial chapters, each body at least 700 words, clear actionable content, worked examples, practical exercises, a useful conclusion, and sourceNotes containing only verifiable source URLs or explicit "needs manual verification". Include a clear audience, distinctive positioning, a store description of at least 200 characters and at least 3 relevant keywords. JSON fields: title,summary,subtitle,audience,positioning,chapters(array title/body),description,keywords(array),sourceNotes(array),limitations(array). Catalog signals: ${JSON.stringify(books)}`;
     } else {
-      prompt = common + `\nCreate a practical, customer-ready digital product for this selected opportunity: "${topic}". Regional trends are discovery signals only; broader news is not regional trend evidence. If live trends are unavailable, label the idea evergreen. Never claim verified sales, buyer intent, revenue or proven demand. Create a genuinely usable mini-toolkit, not a concept or generic essay. Include at least TWO meaningfully different deliverables in at least TWO different supported text formats: .md (mime text/markdown), .csv (text/csv), .html (text/html), .txt (text/plain), or .json (application/json). Each file must contain at least 200 characters and 35 meaningful words (CSV must have a unique header, at least two columns and three data rows; Markdown must have at least two section headings; HTML must contain html/body elements; JSON must be valid non-empty JSON). Files must not repeat content or use filler. Instructions must be at least 100 characters and explain how to use each file. Listing description must be at least 180 characters and state the problem, audience, included deliverables and practical benefit without unsupported promises. Provide at least 3 distinct keywords and 4 actionable QA checklist items. JSON fields: title,summary,customerProblem,audience,files(array name/mime/content),instructions,listingDescription,keywords(array),qaChecklist(array),limitations(array). Return valid JSON only.`;
+      prompt = common + `\nCreate a practical, customer-ready digital product for this selected opportunity: "${topic}". This is a category-agnostic product studio: choose the simplest useful format or bundle that solves the specific customer problem; do not force a spreadsheet, planner or generic toolkit when another format is better. Use the attached digital_product_market_research evidence as discovery input. Search autocomplete suggestions are not measured volume; marketplace search results are not verified sales; public discussions are not representative samples. Extract only evidence-backed search phrases, recurring customer pain points and observable competing offers. If a source is unavailable, disclose that gap and use a cautious evergreen idea rather than inventing demand or competitors. Before creating, define one specific target customer, the job they need done, the smallest practical solution, and a differentiation based on an observed unmet need or a clearly stated product design choice. Do not claim verified sales, buyer intent, revenue, search volume or proven demand. Build a simple, immediately usable product with step-by-step instructions, realistic worked examples, useful starter data/templates and clear limitations. Include at least TWO meaningfully different customer deliverables in at least TWO different supported text formats: .md (mime text/markdown), .csv (text/csv), .html (text/html), .txt (text/plain), or .json (application/json). Choose formats that fit the product; do not pad the bundle. Each file must contain at least 200 characters and 35 meaningful words (CSV must have a unique header, at least two columns and three data rows; Markdown must have at least two section headings; HTML must contain html/body elements; JSON must be valid non-empty JSON). Files must be distinct, complete, practical and free of filler or placeholders. Instructions must be at least 100 characters and explain how to use each file, including a first-use workflow. Listing description must be at least 180 characters and state the problem, audience, included deliverables and concrete practical benefit without unsupported promises. Provide at least 3 store keywords and 4 actionable QA checklist items. Also return: productPositioning (40+ characters), differentiation (50+ characters explaining why this is useful/different without unsupported competitor claims), marketResearchSummary (100+ characters accurately separating signals from unknowns), searchIntentKeywords (at least 4 phrases grounded in the supplied autocomplete suggestions when present). JSON fields: title,summary,customerProblem,audience,productPositioning,differentiation,marketResearchSummary,searchIntentKeywords(array),files(array name/mime/content),instructions,listingDescription,keywords(array),qaChecklist(array),limitations(array). Return valid JSON only.`;
     }
     if (shortPreferences?.language === "Hindi") {
       prompt += "\n\nGLOBAL LANGUAGE STYLE — HINDI: Across EVERY YouTube category and topic, write all audience-facing spoken and written content (title, hook, script, scene voiceovers, captions, description and hashtags where language applies) in natural everyday Hindustani using Devanagari script. Blend conversational Hindi with familiar Urdu-origin words naturally, the way people speak in daily life; use words such as एहसास, ज़रूरत, कोशिश, सवाल, जवाब, ख़याल, भरोसा, मोहब्बत, सुकून or उम्मीद only when they fit, never mechanically. Avoid stiff, highly Sanskritized or literary Hindi. Do not use Urdu script or Roman Hindi. Do not unnecessarily mix English into Hindi; retain proper nouns and unavoidable technical terms where needed. This language rule applies regardless of category (including finance, education, facts, motivation, stories and every other niche) and overrides any generic instruction that says not to mix languages. Keep the selected category strictly for its subject matter and content style; it must not change the selected language. Keep visualBrief fields in English as required by the existing visual pipeline.";
@@ -683,7 +703,7 @@ async function generateJob(env, job) {
       let modelOutput = await callModel(env, prompt + retryInstruction, job.studio === "book" ? 12000 : (job.studio === "shorts" && job.forceLongVideo === true ? 16000 : 7000), job.user_id || null);
       let candidate;
       try {
-        candidate = validateOutput(job.studio, modelOutput, shortPreferences, topic, job.forceLongVideo === true);
+        candidate = validateOutput(job.studio, modelOutput, shortPreferences, topic, job.forceLongVideo === true, productResearch);
       } catch (validationError) {
         const isLongVideo = job.studio === "shorts" && job.forceLongVideo === true;
         const isProduct = job.studio === "product" && /^PRODUCT_/.test(String(validationError?.message || ""));
@@ -703,7 +723,7 @@ async function generateJob(env, job) {
             const repairPrompt = prompt + "\nREPAIR ATTEMPT " + repairAttempt + " OF 2. Return a complete corrected JSON object only. Fix this exact validation failure: " + safeText(lastValidationError.message, 180) + ". The previous narration contains " + repairTargets.currentWords + " words; the minimum is " + repairTargets.minimumWords + ", so add at least " + repairTargets.additionalWordsRequired + " meaningful words. Keep exactly " + repairTargets.sceneCount + " scenes. Each scene voiceover must contain at least " + repairTargets.minimumWordsPerScene + " words; aim for about " + repairTargets.targetWordsPerScene + " words per scene. Expand with topic-specific explanation, concrete examples, context, useful transitions and practical detail—not repetition, padding or generic filler. Do not merely restate the existing draft. Include valid captions and visualBriefs, 4–8 chapters, description, thumbnailBrief and at least 3 hashtags. Scene voiceovers are the authoritative narration; script must exactly match their combined text. Total narration MUST contain " + repairTargets.minimumWords + "–" + repairTargets.maximumWords + " words. Scene seconds are placeholders; the system normalizes them to 420 seconds for visual pacing, while final video duration follows actual TTS audio. Language: " + shortPreferences.language + ". Do not shorten narration to fit scene times. Previous output to repair: " + JSON.stringify(modelOutput).slice(0, 48000);
             modelOutput = await callModel(env, repairPrompt, 16000, job.user_id || null);
             try {
-              candidate = validateOutput(job.studio, modelOutput, shortPreferences, topic, true);
+              candidate = validateOutput(job.studio, modelOutput, shortPreferences, topic, true, productResearch);
               repaired = true;
             } catch (repairError) {
               lastValidationError = repairError;
@@ -711,10 +731,10 @@ async function generateJob(env, job) {
           }
           if (!repaired) throw lastValidationError;
         } else {
-          const repairPrompt = prompt + "\nCORRECTION REQUIRED: Return a complete corrected JSON object only. Fix all PRODUCT validation issues. Supply two genuinely different files in two distinct supported formats, each with 200+ characters and 35+ meaningful words; valid CSV/Markdown/HTML/JSON structure; unique non-filler content; instructions of 100+ characters; listing description of 180+ characters; at least 3 distinct keywords and 4 actionable QA checks. Previous validation error: " + safeText(validationError.message, 180) + ". Previous output to correct: " + JSON.stringify(modelOutput).slice(0, 24000);
+          const repairPrompt = prompt + "\nCORRECTION REQUIRED: Return a complete corrected JSON object only. Fix all PRODUCT validation issues. Supply two genuinely different practical files in two distinct supported formats, each with 200+ characters and 35+ meaningful words; valid CSV/Markdown/HTML/JSON structure; unique non-filler content; instructions of 100+ characters; listing description of 180+ characters; at least 3 distinct keywords and 4 actionable QA checks; productPositioning (40+ characters), differentiation (50+ characters), marketResearchSummary (100+ characters), and at least 4 searchIntentKeywords grounded in supplied research where available. Previous validation error: " + safeText(validationError.message, 180) + ". Previous output to correct: " + JSON.stringify(modelOutput).slice(0, 24000);
           modelOutput = await callModel(env, repairPrompt, 9000, job.user_id || null);
         }
-        if (!isLongVideo) candidate = validateOutput(job.studio, modelOutput, shortPreferences, topic, job.forceLongVideo === true);
+        if (!isLongVideo) candidate = validateOutput(job.studio, modelOutput, shortPreferences, topic, job.forceLongVideo === true, productResearch);
       }
       if (job.studio === "shorts" && shortPreferences) {
         candidate.language = shortPreferences.language;
