@@ -906,6 +906,15 @@ test("account batch keeps one user for four successful main-sequence tasks", () 
   assert.deepEqual(state, { batchUserId: null, completedCount: 0 });
 });
 
+test("replacement account starts a fresh four-success batch instead of inheriting another account's count", () => {
+  assert.deepEqual(nextAccountBatchState("account-A", 2, "account-B"), {
+    batchUserId: "account-B", completedCount: 1
+  });
+  assert.deepEqual(nextAccountBatchState(null, 0, "account-B"), {
+    batchUserId: "account-B", completedCount: 1
+  });
+});
+
 test("monthly eBook tasks do not consume or reset the main account batch", () => {
   assert.deepEqual(nextAccountBatchState("account-B", 2, "account-A", true), {
     batchUserId: "account-B", completedCount: 2
@@ -1262,4 +1271,45 @@ test("paused active account releases the global lock and requeues its unfinished
   assert.equal(state.batch_completed_count, 0);
   assert.ok(statements.some(item => item.sql.includes("UPDATE user_scheduled_tasks SET status='queued'")));
   assert.ok(statements.some(item => item.sql.includes("active_task_id=NULL") && item.sql.includes("WHERE id=1 AND active_task_id=?")));
+});
+
+
+test("scheduler reclaims the same paused sequence task after the account is re-enabled", async () => {
+  const statements = [];
+  const state = { id: 1, batch_user_id: null, batch_completed_count: 0, last_user_id: "account-A",
+    active_task_id: null, active_user_id: null, active_studio: null, active_topic: null };
+  const task = { id: "paused-task-A", user_id: "account-A", local_date: "2026-12-18",
+    studio: "product", topic: "original-topic", reason: "SEQUENCE_STEP:1",
+    status: "queued", job_id: null, error_code: null };
+  const stop = new Error("STOP_AFTER_TASK_RECLAIM");
+  const env = { DB: { prepare(sql) {
+    const entry = { sql, values: [] }; statements.push(entry);
+    return { bind(...values) { entry.values = values; return this; },
+      first: async () => {
+        if (sql.includes("SELECT * FROM shared_automation_state")) return state;
+        if (sql.includes("SELECT sequence_position FROM shared_automation_sequence")) return { sequence_position: 0 };
+        if (sql.includes("SELECT monthly.user_id")) return null;
+        if (sql.includes("task.status='queued' AND task.error_code IS NULL AND task.reason LIKE 'SEQUENCE_STEP:%'")) return task;
+        if (sql.includes("UPDATE shared_automation_state SET active_task_id=?")) {
+          state.active_task_id = entry.values[0];
+          state.active_user_id = entry.values[1];
+          return { id: 1 };
+        }
+        return null;
+      },
+      all: async () => ({ results: [] }),
+      run: async () => {
+        if (sql.includes("UPDATE user_scheduled_tasks SET status='running'")) throw stop;
+        return { meta: { changes: 1 } };
+      }
+    };
+  } } };
+  await assert.rejects(runSharedSequence(env), error => error === stop);
+  const recoveryQuery = statements.find(item => item.sql.includes("task.status='queued' AND task.error_code IS NULL"));
+  assert.ok(recoveryQuery, "scheduler must query re-enabled accounts for orphaned queued sequence tasks");
+  assert.deepEqual(recoveryQuery.values, ["", ""]);
+  const lockClaim = statements.find(item => item.sql.includes("UPDATE shared_automation_state SET active_task_id=?"));
+  assert.equal(lockClaim.values[0], "paused-task-A");
+  assert.equal(lockClaim.values[1], "account-A");
+  assert.equal(state.active_task_id, "paused-task-A");
 });
