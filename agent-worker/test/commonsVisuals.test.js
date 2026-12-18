@@ -328,7 +328,7 @@ test("preserves stored Pixabay scenes and stops querying Pixabay after a scene-l
       return new Response(JSON.stringify({ hits: [{ id: 8100 + pixabayCalls, user: "Creator " + pixabayCalls, tags: query, pageURL: "https://pixabay.com/photos/partial-scene-" + pixabayCalls + "/", largeImageURL: "https://cdn.pixabay.com/photo/2026/01/01/partial-" + pixabayCalls + ".jpg", imageWidth: 2400, imageHeight: 1600 }] }), { status: 200, headers: { "content-type": "application/json" } });
     }
     if (url.startsWith("https://cdn.pixabay.com/")) return new Response(new Uint8Array(40000), { status: 200, headers: { "content-type": "image/jpeg" } });
-    return new Response(JSON.stringify({ results: [] }), { status: 200, headers: { "content-type": "application/json" } });
+    return new Response("Too many requests", { status: 429, headers: { "retry-after": "60" } });
   };
   const result = await searchCommonsSceneVisuals(briefs, fetchImpl, env, "private-account");
   assert.equal(pixabayCalls, 3);
