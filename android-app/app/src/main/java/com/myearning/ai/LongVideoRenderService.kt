@@ -57,10 +57,11 @@ class LongVideoRenderService : Service() {
         activeJobId = jobId
         try {
             val notification = notification("Preparing narration and rendering your long video…")
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                // Android 14+ requires an explicit foreground-service type.
-                // SPECIAL_USE is declared for this user-initiated long render because
-                // MEDIA_PROCESSING is not recognized by Android 14 devices.
+            if (Build.VERSION.SDK_INT >= 35) {
+                // Android 15 introduced the dedicated media-processing foreground-service type.
+                startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROCESSING)
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                // Android 14 requires an explicit type; use the declared special-use subtype.
                 startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
             } else {
                 startForeground(NOTIFICATION_ID, notification)
