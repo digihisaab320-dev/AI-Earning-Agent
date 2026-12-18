@@ -90,7 +90,7 @@ export async function searchPixabayScene(brief, sceneIndex, retrievedAt, env, fe
       const response = await fetchImpl(url.toString(), { headers: { "Accept": "application/json" } });
       if (response.status === 429) {
         const rawRetryAfter = response.headers?.get?.("retry-after");
-        const retrySeconds = Number(rawRetryAfter);
+        const retrySeconds = rawRetryAfter ? Number(rawRetryAfter) : NaN;
         const retryDate = rawRetryAfter && !Number.isFinite(retrySeconds) ? Date.parse(rawRetryAfter) : NaN;
         const retryAfterSeconds = Number.isFinite(retrySeconds) && retrySeconds >= 0 ? Math.min(300, Math.max(1, Math.ceil(retrySeconds))) :
           Number.isFinite(retryDate) ? Math.min(300, Math.max(1, Math.ceil((retryDate - Date.now()) / 1000))) : 60;
