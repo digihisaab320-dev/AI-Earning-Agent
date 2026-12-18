@@ -1081,7 +1081,11 @@ export async function nextSharedDailySequencePosition(env, userId, startingPosit
   for (let offset = 0; offset < SEQUENCE_STEPS.length; offset++) {
     const position = ((Number(startingPosition) || 0) + offset) % SEQUENCE_STEPS.length;
     const step = SEQUENCE_STEPS[position];
-    if (Number(counts.get(step) || 0) < limits[step]) return position;
+    // The sequence contains "product" twice. Skip the already-consumed
+    // occurrence instead of repeatedly selecting the first product slot.
+    const occurrenceIndex = SEQUENCE_STEPS.slice(0, position).filter(item => item === step).length;
+    const completedForStep = Number(counts.get(step) || 0);
+    if (completedForStep <= occurrenceIndex && completedForStep < limits[step]) return position;
   }
   return null;
 }
