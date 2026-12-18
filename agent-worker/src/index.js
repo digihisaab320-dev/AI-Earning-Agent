@@ -20,6 +20,12 @@ function sequenceStudioAt(position) {
   const step = SEQUENCE_STEPS[((Number(position) % SEQUENCE_STEPS.length) + SEQUENCE_STEPS.length) % SEQUENCE_STEPS.length];
   return step === "long" ? "shorts" : step;
 }
+export function nextAccountBatchState(currentUserId, completedCount, completingUserId, monthlyTask = false) {
+  const count = Math.max(0, Number(completedCount) || 0);
+  if (monthlyTask) return { batchUserId: currentUserId || null, completedCount: count };
+  if (count + 1 >= 4) return { batchUserId: null, completedCount: 0 };
+  return { batchUserId: completingUserId, completedCount: count + 1 };
+}
 function isMonthlyEbookTask(task) {
   return String(task?.reason || "").startsWith(MONTHLY_EBOOK_REASON_PREFIX);
 }
@@ -1265,14 +1271,11 @@ async function runSharedSequence(env) {
       const nextStudio = sequenceStudioAt(nextPosition);
       await env.DB.prepare("UPDATE shared_automation_sequence SET sequence_position=?,updated_at=? WHERE id=1")
         .bind(nextPosition, now()).run();
-      const batchComplete = !monthlyTask && Number(state.batch_completed_count || 0) + 1 >= 4;
+      const batchState = nextAccountBatchState(state.batch_user_id, state.batch_completed_count, userId, monthlyTask);
       await env.DB.prepare(
-        "UPDATE shared_automation_state SET next_studio=?,last_user_id=?, " +
-        "batch_user_id=CASE WHEN ? THEN batch_user_id WHEN ? THEN NULL ELSE ? END, " +
-        "batch_completed_count=CASE WHEN ? THEN batch_completed_count WHEN ? THEN 0 ELSE batch_completed_count+1 END, " +
+        "UPDATE shared_automation_state SET next_studio=?,last_user_id=?,batch_user_id=?,batch_completed_count=?, " +
         "active_task_id=NULL,active_user_id=NULL,active_studio=NULL,active_topic=NULL,updated_at=? WHERE id=1"
-      ).bind(nextStudio, userId, monthlyTask ? 1 : 0, batchComplete ? 1 : 0, userId,
-        monthlyTask ? 1 : 0, batchComplete ? 1 : 0, now()).run();
+      ).bind(nextStudio, userId, batchState.batchUserId, batchState.completedCount, now()).run();
       await env.DB.prepare("UPDATE user_agent_settings SET updated_at=? WHERE user_id=?").bind(now(), userId).run();
       await env.DB.prepare("INSERT INTO user_audit_log(user_id,job_id,event,detail_json,created_at) VALUES(?,?,?,?,?)")
         .bind(userId, job.id, "shared_sequence_deliverable_ready", JSON.stringify({ studio, sequence: SEQUENCE_STEPS }), now()).run();
