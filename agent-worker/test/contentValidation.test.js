@@ -239,14 +239,14 @@ test("long-form YouTube preferences are account-scoped, bounded to 5–10 minute
     videoMode: "long", durationSeconds: 30, longDurationMinutes: 8,
     categoryDescription: "Educational explainers for beginners", language: "English"
   });
-  assert.deepEqual(longVideoScriptWordBounds(5), { min: 600, max: 900 });
-  assert.deepEqual(longVideoScriptWordBounds(10), { min: 1200, max: 1800 });
+  assert.deepEqual(longVideoScriptWordBounds(5), { min: 810, max: 960 });
+  assert.deepEqual(longVideoScriptWordBounds(10), { min: 1620, max: 1920 });
   assert.throws(() => longVideoScriptWordBounds(4), /LONG_VIDEO_DURATION_MUST_BE_5_TO_10_MINUTES/);
 });
 
 test("long-form YouTube drafts require a full narrated 16:9 scene plan, chapters and matching script", () => {
   const preferences = { videoMode: "long", durationSeconds: 30, longDurationMinutes: 5, categoryDescription: "Science explainers", language: "English" };
-  const sceneText = words(60);
+  const sceneText = words(85);
   const draft = {
     format: "youtube_long",
     title: "How the human brain learns",
