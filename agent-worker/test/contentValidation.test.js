@@ -128,7 +128,16 @@ test("accepts digital products with two distinct formats and validated files", (
   assert.equal(result.files.length, 2);
   assert.deepEqual(result.productQuality.distinctFormats, ["md", "csv"]);
   assert.equal(result.productQuality.fileChecks.every(file => file.passed), true);
+  assert.equal(result.productQuality.score, 90);
 });
+test("digital product search phrases must be grounded in available autocomplete evidence", () => {
+  const draft = productDraft();
+  const weakEvidence = { searchIntent: { suggestions: ["budget calculator", "expense organizer"] } };
+  assert.throws(() => validateOutput("product", draft, null, "", false, weakEvidence), /PRODUCT_SEARCH_INTENT_NOT_GROUNDED/);
+  const matchingEvidence = { searchIntent: { suggestions: ["weekly planner template", "weekly task tracker"] } };
+  assert.equal(validateOutput("product", draft, null, "", false, matchingEvidence).productQuality.researchKeywordMatches, 2);
+});
+
 test("digital product validation rejects placeholders, vague QA and instructions that omit a deliverable", () => {
   const placeholder = productDraft();
   placeholder.files[0].content += "\n\nTODO: insert content here.";
