@@ -48,8 +48,8 @@ internal object CinematicMotionEffect {
         val horizontal = when (pattern) {
             0 -> 0.045 * wave
             1 -> -0.045 * wave
-            2 -> direction * (0.018 + 0.032 * p)
-            else -> -0.018 - 0.032 * p
+            2 -> direction * 0.050 * wave
+            else -> -0.050 * wave
         }
         val vertical = when (pattern) {
             0 -> 0.012 * wave
