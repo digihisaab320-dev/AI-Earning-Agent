@@ -1073,6 +1073,57 @@ test("authenticated product export verification binds the uploaded ZIP to the ow
 });
 
 
+test("product export manifest includes the Android-generated budget workbook", async () => {
+  const token = "budget-product-export-test-session";
+  const tokenHash = createHash("sha256").update(token).digest("base64");
+  const jobId = "bbbbbbbb-cccc-4ddd-8eee-ffffffffffff";
+  const artifact = {
+    studio: "product",
+    output: {
+      title: "Monthly Budget Planner",
+      customerProblem: "A clear budget system for monthly spending.",
+      listingDescription: "A practical budgeting toolkit.",
+      files: [{ name: "guide.md" }, { name: "tracker.csv" }]
+    },
+    qualityChecks: [{ check: "final_deliverable_export", passed: false }]
+  };
+  const zip = makeVerifiedProductZip([
+    ["product/cover.jpg", Buffer.alloc(1200, 7)],
+    ["product/guide.md", Buffer.from("# Guide\\n\\n".padEnd(180, "g"))],
+    ["product/tracker.csv", Buffer.from("date,value\\n".padEnd(180, "t"))],
+    ["product/Zero-Friction-Budget-Workbook.xlsx", Buffer.from("PK".padEnd(6000, "x"))],
+    ["README.md", Buffer.from("# Budget Planner\\n\\nCustomer instructions and listing information.\\n".padEnd(100, "r"))]
+  ]);
+  let savedArtifact = null;
+  const env = { DB: { prepare(sql) {
+    return { bind(...values) {
+      return {
+        first: async () => {
+          if (sql.includes("FROM user_sessions s JOIN users u")) return { id: "owner-user", email: "owner@example.com" };
+          if (sql.includes("FROM user_jobs WHERE id=? AND user_id=?")) return {
+            id: jobId, studio: "product", status: "ready_for_review",
+            artifact_json: JSON.stringify(artifact), qa_json: "[]"
+          };
+          return null;
+        },
+        run: async () => {
+          if (sql.startsWith("UPDATE user_jobs SET artifact_json")) savedArtifact = JSON.parse(values[0]);
+          return { meta: { changes: 1 } };
+        }
+      };
+    }};
+  } } };
+  const response = await worker.fetch(new Request("https://agent.example/v2/jobs/" + jobId + "/export-verification", {
+    method: "POST",
+    headers: { authorization: "Bearer " + token, "content-type": "application/zip" },
+    body: zip
+  }), env);
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.equal(body.verified, true);
+  assert.ok(savedArtifact.exportVerification.entries.includes("product/Zero-Friction-Budget-Workbook.xlsx"));
+});
+
 test("Cron runs the shared continuous studio sequence without a local-time window", async () => {
   const sqlStatements = [];
   const waits = [];
