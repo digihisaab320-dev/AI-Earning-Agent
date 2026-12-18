@@ -9,7 +9,7 @@ import { runSharedSequence } from "../src/index.js";
 const here = dirname(fileURLToPath(import.meta.url));
 const workerRoot = dirname(here);
 
-function createSqliteD1() {
+// Back the D1-shaped adapter with SQLite and apply the repository schema plus every migration.\nfunction createSqliteD1() {
   const db = new DatabaseSync(":memory:");
   db.exec(readFileSync(join(workerRoot, "schema.sql"), "utf8"));
   const migrations = readdirSync(join(workerRoot, "migrations"))
