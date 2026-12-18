@@ -20,6 +20,18 @@ class SceneVisualRetryTest {
     }
 
     @Test
+    fun preservesPerSceneProviderFailureReasonsInFinalError() {
+        assertEquals("Scene 6: HORDE_SHARED_DAILY_CAP_REACHED", sceneVisualFailureSummary(mapOf(5 to "HORDE_SHARED_DAILY_CAP_REACHED")))
+    }
+
+    @Test
+    fun sceneFailureSummaryIsOrderedAndBounded() {
+        val failures = mapOf(5 to "HORDE_SHARED_DAILY_CAP_REACHED", 1 to "FLUX_IMAGE_TIMEOUT")
+        assertEquals("Scene 2: FLUX_IMAGE_TIMEOUT | Scene 6: HORDE_SHARED_DAILY_CAP_REACHED", sceneVisualFailureSummary(failures))
+        assertEquals("Scene 2: FLUX_IMAGE_TIMEOUT", sceneVisualFailureSummary(failures, limit = 1))
+    }
+
+    @Test
     fun clampsRetryDelayAndIgnoresNonRateLimitErrors() {
         assertEquals(120, sceneVisualRetryDelaySeconds("PIXABAY_RATE_LIMITED: Retry after 900 seconds"))
         assertEquals(1, sceneVisualRetryDelaySeconds("OPENVERSE_RATE_LIMITED: Retry after 0 seconds"))
