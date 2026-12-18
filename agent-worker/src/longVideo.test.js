@@ -21,7 +21,7 @@ const photoBrief = (index) => {
     " with soft directional lighting, medium camera framing, and detailed real-world background visible.";
 };
 
-function makeLongVideo({ sceneCount = 8, wordsPerScene = 75, seconds = 1 } = {}) {
+function makeLongVideo({ sceneCount = 8, wordsPerScene = 105, seconds = 1 } = {}) {
   return {
     title: "How everyday technology works",
     summary: "A practical explanation of familiar technology.",
@@ -81,3 +81,4 @@ test("calculates concrete per-scene narration targets for a short long-video dra
     targetWordsPerScene: 113
   });
 });
+\ntest("uses TTS-safe narration word bounds for 5- and 10-minute videos", async () => {\n  const { longVideoScriptWordBounds } = await import("./index.js");\n  assert.deepEqual(longVideoScriptWordBounds(5), { min: 810, max: 960 });\n  assert.deepEqual(longVideoScriptWordBounds(10), { min: 1620, max: 1920 });\n});\n
