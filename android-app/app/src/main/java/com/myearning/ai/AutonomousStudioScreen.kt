@@ -573,6 +573,31 @@ private fun ResearchEvidence(artifact: JSONObject) {
         if (source.optString("status").isNotBlank()) {
             Text("Research status: " + source.optString("status").replace('_', ' '), style = MaterialTheme.typography.bodySmall)
         }
+        if (source.optString("kind") == "digital_product_market_research") {
+            Text("Public-signal coverage: " + source.optInt("evidenceCoverageScore") + "/100 • " + source.optString("confidence").replace('_', ' '), fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodySmall)
+            Text(source.optString("scoreMeaning"), style = MaterialTheme.typography.bodySmall)
+            val searchIntent = source.optJSONObject("searchIntent")
+            val suggestions = searchIntent?.optJSONArray("suggestions") ?: JSONArray()
+            if (suggestions.length() > 0) {
+                Text("Search suggestions (not volume)", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodySmall)
+                Text((0 until suggestions.length()).joinToString(" • ") { suggestions.optString(it) }, style = MaterialTheme.typography.bodySmall)
+            }
+            listOf("marketplaceDiscovery" to "Marketplace discovery", "customerDiscussions" to "Customer discussions").forEach { (key, label) ->
+                val group = source.optJSONObject(key) ?: return@forEach
+                val items = group.optJSONArray("results") ?: JSONArray()
+                Text("$label: ${items.length()} public results", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodySmall)
+                for (index in 0 until minOf(items.length(), 5)) {
+                    val item = items.optJSONObject(index) ?: continue
+                    Text(item.optString("title"), style = MaterialTheme.typography.bodySmall)
+                    if (item.optString("url").isNotBlank()) Text(item.optString("url"), style = MaterialTheme.typography.labelSmall)
+                }
+                if (items.length() == 0 && group.optString("status") == "source_unavailable") {
+                    Text("Source unavailable: " + group.optString("error"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                }
+            }
+            val limitations = source.optJSONArray("researchLimitations") ?: JSONArray()
+            for (index in 0 until limitations.length()) Text("• " + limitations.optString(index), style = MaterialTheme.typography.bodySmall)
+        }
         val results = source.optJSONArray("results")
         if (results != null) {
             for (j in 0 until results.length()) {
@@ -720,6 +745,18 @@ fun ArtifactPreview(studio: String, artifact: JSONObject) {
         }
         else -> {
             Text(output.optString("customerProblem"), style = MaterialTheme.typography.bodySmall)
+            if (output.optString("productPositioning").isNotBlank()) {
+                Text("Product positioning", fontWeight = FontWeight.SemiBold)
+                Text(output.optString("productPositioning"), style = MaterialTheme.typography.bodySmall)
+            }
+            if (output.optString("differentiation").isNotBlank()) {
+                Text("Why this product is useful", fontWeight = FontWeight.SemiBold)
+                Text(output.optString("differentiation"), style = MaterialTheme.typography.bodySmall)
+            }
+            if (output.optString("marketResearchSummary").isNotBlank()) {
+                Text("Market research summary", fontWeight = FontWeight.SemiBold)
+                Text(output.optString("marketResearchSummary"), style = MaterialTheme.typography.bodySmall)
+            }
             val files = output.optJSONArray("files") ?: JSONArray()
             for (i in 0 until files.length()) {
                 val file = files.optJSONObject(i) ?: continue
