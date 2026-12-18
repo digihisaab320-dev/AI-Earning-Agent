@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { normalizeLongVideoOutput } from "./index.js";
+import { normalizeLongVideoOutput, longVideoScriptWordBounds, longVideoRepairTargets } from "./index.js";
 
 const photoBrief = (index) => {
   const subjects = [
@@ -42,7 +42,7 @@ test("normalizes long-video scene durations to the selected target", () => {
   assert.ok(output.scenes.every(scene => Number.isInteger(scene.seconds) && scene.seconds >= 10));
   assert.equal(output.chapters.length, 4);
   assert.equal(output.hashtags.length, 3);
-  assert.equal(output.script.split(/\s+/).filter(Boolean).length, 600);
+  assert.equal(output.script.split(/\\s+/).filter(Boolean).length, 840);
 });
 
 test("reports an actionable scene-count diagnostic", () => {
@@ -55,7 +55,7 @@ test("reports an actionable scene-count diagnostic", () => {
 test("reports narration word-count diagnostics instead of a generic duration error", () => {
   assert.throws(
     () => normalizeLongVideoOutput(makeLongVideo({ wordsPerScene: 20 }), 5),
-    /LONG_VIDEO_OUTPUT_INCOMPLETE_OR_INVALID_DURATION:narration_words_160_expected_600_to_900/
+    /LONG_VIDEO_OUTPUT_INCOMPLETE_OR_INVALID_DURATION:narration_words_160_expected_810_to_960/
   );
 });
 
@@ -68,17 +68,19 @@ test("reports the exact scene missing its narration", () => {
   );
 });
 
-
-test("calculates concrete per-scene narration targets for a short long-video draft", async () => {
-  const { longVideoRepairTargets } = await import("./index.js");
+test("calculates concrete per-scene narration targets for a short long-video draft", () => {
   assert.deepEqual(longVideoRepairTargets(6, 8, 516), {
     sceneCount: 8,
     currentWords: 516,
-    minimumWords: 720,
-    maximumWords: 1080,
-    additionalWordsRequired: 204,
-    minimumWordsPerScene: 90,
-    targetWordsPerScene: 113
+    minimumWords: 972,
+    maximumWords: 1152,
+    additionalWordsRequired: 456,
+    minimumWordsPerScene: 122,
+    targetWordsPerScene: 133
   });
 });
-\ntest("uses TTS-safe narration word bounds for 5- and 10-minute videos", async () => {\n  const { longVideoScriptWordBounds } = await import("./index.js");\n  assert.deepEqual(longVideoScriptWordBounds(5), { min: 810, max: 960 });\n  assert.deepEqual(longVideoScriptWordBounds(10), { min: 1620, max: 1920 });\n});\n
+
+test("uses TTS-safe narration word bounds for 5- and 10-minute videos", () => {
+  assert.deepEqual(longVideoScriptWordBounds(5), { min: 810, max: 960 });
+  assert.deepEqual(longVideoScriptWordBounds(10), { min: 1620, max: 1920 });
+});
