@@ -1,7 +1,7 @@
 import test from "node:test";
 import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
-import worker, { validateOutput, mergeBookCatalogEvidence, localClock, scheduledTaskResult, buildDailyReport, isBookPublishingDay, maxDemandCandidates, processNextUserScheduledTask, remainingUserDailySlots, nextStudioInSequence, nextAvailableStudio, runSharedSequence, nextSharedDailyStudio, nextSharedDailySequencePosition, sequenceStudioAt, SEQUENCE_STEPS, shouldWaitForQuotaReset, isTransientProviderError, nextGeminiDailyReset, sequencePositionForTask, isSequenceLongVideoTask, rejectionReplacementBlockReason } from "../src/index.js";
+import worker, { validateOutput, mergeBookCatalogEvidence, localClock, scheduledTaskResult, buildDailyReport, isBookPublishingDay, maxDemandCandidates, processNextUserScheduledTask, remainingUserDailySlots, nextStudioInSequence, nextAvailableStudio, runSharedSequence, nextSharedDailyStudio, nextSharedDailySequencePosition, sequenceStudioAt, nextAccountBatchState, SEQUENCE_STEPS, shouldWaitForQuotaReset, isTransientProviderError, nextGeminiDailyReset, sequencePositionForTask, isSequenceLongVideoTask, rejectionReplacementBlockReason } from "../src/index.js";
 import { reserveUniqueContent } from "../src/duplicateGuard.js";
 import { trustedAccountEmails } from "../src/auth.js";
 
@@ -896,6 +896,31 @@ test("quota-paused sequence task waits until the next Saudi local date before re
   assert.equal(shouldWaitForQuotaReset(task, "2026-12-16"), false);
   assert.equal(shouldWaitForQuotaReset({ ...task, error_code: "OTHER_ERROR" }, "2026-12-15"), false);
 });
+test("account batch keeps one user for four successful main-sequence tasks", () => {
+  let state = { batchUserId: null, completedCount: 0 };
+  for (let count = 1; count <= 3; count++) {
+    state = nextAccountBatchState(state.batchUserId, state.completedCount, "account-A");
+    assert.deepEqual(state, { batchUserId: "account-A", completedCount: count });
+  }
+  state = nextAccountBatchState(state.batchUserId, state.completedCount, "account-A");
+  assert.deepEqual(state, { batchUserId: null, completedCount: 0 });
+});
+
+test("replacement account starts a fresh four-success batch instead of inheriting another account's count", () => {
+  assert.deepEqual(nextAccountBatchState("account-A", 2, "account-B"), {
+    batchUserId: "account-B", completedCount: 1
+  });
+  assert.deepEqual(nextAccountBatchState(null, 0, "account-B"), {
+    batchUserId: "account-B", completedCount: 1
+  });
+});
+
+test("monthly eBook tasks do not consume or reset the main account batch", () => {
+  assert.deepEqual(nextAccountBatchState("account-B", 2, "account-A", true), {
+    batchUserId: "account-B", completedCount: 2
+  });
+});
+
 test("main automation sequence is two products, one Short, then one long video", () => {
   assert.deepEqual(SEQUENCE_STEPS, ["product", "product", "shorts", "long"]);
   assert.deepEqual([0, 1, 2, 3].map(sequenceStudioAt), ["product", "product", "shorts", "shorts"]);
@@ -1157,4 +1182,134 @@ test("Shorts preferences endpoint rejects unsupported duration and Urdu narratio
   }), env);
   assert.equal(languageResponse.status, 400);
   assert.equal((await languageResponse.json()).error, "SHORTS_LANGUAGE_NOT_SUPPORTED");
+});
+
+
+test("scheduler rotates complete four-task batches across three accounts", () => {
+  const accounts = ["account-A", "account-B", "account-C"];
+  let batchUserId = null;
+  let completedCount = 0;
+  let lastUserId = null;
+  const observed = [];
+  for (let index = 0; index < 12; index++) {
+    const selected = batchUserId || accounts[(accounts.indexOf(lastUserId) + 1 + accounts.length) % accounts.length];
+    observed.push(selected);
+    const next = nextAccountBatchState(batchUserId, completedCount, selected);
+    batchUserId = next.batchUserId;
+    completedCount = next.completedCount;
+    lastUserId = selected;
+  }
+  assert.deepEqual(observed, [
+    "account-A", "account-A", "account-A", "account-A",
+    "account-B", "account-B", "account-B", "account-B",
+    "account-C", "account-C", "account-C", "account-C"
+  ]);
+  assert.equal(batchUserId, null);
+  assert.equal(completedCount, 0);
+});
+
+test("scheduler defers transient 5xx retries for 15 minutes so another account can run", async () => {
+  const statements = [];
+  const state = { id: 1, batch_user_id: "account-A", batch_completed_count: 2,
+    active_task_id: null, active_user_id: null, active_studio: null, active_topic: null, last_user_id: "account-A" };
+  const env = { DB: { prepare(sql) {
+    const entry = { sql, values: [] }; statements.push(entry);
+    return { bind(...values) { entry.values = values; return this; },
+      first: async () => {
+        if (sql.includes("SELECT * FROM shared_automation_state")) return state;
+        if (sql.includes("SELECT sequence_position FROM shared_automation_sequence")) return { sequence_position: 0 };
+        if (sql.includes("SELECT monthly.user_id")) return null;
+        if (sql.includes("SELECT task.id,task.user_id,task.local_date")) return null;
+        return null;
+      },
+      all: async () => ({ results: [] }),
+      run: async () => ({ meta: { changes: 1 } })
+    };
+  } } };
+  const result = await runSharedSequence(env);
+  assert.equal(result.status, "idle");
+  const retryQuery = statements.find(item => item.sql.includes("PROVIDER_REQUEST_FAILED_5%"));
+  assert.ok(retryQuery, "scheduler should query deferred provider failures");
+  assert.ok(retryQuery.sql.includes("task.started_at IS NOT NULL"));
+  assert.ok(retryQuery.sql.includes("'-15 minutes'"));
+  assert.deepEqual(retryQuery.values, [retryQuery.values[0], "account-A", "account-A"]);
+  assert.equal(state.active_task_id, null);
+});
+
+test("paused active account releases the global lock and requeues its unfinished task", async () => {
+  const statements = [];
+  const state = { batch_user_id: "account-A", batch_completed_count: 2, active_task_id: "task-A",
+    active_user_id: "account-A", active_studio: "product", active_topic: "topic-A", last_user_id: null };
+  const task = { id: "task-A", user_id: "account-A", local_date: "2026-12-18", studio: "product",
+    topic: "topic-A", reason: "SEQUENCE_STEP:0", status: "running", started_at: "2026-12-18T00:00:00Z", job_id: null };
+  const env = { DB: { prepare(sql) {
+    const entry = { sql, values: [] }; statements.push(entry);
+    return { bind(...values) { entry.values = values; return this; },
+      first: async () => {
+        if (sql.includes("SELECT * FROM shared_automation_state")) return state;
+        if (sql.includes("SELECT sequence_position FROM shared_automation_sequence")) return { sequence_position: 0 };
+        if (sql.includes("SELECT * FROM user_scheduled_tasks")) return task;
+        if (sql.includes("SELECT automation_paused,emergency_stop")) return { automation_paused: 1, emergency_stop: 0 };
+        return null;
+      },
+      run: async () => {
+        if (sql.includes("UPDATE user_scheduled_tasks SET status='queued'")) task.status = "queued";
+        if (sql.includes("UPDATE shared_automation_state SET last_user_id=")) {
+          state.active_task_id = null; state.active_user_id = null; state.active_studio = null;
+          state.batch_user_id = null; state.batch_completed_count = 0;
+        }
+        return { meta: { changes: 1 } };
+      }
+    };
+  } } };
+  const result = await runSharedSequence(env);
+  assert.equal(result.status, "paused");
+  assert.equal(result.lockReleased, true);
+  assert.equal(task.status, "queued");
+  assert.equal(state.active_task_id, null);
+  assert.equal(state.batch_user_id, null);
+  assert.equal(state.batch_completed_count, 0);
+  assert.ok(statements.some(item => item.sql.includes("UPDATE user_scheduled_tasks SET status='queued'")));
+  assert.ok(statements.some(item => item.sql.includes("active_task_id=NULL") && item.sql.includes("WHERE id=1 AND active_task_id=?")));
+});
+
+
+test("scheduler reclaims the same paused sequence task after the account is re-enabled", async () => {
+  const statements = [];
+  const state = { id: 1, batch_user_id: null, batch_completed_count: 0, last_user_id: "account-A",
+    active_task_id: null, active_user_id: null, active_studio: null, active_topic: null };
+  const task = { id: "paused-task-A", user_id: "account-A", local_date: "2026-12-18",
+    studio: "product", topic: "original-topic", reason: "SEQUENCE_STEP:1",
+    status: "queued", job_id: null, error_code: null };
+  const stop = new Error("STOP_AFTER_TASK_RECLAIM");
+  const env = { DB: { prepare(sql) {
+    const entry = { sql, values: [] }; statements.push(entry);
+    return { bind(...values) { entry.values = values; return this; },
+      first: async () => {
+        if (sql.includes("SELECT * FROM shared_automation_state")) return state;
+        if (sql.includes("SELECT sequence_position FROM shared_automation_sequence")) return { sequence_position: 0 };
+        if (sql.includes("SELECT monthly.user_id")) return null;
+        if (sql.includes("task.status='queued' AND task.error_code IS NULL AND task.reason LIKE 'SEQUENCE_STEP:%'")) return task;
+        if (sql.includes("UPDATE shared_automation_state SET active_task_id=?")) {
+          state.active_task_id = entry.values[0];
+          state.active_user_id = entry.values[1];
+          return { id: 1 };
+        }
+        return null;
+      },
+      all: async () => ({ results: [] }),
+      run: async () => {
+        if (sql.includes("UPDATE user_scheduled_tasks SET status='running'")) throw stop;
+        return { meta: { changes: 1 } };
+      }
+    };
+  } } };
+  await assert.rejects(runSharedSequence(env), error => error === stop);
+  const recoveryQuery = statements.find(item => item.sql.includes("task.status='queued' AND task.error_code IS NULL"));
+  assert.ok(recoveryQuery, "scheduler must query re-enabled accounts for orphaned queued sequence tasks");
+  assert.deepEqual(recoveryQuery.values, ["", ""]);
+  const lockClaim = statements.find(item => item.sql.includes("UPDATE shared_automation_state SET active_task_id=?"));
+  assert.equal(lockClaim.values[0], "paused-task-A");
+  assert.equal(lockClaim.values[1], "account-A");
+  assert.equal(state.active_task_id, "paused-task-A");
 });
