@@ -92,6 +92,9 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
                         val savedAssets = saved?.optJSONArray("mediaAssets")
                         val sceneArray = output.optJSONArray("scenes")
                         val expectedScenes = sceneArray?.length() ?: 0
+                        val narrationParts = if (sceneArray == null) emptyList() else
+                            (0 until sceneArray.length()).map { sceneArray.optJSONObject(it)?.optString("voiceover").orEmpty() }
+                        val narrationWords = LongVideoScriptValidator.wordCount(narrationParts)
                         val savedMediaValid = try {
                             android.media.MediaMetadataRetriever().run {
                                 try {
@@ -99,7 +102,8 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
                                     val duration = extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
                                     val hasVideo = extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_HAS_VIDEO) == "yes"
                                     val hasAudio = extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO) == "yes"
-                                    hasVideo && hasAudio && duration in 300_000L..600_000L
+                                    hasVideo && hasAudio && narrationWords in LongVideoScriptValidator.MIN_WORDS..LongVideoScriptValidator.MAX_WORDS &&
+                                        duration in 300_000L..600_000L
                                 } finally { release() }
                             }
                         } catch (_: Exception) { false }
