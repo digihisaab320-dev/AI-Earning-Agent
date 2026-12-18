@@ -136,6 +136,42 @@ const OPENVERSE_CACHE = new Map();
 const OPENVERSE_CACHE_TTL_MS = 10 * 60 * 1000;
 const OPENVERSE_CACHE_MAX_ENTRIES = 64;
 let openverseCooldownUntil = 0;
+let pixabayCooldownUntil = 0;
+let commonsCooldownUntil = 0;
+const PROVIDER_COOLDOWN_PREFIX = "provider-cooldowns/";
+
+async function readSharedProviderCooldown(bucket, provider) {
+  if (!bucket?.get) return 0;
+  try {
+    const object = await bucket.get(PROVIDER_COOLDOWN_PREFIX + provider + ".json");
+    const entry = object ? await object.json() : null;
+    const until = Number(entry?.retryUntil || 0);
+    return Number.isFinite(until) && until > Date.now() ? until : 0;
+  } catch (_) { return 0; }
+}
+
+async function writeSharedProviderCooldown(bucket, provider, retrySeconds) {
+  if (!bucket?.put) return;
+  const retryUntil = Date.now() + Math.min(300, Math.max(1, Number(retrySeconds) || 60)) * 1000;
+  try {
+    await bucket.put(PROVIDER_COOLDOWN_PREFIX + provider + ".json", JSON.stringify({ provider, retryUntil, updatedAt: new Date().toISOString() }), {
+      httpMetadata: { contentType: "application/json", cacheControl: "private, max-age=300" },
+      customMetadata: { provider, type: "shared-rate-limit-cooldown" }
+    });
+  } catch (_) { /* isolate cooldown remains active if shared storage is temporarily unavailable */ }
+  return retryUntil;
+}
+
+function retryDelayFromResponse(response, fallback = 30) {
+  const raw = response?.headers?.get?.("retry-after");
+  if (raw) {
+    const seconds = Number(raw);
+    if (Number.isFinite(seconds) && seconds >= 0) return Math.min(300, Math.max(1, Math.ceil(seconds)));
+    const date = Date.parse(raw);
+    if (Number.isFinite(date)) return Math.min(300, Math.max(1, Math.ceil((date - Date.now()) / 1000)));
+  }
+  return fallback;
+}
 
 function openverseRetryDelay(response) {
   const raw = response?.headers?.get?.("retry-after");
@@ -148,7 +184,7 @@ function openverseRetryDelay(response) {
   return 30;
 }
 
-async function searchOpenverseScene(brief, sceneIndex, retrievedAt, fetchImpl, seen) {
+async function searchOpenverseScene(brief, sceneIndex, retrievedAt, fetchImpl, seen, cooldownBucket = null) {
   const terms = commonsSearchTerms(brief);
   const url = new URL("https://api.openverse.org/v1/images/");
   url.searchParams.set("q", terms);
@@ -168,6 +204,8 @@ async function searchOpenverseScene(brief, sceneIndex, retrievedAt, fetchImpl, s
     OPENVERSE_CACHE.delete(cacheKey);
   }
   if (!payload) {
+    const sharedCooldown = await readSharedProviderCooldown(cooldownBucket, "openverse");
+    if (sharedCooldown > openverseCooldownUntil) openverseCooldownUntil = sharedCooldown;
     const now = Date.now();
     if (now < openverseCooldownUntil) {
       const retryAfterSeconds = Math.max(1, Math.ceil((openverseCooldownUntil - now) / 1000));
@@ -188,6 +226,7 @@ async function searchOpenverseScene(brief, sceneIndex, retrievedAt, fetchImpl, s
     if (response.status === 429) {
       const retryAfterSeconds = openverseRetryDelay(response);
       openverseCooldownUntil = Date.now() + retryAfterSeconds * 1000;
+      await writeSharedProviderCooldown(cooldownBucket, "openverse", retryAfterSeconds);
       const error = new Error("OPENVERSE_RATE_LIMITED");
       error.retryAfterSeconds = retryAfterSeconds;
       throw error;
@@ -213,6 +252,15 @@ export async function searchCommonsSceneVisuals(sceneBriefs, fetchImpl = fetch, 
   const seen = new Set();
   const retrievedAt = new Date().toISOString();
   let commonsUnavailable = false;
+  const [sharedPixabayCooldown, sharedOpenverseCooldown, sharedCommonsCooldown] = await Promise.all([
+    readSharedProviderCooldown(env?.SCENE_VISUALS_BUCKET, "pixabay"),
+    readSharedProviderCooldown(env?.SCENE_VISUALS_BUCKET, "openverse"),
+    readSharedProviderCooldown(env?.SCENE_VISUALS_BUCKET, "commons")
+  ]);
+  pixabayCooldownUntil = Math.max(pixabayCooldownUntil, sharedPixabayCooldown);
+  openverseCooldownUntil = Math.max(openverseCooldownUntil, sharedOpenverseCooldown);
+  commonsCooldownUntil = Math.max(commonsCooldownUntil, sharedCommonsCooldown);
+  if (Date.now() < commonsCooldownUntil) commonsUnavailable = true;
   for (let sceneIndex = 0; sceneIndex < sceneBriefs.length; sceneIndex++) {
     let candidate = null;
     const diagnostic = { sceneIndex, commons: "not_checked", pixabay: "not_checked", openverse: "not_checked" };
@@ -245,7 +293,15 @@ export async function searchCommonsSceneVisuals(sceneBriefs, fetchImpl = fetch, 
             cacheTtlByStatus: { "200-299": 600, "400-599": 0 }
           }
         });
-        if (!response.ok) { commonsUnavailable = true; diagnostic.commons = "http_" + response.status; }
+        if (!response.ok) {
+          commonsUnavailable = true;
+          diagnostic.commons = "http_" + response.status;
+          if (response.status === 429) {
+            const retrySeconds = retryDelayFromResponse(response, 60);
+            commonsCooldownUntil = Date.now() + retrySeconds * 1000;
+            await writeSharedProviderCooldown(env?.SCENE_VISUALS_BUCKET, "commons", retrySeconds);
+          }
+        }
         else {
           const payload = await response.json();
           const pages = Array.isArray(payload?.query?.pages) ? payload.query.pages : Object.values(payload?.query?.pages || {});
@@ -262,30 +318,45 @@ export async function searchCommonsSceneVisuals(sceneBriefs, fetchImpl = fetch, 
     if (candidate && (seen.has(candidate.assetId) || seen.has(candidate.imageUrl))) { candidate = null; diagnostic.commons = "duplicate"; }
     let pixabayError = null;
     if (!candidate && env?.PIXABAY_API_KEY && env?.SCENE_VISUALS_BUCKET && userId) {
-      diagnostic.pixabay = "searching";
-      try {
-        const { searchPixabayScene } = await import("./pixabayVisuals.js");
-        candidate = await searchPixabayScene(sceneBriefs[sceneIndex], sceneIndex, retrievedAt, env, fetchImpl, userId, seen);
-        diagnostic.pixabay = candidate ? "matched_and_stored" : "no_relevant_asset";
-      } catch (error) {
-        // Keep the real Pixabay failure available for diagnostics. If Openverse
-        // is also throttled, do not mask the primary configured-provider error.
-        pixabayError = error;
-        diagnostic.pixabay = safeProviderError(error);
+      if (Date.now() < pixabayCooldownUntil) {
+        diagnostic.pixabay = "rate_limited_cooldown";
+      } else {
+        diagnostic.pixabay = "searching";
+        try {
+          const { searchPixabayScene } = await import("./pixabayVisuals.js");
+          candidate = await searchPixabayScene(sceneBriefs[sceneIndex], sceneIndex, retrievedAt, env, fetchImpl, userId, seen);
+          diagnostic.pixabay = candidate ? "matched_and_stored" : "no_relevant_asset";
+        } catch (error) {
+          // A single Pixabay 429 applies to the rest of this preview too. Stop
+          // querying it for later scenes instead of amplifying the rate limit.
+          pixabayError = error;
+          const retrySeconds = Math.min(300, Math.max(1, Number(error?.retryAfterSeconds) || 60));
+          if (String(error?.message || "").includes("PIXABAY_RATE_LIMITED") ||
+              String(error?.message || "").includes("PIXABAY_SEARCH_FAILED_429")) {
+            pixabayCooldownUntil = Date.now() + retrySeconds * 1000;
+            await writeSharedProviderCooldown(env?.SCENE_VISUALS_BUCKET, "pixabay", retrySeconds);
+          }
+          diagnostic.pixabay = safeProviderError(error);
+        }
       }
     } else if (!candidate) {
       diagnostic.pixabay = !env?.PIXABAY_API_KEY ? "missing_api_key" : !env?.SCENE_VISUALS_BUCKET ? "missing_r2_binding" : "missing_user_id";
     }
     if (!candidate) {
       try {
-        candidate = await searchOpenverseScene(sceneBriefs[sceneIndex], sceneIndex, retrievedAt, fetchImpl, seen);
+        candidate = await searchOpenverseScene(sceneBriefs[sceneIndex], sceneIndex, retrievedAt, fetchImpl, seen, env?.SCENE_VISUALS_BUCKET);
         diagnostic.openverse = candidate ? "matched" : "no_relevant_asset";
       } catch (openverseError) {
         diagnostic.openverse = safeProviderError(openverseError);
         providerDiagnostics.push(diagnostic);
         const failure = pixabayError || openverseError;
-        failure.providerDiagnostics = providerDiagnostics;
-        throw failure;
+        // Keep already discovered and stored scene assets. One provider 429
+        // must not discard successful images for earlier scenes in this batch.
+        if (assets.length === 0) {
+          failure.providerDiagnostics = providerDiagnostics;
+          throw failure;
+        }
+        continue;
       }
     }
     if (candidate && !seen.has(candidate.assetId) && !seen.has(candidate.imageUrl)) {

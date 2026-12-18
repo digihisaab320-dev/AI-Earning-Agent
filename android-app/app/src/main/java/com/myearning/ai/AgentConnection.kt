@@ -16,6 +16,8 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
+internal fun missingSceneVisualIndexes(visuals: List<JSONObject?>): List<Int> = visuals.indices.filter { visuals[it] == null }
+
 internal fun sceneVisualRetryDelaySeconds(message: String): Int? {
     val normalized = message.uppercase()
     if (!normalized.contains("PIXABAY_RATE_LIMITED") &&
@@ -212,6 +214,7 @@ class AgentApiClient(private val store: AgentConnectionStore) {
         }
 
         var stockResponse: JSONObject? = null
+        var stockFailure = ""
         if (missing.isNotEmpty()) {
             val scenes = JSONArray()
             briefs.forEach { scenes.put(it.trim()) }
@@ -232,7 +235,7 @@ class AgentApiClient(private val store: AgentConnectionStore) {
                 }
                 response
             } catch (error: Exception) {
-                if (generated.all { it == null }) throw error
+                stockFailure = error.message.orEmpty().take(1200)
                 null
             }
             val stockAssets = stockResponse?.optJSONArray("assets") ?: JSONArray()
@@ -243,12 +246,43 @@ class AgentApiClient(private val store: AgentConnectionStore) {
                     generated[sceneIndex] = asset
                 }
             }
+
+            // Stock-image providers are best-effort only. If a provider is throttled
+            // or has no relevant licensed match, retry the still-missing scenes through
+            // the free FLUX -> AI Horde generation route before blocking the video.
+            val remaining = missingSceneVisualIndexes(generated.toList())
+            if (remaining.isNotEmpty()) {
+                val retryPool = java.util.concurrent.Executors.newFixedThreadPool(minOf(2, remaining.size))
+                try {
+                    val retryTasks = remaining.map { index ->
+                        java.util.concurrent.Callable {
+                            index to try {
+                                val scenePrompt = if (!characterDescription.isNullOrBlank()) {
+                                    "Recurring protagonist identity: " + characterDescription.trim() +
+                                        ". If a character reference image is supplied, match it; otherwise follow this identity description. " +
+                                        briefs[index].trim()
+                                } else briefs[index].trim()
+                                generateSceneVisual(scenePrompt, index, referenceKeys)
+                            } catch (_: Exception) { null }
+                        }
+                    }
+                    val retryFutures = retryPool.invokeAll(retryTasks, 13L, java.util.concurrent.TimeUnit.MINUTES)
+                    retryFutures.forEachIndexed { retryIndex, future ->
+                        val result = try { if (future.isCancelled) null else future.get().second } catch (_: Exception) { null }
+                        if (result != null) generated[remaining[retryIndex]] = result
+                    }
+                } finally {
+                    retryPool.shutdownNow()
+                }
+            }
         }
         val assets = JSONArray()
-        generated.forEachIndexed { index, asset ->
-            require(asset != null) { "SCENE_VISUAL_UNAVAILABLE: scene ${index + 1}; all free visual providers are unavailable or returned no relevant licensed match." }
-            assets.put(asset)
+        val stillMissing = missingSceneVisualIndexes(generated.toList())
+        require(stillMissing.isEmpty()) {
+            "SCENE_VISUAL_UNAVAILABLE: scenes ${stillMissing.joinToString { (it + 1).toString() }}; free FLUX and AI Horde retry plus licensed stock fallback could not supply every scene." +
+                if (stockFailure.isNotBlank()) " Provider diagnostics: ${stockFailure.take(900)}" else ""
         }
+        generated.forEach { asset -> assets.put(asset!!) }
         return JSONObject()
             .put("ready", true)
             .put("assets", assets)

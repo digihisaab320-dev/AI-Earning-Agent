@@ -89,7 +89,12 @@ export async function searchPixabayScene(brief, sceneIndex, retrievedAt, env, fe
       url.searchParams.set("per_page", "20");
       const response = await fetchImpl(url.toString(), { headers: { "Accept": "application/json" } });
       if (response.status === 429) {
-        const error = new Error("PIXABAY_RATE_LIMITED"); error.retryAfterSeconds = 60; throw error;
+        const rawRetryAfter = response.headers?.get?.("retry-after");
+        const retrySeconds = rawRetryAfter ? Number(rawRetryAfter) : NaN;
+        const retryDate = rawRetryAfter && !Number.isFinite(retrySeconds) ? Date.parse(rawRetryAfter) : NaN;
+        const retryAfterSeconds = Number.isFinite(retrySeconds) && retrySeconds >= 0 ? Math.min(300, Math.max(1, Math.ceil(retrySeconds))) :
+          Number.isFinite(retryDate) ? Math.min(300, Math.max(1, Math.ceil((retryDate - Date.now()) / 1000))) : 60;
+        const error = new Error("PIXABAY_RATE_LIMITED"); error.retryAfterSeconds = retryAfterSeconds; throw error;
       }
       if (!response.ok) throw new Error("PIXABAY_SEARCH_FAILED_" + response.status);
       payload = await response.json();

@@ -312,3 +312,30 @@ test("removes cinematic mood and camera filler from narrative image search keywo
   assert.match(firstQuery, /man|walking|village|street/);
   assert.doesNotMatch(firstQuery, /cinematic|beautiful|close|elderly|quiet|sunrise/);
 });
+
+
+test("preserves stored Pixabay scenes and stops querying Pixabay after a scene-level 429", async () => {
+  const bucket = { values: new Map(), async get(key) { return this.values.get(key) || null; }, async put(key, value, options) { this.values.set(key, { json: async () => JSON.parse(value), value, options }); } };
+  const env = { PIXABAY_API_KEY: "unit-test-secret", SCENE_VISUALS_BUCKET: bucket };
+  const briefs = ["orbital greenhouse station above a blue ocean horizon", "deep sea research submarine beside a coral canyon", "arctic research aircraft landing on frozen tundra", "volcanic observatory monitoring a glowing lava field", "underground geothermal turbine hall with copper pipes"];
+  let pixabayCalls = 0;
+  const fetchImpl = async url => {
+    if (url.includes("commons.wikimedia.org")) return new Response("Forbidden", { status: 403 });
+    if (url.startsWith("https://pixabay.com/api/")) {
+      pixabayCalls++;
+      if (pixabayCalls === 3) return new Response("Too many requests", { status: 429, headers: { "retry-after": "60" } });
+      const query = new URL(url).searchParams.get("q");
+      return new Response(JSON.stringify({ hits: [{ id: 8100 + pixabayCalls, user: "Creator " + pixabayCalls, tags: query, pageURL: "https://pixabay.com/photos/partial-scene-" + pixabayCalls + "/", largeImageURL: "https://cdn.pixabay.com/photo/2026/01/01/partial-" + pixabayCalls + ".jpg", imageWidth: 2400, imageHeight: 1600 }] }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    if (url.startsWith("https://cdn.pixabay.com/")) return new Response(new Uint8Array(40000), { status: 200, headers: { "content-type": "image/jpeg" } });
+    return new Response("Too many requests", { status: 429, headers: { "retry-after": "60" } });
+  };
+  const result = await searchCommonsSceneVisuals(briefs, fetchImpl, env, "private-account");
+  assert.equal(pixabayCalls, 3);
+  assert.equal(result.ready, false);
+  assert.equal(result.assets.length, 2);
+  assert.deepEqual(result.missingSceneIndexes, [2, 3, 4]);
+  assert.equal(result.providerDiagnostics[2].pixabay, "PIXABAY_RATE_LIMITED");
+  assert.equal(result.providerDiagnostics[3].pixabay, "rate_limited_cooldown");
+  assert.ok(bucket.values.has("provider-cooldowns/pixabay.json"), "Pixabay cooldown must be shared across Worker isolates through R2");
+});
