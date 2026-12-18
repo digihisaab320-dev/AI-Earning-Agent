@@ -1174,3 +1174,41 @@ test("Shorts preferences endpoint rejects unsupported duration and Urdu narratio
   assert.equal(languageResponse.status, 400);
   assert.equal((await languageResponse.json()).error, "SHORTS_LANGUAGE_NOT_SUPPORTED");
 });
+
+
+test("paused active account releases the global lock and requeues its unfinished task", async () => {
+  const statements = [];
+  const state = { batch_user_id: "account-A", batch_completed_count: 2, active_task_id: "task-A",
+    active_user_id: "account-A", active_studio: "product", active_topic: "topic-A", last_user_id: null };
+  const task = { id: "task-A", user_id: "account-A", local_date: "2026-12-18", studio: "product",
+    topic: "topic-A", reason: "SEQUENCE_STEP:0", status: "running", started_at: "2026-12-18T00:00:00Z", job_id: null };
+  const env = { DB: { prepare(sql) {
+    const entry = { sql, values: [] }; statements.push(entry);
+    return { bind(...values) { entry.values = values; return this; },
+      first: async () => {
+        if (sql.includes("SELECT * FROM shared_automation_state")) return state;
+        if (sql.includes("SELECT sequence_position FROM shared_automation_sequence")) return { sequence_position: 0 };
+        if (sql.includes("SELECT * FROM user_scheduled_tasks")) return task;
+        if (sql.includes("SELECT automation_paused,emergency_stop")) return { automation_paused: 1, emergency_stop: 0 };
+        return null;
+      },
+      run: async () => {
+        if (sql.includes("UPDATE user_scheduled_tasks SET status='queued'")) task.status = "queued";
+        if (sql.includes("UPDATE shared_automation_state SET last_user_id=")) {
+          state.active_task_id = null; state.active_user_id = null; state.active_studio = null;
+          state.batch_user_id = null; state.batch_completed_count = 0;
+        }
+        return { meta: { changes: 1 } };
+      }
+    };
+  } } };
+  const result = await runSharedSequence(env);
+  assert.equal(result.status, "paused");
+  assert.equal(result.lockReleased, true);
+  assert.equal(task.status, "queued");
+  assert.equal(state.active_task_id, null);
+  assert.equal(state.batch_user_id, null);
+  assert.equal(state.batch_completed_count, 0);
+  assert.ok(statements.some(item => item.sql.includes("UPDATE user_scheduled_tasks SET status='queued'")));
+  assert.ok(statements.some(item => item.sql.includes("active_task_id=NULL") && item.sql.includes("WHERE id=1 AND active_task_id=?")));
+});
