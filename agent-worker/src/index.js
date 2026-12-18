@@ -51,7 +51,7 @@ function shouldWaitForQuotaReset(task, localDate) {
   return task?.error_code === "WAITING_FOR_FREE_QUOTA" && String(task.local_date || "") >= String(localDate || "");
 }
 
-const DEFAULT_SHORTS_PREFERENCES = Object.freeze({ videoMode: "shorts", durationSeconds: 30, longDurationMinutes: 5, categoryDescription: "Educational facts, science, history and technology explained simply.", language: "English" });
+const DEFAULT_SHORTS_PREFERENCES = Object.freeze({ videoMode: "shorts", durationSeconds: 30, longDurationMinutes: 7, categoryDescription: "Educational facts, science, history and technology explained simply.", language: "English" });
 const SHORTS_LANGUAGES = new Set(["English", "Hindi"]);
 export function shortsScriptWordBounds(durationSeconds) {
   const seconds = Number(durationSeconds);
