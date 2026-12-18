@@ -104,7 +104,10 @@ class ShortVideoRenderer(context: Context, private val api: AgentApiClient) {
                 videoFile.delete()
                 audioFile.delete()
             }
-            val visualResponse = api.findSceneVisuals(sceneData.map { it.optString("visualBrief") }, output.optJSONObject("characterBible")?.optString("description"))
+            val visualResponse = findSceneVisualsWithRetry(
+                sceneData.map { it.optString("visualBrief") },
+                output.optJSONObject("characterBible")?.optString("description")
+            )
             val visualAssets = visualResponse.optJSONArray("assets") ?: JSONArray()
             require(visualResponse.optBoolean("ready") && visualAssets.length() == sceneData.size) {
                 "Distinct licensed photo visuals could not be found for every Short scene. Video remains blocked instead of using generic icons or text cards."
@@ -135,6 +138,31 @@ class ShortVideoRenderer(context: Context, private val api: AgentApiClient) {
             synthesize(script, audioFile, videoFile, imageFiles, seconds, targetDurationMs, voiceLocale, language, artifact.optString("jobId"), output, callback)
         } catch (e: Exception) {
             callback(null, readablePreviewError(e))
+        }
+    }
+
+    private fun findSceneVisualsWithRetry(briefs: List<String>, characterDescription: String?): JSONObject {
+        var attempt = 0
+        while (true) {
+            try {
+                return api.findSceneVisuals(briefs, characterDescription)
+            } catch (error: Exception) {
+                val raw = error.message.orEmpty()
+                val isRateLimited = raw.contains("OPENVERSE_RATE_LIMITED", ignoreCase = true) ||
+                    raw.contains("OPENVERSE_SEARCH_FAILED_429", ignoreCase = true) ||
+                    Regex("HTTP\\s*429", RegexOption.IGNORE_CASE).containsMatchIn(raw)
+                if (!isRateLimited || attempt >= 1) throw error
+                val retryAfter = Regex("Retry after (\\d+) seconds", RegexOption.IGNORE_CASE)
+                    .find(raw)?.groupValues?.getOrNull(1)?.toLongOrNull()
+                    ?.coerceIn(1L, 60L) ?: 15L
+                attempt++
+                try {
+                    Thread.sleep(retryAfter * 1000L)
+                } catch (interrupted: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    throw IllegalStateException("Preview retry was cancelled. Your project is safe.", interrupted)
+                }
+            }
         }
     }
 
