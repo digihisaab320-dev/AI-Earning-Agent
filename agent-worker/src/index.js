@@ -2157,6 +2157,13 @@ async function handleUserApi(request, env, url, user) {
       used.add(base);
       expected.push("product/" + name);
     }
+    // The Android exporter adds this generated workbook for budget-themed products.
+    // Keep the server-side manifest in lockstep with the exact client export rules.
+    const budgetText = [output.title, output.customerProblem, output.listingDescription, output.summary]
+      .join(" ").toLowerCase();
+    if (budgetText.includes("budget") || budgetText.includes("budgeting")) {
+      expected.push("product/Zero-Friction-Budget-Workbook.xlsx");
+    }
     if (files.length < 2 || expected.length !== report.entries.length || expected.some(name => !report.entries.includes(name))) {
       return json({ error: "EXPORT_MANIFEST_DOES_NOT_MATCH_APPROVED_ARTIFACT" }, 409);
     }
