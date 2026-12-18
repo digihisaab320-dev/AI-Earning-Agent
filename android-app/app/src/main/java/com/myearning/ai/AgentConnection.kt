@@ -630,6 +630,8 @@ class AgentApiClient(private val store: AgentConnectionStore) {
                 val missingNames = if (missingConfiguration == null) emptyList() else (0 until missingConfiguration.length()).map { missingConfiguration.optString(it) }
                 val upstreamStatus = parsed.optInt("upstreamStatus", 0)
                 val retryAfterSeconds = parsed.optInt("retryAfterSeconds", 0)
+                val fluxError = parsed.optString("fluxError")
+                val hordeError = parsed.optString("hordeError")
                 val providerDiagnostics = parsed.optJSONArray("providerDiagnostics")
                 val providerDetails = if (providerDiagnostics == null) emptyList() else
                     (0 until providerDiagnostics.length()).mapNotNull { index ->
@@ -645,7 +647,9 @@ class AgentApiClient(private val store: AgentConnectionStore) {
                     diagnostic.takeIf { it.isNotBlank() },
                     missingNames.takeIf { it.isNotEmpty() }?.joinToString(prefix = "Missing Worker config: ", separator = ", "),
                     upstreamStatus.takeIf { it > 0 }?.let { "Provider HTTP $it" },
-                    retryAfterSeconds.takeIf { it > 0 }?.let { "Retry after $it seconds" }
+                    retryAfterSeconds.takeIf { it > 0 }?.let { "Retry after $it seconds" },
+                    fluxError.takeIf { it.isNotBlank() }?.let { "FLUX: $it" },
+                    hordeError.takeIf { it.isNotBlank() }?.let { "AI Horde: $it" }
                 ) + providerDetails.take(3).let { rows ->
                     if (rows.isEmpty()) emptyList() else listOf("Provider diagnostics: " + rows.joinToString(" | "))
                 }
