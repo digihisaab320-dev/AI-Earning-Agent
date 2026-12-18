@@ -317,7 +317,7 @@ test("removes cinematic mood and camera filler from narrative image search keywo
 test("preserves stored Pixabay scenes and stops querying Pixabay after a scene-level 429", async () => {
   const bucket = { values: new Map(), async get(key) { return this.values.get(key) || null; }, async put(key, value, options) { this.values.set(key, { json: async () => JSON.parse(value), value, options }); } };
   const env = { PIXABAY_API_KEY: "unit-test-secret", SCENE_VISUALS_BUCKET: bucket };
-  const briefs = ["solar panels across a dry desert plain at sunrise", "engineers inspecting a solar farm in bright daylight", "power lines crossing a mountain valley at sunset", "battery storage facility with industrial equipment", "modern city skyline powered by renewable energy"];
+  const briefs = ["orbital greenhouse station above a blue ocean horizon", "deep sea research submarine beside a coral canyon", "arctic research aircraft landing on frozen tundra", "volcanic observatory monitoring a glowing lava field", "underground geothermal turbine hall with copper pipes"];
   let pixabayCalls = 0;
   const fetchImpl = async url => {
     if (url.includes("commons.wikimedia.org")) return new Response("Forbidden", { status: 403 });
@@ -337,4 +337,5 @@ test("preserves stored Pixabay scenes and stops querying Pixabay after a scene-l
   assert.deepEqual(result.missingSceneIndexes, [2, 3, 4]);
   assert.equal(result.providerDiagnostics[2].pixabay, "PIXABAY_RATE_LIMITED");
   assert.equal(result.providerDiagnostics[3].pixabay, "rate_limited_cooldown");
+  assert.ok(bucket.values.has("provider-cooldowns/pixabay.json"), "Pixabay cooldown must be shared across Worker isolates through R2");
 });
