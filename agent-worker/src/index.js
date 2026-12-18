@@ -1119,6 +1119,8 @@ async function runSharedSequence(env) {
       }
     }
     if (shouldWaitForQuotaReset(task, clock.date)) {
+      await env.DB.prepare("UPDATE shared_automation_state SET last_user_id=?,batch_user_id=NULL,batch_completed_count=0,active_task_id=NULL,active_user_id=NULL,active_studio=NULL,active_topic=NULL,updated_at=? WHERE id=1 AND active_task_id=?")
+        .bind(userId, now(), task.id).run();
       return { status: "deferred", taskId: task.id, reason: "WAITING_FOR_FREE_QUOTA", resumeAfterLocalDate: clock.date };
     }
     if (task.error_code === "WAITING_FOR_FREE_QUOTA" && task.local_date < clock.date) {
