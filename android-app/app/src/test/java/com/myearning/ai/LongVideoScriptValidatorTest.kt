@@ -11,9 +11,9 @@ class LongVideoScriptValidatorTest {
     }
 
     @Test fun rejectsTheReported773WordFailureWithFixedTargetDiagnostics() {
-        val scenes = List(10) { List(77) { "word" }.joinToString(" ") }
+        val scenes = List(10) { index -> List(if (index < 3) 78 else 77) { "word" }.joinToString(" ") }
         val error = assertThrows(IllegalArgumentException::class.java) { LongVideoScriptValidator.validate(scenes, 420_000L) }
-        assertEquals(true, error.message!!.contains("770 words; expected 1200–1400"))
+        assertEquals(true, error.message!!.contains("773 words; expected 1200–1400"))
     }
 
     @Test fun acceptsBothWordCountBoundariesAndRejectsOutOfRangeAudio() {
