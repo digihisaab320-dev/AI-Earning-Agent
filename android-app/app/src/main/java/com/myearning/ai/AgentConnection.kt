@@ -217,9 +217,10 @@ class AgentApiClient(private val store: AgentConnectionStore) {
             briefs.forEach { scenes.put(it.trim()) }
             stockResponse = try {
                 var attempt = 0
-                while (true) {
+                var response: JSONObject? = null
+                while (response == null) {
                     try {
-                        break request("/v2/scene-visuals", "POST", JSONObject().put("scenes", scenes), true)
+                        response = request("/v2/scene-visuals", "POST", JSONObject().put("scenes", scenes), true)
                     } catch (error: Exception) {
                         val retryDelay = sceneVisualRetryDelaySeconds(error.message.orEmpty())
                         if (attempt >= 1 || retryDelay == null) throw error
@@ -229,6 +230,7 @@ class AgentApiClient(private val store: AgentConnectionStore) {
                         attempt++
                     }
                 }
+                response
             } catch (error: Exception) {
                 if (generated.all { it == null }) throw error
                 null
