@@ -23,6 +23,11 @@ function sequenceStudioAt(position) {
 export function nextAccountBatchState(currentUserId, completedCount, completingUserId, monthlyTask = false) {
   const count = Math.max(0, Number(completedCount) || 0);
   if (monthlyTask) return { batchUserId: currentUserId || null, completedCount: count };
+  // A replacement account starts its own four-success batch; never transfer
+  // another account's partial progress when the preferred account is unavailable.
+  if (!currentUserId || currentUserId !== completingUserId) {
+    return { batchUserId: completingUserId, completedCount: 1 };
+  }
   if (count + 1 >= 4) return { batchUserId: null, completedCount: 0 };
   return { batchUserId: completingUserId, completedCount: count + 1 };
 }
@@ -1199,6 +1204,27 @@ async function runSharedSequence(env) {
       ).bind(task.id, userId, topic, now()).first();
       if (!lock) return { status: "busy" };
     } else {
+      // Resume sequence tasks re-queued when an account was paused. These have
+      // no deferred error code and must be reclaimed before creating fresh work.
+      const queuedSequenceTask = await env.DB.prepare(
+        "SELECT task.id,task.user_id,task.local_date,task.studio,task.topic,task.reason,task.status,task.job_id,task.error_code " +
+        "FROM user_scheduled_tasks task JOIN user_agent_settings settings ON settings.user_id=task.user_id " +
+        "JOIN provider_credentials credentials ON credentials.user_id=task.user_id AND credentials.provider='gemini' " +
+        "WHERE task.status='queued' AND task.error_code IS NULL AND task.reason LIKE 'SEQUENCE_STEP:%' " +
+        "AND settings.selected_provider='gemini' AND settings.automation_paused=0 AND settings.emergency_stop=0 " +
+        "AND (?='' OR task.user_id=?) ORDER BY task.created_at ASC LIMIT 1"
+      ).bind(batchUserId || "", batchUserId || "").first();
+      if (queuedSequenceTask) {
+        userId = queuedSequenceTask.user_id;
+        studio = queuedSequenceTask.studio;
+        topic = queuedSequenceTask.topic || "";
+        task = queuedSequenceTask;
+        forceLongVideo = isSequenceLongVideoTask(task);
+        const lock = await env.DB.prepare(
+          "UPDATE shared_automation_state SET active_task_id=?,active_user_id=?,active_studio=?,active_topic=?,updated_at=? WHERE id=1 AND active_task_id IS NULL RETURNING id"
+        ).bind(task.id, userId, studio, topic, now()).first();
+        if (!lock) return { status: "busy" };
+      } else {
       const deferredTask = await env.DB.prepare(
         "SELECT task.id,task.user_id,task.local_date,task.studio,task.topic,task.reason,task.status,task.job_id,task.error_code " +
         "FROM user_scheduled_tasks task JOIN user_agent_settings settings ON settings.user_id=task.user_id " +
@@ -1254,6 +1280,7 @@ async function runSharedSequence(env) {
         return { status: "busy" };
       }
       task = { id: taskId, user_id: userId, local_date: clock.date, studio, topic, reason, status: "queued", job_id: null };
+      }
       }
     }
   }
