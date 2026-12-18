@@ -1,16 +1,5 @@
 package com.myearning.ai
 
-internal fun sceneVisualRetryDelaySeconds(message: String): Int? {
-    val normalized = message.uppercase()
-    if (!normalized.contains("PIXABAY_RATE_LIMITED") &&
-        !normalized.contains("OPENVERSE_RATE_LIMITED") &&
-        !normalized.contains("PIXABAY_SEARCH_FAILED_429") &&
-        !normalized.contains("OPENVERSE_SEARCH_FAILED_429")) return null
-    val seconds = Regex("Retry after (\\d+) seconds", RegexOption.IGNORE_CASE)
-        .find(message)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 60
-    return seconds.coerceIn(1, 120)
-}
-
 import android.content.Context
 import android.content.SharedPreferences
 import android.security.keystore.KeyGenParameterSpec
@@ -26,6 +15,17 @@ import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
+
+internal fun sceneVisualRetryDelaySeconds(message: String): Int? {
+    val normalized = message.uppercase()
+    if (!normalized.contains("PIXABAY_RATE_LIMITED") &&
+        !normalized.contains("OPENVERSE_RATE_LIMITED") &&
+        !normalized.contains("PIXABAY_SEARCH_FAILED_429") &&
+        !normalized.contains("OPENVERSE_SEARCH_FAILED_429")) return null
+    val seconds = Regex("Retry after (\\d+) seconds", RegexOption.IGNORE_CASE)
+        .find(message)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 60
+    return seconds.coerceIn(1, 120)
+}
 
 data class AgentJob(
     val id: String,
