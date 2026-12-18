@@ -1238,7 +1238,7 @@ test("runSharedSequence completes twelve scheduler turns and rotates three accou
           return { results: [] };
         },
         async run() {
-          if (sql.startsWith("INSERT INTO user_scheduled_tasks")) {
+          if (sql.startsWith("INSERT OR IGNORE INTO user_scheduled_tasks")) {
             const [id, user_id, local_date, studio, topic, reason] = values;
             tasks.set(id, { id, user_id, local_date, studio, topic, reason, status: "queued", job_id: null, error_code: null });
             return { meta: { changes: 1 } };
