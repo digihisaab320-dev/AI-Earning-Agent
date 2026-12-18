@@ -953,7 +953,8 @@ test("per-account 24-hour generation caps distinguish Shorts from long videos", 
 
 test("per-account sequence allows the second product, then one Short, then one long video", async () => {
   const cases = [
-    [{ product: 1 }, 0, 0],
+    [{}, 0, 0],
+    [{ product: 1 }, 0, 1],
     [{ product: 2 }, 0, 2],
     [{ product: 2, shorts: 1 }, 0, 3],
     [{ product: 2, shorts: 1, long: 1 }, 0, null],
