@@ -74,7 +74,7 @@ test("SQLite/D1 integration: twelve real SQL-backed scheduler turns rotate three
 
   for (let turn = 0; turn < 12; turn++) {
     const result = await runSharedSequence(env, generationDependencies(accounts, observed));
-    assert.equal(result.status, "completed", "scheduler turn " + (turn + 1) + ": " + JSON.stringify(result));
+    assert.equal(result.status, "completed", "scheduler turn " + (turn + 1) + ": " + JSON.stringify(result) + "; tasks=" + JSON.stringify(db.prepare("SELECT user_id,local_date,studio,topic,reason,status FROM user_scheduled_tasks").all()));
   }
 
   assert.deepEqual(observed.map(item => item.userId), [
