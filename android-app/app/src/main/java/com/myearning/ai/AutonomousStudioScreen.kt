@@ -331,7 +331,9 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
                 Card {
                     Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
                         Text(job.title.ifBlank { "Agent job" }, fontWeight = FontWeight.Bold)
-                        Text("Status: ${job.status.replace('_', ' ')}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                        val gumroadPublished = studioKey == "product" && gumroadDrafts[job.id]?.optString("status") == "published"
+                        val displayStatus = if (gumroadPublished) "published" else job.status
+                        Text("Status: ${displayStatus.replace('_', ' ')}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
                         Text(job.summary, style = MaterialTheme.typography.bodySmall)
                         if (job.errorCode.isNotBlank()) Text(friendlyAgentError(job.errorCode), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                         job.artifact?.let { artifact ->
