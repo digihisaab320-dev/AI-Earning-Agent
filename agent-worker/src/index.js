@@ -2213,7 +2213,7 @@ async function handleUserApi(request, env, url, user) {
       "AND (?='' OR task.user_id=?) " +
       "ORDER BY CASE WHEN task.status='running' THEN 0 WHEN task.reason LIKE 'MONTHLY_EBOOK_BATCH:%' THEN 1 WHEN task.reason LIKE 'SEQUENCE_STEP:%' THEN 2 ELSE 3 END,task.created_at ASC LIMIT 8"
     ).bind(state.batch_user_id || "", state.batch_user_id || "").all();
-    let queueRows = rows.results || [];
+    let queueRows = (rows.results || []).filter(row => row.id !== state.active_task_id);
     let inferredNext = false;
     if (!queueRows.length && !state.active_task_id) {
       const accounts = await env.DB.prepare(
