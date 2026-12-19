@@ -154,7 +154,7 @@ test("dashboard metrics are aggregated only for the authenticated account", asyn
       first: async () => {
         if (sql.includes("FROM user_sessions")) return { id: "dashboard-user", email: "dash@example.com" };
         if (sql.includes("FROM user_sales_entries")) return { total: 7 };
-        if (sql.includes("FROM user_jobs")) return { total: 2 };
+        if (sql.includes("FROM user_jobs")) { assert.ok(sql.includes("COALESCE(review_decision,'' )") || sql.includes("COALESCE(review_decision,'')=''")); assert.ok(sql.includes("studio IN ('product','shorts','book')")); return { total: 2 }; }
         throw new Error("Unexpected first query: " + sql);
       },
       all: async () => ({ results: [{ studio: "book", total: 3 }, { studio: "product", total: 4 }, { studio: "shorts", total: 1 }] }) };
