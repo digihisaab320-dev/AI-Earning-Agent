@@ -2184,91 +2184,112 @@ async function handleUserApi(request, env, url, user) {
       tasks: tasks.results || [], latestJob: latestJob || null });
   }
   if (url.pathname === "/v2/schedule/overview" && request.method === "GET") {
-    const clock = localClock();
-    const dailyLimit = Math.max(1, Number(env.MAX_DAILY_JOBS || 20));
-    const pending = await env.DB.prepare(
-      "SELECT task.user_id AS userId, task.studio, task.status, task.local_date AS localDate, " +
-      "task.created_at AS createdAt, task.started_at AS startedAt, " +
-      "(SELECT COUNT(*) FROM users prior WHERE prior.created_at < account.created_at OR (prior.created_at=account.created_at AND prior.id<=account.id)) AS accountNumber " +
+    const state = await env.DB.prepare("SELECT * FROM shared_automation_state WHERE id=1").first();
+    const sequenceState = await env.DB.prepare("SELECT sequence_position FROM shared_automation_sequence WHERE id=1").first();
+    if (!state || !sequenceState) return json({ timezone: "Asia/Riyadh", updatedAt: now(), active: null, queue: [], note: "Shared sequence status is not configured yet." });
+    const durationRows = await env.DB.prepare(
+      "SELECT studio,started_at AS startedAt,finished_at AS finishedAt FROM user_scheduled_tasks " +
+      "WHERE status='completed' AND started_at IS NOT NULL AND finished_at IS NOT NULL ORDER BY finished_at DESC LIMIT 60"
+    ).all();
+    const samples = { product: [], shorts: [], book: [] };
+    for (const row of durationRows.results || []) {
+      const began = Date.parse(row.startedAt || "");
+      const ended = Date.parse(row.finishedAt || "");
+      if (Number.isFinite(began) && Number.isFinite(ended) && ended > began && samples[row.studio]) samples[row.studio].push(ended - began);
+    }
+    const median = {};
+    for (const studio of ["product", "shorts", "book"]) {
+      const values = samples[studio].sort((a,b)=>a-b);
+      median[studio] = values.length ? values[Math.floor(values.length / 2)] : null;
+    }
+    const accountNumberSql = "(SELECT COUNT(*) FROM users prior WHERE prior.created_at < account.created_at OR (prior.created_at=account.created_at AND prior.id<=account.id))";
+    const rows = await env.DB.prepare(
+      "SELECT task.id,task.user_id AS userId,task.studio,task.status,task.local_date AS localDate,task.started_at AS startedAt,task.created_at AS createdAt,task.error_code AS errorCode,task.reason," + accountNumberSql + " AS accountNumber " +
       "FROM user_scheduled_tasks task JOIN users account ON account.id=task.user_id " +
       "JOIN user_agent_settings settings ON settings.user_id=task.user_id " +
       "JOIN provider_credentials credentials ON credentials.user_id=task.user_id AND credentials.provider='gemini' " +
-      "WHERE task.status IN ('queued','running') AND task.local_date<=? " +
-      "AND settings.automation_paused=0 AND settings.emergency_stop=0 AND settings.selected_provider='gemini' " +
-      "AND EXISTS(SELECT 1 FROM user_daily_runs run WHERE run.user_id=task.user_id AND run.local_date=task.local_date AND run.status='planned') " +
-      "AND NOT EXISTS(SELECT 1 FROM user_daily_runs paused WHERE paused.user_id=task.user_id AND paused.local_date=task.local_date AND task.local_date=? AND json_extract(paused.plan_json,'$.quotaPaused')=1) " +
-      "AND COALESCE((SELECT limits.jobs_created FROM user_daily_limits limits WHERE limits.user_id=task.user_id AND limits.day_local=?),0) < ? " +
-      "ORDER BY CASE WHEN task.status='running' THEN 0 ELSE 1 END ASC, " +
-      "CASE WHEN task.local_date=? AND task.studio='shorts' THEN 0 ELSE 1 END ASC, " +
-      "CASE task.studio WHEN 'product' THEN 1 WHEN 'shorts' THEN 2 WHEN 'book' THEN 3 ELSE 4 END ASC, " +
-      "COALESCE((SELECT MAX(previous.started_at) FROM user_scheduled_tasks previous WHERE previous.user_id=task.user_id AND previous.started_at IS NOT NULL),'') ASC, " +
-      "task.priority DESC, task.created_at ASC LIMIT 12"
-    ).bind(clock.date, clock.date, clock.date, dailyLimit, clock.date).all();
-    const durationRows = await env.DB.prepare(
-      "SELECT studio,started_at AS startedAt,finished_at AS finishedAt FROM user_scheduled_tasks " +
-      "WHERE status='completed' AND started_at IS NOT NULL AND finished_at IS NOT NULL " +
-      "ORDER BY finished_at DESC LIMIT 60"
-    ).all();
-    const durationSamples = { product: [], shorts: [], book: [] };
-    for (const row of durationRows.results || []) {
-      const start = Date.parse(row.startedAt || "");
-      const finish = Date.parse(row.finishedAt || "");
-      if (Number.isFinite(start) && Number.isFinite(finish) && finish > start && durationSamples[row.studio]) {
-        durationSamples[row.studio].push(finish - start);
+      "WHERE task.status IN ('queued','running') AND settings.selected_provider='gemini' AND settings.automation_paused=0 AND settings.emergency_stop=0 " +
+      "AND (task.reason LIKE 'SEQUENCE_STEP:%' OR task.reason LIKE 'MONTHLY_EBOOK_BATCH:%' OR task.error_code='WAITING_FOR_FREE_QUOTA' OR task.error_code LIKE 'PROVIDER_REQUEST_FAILED_5%') " +
+      "AND (?='' OR task.user_id=?) " +
+      "ORDER BY CASE WHEN task.status='running' THEN 0 WHEN task.reason LIKE 'MONTHLY_EBOOK_BATCH:%' THEN 1 WHEN task.reason LIKE 'SEQUENCE_STEP:%' THEN 2 ELSE 3 END,task.created_at ASC LIMIT 8"
+    ).bind(state.batch_user_id || "", state.batch_user_id || "").all();
+    let queueRows = rows.results || [];
+    let inferredNext = false;
+    if (!queueRows.length && !state.active_task_id) {
+      const accounts = await env.DB.prepare(
+        "SELECT settings.user_id AS userId,users.created_at AS createdAt,users.id AS accountId " +
+        "FROM user_agent_settings settings JOIN users ON users.id=settings.user_id " +
+        "JOIN provider_credentials credentials ON credentials.user_id=settings.user_id AND credentials.provider='gemini' " +
+        "WHERE settings.selected_provider='gemini' AND settings.automation_paused=0 AND settings.emergency_stop=0 " +
+        "ORDER BY CASE WHEN settings.user_id=? THEN 0 WHEN settings.user_id=? THEN 2 ELSE 1 END,settings.updated_at ASC"
+      ).bind(state.batch_user_id || "", state.last_user_id || "").all();
+      for (const candidate of accounts.results || []) {
+        const position = await nextSharedDailySequencePosition(env, candidate.userId, 0);
+        if (position === null) continue;
+        const studioStep = SEQUENCE_STEPS[position] || "product";
+        const studio = studioStep === "long" ? "shorts" : studioStep;
+        const accountNumber = await env.DB.prepare(
+          "SELECT COUNT(*) AS n FROM users prior WHERE prior.created_at < ? OR (prior.created_at=? AND prior.id<=?)"
+        ).bind(candidate.createdAt, candidate.createdAt, candidate.accountId).first();
+        queueRows = [{
+          userId: candidate.userId, studio, status: "next", localDate: localClock().date,
+          startedAt: null, createdAt: null, accountNumber: Number(accountNumber?.n || 1),
+          reason: "NEXT_SHARED_SEQUENCE_STEP", errorCode: null
+        }];
+        inferredNext = true;
+        break;
       }
     }
-    const medianDuration = {};
-    for (const studio of ["product", "shorts", "book"]) {
-      const values = durationSamples[studio].sort((a,b)=>a-b);
-      medianDuration[studio] = values.length ? values[Math.floor(values.length / 2)] : null;
-    }
+    const nowMs = Date.now();
+    let cursor = nowMs;
+    const activeTask = state.active_task_id
+      ? await env.DB.prepare(
+          "SELECT task.id,task.user_id AS userId,task.studio,task.started_at AS startedAt,task.status,task.local_date AS localDate," + accountNumberSql + " AS accountNumber " +
+          "FROM user_scheduled_tasks task JOIN users account ON account.id=task.user_id WHERE task.id=? AND task.user_id=?"
+        ).bind(state.active_task_id, state.active_user_id || "").first()
+      : null;
+    const activeDuration = activeTask ? median[activeTask.studio] : null;
+    const activeEnd = activeTask?.startedAt && activeDuration
+      ? Date.parse(activeTask.startedAt) + activeDuration : nowMs;
+    if (activeTask) cursor = Math.max(nowMs, activeEnd);
     const nextCronTick = (value) => {
       const date = new Date(value);
       date.setUTCMinutes(Math.floor(date.getUTCMinutes() / 15) * 15 + 15, 0, 0);
       return date.getTime();
     };
-    const rows = pending.results || [];
-    const active = rows.find(row => row.status === "running") || null;
-    const nowMs = Date.now();
-    const activeDuration = active ? medianDuration[active.studio] : null;
-    const activeFinish = active && activeDuration && Date.parse(active.startedAt || "") > 0
-      ? Date.parse(active.startedAt) + activeDuration : nowMs;
-    let nextStart = nextCronTick(Math.max(nowMs, activeFinish));
-    if (active && nextStart <= nowMs) nextStart = nextCronTick(nowMs);
+    cursor = nextCronTick(cursor);
     const queue = [];
-    let queuedOffset = 0;
-    for (const row of rows) {
-      const duration = medianDuration[row.studio];
-      let startAt;
-      if (row.status === "running") {
-        startAt = row.startedAt || null;
-      } else {
-        const slot = Math.max(15 * 60 * 1000, duration || 15 * 60 * 1000);
-        startAt = new Date(nextStart + queuedOffset * slot).toISOString();
-        queuedOffset++;
-      }
-      const approvalAt = row.status === "running" && activeFinish > nowMs
-        ? new Date(activeFinish).toISOString()
-        : startAt && duration ? new Date(Date.parse(startAt) + duration).toISOString() : null;
+    for (const row of queueRows) {
+      const duration = median[row.studio];
+      const startAt = row.status === "running" ? row.startedAt : new Date(cursor).toISOString();
+      const approvalAt = startAt && duration ? new Date(Date.parse(startAt) + duration).toISOString() : null;
       queue.push({
         account: "Account " + row.accountNumber,
         isYourAccount: row.userId === user.id,
         studio: row.studio,
-        status: row.status,
+        status: row.status === "running" ? "running" : (inferredNext ? "next" : "waiting"),
         localDate: row.localDate,
         estimatedStartAt: startAt,
         estimatedApprovalAt: approvalAt,
-        estimateBasis: duration ? "recent median generation time plus 15-minute Worker check cadence" : "15-minute minimum Worker check cadence; no recent duration sample",
-        timingIsApproximate: true
+        estimateBasis: duration ? "recent median generation time and 15-minute Worker cadence" : "no reliable recent duration sample",
+        timingIsApproximate: true,
+        waitingReason: row.errorCode || null
       });
+      if (row.status !== "running") cursor += Math.max(15 * 60 * 1000, duration || 15 * 60 * 1000);
     }
     return json({
       timezone: "Asia/Riyadh",
       updatedAt: now(),
       cronIntervalMinutes: 15,
-      active: active ? { account: "Account " + active.accountNumber, studio: active.studio, startedAt: active.startedAt || null } : null,
+      sequencePosition: Number(sequenceState.sequence_position || 0),
+      active: activeTask ? {
+        account: "Account " + activeTask.accountNumber,
+        isYourAccount: activeTask.userId === user.id,
+        studio: activeTask.studio,
+        startedAt: activeTask.startedAt || null
+      } : null,
       queue,
-      note: "Times are estimates, not guarantees. Actual generation may take longer because of research, rendering, Worker execution, free-tier quota or provider availability."
+      note: "This view reads the live shared scheduler state and its queued sequence tasks. If no task has been created yet, it shows the next eligible account and sequence step. Times are approximate and may change due to research, rendering, Worker execution, free-tier quota or provider availability."
     });
   }
   if (url.pathname === "/v2/jobs" && request.method === "GET") {
