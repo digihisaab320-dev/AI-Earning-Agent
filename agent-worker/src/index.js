@@ -1627,7 +1627,7 @@ function narrationProviderError(status) {
     "NARRATION_PROVIDER_REQUEST_FAILED_" + status);
 }
 
-function extractGeminiTtsAudio(payload) {
+export function extractGeminiTtsAudio(payload) {
   // Gemini's Interactions API returns audio in model_output step content.
   // generateContent returns inlineData/inline_data in candidate parts.
   // Keep explicit audio paths first, then walk supported response envelopes
