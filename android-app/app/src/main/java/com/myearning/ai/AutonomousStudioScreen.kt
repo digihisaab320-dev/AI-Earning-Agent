@@ -54,6 +54,8 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
     var confirmGumroadDraft by remember { mutableStateOf<JSONObject?>(null) }
     var confirmPublishJob by remember { mutableStateOf<AgentJob?>(null) }
     var publishPrivacy by remember { mutableStateOf("private") }
+    var youtubePublishHistory by remember { mutableStateOf<Map<String, JSONObject>>(emptyMap()) }
+    var publishingJobIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var shortsDuration by remember { mutableStateOf(30) }
     val youtubeVideoMode = "shorts"
     var shortsCategory by remember { mutableStateOf("Educational facts, science, history and technology explained simply.") }
@@ -73,6 +75,15 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
     fun visibleStudioJobs(): List<AgentJob> = api.listJobs(studioKey).filter { job ->
         val format = job.artifact?.optJSONObject("output")?.optString("format")
         if (isLongVideoStudio) format == "youtube_long" else (studioKey != "shorts" || format != "youtube_long")
+    }
+
+    fun readYouTubePublishHistory(): Map<String, JSONObject> {
+        val rows = api.publishingHistory().optJSONArray("history") ?: JSONArray()
+        return (0 until rows.length()).mapNotNull { index ->
+            val row = rows.optJSONObject(index) ?: return@mapNotNull null
+            if (row.optString("platform") != "youtube") return@mapNotNull null
+            row.optString("sourceJobId").takeIf { it.isNotBlank() }?.let { it to row }
+        }.toMap()
     }
 
     fun prepareDeliverables(candidates: List<AgentJob>) {
@@ -161,6 +172,7 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
         if (!store.isConfigured()) { connected = false; message = "Agent service is not configured yet."; return }
         runAsync {
             val result = visibleStudioJobs()
+            val publishHistory = if (studioKey == "shorts") readYouTubePublishHistory() else emptyMap()
             val shortsPrefs = if (studioKey == "shorts") api.shortsPreferences() else null
             val schedule = api.scheduleStatus()
             val connections = api.publishingConnections().optJSONArray("connections") ?: JSONArray()
@@ -184,6 +196,7 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
                 gumroadConnected = connectedToGumroad
                 gumroadDrafts = draftMap
                 jobs = result
+                youtubePublishHistory = publishHistory
                 shortsPrefs?.optJSONObject("preferences")?.let { prefs ->
                     shortsDuration = prefs.optInt("durationSeconds", 30).coerceIn(5, 39)
                     shortsCategory = prefs.optString("categoryDescription", "Educational facts, science, history and technology explained simply.")
@@ -427,14 +440,33 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
                             }
                         }
                         if (studioKey == "shorts" && job.status == "ready_for_review" && job.reviewDecision == "approved") {
-                            if (!youtubeConnected) {
+                            val publishRecord = youtubePublishHistory[job.id]
+                            val publishStatus = publishRecord?.optString("status").orEmpty()
+                            val publishedUrl = publishRecord?.optString("externalUrl").orEmpty()
+                            val publishError = publishRecord?.optString("errorCode").orEmpty()
+                            when {
+                                publishStatus == "published" -> {
+                                    Text("Published successfully to YouTube", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
+                                    if (publishedUrl.isNotBlank()) Text(publishedUrl, style = MaterialTheme.typography.bodySmall)
+                                }
+                                publishStatus == "uploading" || job.id in publishingJobIds -> {
+                                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                                    Text("YouTube upload is in progress. Do not press Publish again.", style = MaterialTheme.typography.bodySmall)
+                                    OutlinedButton(enabled = !busy, onClick = { loadJobs() }, modifier = Modifier.fillMaxWidth()) { Icon(Icons.Default.Refresh, null); Text(" Refresh upload status") }
+                                }
+                                !youtubeConnected -> {
                                 Text("Draft approved. Connect your own YouTube channel before publishing.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 OutlinedButton(onClick = openConnection, modifier = Modifier.fillMaxWidth()) {
                                     Icon(Icons.Default.Cloud, null); Text(" Connect YouTube")
                                 }
-                            } else if (preparedFiles[job.id] != null) {
-                                Button(enabled = !busy, onClick = { publishPrivacy = "private"; confirmPublishJob = job }, modifier = Modifier.fillMaxWidth()) {
-                                    Icon(Icons.Default.Publish, null); Text(" Publish to my YouTube channel")
+                                }
+                                preparedFiles[job.id] != null -> {
+                                    if (publishStatus == "failed") {
+                                        Text("Last upload failed: " + publishError.ifBlank { "UNKNOWN_PUBLISH_ERROR" }, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                                    }
+                                    Button(enabled = !busy && job.id !in publishingJobIds, onClick = { publishPrivacy = "private"; confirmPublishJob = job }, modifier = Modifier.fillMaxWidth()) {
+                                        Icon(Icons.Default.Publish, null); Text(if (publishStatus == "failed") " Retry YouTube upload" else " Publish to my YouTube channel")
+                                    }
                                 }
                             }
                         }
@@ -534,13 +566,52 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
                             source.split(Regex("[^\\p{L}\\p{N}]+")).filter { it.length >= 3 }.take(8).forEach { tagSet.add(it) }
                         }
                         val youtubeTags = tagSet.take(30).toList()
-                        val result = api.uploadYouTubeVideo(selectedPublishJob.id, file, selectedPublishJob.title, description, youtubeTags, privacy)
-                        val url = result.optString("videoUrl")
-                        val refreshedJobs = visibleStudioJobs()
                         android.os.Handler(android.os.Looper.getMainLooper()).post {
-                            jobs = refreshedJobs
-                            message = if (url.isNotBlank()) "Published successfully: $url" else "YouTube upload completed."
-                            busy = false
+                            publishingJobIds = publishingJobIds + selectedPublishJob.id
+                            youtubePublishHistory = youtubePublishHistory + (selectedPublishJob.id to JSONObject().put("status", "uploading"))
+                            message = "Uploading video to YouTube…"
+                        }
+                        try {
+                            val existingHistory = readYouTubePublishHistory()[selectedPublishJob.id]
+                            if (existingHistory?.optString("status") == "published") {
+                                val refreshedJobs = visibleStudioJobs()
+                                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                                    jobs = refreshedJobs
+                                    youtubePublishHistory = youtubePublishHistory + (selectedPublishJob.id to existingHistory)
+                                    message = "This video is already published: " + existingHistory.optString("externalUrl")
+                                    publishingJobIds = publishingJobIds - selectedPublishJob.id
+                                    busy = false
+                                }
+                                return@runAsync
+                            }
+                            val result = api.uploadYouTubeVideo(selectedPublishJob.id, file, selectedPublishJob.title, description, youtubeTags, privacy)
+                            val history = readYouTubePublishHistory()
+                            val refreshedJobs = visibleStudioJobs()
+                            val record = history[selectedPublishJob.id]
+                            val url = result.optString("videoUrl").ifBlank { result.optString("videoUrl") }
+                            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                                jobs = refreshedJobs
+                                youtubePublishHistory = history
+                                message = if (url.isNotBlank()) "Published successfully: $url" else if (record?.optString("status") == "published") "Published successfully: " + record.optString("externalUrl") else "YouTube upload response received. Refresh to verify status."
+                                publishingJobIds = publishingJobIds - selectedPublishJob.id
+                                busy = false
+                            }
+                        } catch (error: Exception) {
+                            val history = try { readYouTubePublishHistory() } catch (_: Exception) { emptyMap() }
+                            val refreshedJobs = try { visibleStudioJobs() } catch (_: Exception) { jobs }
+                            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                                jobs = refreshedJobs
+                                if (history.isNotEmpty()) youtubePublishHistory = history
+                                val record = history[selectedPublishJob.id]
+                                message = when (record?.optString("status")) {
+                                    "published" -> "YouTube confirms this video is published: " + record.optString("externalUrl")
+                                    "uploading", "queued" -> "YouTube upload is still processing. Refresh status before trying again."
+                                    "failed" -> "YouTube upload failed: " + record.optString("errorCode").ifBlank { error.message ?: "UNKNOWN_PUBLISH_ERROR" }
+                                    else -> "YouTube upload result could not be confirmed: " + (error.message ?: "UNKNOWN_PUBLISH_ERROR")
+                                }
+                                publishingJobIds = publishingJobIds - selectedPublishJob.id
+                                busy = false
+                            }
                         }
                     }
                 }) { Text("Publish Now") }

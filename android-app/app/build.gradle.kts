@@ -10,8 +10,8 @@ android {
         applicationId = "com.digihisaab.aiearningagent"
         minSdk = 26
         targetSdk = 35
-        versionCode = 30
-        versionName = "0.10.20"
+        versionCode = 31
+        versionName = "0.10.21"
     }
     signingConfigs {
         create("release") {
