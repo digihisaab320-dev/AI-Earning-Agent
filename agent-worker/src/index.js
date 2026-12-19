@@ -2183,6 +2183,115 @@ async function handleUserApi(request, env, url, user) {
       latestTask: (tasks.results || [])[0] || null,
       tasks: tasks.results || [], latestJob: latestJob || null });
   }
+  if (url.pathname === "/v2/schedule/overview" && request.method === "GET") {
+    const state = await env.DB.prepare("SELECT * FROM shared_automation_state WHERE id=1").first();
+    const sequenceState = await env.DB.prepare("SELECT sequence_position FROM shared_automation_sequence WHERE id=1").first();
+    if (!state || !sequenceState) return json({ timezone: "Asia/Riyadh", updatedAt: now(), active: null, queue: [], note: "Shared sequence status is not configured yet." });
+    const durationRows = await env.DB.prepare(
+      "SELECT studio,started_at AS startedAt,finished_at AS finishedAt FROM user_scheduled_tasks " +
+      "WHERE status='completed' AND started_at IS NOT NULL AND finished_at IS NOT NULL ORDER BY finished_at DESC LIMIT 60"
+    ).all();
+    const samples = { product: [], shorts: [], book: [] };
+    for (const row of durationRows.results || []) {
+      const began = Date.parse(row.startedAt || "");
+      const ended = Date.parse(row.finishedAt || "");
+      if (Number.isFinite(began) && Number.isFinite(ended) && ended > began && samples[row.studio]) samples[row.studio].push(ended - began);
+    }
+    const median = {};
+    for (const studio of ["product", "shorts", "book"]) {
+      const values = samples[studio].sort((a,b)=>a-b);
+      median[studio] = values.length ? values[Math.floor(values.length / 2)] : null;
+    }
+    const accountNumberSql = "(SELECT COUNT(*) FROM users prior WHERE prior.created_at < account.created_at OR (prior.created_at=account.created_at AND prior.id<=account.id))";
+    const rows = await env.DB.prepare(
+      "SELECT task.id,task.user_id AS userId,task.studio,task.status,task.local_date AS localDate,task.started_at AS startedAt,task.created_at AS createdAt,task.error_code AS errorCode,task.reason," + accountNumberSql + " AS accountNumber " +
+      "FROM user_scheduled_tasks task JOIN users account ON account.id=task.user_id " +
+      "JOIN user_agent_settings settings ON settings.user_id=task.user_id " +
+      "JOIN provider_credentials credentials ON credentials.user_id=task.user_id AND credentials.provider='gemini' " +
+      "WHERE task.status IN ('queued','running') AND settings.selected_provider='gemini' AND settings.automation_paused=0 AND settings.emergency_stop=0 " +
+      "AND (task.reason LIKE 'SEQUENCE_STEP:%' OR task.reason LIKE 'MONTHLY_EBOOK_BATCH:%' OR task.error_code='WAITING_FOR_FREE_QUOTA' OR task.error_code LIKE 'PROVIDER_REQUEST_FAILED_5%') " +
+      "AND (?='' OR task.user_id=?) " +
+      "ORDER BY CASE WHEN task.status='running' THEN 0 WHEN task.reason LIKE 'MONTHLY_EBOOK_BATCH:%' THEN 1 WHEN task.reason LIKE 'SEQUENCE_STEP:%' THEN 2 ELSE 3 END,task.created_at ASC LIMIT 8"
+    ).bind(state.batch_user_id || "", state.batch_user_id || "").all();
+    let queueRows = (rows.results || []).filter(row => row.id !== state.active_task_id);
+    let inferredNext = false;
+    if (!queueRows.length && !state.active_task_id) {
+      const accounts = await env.DB.prepare(
+        "SELECT settings.user_id AS userId,users.created_at AS createdAt,users.id AS accountId " +
+        "FROM user_agent_settings settings JOIN users ON users.id=settings.user_id " +
+        "JOIN provider_credentials credentials ON credentials.user_id=settings.user_id AND credentials.provider='gemini' " +
+        "WHERE settings.selected_provider='gemini' AND settings.automation_paused=0 AND settings.emergency_stop=0 " +
+        "ORDER BY CASE WHEN settings.user_id=? THEN 0 WHEN settings.user_id=? THEN 2 ELSE 1 END,settings.updated_at ASC"
+      ).bind(state.batch_user_id || "", state.last_user_id || "").all();
+      for (const candidate of accounts.results || []) {
+        const position = await nextSharedDailySequencePosition(env, candidate.userId, 0);
+        if (position === null) continue;
+        const studioStep = SEQUENCE_STEPS[position] || "product";
+        const studio = studioStep === "long" ? "shorts" : studioStep;
+        const accountNumber = await env.DB.prepare(
+          "SELECT COUNT(*) AS n FROM users prior WHERE prior.created_at < ? OR (prior.created_at=? AND prior.id<=?)"
+        ).bind(candidate.createdAt, candidate.createdAt, candidate.accountId).first();
+        queueRows = [{
+          userId: candidate.userId, studio, status: "next", localDate: localClock().date,
+          startedAt: null, createdAt: null, accountNumber: Number(accountNumber?.n || 1),
+          reason: "NEXT_SHARED_SEQUENCE_STEP", errorCode: null
+        }];
+        inferredNext = true;
+        break;
+      }
+    }
+    const nowMs = Date.now();
+    let cursor = nowMs;
+    const activeTask = state.active_task_id
+      ? await env.DB.prepare(
+          "SELECT task.id,task.user_id AS userId,task.studio,task.started_at AS startedAt,task.status,task.local_date AS localDate," + accountNumberSql + " AS accountNumber " +
+          "FROM user_scheduled_tasks task JOIN users account ON account.id=task.user_id WHERE task.id=? AND task.user_id=?"
+        ).bind(state.active_task_id, state.active_user_id || "").first()
+      : null;
+    const activeDuration = activeTask ? median[activeTask.studio] : null;
+    const activeEnd = activeTask?.startedAt && activeDuration
+      ? Date.parse(activeTask.startedAt) + activeDuration : nowMs;
+    if (activeTask) cursor = Math.max(nowMs, activeEnd);
+    const nextCronTick = (value) => {
+      const date = new Date(value);
+      date.setUTCMinutes(Math.floor(date.getUTCMinutes() / 15) * 15 + 15, 0, 0);
+      return date.getTime();
+    };
+    cursor = nextCronTick(cursor);
+    const queue = [];
+    for (const row of queueRows) {
+      const duration = median[row.studio];
+      const startAt = row.status === "running" ? row.startedAt : new Date(cursor).toISOString();
+      const approvalAt = startAt && duration ? new Date(Date.parse(startAt) + duration).toISOString() : null;
+      queue.push({
+        account: "Account " + row.accountNumber,
+        isYourAccount: row.userId === user.id,
+        studio: row.studio,
+        status: row.status === "running" ? "running" : (inferredNext ? "next" : "waiting"),
+        localDate: row.localDate,
+        estimatedStartAt: startAt,
+        estimatedApprovalAt: approvalAt,
+        estimateBasis: duration ? "recent median generation time and 15-minute Worker cadence" : "no reliable recent duration sample",
+        timingIsApproximate: true,
+        waitingReason: row.errorCode || null
+      });
+      if (row.status !== "running") cursor += Math.max(15 * 60 * 1000, duration || 15 * 60 * 1000);
+    }
+    return json({
+      timezone: "Asia/Riyadh",
+      updatedAt: now(),
+      cronIntervalMinutes: 15,
+      sequencePosition: Number(sequenceState.sequence_position || 0),
+      active: activeTask ? {
+        account: "Account " + activeTask.accountNumber,
+        isYourAccount: activeTask.userId === user.id,
+        studio: activeTask.studio,
+        startedAt: activeTask.startedAt || null
+      } : null,
+      queue,
+      note: "This view reads the live shared scheduler state and its queued sequence tasks. If no task has been created yet, it shows the next eligible account and sequence step. Times are approximate and may change due to research, rendering, Worker execution, free-tier quota or provider availability."
+    });
+  }
   if (url.pathname === "/v2/jobs" && request.method === "GET") {
     const studio = url.searchParams.get("studio");
     const visibleJobsSql = "SELECT id,studio,status,title,summary,review_decision AS reviewDecision,error_code AS errorCode,created_at AS createdAt,updated_at AS updatedAt " +
