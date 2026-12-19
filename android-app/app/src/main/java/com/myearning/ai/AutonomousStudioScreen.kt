@@ -459,6 +459,7 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
                                 OutlinedButton(onClick = openConnection, modifier = Modifier.fillMaxWidth()) {
                                     Icon(Icons.Default.Cloud, null); Text(" Connect YouTube")
                                 }
+                                }
                                 preparedFiles[job.id] != null -> {
                                     if (publishStatus == "failed") {
                                         Text("Last upload failed: " + publishError.ifBlank { "UNKNOWN_PUBLISH_ERROR" }, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
