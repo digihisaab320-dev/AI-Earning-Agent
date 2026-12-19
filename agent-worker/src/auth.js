@@ -365,7 +365,10 @@ async function authRoute(request, env, url) {
   if (url.pathname === "/v1/auth/passphrase/login" && request.method === "POST") {
     const body = await readJson(request);
     const phrase = typeof body?.passphrase === "string" ? body.passphrase : "";
-    if (phrase.length < 24 || phrase.length > 128) return reply({ error: "INVALID_PASSPHRASE" }, 401);
+    // Preserve exact matching first, then allow harmless leading/trailing clipboard whitespace.
+    // Never lowercase or otherwise alter the passphrase; existing stored hashes remain valid.
+    const trimmedPhrase = phrase.trim();
+    if (phrase.length < 24 || phrase.length > 128 || trimmedPhrase.length < 24) return reply({ error: "INVALID_PASSPHRASE" }, 401);
     if (await isRateLimited(env, "passphrase-login:" + requestIp(request), 8)) return reply({ error: "RATE_LIMITED_TRY_LATER" }, 429);
     const accounts = await env.DB.prepare(
       "SELECT u.id,u.email,u.disabled_at,p.passphrase_hash,p.passphrase_salt FROM user_passphrases p JOIN users u ON u.id=p.user_id ORDER BY p.created_at LIMIT 3"
@@ -373,9 +376,16 @@ async function authRoute(request, env, url) {
     if (!(accounts.results || []).length) return reply({ error: "PASSPHRASE_SETUP_NOT_COMPLETED" }, 409);
     let matched = null;
     for (const account of accounts.results || []) {
-      const candidate = await passwordHash(phrase, fromBase64(account.passphrase_salt));
+      const salt = fromBase64(account.passphrase_salt);
       const expectedHash = fromBase64(account.passphrase_hash);
-      if (!account.disabled_at && constantTimeEqual(candidate, expectedHash)) matched = account;
+      const exactCandidate = await passwordHash(phrase, salt);
+      const exactMatch = constantTimeEqual(exactCandidate, expectedHash);
+      const trimmedCandidate = exactMatch || trimmedPhrase === phrase
+        ? null
+        : await passwordHash(trimmedPhrase, salt);
+      if (!account.disabled_at && (exactMatch || (trimmedCandidate && constantTimeEqual(trimmedCandidate, expectedHash)))) {
+        matched = account;
+      }
     }
     if (!matched) return reply({ error: "INVALID_PASSPHRASE" }, 401);
     // Long-lived, revocable device session: the Android app keeps it encrypted in Android Keystore.
