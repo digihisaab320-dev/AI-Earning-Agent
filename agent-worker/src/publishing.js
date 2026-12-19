@@ -350,7 +350,13 @@ async function createGumroadDraft(request, env, user) {
 }
 async function listGumroadDrafts(env, user) {
   const rows = await env.DB.prepare(
-    "SELECT id,source_job_id,external_product_id,external_url,product_name,price_minor,currency,status,publish_confirmed_at,created_at,updated_at FROM user_gumroad_drafts WHERE user_id=? ORDER BY created_at DESC"
+    "SELECT draft.id,draft.source_job_id,draft.external_product_id,draft.external_url,draft.product_name,draft.price_minor,draft.currency," +
+    "CASE WHEN draft.status='published' OR EXISTS (" +
+    "SELECT 1 FROM user_publish_jobs published WHERE published.user_id=draft.user_id " +
+    "AND published.source_job_id=draft.source_job_id AND published.platform='gumroad' AND published.status='published'" +
+    ") THEN 'published' ELSE draft.status END AS status," +
+    "draft.publish_confirmed_at,draft.created_at,draft.updated_at FROM user_gumroad_drafts draft " +
+    "WHERE draft.user_id=? ORDER BY draft.created_at DESC"
   ).bind(user.id).all();
   return json({ drafts: rows.results || [] });
 }
