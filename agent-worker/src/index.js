@@ -1510,9 +1510,11 @@ function rejectionReplacementBlockReason(settings, provider) {
 async function getDashboardSnapshot(env, userId) {
   const [published, sales, review] = await Promise.all([
     env.DB.prepare(
-      "SELECT j.studio AS studio,COUNT(*) AS total FROM user_publish_jobs p " +
-      "JOIN user_jobs j ON j.id=p.source_job_id AND j.user_id=p.user_id " +
-      "WHERE p.user_id=? AND p.status='published' GROUP BY j.studio"
+      "SELECT j.studio AS studio,COUNT(DISTINCT j.id) AS total FROM user_jobs j " +
+      "WHERE j.user_id=? AND (" +
+      "EXISTS (SELECT 1 FROM user_publish_jobs p WHERE p.user_id=j.user_id AND p.source_job_id=j.id AND p.status='published') " +
+      "OR (j.studio='product' AND EXISTS (SELECT 1 FROM user_gumroad_drafts g WHERE g.user_id=j.user_id AND g.source_job_id=j.id AND g.status='published'))" +
+      ") GROUP BY j.studio"
     ).bind(userId).all(),
     env.DB.prepare("SELECT COUNT(*) AS total FROM user_sales_entries WHERE user_id=?").bind(userId).first(),
     env.DB.prepare("SELECT COUNT(*) AS total FROM user_jobs WHERE user_id=? AND status='ready_for_review'").bind(userId).first()
@@ -2144,7 +2146,10 @@ async function handleUserApi(request, env, url, user) {
       "FROM user_jobs WHERE user_id=? AND NOT EXISTS (" +
       "SELECT 1 FROM user_publish_jobs published WHERE published.user_id=user_jobs.user_id " +
       "AND published.source_job_id=user_jobs.id AND published.status='published' " +
-      "AND ((user_jobs.studio='product' AND published.platform='gumroad') OR (user_jobs.studio='shorts' AND published.platform='youtube'))) ";
+      "AND ((user_jobs.studio='product' AND published.platform='gumroad') OR (user_jobs.studio='shorts' AND published.platform='youtube'))) " +
+      "AND NOT (user_jobs.studio='product' AND EXISTS (" +
+      "SELECT 1 FROM user_gumroad_drafts gumroad WHERE gumroad.user_id=user_jobs.user_id " +
+      "AND gumroad.source_job_id=user_jobs.id AND gumroad.status='published')) ";
     const rows = studio && ALLOWED_STUDIOS.has(studio)
       ? await env.DB.prepare(visibleJobsSql + "AND studio=? ORDER BY created_at DESC LIMIT 30").bind(user.id, studio).all()
       : await env.DB.prepare(visibleJobsSql + "ORDER BY created_at DESC LIMIT 30").bind(user.id).all();
