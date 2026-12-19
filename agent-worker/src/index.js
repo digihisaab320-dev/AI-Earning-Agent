@@ -1517,7 +1517,7 @@ async function getDashboardSnapshot(env, userId) {
       ") GROUP BY j.studio"
     ).bind(userId).all(),
     env.DB.prepare("SELECT COUNT(*) AS total FROM user_sales_entries WHERE user_id=?").bind(userId).first(),
-    env.DB.prepare("SELECT COUNT(*) AS total FROM user_jobs WHERE user_id=? AND status='ready_for_review'").bind(userId).first()
+    env.DB.prepare("SELECT COUNT(*) AS total FROM user_jobs WHERE user_id=? AND status='ready_for_review' AND COALESCE(review_decision,'')='' AND studio IN ('product','shorts','book')").bind(userId).first()
   ]);
   const counts = Object.fromEntries((published.results || []).map(row => [row.studio, Number(row.total || 0)]));
   return {
