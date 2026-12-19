@@ -373,7 +373,7 @@ private fun HomeScreen(count: Int, paused: Boolean, api: AgentApiClient, connect
                             val item = queue.optJSONObject(index) ?: continue
                             Divider(color = Color(0xFFECEAF2))
                             Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                Text((index + 1).toString() + ". " + item.optString("account") + if (item.optBoolean("isYourAccount")) " (you)" else "" + " • " + item.optString("studio").replaceFirstChar { it.uppercase() }, fontWeight = FontWeight.SemiBold)
+                                Text((index + 1).toString() + ". " + item.optString("account") + (if (item.optBoolean("isYourAccount")) " (you)" else "") + " • " + item.optString("studio").replaceFirstChar { it.uppercase() }, fontWeight = FontWeight.SemiBold)
                                 Text(if (item.optString("status") == "running") "Status: Running" else "Status: Waiting in queue", color = if (item.optString("status") == "running") Teal else Muted, style = MaterialTheme.typography.bodySmall)
                                 val start = item.optString("estimatedStartAt")
                                 val approval = item.optString("estimatedApprovalAt")
