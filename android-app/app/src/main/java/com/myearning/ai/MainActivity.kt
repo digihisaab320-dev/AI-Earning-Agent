@@ -31,6 +31,9 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import org.json.JSONArray
 import org.json.JSONObject
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 
 private val Purple = Color(0xFF7047E8)
 private val Blue = Color(0xFF168FE5)
@@ -298,6 +301,7 @@ private fun HomeScreen(count: Int, paused: Boolean, api: AgentApiClient, connect
     var metrics by remember { mutableStateOf<JSONObject?>(null) }
     var metricsLoading by remember { mutableStateOf(false) }
     var metricsMessage by remember { mutableStateOf("Dashboard metrics have not been loaded.") }
+    var sequenceOverview by remember { mutableStateOf<JSONObject?>(null) }
     val executor = remember { java.util.concurrent.Executors.newSingleThreadExecutor() }
 
     fun refreshMetrics() {
@@ -309,8 +313,10 @@ private fun HomeScreen(count: Int, paused: Boolean, api: AgentApiClient, connect
         executor.execute {
             try {
                 val result = api.dashboardSnapshot()
+                val sequenceResult = try { api.sequenceOverview() } catch (_: Exception) { null }
                 android.os.Handler(android.os.Looper.getMainLooper()).post {
                     metrics = result
+                    sequenceOverview = sequenceResult
                     metricsMessage = "Updated " + result.optString("updatedAt", "")
                     metricsLoading = false
                 }
@@ -334,6 +340,45 @@ private fun HomeScreen(count: Int, paused: Boolean, api: AgentApiClient, connect
         item {
             Text("Build your publishing business", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
             Text("Research opportunities, create useful products and manage your workflow in one place.", color = Muted)
+        }
+        item {
+            val queue = sequenceOverview?.optJSONArray("queue") ?: JSONArray()
+            Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
+                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.Schedule, null, tint = Purple)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Shared generation sequence", fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                        TextButton(onClick = { refreshMetrics() }, enabled = connected && !metricsLoading) {
+                            Icon(Icons.Default.Refresh, null)
+                            Text("Refresh")
+                        }
+                    }
+                    Text("All three accounts • Saudi time (UTC+3). Start and Approval Center times are estimates, not guarantees.", color = Muted, style = MaterialTheme.typography.bodySmall)
+                    val active = sequenceOverview?.optJSONObject("active")
+                    if (active != null) {
+                        Text("Currently running: " + active.optString("account") + " • " + active.optString("studio").replaceFirstChar { it.uppercase() }, color = Teal, fontWeight = FontWeight.SemiBold)
+                    }
+                    if (queue.length() == 0) {
+                        Text("No eligible task is currently in the shared queue. It may be waiting for the next daily plan, automation to be enabled, or free Gemini quota.", color = Muted, style = MaterialTheme.typography.bodySmall)
+                    } else {
+                        for (index in 0 until minOf(queue.length(), 8)) {
+                            val item = queue.optJSONObject(index) ?: continue
+                            Divider(color = Color(0xFFECEAF2))
+                            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Text((index + 1).toString() + ". " + item.optString("account") + " • " + item.optString("studio").replaceFirstChar { it.uppercase() }, fontWeight = FontWeight.SemiBold)
+                                Text(if (item.optString("status") == "running") "Status: Running" else "Status: Waiting in queue", color = if (item.optString("status") == "running") Teal else Muted, style = MaterialTheme.typography.bodySmall)
+                                val start = item.optString("estimatedStartAt")
+                                val approval = item.optString("estimatedApprovalAt")
+                                if (start.isNotBlank()) Text("Estimated start: " + formatSequenceTime(start), style = MaterialTheme.typography.bodySmall)
+                                if (approval.isNotBlank()) Text("Estimated Approval Center arrival: " + formatSequenceTime(approval), style = MaterialTheme.typography.bodySmall)
+                                else Text("Approval Center arrival: estimate unavailable until recent generation timing is available.", color = Muted, style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
+                    Text(sequenceOverview?.optString("note").orEmpty().ifBlank { "Queue information is temporarily unavailable. Refresh to try again." }, color = Muted, style = MaterialTheme.typography.bodySmall)
+                }
+            }
         }
         item { Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Metric("Books published", books, Icons.Default.MenuBook, Modifier.weight(1f))
@@ -389,6 +434,10 @@ private fun HomeScreen(count: Int, paused: Boolean, api: AgentApiClient, connect
         }
     }
 }
+
+private fun formatSequenceTime(value: String): String = try {
+    DateTimeFormatter.ofPattern("EEE, dd MMM • hh:mm a").withZone(ZoneId.of("Asia/Riyadh")).format(Instant.parse(value))
+} catch (_: Exception) { value }
 
 @Composable
 private fun Metric(title: String, value: String, icon: ImageVector, modifier: Modifier) {
