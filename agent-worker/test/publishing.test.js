@@ -676,3 +676,30 @@ test("Gumroad publish refuses a concurrent attempt for the same account and sour
   assert.equal(response.status, 409);
   assert.equal((await response.json()).error, "PUBLISH_ALREADY_IN_PROGRESS");
 });
+
+
+test("Gumroad draft listing reflects published publish-history state for the owning account", async () => {
+  let owner = null;
+  const env = { DB: { prepare(sql) {
+    assert.match(sql, /CASE WHEN draft\.status='published' OR EXISTS/);
+    assert.match(sql, /user_publish_jobs published/);
+    assert.match(sql, /published\.status='published'/);
+    return { bind(userId) {
+      owner = userId;
+      return { all: async () => ({ results: [{
+        id: "draft-A", source_job_id: "job-A", external_product_id: "product-A",
+        external_url: "https://gumroad.com/l/product-A", product_name: "Useful kit",
+        price_minor: 499, currency: "USD", status: "published"
+      }] }) };
+    } };
+  } } };
+  const response = await routePublishing(
+    new Request("https://agent.example/v2/publishing/gumroad/drafts"),
+    env, new URL("https://agent.example/v2/publishing/gumroad/drafts"), { id: "user-A" }
+  );
+  assert.equal(response.status, 200);
+  assert.equal(owner, "user-A");
+  const body = await response.json();
+  assert.equal(body.drafts.length, 1);
+  assert.equal(body.drafts[0].status, "published");
+});
