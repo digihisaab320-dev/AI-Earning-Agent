@@ -445,6 +445,7 @@ class AgentApiClient(private val store: AgentConnectionStore) {
         }
     }
     fun health(): JSONObject = request("/health", "GET", null, false)
+    fun sequenceOverview(): JSONObject = request("/v2/schedule/overview", "GET", null, true)
     fun scheduleStatus(): String {
         val status = request("/v2/schedule", "GET", null, true)
         val sequential = if (status.optBoolean("sequential", true)) "ON" else "OFF"
