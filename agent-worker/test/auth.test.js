@@ -419,7 +419,7 @@ test("passphrase login creates a user-scoped session without requiring an email 
   } };
   const response = await routeUserAuthForTest(new Request("https://agent.example/v1/auth/passphrase/login", {
     method: "POST", headers: { "content-type": "application/json" },
-    body: JSON.stringify({ passphrase: phrase })
+    body: JSON.stringify({ passphrase: "  " + phrase + "  " })
   }), { DB }, new URL("https://agent.example/v1/auth/passphrase/login"));
   assert.equal(response.status, 200);
   const body = await response.json();
