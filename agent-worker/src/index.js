@@ -2252,6 +2252,7 @@ async function handleUserApi(request, env, url, user) {
         : startAt && duration ? new Date(Date.parse(startAt) + duration).toISOString() : null;
       queue.push({
         account: "Account " + row.accountNumber,
+        isYourAccount: row.userId === user.id,
         studio: row.studio,
         status: row.status,
         localDate: row.localDate,
