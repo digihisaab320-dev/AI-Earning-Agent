@@ -526,7 +526,15 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
                         val hashtags = output.optJSONArray("hashtags") ?: JSONArray()
                         val hashtagLine = (0 until hashtags.length()).joinToString(" ") { hashtags.optString(it) }.trim()
                         val description = if (hashtagLine.isBlank()) baseDescription else baseDescription + "\n\n" + hashtagLine
-                        val result = api.uploadYouTubeVideo(selectedPublishJob.id, file, selectedPublishJob.title, description, privacy)
+                        val rawTags = output.optJSONArray("tags") ?: JSONArray()
+                        val tagSet = linkedSetOf<String>()
+                        for (i in 0 until rawTags.length()) rawTags.optString(i).trim().removePrefix("#").takeIf { it.isNotBlank() }?.let(tagSet::add)
+                        for (i in 0 until hashtags.length()) hashtags.optString(i).trim().removePrefix("#").takeIf { it.isNotBlank() }?.let(tagSet::add)
+                        listOf(output.optString("topic"), output.optString("summary"), selectedPublishJob.title).forEach { source ->
+                            source.split(Regex("[^\\p{L}\\p{N}]+")).filter { it.length >= 3 }.take(8).forEach { tagSet.add(it) }
+                        }
+                        val youtubeTags = tagSet.take(30).toList()
+                        val result = api.uploadYouTubeVideo(selectedPublishJob.id, file, selectedPublishJob.title, description, youtubeTags, privacy)
                         val url = result.optString("videoUrl")
                         val refreshedJobs = visibleStudioJobs()
                         android.os.Handler(android.os.Looper.getMainLooper()).post {
