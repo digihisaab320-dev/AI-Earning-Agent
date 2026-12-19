@@ -1,0 +1,66 @@
+name: Read-only Automation Diagnostics
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  diagnostics:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check Cloudflare diagnostic credentials
+        id: credentials
+        env:
+          CF_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CF_D1_ID: ${{ secrets.CLOUDFLARE_D1_DATABASE_ID }}
+        run: |
+          if [ -z "$CF_API_TOKEN" ] || [ -z "$CF_ACCOUNT_ID" ] || [ -z "$CF_D1_ID" ]; then
+            echo "::error::Cloudflare GitHub secrets are missing. No database query was run."
+            exit 1
+          fi
+
+      - name: Run read-only D1 diagnostics
+        working-directory: agent-worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_D1_DATABASE_ID: ${{ secrets.CLOUDFLARE_D1_DATABASE_ID }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os, pathlib
+          p = pathlib.Path("wrangler.toml")
+          p.write_text(p.read_text().replace(
+              "SET_AFTER_CREATE_D1_DATABASE",
+              os.environ["CLOUDFLARE_D1_DATABASE_ID"]
+          ))
+          PY
+
+          run_query() {
+            local label="$1"
+            local sql="$2"
+            echo
+            echo "===== $label ====="
+            npx --yes wrangler@4 d1 execute myearning-agent --remote --command "$sql" --json
+          }
+
+          run_query "SCHEDULER_STATE" "SELECT s.next_studio, s.last_user_id IS NOT NULL AS has_last_user, s.batch_user_id IS NOT NULL AS has_batch_user, s.batch_completed_count, s.active_task_id IS NOT NULL AS active_lock_present, s.active_studio, s.updated_at, q.sequence_position FROM shared_automation_state s LEFT JOIN shared_automation_sequence q ON q.id=1 WHERE s.id=1;"
+
+          run_query "ACCOUNT_READINESS" "WITH ranked AS (SELECT u.id, ROW_NUMBER() OVER (ORDER BY u.created_at,u.id) AS account_no, u.disabled_at, s.automation_paused, s.emergency_stop, s.selected_provider, p.user_id IS NOT NULL AS has_gemini_credential, pp.user_id IS NOT NULL AS has_passphrase FROM users u LEFT JOIN user_agent_settings s ON s.user_id=u.id LEFT JOIN provider_credentials p ON p.user_id=u.id AND p.provider='gemini' LEFT JOIN user_passphrases pp ON pp.user_id=u.id) SELECT 'Account '||account_no AS account, disabled_at IS NULL AS account_enabled, COALESCE(automation_paused,1)=0 AS automation_enabled, COALESCE(emergency_stop,0)=0 AS emergency_stop_clear, selected_provider, has_gemini_credential, has_passphrase, (disabled_at IS NULL AND COALESCE(automation_paused,1)=0 AND COALESCE(emergency_stop,0)=0 AND selected_provider='gemini' AND has_gemini_credential=1) AS scheduler_eligible FROM ranked ORDER BY account_no;"
+
+          run_query "RECENT_JOB_COUNTS_24H" "WITH ranked AS (SELECT id, ROW_NUMBER() OVER (ORDER BY created_at,id) AS account_no FROM users) SELECT 'Account '||r.account_no AS account, j.studio, j.status, COALESCE(j.error_code,'') AS error_code, COUNT(*) AS jobs, MAX(j.updated_at) AS latest_update FROM user_jobs j JOIN ranked r ON r.id=j.user_id WHERE j.created_at >= datetime('now','-24 hours') GROUP BY r.account_no,j.studio,j.status,j.error_code ORDER BY r.account_no,j.studio,j.status;"
+
+          run_query "RECENT_TASKS_24H" "WITH ranked AS (SELECT id, ROW_NUMBER() OVER (ORDER BY created_at,id) AS account_no FROM users) SELECT 'Account '||r.account_no AS account, t.studio, t.reason, t.status, COALESCE(t.error_code,'') AS error_code, t.created_at, t.started_at, t.finished_at FROM user_scheduled_tasks t JOIN ranked r ON r.id=t.user_id WHERE t.created_at >= datetime('now','-24 hours') ORDER BY t.created_at DESC LIMIT 30;"
+
+          run_query "MONTHLY_EBOOK_STATE" "WITH ranked AS (SELECT id, ROW_NUMBER() OVER (ORDER BY created_at,id) AS account_no FROM users) SELECT 'Account '||r.account_no AS account, e.next_due_at, e.remaining_count, e.cycle_number FROM user_ebook_monthly_state e JOIN ranked r ON r.id=e.user_id ORDER BY r.account_no;"
+
+          run_query "RECENT_AUDIT_EVENTS_24H" "WITH ranked AS (SELECT id, ROW_NUMBER() OVER (ORDER BY created_at,id) AS account_no FROM users) SELECT 'Account '||r.account_no AS account, a.event, COUNT(*) AS occurrences, MAX(a.created_at) AS latest_at FROM user_audit_log a JOIN ranked r ON r.id=a.user_id WHERE a.created_at >= datetime('now','-24 hours') GROUP BY r.account_no,a.event ORDER BY r.account_no,a.event;"
+
+      - name: Confirm read-only scope
+        if: always()
+        run: |
+          echo "Diagnostics use SELECT statements only. No D1 rows, settings, credentials, queue items, or deployments are modified."
