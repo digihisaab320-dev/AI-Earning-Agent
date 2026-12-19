@@ -1627,15 +1627,56 @@ function narrationProviderError(status) {
     "NARRATION_PROVIDER_REQUEST_FAILED_" + status);
 }
 
-function extractGeminiTtsAudio(payload) {
-  const audio = payload.output_audio?.data ||
-    [...(payload.steps || [])].reverse().flatMap(step => step.content || []).find(part => part.type === "audio" && part.data)?.data ||
-    (payload.candidates || []).flatMap(candidate => candidate.content?.parts || [])
-      .find(part => (part.inlineData || part.inline_data)?.data)?.inlineData?.data ||
-    (payload.candidates || []).flatMap(candidate => candidate.content?.parts || [])
-      .find(part => (part.inlineData || part.inline_data)?.data)?.inline_data?.data;
-  if (typeof audio !== "string" || audio.length < 100 || audio.length > 8_000_000) {
-    throw new Error("NARRATION_AUDIO_MISSING_OR_TOO_LARGE");
+export function extractGeminiTtsAudio(payload) {
+  // Gemini's Interactions API returns audio in model_output step content.
+  // generateContent returns inlineData/inline_data in candidate parts.
+  // Keep explicit audio paths first, then walk supported response envelopes
+  // so harmless envelope changes do not turn a valid synthesis into "missing".
+  const candidates = [];
+  const add = value => {
+    if (typeof value === "string" && value.length >= 100) candidates.push(value);
+  };
+  add(payload?.output_audio?.data);
+  for (const step of payload?.steps || []) {
+    if (step?.type && step.type !== "model_output") continue;
+    for (const part of step?.content || []) {
+      if (part?.type === "audio") add(part.data);
+    }
+  }
+  for (const candidate of payload?.candidates || []) {
+    for (const part of candidate?.content?.parts || []) {
+      const inline = part?.inlineData || part?.inline_data;
+      if (inline && (!inline.mimeType && !inline.mime_type ||
+          String(inline.mimeType || inline.mime_type).toLowerCase().startsWith("audio/"))) {
+        add(inline.data);
+      }
+    }
+  }
+  // Some API revisions wrap the same audio object in output/content/result.
+  const seen = new Set();
+  const visit = (value, depth = 0) => {
+    if (!value || typeof value !== "object" || depth > 8 || seen.has(value)) return;
+    seen.add(value);
+    if (value.type === "audio") add(value.data);
+    if (value.output_audio && typeof value.output_audio === "object") add(value.output_audio.data);
+    for (const [key, child] of Object.entries(value)) {
+      if ((key === "inlineData" || key === "inline_data") && child && typeof child === "object") {
+        const mime = String(child.mimeType || child.mime_type || "");
+        if (!mime || mime.toLowerCase().startsWith("audio/")) add(child.data);
+      } else if (child && typeof child === "object") {
+        visit(child, depth + 1);
+      }
+    }
+  };
+  visit(payload);
+  const audio = candidates.find(value => value.length <= 8_000_000);
+  if (!audio) {
+    if (candidates.length) throw new Error("NARRATION_AUDIO_TOO_LARGE");
+    throw new Error("NARRATION_AUDIO_MISSING");
+  }
+  // Reject obviously malformed base64 before passing it to storage/export.
+  if (audio.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(audio)) {
+    throw new Error("NARRATION_AUDIO_INVALID_BASE64");
   }
   return audio;
 }

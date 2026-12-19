@@ -153,7 +153,7 @@ test("rejects empty or malformed audio payloads", async () => {
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async () => new Response(JSON.stringify({ steps: [] }), { status: 200 });
   try {
-    await assert.rejects(() => requestGeminiTtsAudio("valid-key", "Hello"), /NARRATION_AUDIO_MISSING_OR_TOO_LARGE/);
+    await assert.rejects(() => requestGeminiTtsAudio("valid-key", "Hello"), /NARRATION_AUDIO_MISSING/);
   } finally {
     globalThis.fetch = originalFetch;
   }
