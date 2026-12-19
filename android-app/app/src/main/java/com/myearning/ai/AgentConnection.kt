@@ -546,7 +546,7 @@ class AgentApiClient(private val store: AgentConnectionStore) {
         request("/v2/publishing/gumroad/drafts/$draftId/publish", "POST", JSONObject(), true,
             mapOf("X-Publish-Confirmed" to "true"))
 
-    fun uploadYouTubeVideo(jobId: String, file: java.io.File, title: String, description: String, privacy: String = "private"): JSONObject {
+    fun uploadYouTubeVideo(jobId: String, file: java.io.File, title: String, description: String, tags: List<String> = emptyList(), privacy: String = "private"): JSONObject {
         require(file.isFile && file.length() in 1..(80L * 1024L * 1024L)) { "VIDEO_FILE_SIZE_INVALID" }
         require(privacy in setOf("private", "unlisted", "public")) { "INVALID_PRIVACY_STATUS" }
         val connection = (URL(store.endpoint() + "/v2/publishing/youtube/publish").openConnection() as HttpURLConnection).apply {
@@ -562,6 +562,7 @@ class AgentApiClient(private val store: AgentConnectionStore) {
             setRequestProperty("X-Publish-Confirmed", "true")
             setRequestProperty("X-Video-Title", java.net.URLEncoder.encode(title.take(100), "UTF-8"))
             setRequestProperty("X-Video-Description", java.net.URLEncoder.encode(description.take(4500), "UTF-8"))
+            setRequestProperty("X-Video-Tags", java.net.URLEncoder.encode(org.json.JSONArray(tags).toString(), "UTF-8"))
             setRequestProperty("X-Video-Privacy", privacy)
         }
         try {
