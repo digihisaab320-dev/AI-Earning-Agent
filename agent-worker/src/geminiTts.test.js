@@ -31,6 +31,6 @@ test("reports missing, oversized and malformed audio distinctly", () => {
     output_audio: { data: "A".repeat(8_000_004) }
   }), /NARRATION_AUDIO_TOO_LARGE/);
   assert.throws(() => extractGeminiTtsAudio({
-    output_audio: { data: "not valid base64!" }
+    output_audio: { data: "!".repeat(120) }
   }), /NARRATION_AUDIO_INVALID_BASE64/);
 });
