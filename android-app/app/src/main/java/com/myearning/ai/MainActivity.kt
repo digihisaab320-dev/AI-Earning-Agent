@@ -34,6 +34,7 @@ import org.json.JSONObject
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import kotlinx.coroutines.delay
 
 private val Purple = Color(0xFF7047E8)
 private val Blue = Color(0xFF168FE5)
@@ -329,7 +330,13 @@ private fun HomeScreen(count: Int, paused: Boolean, api: AgentApiClient, connect
         }
     }
     DisposableEffect(executor) { onDispose { executor.shutdownNow() } }
-    LaunchedEffect(connected) { refreshMetrics() }
+    LaunchedEffect(connected) {
+        refreshMetrics()
+        while (connected) {
+            delay(60_000)
+            refreshMetrics()
+        }
+    }
 
     val books = metrics?.optInt("publishedBooks")?.toString() ?: "—"
     val products = metrics?.optInt("publishedProducts")?.toString() ?: "—"
