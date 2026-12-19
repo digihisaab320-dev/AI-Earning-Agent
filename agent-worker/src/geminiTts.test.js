@@ -27,8 +27,11 @@ test("ignores non-audio inline payloads", () => {
 
 test("reports missing, oversized and malformed audio distinctly", () => {
   assert.throws(() => extractGeminiTtsAudio({ steps: [] }), /NARRATION_AUDIO_MISSING/);
-  assert.throws(() => extractGeminiTtsAudio({
+  assert.equal(extractGeminiTtsAudio({
     output_audio: { data: "A".repeat(8_000_004) }
+  }).length, 8_000_004);
+  assert.throws(() => extractGeminiTtsAudio({
+    output_audio: { data: "A".repeat(16_000_004) }
   }), /NARRATION_AUDIO_TOO_LARGE/);
   assert.throws(() => extractGeminiTtsAudio({
     output_audio: { data: "!".repeat(120) }
