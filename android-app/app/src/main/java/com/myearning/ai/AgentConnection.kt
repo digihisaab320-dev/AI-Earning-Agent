@@ -414,7 +414,9 @@ class AgentApiClient(private val store: AgentConnectionStore) {
         val encoded = response.optString("audioBase64")
         require(encoded.isNotBlank()) { "NARRATION_AUDIO_MISSING" }
         val audio = Base64.decode(encoded, Base64.DEFAULT)
-        require(audio.size > 1024 && audio.size <= 6 * 1024 * 1024) { "NARRATION_AUDIO_SIZE_INVALID" }
+        // Worker accepts at most 16,000,000 Base64 characters (12,000,000 decoded bytes).
+        // Keep Android's decoded WAV ceiling aligned with that bounded per-chunk limit.
+        require(audio.size > 1024 && audio.size <= 12_000_000) { "NARRATION_AUDIO_SIZE_INVALID" }
         require(audio.size >= 12 && String(audio, 0, 4, Charsets.US_ASCII) == "RIFF" &&
             String(audio, 8, 4, Charsets.US_ASCII) == "WAVE") { "NARRATION_AUDIO_WAV_INVALID" }
         return audio
