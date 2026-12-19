@@ -1669,7 +1669,9 @@ export function extractGeminiTtsAudio(payload) {
     }
   };
   visit(payload);
-  const audio = candidates.find(value => value.length <= 8_000_000);
+  // A three-scene narration chunk can exceed 8 MB when Gemini returns uncompressed WAV.
+  // Keep a bounded 16 MB base64 ceiling per chunk; Android decodes and stores each chunk separately.
+  const audio = candidates.find(value => value.length <= 16_000_000);
   if (!audio) {
     if (candidates.length) throw new Error("NARRATION_AUDIO_TOO_LARGE");
     throw new Error("NARRATION_AUDIO_MISSING");
