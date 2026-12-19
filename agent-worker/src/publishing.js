@@ -451,11 +451,24 @@ async function publishYouTubeVideo(request, env, user) {
   if (request.headers.get("x-publish-confirmed") !== "true") return json({ error: "EXPLICIT_PUBLISH_CONFIRMATION_REQUIRED" }, 400);
   const jobId = safe(request.headers.get("x-source-job-id"), 80);
   const decodeHeader = value => {
-    try { return decodeURIComponent(String(value || "").replace(/\\+/g, " ")); }
+    try { return decodeURIComponent(String(value || "").replace(/\+/g, " ")); }
     catch { return ""; }
   };
   const title = safe(decodeHeader(request.headers.get("x-video-title")), 100);
   const description = safe(decodeHeader(request.headers.get("x-video-description")), 4500);
+  let tags = [];
+  try {
+    const parsedTags = JSON.parse(decodeHeader(request.headers.get("x-video-tags")));
+    if (Array.isArray(parsedTags)) tags = parsedTags.map(tag => safe(String(tag || "").replace(/^#/, ""), 100)).filter(Boolean);
+  } catch { /* Tags are optional for older app versions; never block a valid video upload. */ }
+  const uniqueTags = [];
+  let tagChars = 0;
+  for (const tag of [...new Set(tags)]) {
+    const cost = tag.length + (uniqueTags.length ? 1 : 0);
+    if (uniqueTags.length >= 30 || tagChars + cost > 500) continue;
+    uniqueTags.push(tag);
+    tagChars += cost;
+  }
   const privacy = safe(request.headers.get("x-video-privacy") || "private", 16);
   if (!jobId || !title || !description || !["private", "unlisted", "public"].includes(privacy)) return json({ error: "INVALID_PUBLISH_METADATA" }, 400);
   const contentType = request.headers.get("content-type") || "";
@@ -487,7 +500,7 @@ async function publishYouTubeVideo(request, env, user) {
   try {
     const accessToken = await freshYouTubeAccessToken(env, user.id);
     const metadata = {
-      snippet: { title, description, categoryId: "27" },
+      snippet: { title, description, ...(uniqueTags.length ? { tags: uniqueTags } : {}), categoryId: "27" },
       status: { privacyStatus: privacy }
     };
     const init = await fetch("https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status", {
