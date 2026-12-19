@@ -61,6 +61,12 @@ jobs:
 
           run_query "MONTHLY_EBOOK_STATE" "WITH ranked AS (SELECT id, ROW_NUMBER() OVER (ORDER BY created_at,id) AS account_no FROM users) SELECT 'Account '||r.account_no AS account, e.next_due_at, e.remaining_count, e.cycle_number FROM user_ebook_monthly_state e JOIN ranked r ON r.id=e.user_id ORDER BY r.account_no;"
 
+          run_query "BATCH_ACCOUNT_AND_SEQUENCE" "WITH ranked AS (SELECT id, ROW_NUMBER() OVER (ORDER BY created_at,id) AS account_no FROM users) SELECT 'Account '||r.account_no AS batch_account, s.batch_completed_count, s.next_studio, s.updated_at FROM shared_automation_state s LEFT JOIN ranked r ON r.id=s.batch_user_id WHERE s.id=1;"
+
+          run_query "OPEN_SEQUENCE_TASKS" "WITH ranked AS (SELECT id, ROW_NUMBER() OVER (ORDER BY created_at,id) AS account_no FROM users) SELECT 'Account '||r.account_no AS account, t.studio, t.reason, t.status, COALESCE(t.error_code,'') AS error_code, t.created_at, t.started_at FROM user_scheduled_tasks t JOIN ranked r ON r.id=t.user_id WHERE t.reason LIKE 'SEQUENCE_STEP:%' AND t.status IN ('queued','running') ORDER BY t.created_at ASC LIMIT 50;"
+
+          run_query "FAILED_OR_RETRIED_TASKS_24H" "WITH ranked AS (SELECT id, ROW_NUMBER() OVER (ORDER BY created_at,id) AS account_no FROM users) SELECT 'Account '||r.account_no AS account, t.studio, t.reason, t.status, COALESCE(t.error_code,'') AS error_code, t.created_at, t.started_at, t.finished_at FROM user_scheduled_tasks t JOIN ranked r ON r.id=t.user_id WHERE t.created_at >= datetime('now','-24 hours') AND (t.status='failed' OR t.error_code IS NOT NULL) ORDER BY t.created_at DESC LIMIT 50;"
+
           run_query "RECENT_AUDIT_EVENTS_24H" "WITH ranked AS (SELECT id, ROW_NUMBER() OVER (ORDER BY created_at,id) AS account_no FROM users) SELECT 'Account '||r.account_no AS account, a.event, COUNT(*) AS occurrences, MAX(a.created_at) AS latest_at FROM user_audit_log a JOIN ranked r ON r.id=a.user_id WHERE a.created_at >= datetime('now','-24 hours') GROUP BY r.account_no,a.event ORDER BY r.account_no,a.event;"
 
       - name: Confirm read-only scope
