@@ -10,6 +10,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import android.os.Handler
 import android.os.Looper
@@ -81,7 +85,14 @@ fun PassphraseGateScreen(onUnlocked: () -> Unit) {
             OutlinedTextField(
                 value = passphrase, onValueChange = { passphrase = it },
                 modifier = Modifier.fillMaxWidth(), label = { Text("Private passphrase") },
-                singleLine = true, visualTransformation = PasswordVisualTransformation()
+                singleLine = true,
+                visualTransformation = PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Password,
+                    capitalization = KeyboardCapitalization.None,
+                    autoCorrect = false,
+                    imeAction = ImeAction.Done
+                )
             )
             Spacer(Modifier.height(12.dp))
             Button(
