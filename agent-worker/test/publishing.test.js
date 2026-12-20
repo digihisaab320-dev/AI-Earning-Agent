@@ -917,7 +917,7 @@ test("YouTube resumable upload completion verifies the uploaded video with the o
       return { bind(...values) {
         return {
           first: async () => {
-            if (sql.includes("SELECT id,source_job_id,status,request_metadata_json FROM user_publish_jobs")) {
+            if (sql.includes("SELECT id,source_job_id,status,request_metadata_json,external_item_id,external_url FROM user_publish_jobs")) {
               assert.deepEqual(values, ["publish-A", "user-A"]);
               return { id: "publish-A", source_job_id: "job-long", status: "uploading",
                 request_metadata_json: JSON.stringify({ title: "Approved long video", privacyStatus: "private" }) };
