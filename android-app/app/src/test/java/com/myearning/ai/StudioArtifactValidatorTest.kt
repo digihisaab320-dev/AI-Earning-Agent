@@ -41,8 +41,6 @@ class StudioArtifactValidatorTest {
     @Test fun countsWordsConsistently() {
         assertEquals(710, StudioArtifactValidator.wordCount(chapter.body))
     }
-}
-
 
     @Test fun rejectsDuplicateChapterTitlesAndRepeatedChapterBodies() {
         val valid = listOf(
@@ -62,3 +60,5 @@ class StudioArtifactValidatorTest {
             validate(valid.mapIndexed { index, item -> if (index == 1) item.copy(body = valid[0].body) else item })
         }
     }
+
+}
