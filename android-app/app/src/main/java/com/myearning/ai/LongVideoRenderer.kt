@@ -52,7 +52,10 @@ class LongVideoRenderer(context: Context, private val api: AgentApiClient) {
                 return
             }
             video.delete()
-            val visualResponse = api.findSceneVisuals(data.map { it.optString("visualBrief") }, out.optJSONObject("characterBible")?.optString("description"))
+            val visualResponse = findSceneVisualsWithRetry(
+                data.map { it.optString("visualBrief") },
+                out.optJSONObject("characterBible")?.optString("description")
+            )
             val visualAssets = visualResponse.optJSONArray("assets") ?: JSONArray()
             require(visualResponse.optBoolean("ready") && visualAssets.length() == data.size) {
                 "Distinct licensed photo visuals could not be found for every Long Video scene. Video remains blocked instead of using generic icons or text cards."
@@ -99,6 +102,34 @@ class LongVideoRenderer(context: Context, private val api: AgentApiClient) {
                 images.forEach { it.delete() }; audio.forEach { it.delete() }; callback(null, e.message ?: "Narration validation failed.")
             }
         } catch (e: Exception) { callback(null, readablePreviewError(e, "Could not prepare long video.")) }
+    }
+
+
+    /** Retry one provider-wide image-search rate limit without regenerating or changing the approved scene plan. */
+    private fun findSceneVisualsWithRetry(briefs: List<String>, characterDescription: String?): JSONObject {
+        var attempt = 0
+        while (true) {
+            try {
+                return api.findSceneVisuals(briefs, characterDescription)
+            } catch (error: Exception) {
+                val raw = error.message.orEmpty()
+                val rateLimited = raw.contains("OPENVERSE_RATE_LIMITED", ignoreCase = true) ||
+                    raw.contains("OPENVERSE_SEARCH_FAILED_429", ignoreCase = true) ||
+                    raw.contains("PIXABAY_RATE_LIMITED", ignoreCase = true) ||
+                    raw.contains("PIXABAY_SEARCH_FAILED_429", ignoreCase = true) ||
+                    Regex("HTTP\\s*429", RegexOption.IGNORE_CASE).containsMatchIn(raw)
+                if (!rateLimited || attempt >= 1) throw error
+                val retryAfter = Regex("Retry after (\\d+) seconds", RegexOption.IGNORE_CASE)
+                    .find(raw)?.groupValues?.getOrNull(1)?.toLongOrNull()?.coerceIn(1L, 60L) ?: 15L
+                attempt++
+                try {
+                    Thread.sleep(retryAfter * 1000L)
+                } catch (interrupted: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    throw IllegalStateException("Preview retry was cancelled. Your project is safe.", interrupted)
+                }
+            }
+        }
     }
 
     private fun readablePreviewError(error: Exception, fallback: String): String {
