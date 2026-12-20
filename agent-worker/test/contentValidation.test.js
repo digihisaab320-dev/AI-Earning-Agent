@@ -317,3 +317,13 @@ test("rejects ebooks with duplicate keywords or blank source notes", () => {
   blankSources.sourceNotes = ["   "];
   assert.throws(() => validateOutput("book", blankSources), /BOOK_OUTPUT_INCOMPLETE/);
 });
+
+
+test("rejects ebooks with repeated chapter titles or copied chapter bodies", () => {
+  const repeatedTitles = bookDraft();
+  repeatedTitles.chapters[1].title = repeatedTitles.chapters[0].title.toUpperCase();
+  assert.throws(() => validateOutput("book", repeatedTitles), /BOOK_OUTPUT_INCOMPLETE/);
+  const repeatedBodies = bookDraft();
+  repeatedBodies.chapters[2].body = repeatedBodies.chapters[0].body.replace(/\\s+/g, "  ");
+  assert.throws(() => validateOutput("book", repeatedBodies), /BOOK_OUTPUT_INCOMPLETE/);
+});
