@@ -956,6 +956,41 @@ test("YouTube resumable upload completion verifies the uploaded video with the o
 });
 
 
+test("YouTube resumable completion retry returns the server-verified published video ID", async () => {
+  let fetchCount = 0;
+  const env = {
+    DB: { prepare(sql) {
+      return { bind(...values) {
+        return { first: async () => {
+          if (sql.includes("SELECT id,source_job_id,status,request_metadata_json,external_item_id,external_url FROM user_publish_jobs")) {
+            assert.deepEqual(values, ["publish-A", "user-A"]);
+            return {
+              id: "publish-A", source_job_id: "job-long", status: "published",
+              external_item_id: "video-server-verified",
+              external_url: "https://www.youtube.com/watch?v=video-server-verified"
+            };
+          }
+          return null;
+        } };
+      } };
+    } }
+  };
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => { fetchCount++; throw new Error("unexpected external request"); };
+  try {
+    const response = await routePublishing(new Request("https://agent.example/v2/publishing/youtube/upload/complete", {
+      method: "POST", headers: { "content-type": "application/json", "x-publish-confirmed": "true" },
+      body: JSON.stringify({ publishId: "publish-A", videoId: "caller-supplied-other-video" })
+    }), env, new URL("https://agent.example/v2/publishing/youtube/upload/complete"), { id: "user-A" });
+    const body = await response.json();
+    assert.equal(response.status, 200);
+    assert.equal(body.alreadyPublished, true);
+    assert.equal(body.videoId, "video-server-verified");
+    assert.equal(body.videoUrl, "https://www.youtube.com/watch?v=video-server-verified");
+    assert.equal(fetchCount, 0);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
 test("publishing analytics returns per-account basic YouTube stats and clearly excludes retention metrics", async () => {
   const keyBytes = new Uint8Array(32).fill(9);
   const key = await crypto.subtle.importKey("raw", keyBytes, "AES-GCM", false, ["encrypt"]);
