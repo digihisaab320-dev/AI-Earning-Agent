@@ -833,7 +833,7 @@ test("YouTube resumable upload start refuses when its atomic retry claim is not 
           run: async () => { writes.push({ sql, values }); return { meta: { changes: 0 } }; }
         };
       } };
-    } } }
+    } }
   };
   const originalFetch = globalThis.fetch;
   let externalCalls = 0;
