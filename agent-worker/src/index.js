@@ -652,6 +652,8 @@ function validateOutput(studio, value, shortPreferences = null, topicHint = "", 
       !Array.isArray(value.chapters) || value.chapters.length < 4 || value.chapters.length > 6 ||
       value.chapters.some(chapter => !safeText(chapter.title, 160) ||
         safeText(chapter.body, 30000).split(/\s+/).filter(Boolean).length < 700) ||
+      new Set(value.chapters.map(chapter => safeText(chapter.title, 160).toLowerCase().replace(/\s+/g, " ").trim())).size !== value.chapters.length ||
+      new Set(value.chapters.map(chapter => safeText(chapter.body, 30000).toLowerCase().replace(/\s+/g, " ").trim())).size !== value.chapters.length ||
       !Array.isArray(value.sourceNotes) || !value.sourceNotes.some(item => safeText(item, 500)))) {
     throw new Error("BOOK_OUTPUT_INCOMPLETE");
   }
