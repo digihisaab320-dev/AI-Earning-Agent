@@ -53,6 +53,7 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
     var gumroadProducts by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var gumroadOptimizations by remember { mutableStateOf<Map<String, JSONObject>>(emptyMap()) }
     var optimizingGumroadIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var appliedGumroadIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var optimizerMessage by remember { mutableStateOf("") }
     var confirmProductOptimization by remember { mutableStateOf<Pair<String, JSONObject>?>(null) }
     var applySuggestedPrice by remember { mutableStateOf(false) }
@@ -310,7 +311,7 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
         if (studioKey == "product" && gumroadConnected) {
             gumroadProducts.take(5).forEach { product ->
                 val id = product.optString("id")
-                if (id.isNotBlank() && id !in gumroadOptimizations && id !in optimizingGumroadIds) {
+                if (id.isNotBlank() && id !in gumroadOptimizations && id !in optimizingGumroadIds && id !in appliedGumroadIds) {
                     analyzeGumroadProduct(id)
                 }
             }
@@ -431,8 +432,12 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
                                 val instagram = kit.optJSONArray("instagram") ?: JSONArray()
                                 for (i in 0 until instagram.length()) Text("Instagram: " + instagram.optString(i), style = MaterialTheme.typography.bodySmall)
                                 if (kit.optString("linkedin").isNotBlank()) Text("LinkedIn: " + kit.optString("linkedin"), style = MaterialTheme.typography.bodySmall)
-                                Button(onClick = { applySuggestedPrice = false; confirmProductOptimization = productId to optimization }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
-                                    Text("Review & approve listing update")
+                                if (productId in appliedGumroadIds) {
+                                    Text("Listing update applied with your approval.", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
+                                } else {
+                                    Button(onClick = { applySuggestedPrice = false; confirmProductOptimization = productId to optimization }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+                                        Text("Review & approve listing update")
+                                    }
                                 }
                             }
                         }
@@ -639,7 +644,7 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
                         val products = (0 until refreshed.length()).mapNotNull { refreshed.optJSONObject(it) }
                         android.os.Handler(android.os.Looper.getMainLooper()).post {
                             gumroadProducts = products
-                            gumroadOptimizations = gumroadOptimizations - productId
+                            appliedGumroadIds = appliedGumroadIds + productId
                             optimizerMessage = "Approved listing changes applied. " + response.optString("productId")
                             busy = false
                         }
