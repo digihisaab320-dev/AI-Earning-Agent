@@ -813,6 +813,45 @@ test("Gumroad draft listing reflects published publish-history state for the own
 });
 
 
+
+test("YouTube resumable upload start refuses when its atomic retry claim is not acquired", async () => {
+  const writes = [];
+  const env = {
+    DB: { prepare(sql) {
+      return { bind(...values) {
+        return {
+          first: async () => {
+            if (sql.includes("FROM user_jobs WHERE id=? AND user_id=?")) return {
+              id: "job-long", title: "Approved long video", summary: "Summary", status: "ready_for_review",
+              review_decision: "approved", reviewed_at: "2026-12-20T00:00:00Z"
+            };
+            if (sql.includes("FROM user_publish_jobs WHERE user_id=? AND source_job_id=? AND platform='youtube'")) {
+              return { id: "publish-A", status: "failed" };
+            }
+            return null;
+          },
+          run: async () => { writes.push({ sql, values }); return { meta: { changes: 0 } }; }
+        };
+      } };
+    } } }
+  };
+  const originalFetch = globalThis.fetch;
+  let externalCalls = 0;
+  globalThis.fetch = async () => { externalCalls++; return new Response(null, { status: 200 }); };
+  try {
+    const response = await routePublishing(new Request("https://agent.example/v2/publishing/youtube/upload/start", {
+      method: "POST", headers: { "content-type": "application/json", "x-publish-confirmed": "true" },
+      body: JSON.stringify({ sourceJobId: "job-long", title: "Approved long video", description: "Approved description",
+        privacy: "private", sizeBytes: 267600000 })
+    }), env, new URL("https://agent.example/v2/publishing/youtube/upload/start"), { id: "user-A" });
+    assert.equal(response.status, 409);
+    assert.deepEqual(await response.json(), { error: "PUBLISH_ALREADY_IN_PROGRESS" });
+    assert.equal(writes.length, 1);
+    assert.equal(writes[0].sql.includes("status IN ('failed','cancelled')"), true);
+    assert.equal(externalCalls, 0);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
 test("YouTube resumable upload start creates an approved per-user session without proxying video bytes", async () => {
   const keyBytes = new Uint8Array(32).fill(7);
   const key = await crypto.subtle.importKey("raw", keyBytes, "AES-GCM", false, ["encrypt"]);
