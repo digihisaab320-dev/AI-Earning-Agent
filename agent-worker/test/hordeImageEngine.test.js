@@ -62,7 +62,7 @@ test("AI Horde submits a single low-resolution queued image and stores owner-sco
   };
   const result = await submitHordeSceneImage({
     prompt: "A documentary photograph of a solar farm in a desert valley at sunrise",
-    sceneIndex: 2,
+    sceneIndex: 17,
     userId: "account-1",
     env: { DB: db, SCENE_VISUALS_BUCKET: {}, AI_HORDE_API_KEY: "test-key" },
     fetchImpl

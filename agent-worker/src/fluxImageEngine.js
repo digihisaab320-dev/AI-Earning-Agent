@@ -77,7 +77,7 @@ export async function generateFluxSceneImage({ prompt, sceneIndex, userId, env, 
   if (!env?.AI || !env?.DB || !env?.SCENE_VISUALS_BUCKET) throw new Error("FLUX_IMAGE_ENGINE_NOT_CONFIGURED");
   const cleanPrompt = safePrompt(prompt);
   if (cleanPrompt.length < 20) throw new Error("FLUX_PROMPT_INVALID");
-  if (!Number.isInteger(sceneIndex) || sceneIndex < 0 || sceneIndex > 11) throw new Error("FLUX_SCENE_INDEX_INVALID");
+  if (!Number.isInteger(sceneIndex) || sceneIndex < 0 || sceneIndex > 17) throw new Error("FLUX_SCENE_INDEX_INVALID");
   if (!Number.isInteger(width) || !Number.isInteger(height) || width < 256 || height < 256 || width > 1920 || height > 1920) throw new Error("FLUX_IMAGE_DIMENSIONS_INVALID");
   if (!Array.isArray(referenceAssetKeys) || referenceAssetKeys.length > MAX_REFERENCES) throw new Error("FLUX_REFERENCE_LIMIT_EXCEEDED");
   const references = [];

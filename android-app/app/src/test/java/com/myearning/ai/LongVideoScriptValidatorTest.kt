@@ -10,6 +10,11 @@ class LongVideoScriptValidatorTest {
         assertEquals(1300, LongVideoScriptValidator.validate(scenes, 420_000L))
     }
 
+    @Test fun acceptsEighteenSceneNarrationWithinFixedWordTarget() {
+        val scenes = List(18) { index -> List(73) { "scene${index}word" }.joinToString(" ") }
+        assertEquals(1314, LongVideoScriptValidator.validate(scenes, 420_000L))
+    }
+
     @Test fun rejectsTheReported773WordFailureWithFixedTargetDiagnostics() {
         val scenes = List(10) { index -> List(if (index < 3) 78 else 77) { "word" }.joinToString(" ") }
         val error = assertThrows(IllegalArgumentException::class.java) { LongVideoScriptValidator.validate(scenes, 420_000L) }

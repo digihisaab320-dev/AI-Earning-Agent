@@ -77,7 +77,7 @@ export async function submitHordeSceneImage({ prompt, sceneIndex, userId, env, f
   if (!env?.DB || !env?.SCENE_VISUALS_BUCKET || !env?.AI_HORDE_API_KEY) throw new Error("HORDE_IMAGE_ENGINE_NOT_CONFIGURED");
   const cleanPrompt = safePrompt(prompt);
   if (cleanPrompt.length < 20) throw new Error("HORDE_PROMPT_INVALID");
-  if (!Number.isInteger(sceneIndex) || sceneIndex < 0 || sceneIndex > 11) throw new Error("HORDE_SCENE_INDEX_INVALID");
+  if (!Number.isInteger(sceneIndex) || sceneIndex < 0 || sceneIndex > 17) throw new Error("HORDE_SCENE_INDEX_INVALID");
   const cap = Math.max(3, Math.min(90, Number(env.AI_HORDE_GLOBAL_DAILY_REQUEST_CAP || GLOBAL_DAILY_REQUEST_CAP)));
   const reservation = await reserveHordeUsage(env.DB,userId,cap);
   try {
