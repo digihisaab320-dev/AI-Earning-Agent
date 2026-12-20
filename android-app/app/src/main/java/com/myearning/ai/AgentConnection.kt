@@ -495,6 +495,7 @@ class AgentApiClient(private val store: AgentConnectionStore) {
     fun gumroadDrafts(): JSONObject = request("/v2/publishing/gumroad/drafts", "GET", null, true)
 
     fun gumroadProducts(): JSONObject = request("/v2/publishing/gumroad/products", "GET", null, true)
+    fun publishingAnalytics(): JSONObject = request("/v2/publishing/analytics", "GET", null, true)
 
     fun optimizeGumroadProduct(productId: String): JSONObject {
         val encodedId = java.net.URLEncoder.encode(productId, "UTF-8").replace("+", "%20")
