@@ -897,3 +897,76 @@ test("publishing analytics reports no videos without querying YouTube", async ()
     globalThis.fetch = originalFetch;
   }
 });
+
+
+test("publishing analytics reads Gumroad sales only from the requesting account", async () => {
+  const keyBytes = new Uint8Array(32).fill(13);
+  const key = await crypto.subtle.importKey("raw", keyBytes, "AES-GCM", false, ["encrypt"]);
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const cipher = new Uint8Array(await crypto.subtle.encrypt(
+    { name: "AES-GCM", iv }, key, new TextEncoder().encode("gumroad-private-token-B")
+  ));
+  const tokenCiphertext = Buffer.from(iv).toString("base64") + "." + Buffer.from(cipher).toString("base64");
+  const requestedUsers = [];
+  const env = {
+    USER_CREDENTIALS_ENCRYPTION_KEY: Buffer.from(keyBytes).toString("base64"),
+    DB: { prepare(sql) {
+      return { bind(...args) {
+        if (sql.includes("FROM user_publish_jobs published")) {
+          requestedUsers.push(args[0]);
+          return { all: async () => ({ results: [] }) };
+        }
+        if (sql.includes("SELECT external_account_id,account_label,connection_status,metadata_json")) {
+          requestedUsers.push(args[0]);
+          return { first: async () => ({
+            external_account_id: "seller-B", account_label: "Seller B",
+            connection_status: "active", metadata_json: "{}"
+          }) };
+        }
+        if (sql.includes("SELECT access_token_ciphertext,token_expires_at,connection_status")) {
+          requestedUsers.push(args[0]);
+          return { first: async () => ({
+            access_token_ciphertext: tokenCiphertext, token_expires_at: null, connection_status: "active"
+          }) };
+        }
+        throw new Error("Unexpected SQL in Gumroad analytics isolation test: " + sql);
+      } };
+    } }
+  };
+  const originalFetch = globalThis.fetch;
+  const requestedPaths = [];
+  globalThis.fetch = async url => {
+    const parsed = new URL(String(url));
+    requestedPaths.push(parsed.pathname);
+    assert.equal(parsed.searchParams.get("access_token"), "gumroad-private-token-B");
+    if (parsed.pathname === "/v2/user") {
+      return new Response(JSON.stringify({ success: true, user: { user_id: "seller-B", name: "Seller B" } }), {
+        status: 200, headers: { "content-type": "application/json" }
+      });
+    }
+    if (parsed.pathname === "/v2/products") {
+      return new Response(JSON.stringify({ success: true, products: [{
+        id: "product-B", name: "Seller B Planner", short_url: "https://gumroad.com/l/seller-b",
+        sales_count: 12, sales_usd_cents: 45600
+      }] }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    throw new Error("Unexpected Gumroad API path: " + parsed.pathname);
+  };
+  try {
+    const response = await routePublishing(
+      new Request("https://agent.example/v2/publishing/analytics"),
+      env, new URL("https://agent.example/v2/publishing/analytics"), { id: "user-B" }
+    );
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.equal(body.gumroad.status, "available");
+    assert.equal(body.gumroad.products[0].productId, "product-B");
+    assert.equal(body.gumroad.products[0].salesCount, 12);
+    assert.equal(body.gumroad.products[0].salesUsdCents, 45600);
+    assert.deepEqual(requestedPaths, ["/v2/user", "/v2/products"]);
+    assert.ok(requestedUsers.length >= 3 && requestedUsers.every(id => id === "user-B"));
+    assert.equal(JSON.stringify(body).includes("gumroad-private-token-B"), false);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
