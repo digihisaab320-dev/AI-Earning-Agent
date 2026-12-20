@@ -665,6 +665,10 @@ export async function routePublishing(request, env, url, user = null) {
   if (url.pathname === "/v2/publishing/youtube/connect" && request.method === "POST") return startYouTube(request, env, user);
   if (url.pathname === "/v2/publishing/gumroad/connect" && request.method === "POST") return startGumroad(request, env, user);
   if (url.pathname === "/v2/publishing/gumroad/drafts" && request.method === "GET") return listGumroadDrafts(env, user);
+  if (url.pathname === "/v2/publishing/gumroad/products" && request.method === "GET") {
+    try { return json({ products: await getGumroadProductsForUser(env, user) }); }
+    catch (error) { return json({ error: safe(error?.message || "GUMROAD_PRODUCTS_UNAVAILABLE", 120) }, 502); }
+  }
   if (url.pathname === "/v2/publishing/gumroad/drafts" && request.method === "POST") return createGumroadDraft(request, env, user);
   const gumroadPublishMatch = url.pathname.match(new RegExp("^/v2/publishing/gumroad/drafts/([A-Za-z0-9-]+)/publish$"));
   if (gumroadPublishMatch && request.method === "POST") return publishGumroadDraft(request, env, user, gumroadPublishMatch[1]);
