@@ -727,7 +727,7 @@ class AgentApiClient(private val store: AgentConnectionStore) {
             val code = connection.responseCode
             val body = (if (code in 200..299) connection.inputStream else connection.errorStream)
                 ?.bufferedReader()?.use { it.readText() }.orEmpty()
-            return code to body
+            return Triple(code, body, connection.getHeaderField("Range").orEmpty())
         } finally { connection.disconnect() }
     }
 
