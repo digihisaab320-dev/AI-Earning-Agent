@@ -1,3 +1,19 @@
+
+export function productExportFileNames(files) {
+  const used = new Set();
+  return (Array.isArray(files) ? files : []).map((file, index) => {
+    const base = String(file?.name || "").toLowerCase()
+      .replace(/[^a-z0-9._-]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 80) || "deliverable";
+    let candidate = base;
+    let collision = 1;
+    while (used.has(candidate)) {
+      candidate = `${index + 1}_${collision}_${base}`;
+      collision++;
+    }
+    used.add(candidate);
+    return candidate;
+  });
+}
 const decoder = new TextDecoder("utf-8", { fatal: true });
 function readU16(bytes, offset) { return bytes[offset] | (bytes[offset + 1] << 8); }
 function readU32(bytes, offset) { return (bytes[offset] | (bytes[offset + 1] << 8) | (bytes[offset + 2] << 16) | (bytes[offset + 3] << 24)) >>> 0; }
