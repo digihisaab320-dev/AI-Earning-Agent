@@ -20,8 +20,10 @@ const baseStory = () => ({
 });
 function sync(story) { story.script = story.scenes.map(scene => scene.voiceover).join(" "); return story; }
 
-test("recognizes mystery and real-life story channel descriptions", () => {
+test("recognizes mystery, mysteries, true-crime and real-life story channel descriptions", () => {
   assert.equal(isShortStoryCategory("Mystery & True Real-Life Stories"), true);
+  assert.equal(isShortStoryCategory("Unsolved Mysteries"), true);
+  assert.equal(isShortStoryCategory("True Crime"), true);
   assert.equal(isShortStoryCategory("Science facts and technology"), false);
 });
 
