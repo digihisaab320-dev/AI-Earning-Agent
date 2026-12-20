@@ -678,6 +678,74 @@ test("Gumroad publish refuses a concurrent attempt for the same account and sour
 });
 
 
+
+test("Gumroad Publish Now refuses external publish when neither atomic claim succeeds", async () => {
+  const keyBytes = new Uint8Array(32).fill(5);
+  const key = await crypto.subtle.importKey("raw", keyBytes, "AES-GCM", false, ["encrypt"]);
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const cipher = new Uint8Array(await crypto.subtle.encrypt(
+    { name: "AES-GCM", iv }, key, new TextEncoder().encode("gumroad-claim-token")
+  ));
+  const tokenCiphertext = Buffer.from(iv).toString("base64") + "." + Buffer.from(cipher).toString("base64");
+  const writes = [];
+  const env = {
+    USER_CREDENTIALS_ENCRYPTION_KEY: Buffer.from(keyBytes).toString("base64"),
+    DB: { prepare(sql) {
+      return { bind(...values) {
+        return {
+          first: async () => {
+            if (sql.includes("FROM user_gumroad_drafts")) return {
+              id: "draft-claim", source_job_id: "job-claim", status: "draft",
+              external_product_id: "product-claim", external_url: "https://gumroad.com/l/claim",
+              product_name: "Claim test", price_minor: 999, currency: "USD",
+              created_at: "2026-12-15T00:00:00Z"
+            };
+            if (sql.includes("FROM user_publish_jobs")) return { status: "failed", external_url: null };
+            if (sql.includes("SELECT external_account_id,account_label,connection_status,metadata_json")) {
+              return { external_account_id: "seller-claim", account_label: "Seller", connection_status: "active", metadata_json: "{}" };
+            }
+            if (sql.includes("SELECT access_token_ciphertext")) {
+              return { access_token_ciphertext: tokenCiphertext, token_expires_at: null, connection_status: "active" };
+            }
+            if (sql.includes("SELECT gumroad_account_id FROM user_gumroad_draft_accounts")) {
+              return { gumroad_account_id: "seller-claim" };
+            }
+            throw new Error("Unexpected SQL: " + sql);
+          },
+          run: async () => {
+            writes.push({ sql, values });
+            return { meta: { changes: 0 } };
+          }
+        };
+      } };
+    } }
+  };
+  const originalFetch = globalThis.fetch;
+  const requests = [];
+  globalThis.fetch = async url => {
+    requests.push(String(url));
+    return new Response(JSON.stringify({ success: true, user: { user_id: "seller-claim", name: "Seller" } }),
+      { status: 200, headers: { "content-type": "application/json" } });
+  };
+  try {
+    const response = await routePublishing(
+      new Request("https://agent.example/v2/publishing/gumroad/drafts/draft-claim/publish", {
+        method: "POST", headers: { "x-publish-confirmed": "true" }
+      }),
+      env, new URL("https://agent.example/v2/publishing/gumroad/drafts/draft-claim/publish"), { id: "user-claim" }
+    );
+    assert.equal(response.status, 409);
+    assert.equal((await response.json()).error, "PUBLISH_ALREADY_IN_PROGRESS");
+    assert.equal(writes.length, 2);
+    assert.match(writes[0].sql, /INSERT OR IGNORE INTO user_publish_jobs/);
+    assert.match(writes[1].sql, /status IN \\('failed','cancelled'\\)/);
+    assert.equal(requests.length, 1);
+    assert.match(requests[0], /\\/v2\\/user\\?access_token=/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("Gumroad draft listing reflects published publish-history state for the owning account", async () => {
   let owner = null;
   const env = { DB: { prepare(sql) {
