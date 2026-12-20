@@ -308,7 +308,7 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
     LaunchedEffect(studioKey, isLongVideoStudio) { if (connected) loadJobs() }
     LaunchedEffect(studioKey, gumroadConnected, gumroadProducts) {
         if (studioKey == "product" && gumroadConnected) {
-            gumroadProducts.forEach { product ->
+            gumroadProducts.take(5).forEach { product ->
                 val id = product.optString("id")
                 if (id.isNotBlank() && id !in gumroadOptimizations && id !in optimizingGumroadIds) {
                     analyzeGumroadProduct(id)
@@ -413,9 +413,24 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
                                 Text("Buyer preview: " + preview.optString("whoItsFor") + "\nIncluded: " + preview.optString("whatIsIncluded") + "\nHow to use: " + preview.optString("howToUse"), style = MaterialTheme.typography.bodySmall)
                                 val fileAudit = optimization.optJSONObject("fileAudit")
                                 Text("Downloadable file audit: " + (fileAudit?.optString("status") ?: "not_inspected") + ". " + (fileAudit?.optString("reason") ?: "The product ZIP was not downloaded or inspected."), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                                val changes = optimization.optJSONArray("changes") ?: JSONArray()
+                                if (changes.length() > 0) {
+                                    Text("What improves", fontWeight = FontWeight.SemiBold)
+                                    for (i in 0 until changes.length()) Text("• " + changes.optString(i), style = MaterialTheme.typography.bodySmall)
+                                }
+                                val priceRationale = optimization.optString("priceRationale")
+                                if (priceRationale.isNotBlank()) Text("Price suggestion: " + (if (optimization.isNull("suggestedPriceMinor")) "No reliable change suggested" else (optimization.optLong("suggestedPriceMinor") / 100.0).toString()) + " • " + priceRationale, style = MaterialTheme.typography.bodySmall)
                                 val kit = optimization.optJSONObject("marketingKit") ?: JSONObject()
                                 val pins = kit.optJSONArray("pinterest") ?: JSONArray()
-                                Text("Free marketing kit: " + pins.length() + " Pinterest ideas, " + (kit.optJSONArray("instagram") ?: JSONArray()).length() + " Instagram captions.", style = MaterialTheme.typography.bodySmall)
+                                Text("Free marketing kit", fontWeight = FontWeight.SemiBold)
+                                for (i in 0 until pins.length()) {
+                                    val pin = pins.optJSONObject(i) ?: continue
+                                    Text("Pinterest: " + pin.optString("title"), fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodySmall)
+                                    Text(pin.optString("description"), style = MaterialTheme.typography.bodySmall)
+                                }
+                                val instagram = kit.optJSONArray("instagram") ?: JSONArray()
+                                for (i in 0 until instagram.length()) Text("Instagram: " + instagram.optString(i), style = MaterialTheme.typography.bodySmall)
+                                if (kit.optString("linkedin").isNotBlank()) Text("LinkedIn: " + kit.optString("linkedin"), style = MaterialTheme.typography.bodySmall)
                                 Button(onClick = { applySuggestedPrice = false; confirmProductOptimization = productId to optimization }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
                                     Text("Review & approve listing update")
                                 }
