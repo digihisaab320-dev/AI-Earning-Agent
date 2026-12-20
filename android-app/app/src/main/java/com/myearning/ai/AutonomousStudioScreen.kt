@@ -306,6 +306,16 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
     }
 
     LaunchedEffect(studioKey, isLongVideoStudio) { if (connected) loadJobs() }
+    LaunchedEffect(studioKey, gumroadConnected, gumroadProducts) {
+        if (studioKey == "product" && gumroadConnected) {
+            gumroadProducts.forEach { product ->
+                val id = product.optString("id")
+                if (id.isNotBlank() && id !in gumroadOptimizations && id !in optimizingGumroadIds) {
+                    analyzeGumroadProduct(id)
+                }
+            }
+        }
+    }
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
