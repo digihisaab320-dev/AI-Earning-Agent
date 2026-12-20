@@ -243,7 +243,7 @@ async function searchOpenverseScene(brief, sceneIndex, retrievedAt, fetchImpl, s
     .find(asset => asset && !seen.has(asset.assetId) && !seen.has(asset.imageUrl) && commonsBriefMatchesAsset(brief, asset));
 }
 export async function searchCommonsSceneVisuals(sceneBriefs, fetchImpl = fetch, env = null, userId = null) {
-  if (!Array.isArray(sceneBriefs) || sceneBriefs.length < 5 || sceneBriefs.length > 12 ||
+  if (!Array.isArray(sceneBriefs) || sceneBriefs.length < 5 || sceneBriefs.length > 18 ||
       sceneBriefs.some(brief => typeof brief !== "string" || brief.trim().length < 12 || brief.length > 500)) {
     throw new Error("SCENE_VISUAL_BRIEFS_INVALID");
   }
