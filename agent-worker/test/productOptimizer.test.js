@@ -6,11 +6,13 @@ test("normalizes seller product metadata without exposing unrelated fields", () 
   const product = normalizeGumroadProduct({
     id: "prod_1", name: "A useful tracker", description: "A".repeat(220), price: 499,
     currency: "usd", short_url: "https://example.gumroad.com/l/test", published: true,
-    tags: ["Tracker", "tracker", "Planning"], customer_email: "private@example.com"
+    tags: ["Tracker", "tracker", "Planning"], file_info: { download_url: "private" }, customer_email: "private@example.com"
   });
   assert.equal(product.id, "prod_1");
   assert.deepEqual(product.tags, ["tracker", "planning"]);
   assert.equal("customer_email" in product, false);
+  assert.equal(product.fileInfoAvailable, true);
+  assert.equal("file_info" in product, false);
 });
 
 test("normalization preserves paragraph breaks in buyer-facing descriptions", () => {
