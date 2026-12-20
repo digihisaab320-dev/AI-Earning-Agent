@@ -1,13 +1,52 @@
 const decoder = new TextDecoder("utf-8", { fatal: true });
 function readU16(bytes, offset) { return bytes[offset] | (bytes[offset + 1] << 8); }
 function readU32(bytes, offset) { return (bytes[offset] | (bytes[offset + 1] << 8) | (bytes[offset + 2] << 16) | (bytes[offset + 3] << 24)) >>> 0; }
-function crc32(bytes) {
-  let crc = 0xffffffff;
+function updateCrc32(crc, bytes) {
   for (const byte of bytes) {
     crc ^= byte;
     for (let bit = 0; bit < 8; bit++) crc = (crc >>> 1) ^ (0xedb88320 & -(crc & 1));
   }
-  return (crc ^ 0xffffffff) >>> 0;
+  return crc >>> 0;
+}
+function crc32(bytes) {
+  return (updateCrc32(0xffffffff, bytes) ^ 0xffffffff) >>> 0;
+}
+async function verifyMemberPayload(bytes, offset, compressedSize, uncompressedSize, expectedCrc, method) {
+  const payload = bytes.subarray(offset, offset + compressedSize);
+  if (method === 0) {
+    if (compressedSize !== uncompressedSize || crc32(payload) !== expectedCrc) {
+      throw new Error("PRODUCT_EXPORT_ZIP_CRC_MISMATCH");
+    }
+    return;
+  }
+  let stream;
+  try {
+    stream = new Blob([payload]).stream().pipeThrough(new DecompressionStream("deflate-raw"));
+  } catch {
+    throw new Error("PRODUCT_EXPORT_ZIP_DECOMPRESSION_UNAVAILABLE");
+  }
+  const reader = stream.getReader();
+  let crc = 0xffffffff, expanded = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      expanded += value.byteLength;
+      if (expanded > uncompressedSize || expanded > 50 * 1024 * 1024) {
+        await reader.cancel().catch(() => {});
+        throw new Error("PRODUCT_EXPORT_ZIP_EXPANSION_MISMATCH");
+      }
+      crc = updateCrc32(crc, value);
+    }
+  } catch (error) {
+    if (error?.message?.startsWith("PRODUCT_EXPORT_")) throw error;
+    throw new Error("PRODUCT_EXPORT_ZIP_DEFLATE_INVALID");
+  } finally {
+    reader.releaseLock();
+  }
+  if (expanded !== uncompressedSize || ((crc ^ 0xffffffff) >>> 0) !== expectedCrc) {
+    throw new Error("PRODUCT_EXPORT_ZIP_CRC_MISMATCH");
+  }
 }
 export async function inspectProductZip(input) {
   const bytes = input instanceof Uint8Array ? input : new Uint8Array(input);
@@ -75,11 +114,8 @@ export async function inspectProductZip(input) {
     try { localName = decoder.decode(bytes.subarray(localOffset + 30, localOffset + 30 + localNameLength)); }
     catch { throw new Error("PRODUCT_EXPORT_ZIP_FILENAME_INVALID"); }
     if (localName !== name) throw new Error("PRODUCT_EXPORT_ZIP_NAME_MISMATCH");
-    // Stored ZIP members are directly inspectable without a decompressor; verify
-    // their payload CRC so a structurally valid archive cannot hide altered bytes.
-    if (method === 0 && crc32(bytes.subarray(dataOffset, dataOffset + compressedSize)) !== crc) {
-      throw new Error("PRODUCT_EXPORT_ZIP_CRC_MISMATCH");
-    }
+    // Verify both stored and DEFLATE members against their declared expanded size and CRC.
+    await verifyMemberPayload(bytes, dataOffset, compressedSize, uncompressedSize, crc, method);
     if (!name.endsWith("/")) {
       if (uncompressedSize <= 0) throw new Error("PRODUCT_EXPORT_EMPTY_FILE");
       if (name === "README.md") { hasReadme = true; if (uncompressedSize < 40) throw new Error("PRODUCT_EXPORT_README_INVALID"); }
