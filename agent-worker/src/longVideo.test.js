@@ -48,7 +48,7 @@ test("normalizes long-video scene timing placeholders independently of actual na
 test("reports an actionable scene-count diagnostic", () => {
   assert.throws(
     () => normalizeLongVideoOutput(makeLongVideo({ sceneCount: 7 }), 5),
-    /LONG_VIDEO_OUTPUT_INCOMPLETE_OR_INVALID_DURATION:scene_count_7_expected_8_to_18/
+    /LONG_VIDEO_OUTPUT_INCOMPLETE_OR_INVALID_DURATION:scene_count_7_expected_exactly_18/
   );
 });
 
@@ -70,13 +70,13 @@ test("reports the exact scene missing its narration", () => {
 
 test("calculates concrete per-scene narration targets for a short long-video draft", () => {
   assert.deepEqual(longVideoRepairTargets(6, 8, 516), {
-    sceneCount: 8,
+    sceneCount: 18,
     currentWords: 516,
     minimumWords: 1200,
     maximumWords: 1400,
     additionalWordsRequired: 684,
-    minimumWordsPerScene: 150,
-    targetWordsPerScene: 163
+    minimumWordsPerScene: 67,
+    targetWordsPerScene: 73
   });
 });
 
