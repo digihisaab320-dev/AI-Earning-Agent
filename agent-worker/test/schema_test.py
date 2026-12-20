@@ -15,16 +15,17 @@ db.executescript((root / "migrations/0008_user_publishing_integrations.sql").rea
 db.executescript((root / "migrations/0009_publish_authorization_guards.sql").read_text())
 db.executescript((root / "migrations/0010_user_gumroad_drafts.sql").read_text())
 db.executescript((root / "migrations/0015_gumroad_draft_account_identity.sql").read_text())
+db.executescript((root / "migrations/0018_gumroad_draft_creation_claims.sql").read_text())
 db.executescript((root / "migrations/0011_user_shorts_preferences.sql").read_text())
 db.executescript((root / "migrations/0012_youtube_long_video_preferences.sql").read_text())
 # Re-applying all additive migrations is safe for repeated deployments.
-for migration in ("0003_email_verification_password_recovery.sql", "0004_user_sales_ledger.sql", "0005_global_content_fingerprints.sql", "0006_passphrase_accounts.sql", "0007_shared_continuous_sequence.sql", "0008_user_publishing_integrations.sql", "0009_publish_authorization_guards.sql", "0010_user_gumroad_drafts.sql", "0015_gumroad_draft_account_identity.sql", "0011_user_shorts_preferences.sql", "0012_youtube_long_video_preferences.sql"):
+for migration in ("0003_email_verification_password_recovery.sql", "0004_user_sales_ledger.sql", "0005_global_content_fingerprints.sql", "0006_passphrase_accounts.sql", "0007_shared_continuous_sequence.sql", "0008_user_publishing_integrations.sql", "0009_publish_authorization_guards.sql", "0010_user_gumroad_drafts.sql", "0015_gumroad_draft_account_identity.sql", "0018_gumroad_draft_creation_claims.sql", "0011_user_shorts_preferences.sql", "0012_youtube_long_video_preferences.sql"):
     db.executescript((root / "migrations" / migration).read_text())
 
 tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
 required = {"users", "user_sessions", "provider_credentials", "user_agent_settings",
             "user_jobs", "user_scheduled_tasks", "user_daily_runs",
-            "user_daily_limits", "user_audit_log", "auth_rate_limits", "user_migration_state", "verified_emails", "email_action_tokens", "user_sales_entries", "global_content_fingerprints", "global_content_registry_state", "shared_automation_state", "user_platform_connections", "user_oauth_states", "user_publish_jobs", "user_gumroad_drafts", "user_gumroad_draft_accounts", "user_shorts_preferences", "user_youtube_video_preferences"}
+            "user_daily_limits", "user_audit_log", "auth_rate_limits", "user_migration_state", "verified_emails", "email_action_tokens", "user_sales_entries", "global_content_fingerprints", "global_content_registry_state", "shared_automation_state", "user_platform_connections", "user_oauth_states", "user_publish_jobs", "user_gumroad_drafts", "user_gumroad_draft_accounts", "user_gumroad_draft_creation_claims", "user_shorts_preferences", "user_youtube_video_preferences"}
 assert required <= tables, f"Missing tables: {required - tables}"
 
 for user_id, email in (("u1", "one@example.test"), ("u2", "two@example.test")):
