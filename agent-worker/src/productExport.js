@@ -1,6 +1,14 @@
 const decoder = new TextDecoder("utf-8", { fatal: true });
 function readU16(bytes, offset) { return bytes[offset] | (bytes[offset + 1] << 8); }
 function readU32(bytes, offset) { return (bytes[offset] | (bytes[offset + 1] << 8) | (bytes[offset + 2] << 16) | (bytes[offset + 3] << 24)) >>> 0; }
+function crc32(bytes) {
+  let crc = 0xffffffff;
+  for (const byte of bytes) {
+    crc ^= byte;
+    for (let bit = 0; bit < 8; bit++) crc = (crc >>> 1) ^ (0xedb88320 & -(crc & 1));
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
 export async function inspectProductZip(input) {
   const bytes = input instanceof Uint8Array ? input : new Uint8Array(input);
   if (bytes.byteLength < 300 || bytes.byteLength > 50 * 1024 * 1024) throw new Error("PRODUCT_EXPORT_SIZE_INVALID");
@@ -67,6 +75,11 @@ export async function inspectProductZip(input) {
     try { localName = decoder.decode(bytes.subarray(localOffset + 30, localOffset + 30 + localNameLength)); }
     catch { throw new Error("PRODUCT_EXPORT_ZIP_FILENAME_INVALID"); }
     if (localName !== name) throw new Error("PRODUCT_EXPORT_ZIP_NAME_MISMATCH");
+    // Stored ZIP members are directly inspectable without a decompressor; verify
+    // their payload CRC so a structurally valid archive cannot hide altered bytes.
+    if (method === 0 && crc32(bytes.subarray(dataOffset, dataOffset + compressedSize)) !== crc) {
+      throw new Error("PRODUCT_EXPORT_ZIP_CRC_MISMATCH");
+    }
     if (!name.endsWith("/")) {
       if (uncompressedSize <= 0) throw new Error("PRODUCT_EXPORT_EMPTY_FILE");
       if (name === "README.md") { hasReadme = true; if (uncompressedSize < 40) throw new Error("PRODUCT_EXPORT_README_INVALID"); }
