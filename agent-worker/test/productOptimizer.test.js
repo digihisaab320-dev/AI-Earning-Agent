@@ -21,7 +21,7 @@ test("normalization preserves paragraph breaks in buyer-facing descriptions", ()
 test("optimizer prompt explicitly prevents false file-audit and sales claims", () => {
   const prompt = buildProductOptimizationPrompt({ id: "p", name: "Budget template", price: 499 });
   assert.match(prompt, /file bytes and contents are NOT supplied/i);
-  assert.match(prompt, /Never invent features, deliverables, customer results, sales/i);
+  assert.match(prompt, /Do not invent features, deliverables, customer results, sales/i);
   assert.match(prompt, /suggestedPriceMinor/);
 });
 
