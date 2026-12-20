@@ -57,6 +57,7 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
     var optimizerMessage by remember { mutableStateOf("") }
     var confirmProductOptimization by remember { mutableStateOf<Pair<String, JSONObject>?>(null) }
     var applySuggestedPrice by remember { mutableStateOf(false) }
+    var applySuggestedTags by remember { mutableStateOf(true) }
     var gumroadPriceMinor by remember { mutableStateOf("") }
     var confirmGumroadDraft by remember { mutableStateOf<JSONObject?>(null) }
     var confirmPublishJob by remember { mutableStateOf<AgentJob?>(null) }
@@ -435,7 +436,7 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
                                 if (productId in appliedGumroadIds) {
                                     Text("Listing update applied with your approval.", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
                                 } else {
-                                    Button(onClick = { applySuggestedPrice = false; confirmProductOptimization = productId to optimization }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+                                    Button(onClick = { applySuggestedPrice = false; applySuggestedTags = true; confirmProductOptimization = productId to optimization }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
                                         Text("Review & approve listing update")
                                     }
                                 }
@@ -623,29 +624,33 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
             title = { Text("Approve Gumroad listing changes?") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Only the title and description will be updated after your confirmation. Suggested tags and promotional posts remain recommendations.")
+                    Text("The title, description and short buyer summary will be updated after confirmation. Tags are optional and replace the entire current tag list if selected. Promotional posts remain recommendations.")
                     Text("New title: " + optimization.optString("title"), fontWeight = FontWeight.SemiBold)
                     Text("New description: " + optimization.optString("description"), style = MaterialTheme.typography.bodySmall)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = applySuggestedTags, onCheckedChange = { applySuggestedTags = it })
+                        Text("Replace current tags with the suggested tags", style = MaterialTheme.typography.bodySmall)
+                    }
                     if (suggestedPrice != null) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Checkbox(checked = applySuggestedPrice, onCheckedChange = { applySuggestedPrice = it })
                             Text("Also update price to " + (suggestedPrice / 100.0), style = MaterialTheme.typography.bodySmall)
                         }
                     }
-                    Text("The downloadable file, cover image and tags will NOT be changed by this action. File-level quality review is still required.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                    Text("The downloadable file and cover image will NOT be changed by this action. File-level quality review is still required.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                 }
             },
             confirmButton = {
                 Button(enabled = !busy, onClick = {
                     confirmProductOptimization = null
                     runAsync {
-                        val response = api.applyGumroadProductOptimization(productId, optimization, applySuggestedPrice)
+                        val response = api.applyGumroadProductOptimization(productId, optimization, applySuggestedPrice, applySuggestedTags)
                         val refreshed = api.gumroadProducts().optJSONArray("products") ?: JSONArray()
                         val products = (0 until refreshed.length()).mapNotNull { refreshed.optJSONObject(it) }
                         android.os.Handler(android.os.Looper.getMainLooper()).post {
                             gumroadProducts = products
                             appliedGumroadIds = appliedGumroadIds + productId
-                            optimizerMessage = "Approved listing changes applied. " + response.optString("productId")
+                            optimizerMessage = "Approved listing title, description, summary and selected tags applied. " + response.optString("productId")
                             busy = false
                         }
                     }
