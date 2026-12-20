@@ -365,14 +365,21 @@ export async function getGumroadProductsForUser(env, user) {
   if (!identity.verified) throw new Error(identity.error || "GUMROAD_IDENTITY_NOT_VERIFIED");
   const products = [];
   const seenIds = new Set();
-  for (let page = 1; page <= 10; page++) {
-    const response = await gumroadApi("/products?page=" + page, identity.accessToken, "GET", null);
+  let nextPath = "/products";
+  for (let page = 0; page < 10 && nextPath; page++) {
+    const response = await gumroadApi(nextPath, identity.accessToken, "GET", null);
     const rows = Array.isArray(response.products) ? response.products : [];
-    if (rows.length === 0) break;
     const freshRows = rows.filter(product => product?.id && !seenIds.has(String(product.id)));
-    if (freshRows.length === 0) break;
     for (const product of freshRows) seenIds.add(String(product.id));
     products.push(...freshRows);
+    const nextUrl = String(response.next_page_url || "");
+    if (!nextUrl || freshRows.length === 0) break;
+    try {
+      const parsedNext = new URL(nextUrl);
+      const pageValue = parsedNext.searchParams.get("page");
+      if (parsedNext.hostname !== "api.gumroad.com" || parsedNext.pathname !== "/v2/products" || !pageValue) break;
+      nextPath = "/products?page=" + encodeURIComponent(pageValue);
+    } catch { break; }
   }
   return products.map(product => ({
     id: safe(product.id, 120),
@@ -395,8 +402,11 @@ export async function applyGumroadProductMetadata(env, user, productId, updates)
   const name = safe(updates?.name, 100);
   const description = safe(updates?.description, 5000);
   const price = updates?.price === undefined || updates?.price === null ? null : Number(updates.price);
+  const summary = updates?.summary === undefined || updates?.summary === null ? "" : safe(updates.summary, 250);
+  const tags = Array.isArray(updates?.tags) ? [...new Set(updates.tags.map(tag => safe(tag, 40).toLowerCase()).filter(Boolean))].slice(0, 10) : null;
   if (!id || !name || description.length < 180 ||
-      (price !== null && (!Number.isSafeInteger(price) || price < 1 || price > 100000000))) {
+      (price !== null && (!Number.isSafeInteger(price) || price < 1 || price > 100000000)) ||
+      (tags !== null && (tags.length < 3 || tags.some(tag => tag.length < 2)))) {
     throw new Error("GUMROAD_PRODUCT_UPDATE_INVALID");
   }
   const identity = await loadGumroadIdentity(env, user.id);
@@ -405,11 +415,13 @@ export async function applyGumroadProductMetadata(env, user, productId, updates)
   if (!products.some(product => product.id === id)) throw new Error("GUMROAD_PRODUCT_NOT_OWNED_BY_ACCOUNT");
   const form = new URLSearchParams({ name, description });
   if (price !== null) form.set("price", String(price));
+  if (summary) form.set("custom_summary", summary);
+  if (tags !== null) tags.forEach(tag => form.append("tags[]", tag));
   const response = await gumroadApi("/products/" + encodeURIComponent(id), identity.accessToken, "PUT", form);
   const timestamp = new Date().toISOString();
   await env.DB.prepare("INSERT INTO user_audit_log(user_id,event,detail_json,created_at) VALUES(?,?,?,?)")
     .bind(user.id, "gumroad_product_listing_optimized", JSON.stringify({
-      productId: id, nameUpdated: true, descriptionUpdated: true, priceUpdated: price !== null
+      productId: id, nameUpdated: true, descriptionUpdated: true, summaryUpdated: Boolean(summary), tagsUpdated: tags !== null, priceUpdated: price !== null
     }), timestamp).run();
   const updated = response.product || response;
   return {
@@ -417,6 +429,8 @@ export async function applyGumroadProductMetadata(env, user, productId, updates)
     productId: id,
     name: safe(updated.name || name, 100),
     descriptionUpdated: true,
+    summaryUpdated: Boolean(summary),
+    tagsUpdated: tags !== null,
     price: price !== null ? price : (Number.isFinite(Number(updated.price)) ? Number(updated.price) : null),
     shortUrl: safe(updated.short_url || updated.url || "", 500)
   };
