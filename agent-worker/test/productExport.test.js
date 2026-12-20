@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { deflateRawSync } from "node:zlib";
-import { inspectProductZip } from "../src/productExport.js";
+import { inspectProductZip, productExportFileNames } from "../src/productExport.js";
 
 function makeZip(entries) {
   const crc32 = data => {
@@ -193,4 +193,19 @@ test("Worker rejects unsafe normalized paths and non-JPEG cover payloads", async
   const badCoverEntries = validEntries();
   badCoverEntries[0][1] = Buffer.alloc(1200, 1);
   await assert.rejects(() => inspectProductZip(makeZip(badCoverEntries)), /PRODUCT_EXPORT_COVER_INVALID/);
+});
+
+
+test("product export filenames remain unique after sanitization and collision suffixes", () => {
+  assert.deepEqual(productExportFileNames([
+    { name: "my file.md" },
+    { name: "my@file.md" },
+    { name: "2_1_my_file.md" },
+    { name: "my file.md" }
+  ]), [
+    "my_file.md",
+    "2_1_my_file.md",
+    "3_1_2_1_my_file.md",
+    "4_1_my_file.md"
+  ]);
 });
