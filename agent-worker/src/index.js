@@ -1909,6 +1909,8 @@ async function handleUserApi(request, env, url, user) {
       const updates = {
         name: body?.title,
         description: body?.description,
+        summary: body?.applySummary === true ? body?.customSummary : null,
+        tags: body?.applyTags === true ? body?.tags : null,
         price: body?.applyPrice === true ? body?.suggestedPriceMinor : null
       };
       const result = await applyGumroadProductMetadata(env, user, productId, updates);
