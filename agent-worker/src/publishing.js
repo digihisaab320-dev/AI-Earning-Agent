@@ -648,6 +648,60 @@ async function startYouTubeResumableUpload(request, env, user) {
     return json({ error: code }, 502);
   }
 }
+
+async function recoverExpiredYouTubeResumableUpload(request, env, user) {
+  if (request.headers.get("x-publish-confirmed") !== "true") return json({ error: "EXPLICIT_PUBLISH_CONFIRMATION_REQUIRED" }, 400);
+  let input;
+  try { input = await request.json(); } catch { return json({ error: "INVALID_UPLOAD_RESULT" }, 400); }
+  const publishId = safe(input?.publishId, 80);
+  if (!publishId) return json({ error: "INVALID_UPLOAD_RESULT" }, 400);
+  const row = await env.DB.prepare(
+    "SELECT id,status,request_metadata_json,result_metadata_json,error_code FROM user_publish_jobs WHERE id=? AND user_id=? AND platform='youtube'"
+  ).bind(publishId, user.id).first();
+  if (!row) return json({ error: "PUBLISH_JOB_NOT_FOUND" }, 404);
+  if (row.status !== "uploading") return json({ error: "PUBLISH_JOB_NOT_UPLOADING" }, 409);
+  if (String(row.error_code || "").startsWith("YOUTUBE_COMPLETION_VERIFYING:")) {
+    return json({ error: "YOUTUBE_COMPLETION_ALREADY_IN_PROGRESS" }, 409);
+  }
+  let metadata = {}, result = {};
+  try { metadata = JSON.parse(row.request_metadata_json || "{}"); result = JSON.parse(row.result_metadata_json || "{}"); } catch {}
+  const totalBytes = Number(metadata.bytes);
+  if (!result.uploadUrlCiphertext || !Number.isSafeInteger(totalBytes) || totalBytes < 1) {
+    return json({ error: "YOUTUBE_UPLOAD_SESSION_INVALID" }, 409);
+  }
+  let uploadUrl;
+  try {
+    uploadUrl = await decrypt(env, result.uploadUrlCiphertext);
+    const parsed = new URL(uploadUrl);
+    if (parsed.protocol !== "https:" || !["youtube.googleapis.com", "www.googleapis.com"].includes(parsed.hostname)) {
+      return json({ error: "YOUTUBE_UPLOAD_SESSION_INVALID" }, 409);
+    }
+  } catch { return json({ error: "YOUTUBE_UPLOAD_SESSION_INVALID" }, 409); }
+  let status;
+  try {
+    const probe = await fetch(uploadUrl, {
+      method: "PUT",
+      headers: { "Content-Length": "0", "Content-Range": "bytes */" + totalBytes }
+    });
+    status = probe.status;
+  } catch { return json({ error: "YOUTUBE_UPLOAD_SESSION_CHECK_FAILED" }, 502); }
+  if (status !== 404 && status !== 410) {
+    if (status === 308) return json({ ok: true, expired: false, resumable: true });
+    if (status === 200 || status === 201) return json({ error: "YOUTUBE_UPLOAD_ALREADY_COMPLETED_RETRY_STATUS_CHECK" }, 409);
+    return json({ error: "YOUTUBE_UPLOAD_SESSION_CHECK_FAILED", providerStatus: status }, 502);
+  }
+  const timestamp = new Date().toISOString();
+  const expired = await env.DB.prepare(
+    "UPDATE user_publish_jobs SET status='failed',error_code='YOUTUBE_UPLOAD_SESSION_EXPIRED',updated_at=? " +
+    "WHERE id=? AND user_id=? AND platform='youtube' AND status='uploading' " +
+    "AND (COALESCE(error_code,'') NOT LIKE 'YOUTUBE_COMPLETION_VERIFYING:%')"
+  ).bind(timestamp, publishId, user.id).run();
+  if (Number(expired?.meta?.changes || 0) === 0) return json({ error: "YOUTUBE_UPLOAD_RECOVERY_CLAIM_LOST" }, 409);
+  await env.DB.prepare("INSERT INTO user_audit_log(user_id,job_id,event,detail_json,created_at) VALUES(?,?,?,?,?)")
+    .bind(user.id, null, "youtube_upload_session_expired", JSON.stringify({ publishId, providerStatus: status }), timestamp).run();
+  return json({ ok: true, expired: true, retryAllowed: true });
+}
+
 async function completeYouTubeResumableUpload(request, env, user) {
   if (request.headers.get("x-publish-confirmed") !== "true") return json({ error: "EXPLICIT_PUBLISH_CONFIRMATION_REQUIRED" }, 400);
   let input;
@@ -971,6 +1025,7 @@ export async function routePublishing(request, env, url, user = null) {
   const gumroadPublishMatch = url.pathname.match(new RegExp("^/v2/publishing/gumroad/drafts/([A-Za-z0-9-]+)/publish$"));
   if (gumroadPublishMatch && request.method === "POST") return publishGumroadDraft(request, env, user, gumroadPublishMatch[1]);
   if (url.pathname === "/v2/publishing/youtube/upload/start" && request.method === "POST") return startYouTubeResumableUpload(request, env, user);
+  if (url.pathname === "/v2/publishing/youtube/upload/recover" && request.method === "POST") return recoverExpiredYouTubeResumableUpload(request, env, user);
   if (url.pathname === "/v2/publishing/youtube/upload/complete" && request.method === "POST") return completeYouTubeResumableUpload(request, env, user);
   if (url.pathname === "/v2/publishing/youtube/publish" && request.method === "POST") return publishYouTubeVideo(request, env, user);
   const match = url.pathname.match(/^\/v2\/publishing\/connections\/(youtube|gumroad|amazon_kdp|google_play_books)$/);
