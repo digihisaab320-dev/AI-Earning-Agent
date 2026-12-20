@@ -65,30 +65,31 @@ function generationDependencies(accounts, observed, options = {}) {
   };
 }
 
-test("SQLite/D1 integration: twelve real SQL-backed scheduler turns rotate three accounts in four-task batches", async () => {
+test("SQLite/D1 integration: nine real SQL-backed scheduler turns rotate three accounts in three-task batches", async () => {
   const accounts = ["account-A", "account-B", "account-C"];
   const { db, DB } = createSqliteD1();
   seedAccounts(db, accounts);
   const observed = [];
   const env = { DB };
 
-  for (let turn = 0; turn < 12; turn++) {
+  for (let turn = 0; turn < 9; turn++) {
     const result = await runSharedSequence(env, generationDependencies(accounts, observed));
     assert.equal(result.status, "completed", "scheduler turn " + (turn + 1) + ": " + JSON.stringify(result) + "; tasks=" + JSON.stringify(db.prepare("SELECT user_id,local_date,studio,topic,reason,status FROM user_scheduled_tasks").all()) + "; jobs=" + JSON.stringify(db.prepare("SELECT id,user_id,studio,created_at FROM user_jobs").all()) + "; sequence=" + JSON.stringify(db.prepare("SELECT * FROM shared_automation_sequence").all()));
     if (turn === 0) assert.equal(await nextSharedDailySequencePosition(env, "account-A", 0), 1, "first product must advance account's next position");
   }
 
   assert.deepEqual(observed.map(item => item.userId), [
-    "account-A", "account-A", "account-A", "account-A",
-    "account-B", "account-B", "account-B", "account-B",
-    "account-C", "account-C", "account-C", "account-C"
+    "account-A", "account-A", "account-A",
+    "account-B", "account-B", "account-B",
+    "account-C", "account-C", "account-C"
   ]);
   for (const account of accounts) {
     const rows = db.prepare("SELECT studio,reason,status FROM user_scheduled_tasks WHERE user_id=? ORDER BY reason").all(account);
-    assert.equal(rows.length, 4);
-    assert.deepEqual(rows.map(row => row.studio), ["product", "product", "shorts", "shorts"]);
-    assert.deepEqual(rows.map(row => row.status), ["completed", "completed", "completed", "completed"]);
+    assert.equal(rows.length, 3);
+    assert.deepEqual(rows.map(row => row.studio), ["product", "shorts", "shorts"]);
+    assert.deepEqual(rows.map(row => row.status), ["completed", "completed", "completed"]);
     assert.equal(rows.filter(row => row.reason.endsWith(":LONG_VIDEO")).length, 1);
+    assert.ok(rows.every(row => row.reason.startsWith("SEQUENCE_V2_STEP:")));
   }
   const state = db.prepare("SELECT * FROM shared_automation_state WHERE id=1").get();
   assert.equal(state.active_task_id, null);

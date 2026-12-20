@@ -878,13 +878,17 @@ test("historical drafts are backfilled with content shingles before new generati
 });
 
 
-test("completed sequence task retains its original step across a Worker restart", () => {
+test("legacy queued sequence tasks normalize by content type and current tasks retain their new positions", () => {
   assert.equal(sequencePositionForTask({ reason: "SEQUENCE_STEP:0" }), 0);
-  assert.equal(sequencePositionForTask({ reason: "SEQUENCE_STEP:1" }), 1);
-  assert.equal(sequencePositionForTask({ reason: "SEQUENCE_STEP:2" }), 2);
-  assert.equal(sequencePositionForTask({ reason: "SEQUENCE_STEP:3:LONG_VIDEO" }), 3);
+  assert.equal(sequencePositionForTask({ reason: "SEQUENCE_STEP:1" }), 0);
+  assert.equal(sequencePositionForTask({ reason: "SEQUENCE_STEP:2" }), 1);
+  assert.equal(sequencePositionForTask({ reason: "SEQUENCE_STEP:3:LONG_VIDEO" }), 2);
+  assert.equal(sequencePositionForTask({ reason: "SEQUENCE_V2_STEP:0" }), 0);
+  assert.equal(sequencePositionForTask({ reason: "SEQUENCE_V2_STEP:1" }), 1);
+  assert.equal(sequencePositionForTask({ reason: "SEQUENCE_V2_STEP:2:LONG_VIDEO" }), 2);
   assert.equal(sequencePositionForTask({ reason: "Shared continuous sequence" }), null);
   assert.equal(isSequenceLongVideoTask({ reason: "SEQUENCE_STEP:3:LONG_VIDEO" }), true);
+  assert.equal(isSequenceLongVideoTask({ reason: "SEQUENCE_V2_STEP:2:LONG_VIDEO" }), true);
 });
 test("transient provider 5xx errors retry without being treated as free-quota exhaustion", () => {
   assert.equal(isTransientProviderError("PROVIDER_REQUEST_FAILED_503"), true);
@@ -900,9 +904,9 @@ test("quota-paused sequence task waits until the next Saudi local date before re
   assert.equal(shouldWaitForQuotaReset(task, "2026-12-16"), false);
   assert.equal(shouldWaitForQuotaReset({ ...task, error_code: "OTHER_ERROR" }, "2026-12-15"), false);
 });
-test("account batch keeps one user for four successful main-sequence tasks", () => {
+test("account batch keeps one user for three successful main-sequence tasks", () => {
   let state = { batchUserId: null, completedCount: 0 };
-  for (let count = 1; count <= 3; count++) {
+  for (let count = 1; count <= 2; count++) {
     state = nextAccountBatchState(state.batchUserId, state.completedCount, "account-A");
     assert.deepEqual(state, { batchUserId: "account-A", completedCount: count });
   }
@@ -910,7 +914,7 @@ test("account batch keeps one user for four successful main-sequence tasks", () 
   assert.deepEqual(state, { batchUserId: null, completedCount: 0 });
 });
 
-test("replacement account starts a fresh four-success batch instead of inheriting another account's count", () => {
+test("replacement account starts a fresh three-success batch instead of inheriting another account's count", () => {
   assert.deepEqual(nextAccountBatchState("account-A", 2, "account-B"), {
     batchUserId: "account-B", completedCount: 1
   });
@@ -925,10 +929,10 @@ test("monthly eBook tasks do not consume or reset the main account batch", () =>
   });
 });
 
-test("main automation sequence is two products, one Short, then one long video", () => {
-  assert.deepEqual(SEQUENCE_STEPS, ["product", "product", "shorts", "long"]);
-  assert.deepEqual([0, 1, 2, 3].map(sequenceStudioAt), ["product", "product", "shorts", "shorts"]);
-  assert.equal(sequenceStudioAt(4), "product");
+test("main automation sequence is one Product, one Short, then one long video", () => {
+  assert.deepEqual(SEQUENCE_STEPS, ["product", "shorts", "long"]);
+  assert.deepEqual([0, 1, 2].map(sequenceStudioAt), ["product", "shorts", "shorts"]);
+  assert.equal(sequenceStudioAt(3), "product");
 });
 test("continuous shared sequence cycles product, shorts, and book without quota caps", async () => {
   assert.deepEqual(
@@ -945,9 +949,9 @@ test("per-account 24-hour generation caps distinguish Shorts from long videos", 
   const calls = [];
   const env = { DB: { prepare(sql) { return { bind(...args) { this.args = args; return this; }, async all() {
     calls.push({ sql, args: this.args });
-    return { results: [{ category: "product", total: 2 }, { category: "shorts", total: 1 }] };
+    return { results: [{ category: "product", total: 1 }, { category: "shorts", total: 1 }, { category: "long", total: 1 }] };
   } }; } } };
-  assert.equal(await nextSharedDailySequencePosition(env, "account-A", 0), 3);
+  assert.equal(await nextSharedDailySequencePosition(env, "account-A", 0), null);
   assert.equal(calls[0].args[0], "account-A");
   assert.ok(calls[0].sql.includes("'-24 hours'"));
   assert.ok(calls[0].sql.includes("job.created_at >= strftime('%Y-%m-%dT%H:%M:%SZ','now','-24 hours')"));
@@ -955,14 +959,14 @@ test("per-account 24-hour generation caps distinguish Shorts from long videos", 
   assert.ok(calls[0].sql.includes("task.reason LIKE '%LONG_VIDEO%'"));
 });
 
-test("per-account sequence allows the second product, then one Short, then one long video", async () => {
+test("per-account sequence allows only one Product, one Short, and one long video per rolling 24 hours", async () => {
   const cases = [
     [{}, 0, 0],
     [{ product: 1 }, 0, 1],
-    [{ product: 2 }, 0, 2],
-    [{ product: 2, shorts: 1 }, 0, 3],
-    [{ product: 2, shorts: 1, long: 1 }, 0, null],
-    [{ product: 2, shorts: 1 }, 3, 3]
+    [{ product: 1, shorts: 1 }, 0, 2],
+    [{ product: 1, shorts: 1, long: 1 }, 0, null],
+    [{ product: 1 }, 1, 1],
+    [{ product: 1, shorts: 1 }, 2, 2]
   ];
   for (const [counts, start, expected] of cases) {
     const env = { DB: { prepare() { return { bind() { return this; }, async all() {
@@ -1241,7 +1245,7 @@ test("Shorts preferences endpoint rejects unsupported duration and Urdu narratio
 });
 
 
-test("runSharedSequence completes twelve scheduler turns and rotates three accounts in four-task batches", async () => {
+test("runSharedSequence completes nine scheduler turns and rotates three accounts in three-task batches", async () => {
   const accounts = ["account-A", "account-B", "account-C"];
   const state = {
     id: 1, batch_user_id: null, batch_completed_count: 0, last_user_id: null,
@@ -1339,35 +1343,35 @@ test("runSharedSequence completes twelve scheduler turns and rotates three accou
     }
   };
 
-  for (let turn = 0; turn < 12; turn++) {
+  for (let turn = 0; turn < 9; turn++) {
     const result = await runSharedSequence(env, dependencies);
     assert.equal(result.status, "completed", "scheduler turn " + (turn + 1) + " should complete");
   }
 
   assert.deepEqual(observed.map(item => item.userId), [
-    "account-A", "account-A", "account-A", "account-A",
-    "account-B", "account-B", "account-B", "account-B",
-    "account-C", "account-C", "account-C", "account-C"
+    "account-A", "account-A", "account-A",
+    "account-B", "account-B", "account-B",
+    "account-C", "account-C", "account-C"
   ]);
   for (const account of accounts) {
-    assert.deepEqual(generatedByAccount.get(account), { product: 2, shorts: 1, long: 1 });
+    assert.deepEqual(generatedByAccount.get(account), { product: 1, shorts: 1, long: 1 });
   }
-  assert.deepEqual(observed.slice(0, 4).map(item => item.category), ["product", "product", "shorts", "long"]);
-  assert.deepEqual(observed.slice(4, 8).map(item => item.category), ["product", "product", "shorts", "long"]);
-  assert.deepEqual(observed.slice(8, 12).map(item => item.category), ["product", "product", "shorts", "long"]);
+  assert.deepEqual(observed.slice(0, 3).map(item => item.category), ["product", "shorts", "long"]);
+  assert.deepEqual(observed.slice(3, 6).map(item => item.category), ["product", "shorts", "long"]);
+  assert.deepEqual(observed.slice(6, 9).map(item => item.category), ["product", "shorts", "long"]);
   assert.equal(state.batch_user_id, null);
   assert.equal(state.batch_completed_count, 0);
   assert.equal(state.active_task_id, null, "global heavy-task lock must be released after every completion");
-  assert.equal([...tasks.values()].filter(task => task.status === "completed").length, 12);
+  assert.equal([...tasks.values()].filter(task => task.status === "completed").length, 9);
 });
 
-test("scheduler rotates complete four-task batches across three accounts", () => {
+test("scheduler rotates complete three-task batches across three accounts", () => {
   const accounts = ["account-A", "account-B", "account-C"];
   let batchUserId = null;
   let completedCount = 0;
   let lastUserId = null;
   const observed = [];
-  for (let index = 0; index < 12; index++) {
+  for (let index = 0; index < 9; index++) {
     const selected = batchUserId || accounts[(accounts.indexOf(lastUserId) + 1 + accounts.length) % accounts.length];
     observed.push(selected);
     const next = nextAccountBatchState(batchUserId, completedCount, selected);
@@ -1376,9 +1380,9 @@ test("scheduler rotates complete four-task batches across three accounts", () =>
     lastUserId = selected;
   }
   assert.deepEqual(observed, [
-    "account-A", "account-A", "account-A", "account-A",
-    "account-B", "account-B", "account-B", "account-B",
-    "account-C", "account-C", "account-C", "account-C"
+    "account-A", "account-A", "account-A",
+    "account-B", "account-B", "account-B",
+    "account-C", "account-C", "account-C"
   ]);
   assert.equal(batchUserId, null);
   assert.equal(completedCount, 0);
@@ -1465,7 +1469,7 @@ test("scheduler reclaims the same paused sequence task after the account is re-e
         if (sql.includes("SELECT * FROM shared_automation_state")) return state;
         if (sql.includes("SELECT sequence_position FROM shared_automation_sequence")) return { sequence_position: 0 };
         if (sql.includes("SELECT monthly.user_id")) return null;
-        if (sql.includes("task.status='queued' AND task.error_code IS NULL AND task.reason LIKE 'SEQUENCE_STEP:%'")) return task;
+        if (sql.includes("task.status='queued' AND task.error_code IS NULL") && sql.includes("task.reason LIKE 'SEQUENCE_STEP:%'")) return task;
         if (sql.includes("UPDATE shared_automation_state SET active_task_id=?")) {
           state.active_task_id = entry.values[0];
           state.active_user_id = entry.values[1];
