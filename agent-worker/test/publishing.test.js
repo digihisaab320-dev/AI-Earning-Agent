@@ -623,6 +623,46 @@ test("Gumroad publish cannot access a draft owned by another account", async () 
   }
 });
 
+test("YouTube Publish Now refuses upload when the atomic claim is not acquired", async () => {
+  const writes = [];
+  let externalFetchCount = 0;
+  const env = { DB: { prepare(sql) {
+    return { bind(...values) {
+      if (sql.includes("FROM user_jobs WHERE id=? AND user_id=?")) {
+        assert.deepEqual(values, ["job-approved", "user-A"]);
+        return { first: async () => ({ id: "job-approved", title: "Approved video", summary: "Summary",
+          status: "ready_for_review", review_decision: "approved", reviewed_at: "2026-12-20T00:00:00Z" }) };
+      }
+      if (sql.includes("FROM user_publish_jobs WHERE user_id=? AND source_job_id=? AND platform='youtube'")) {
+        assert.deepEqual(values, ["user-A", "job-approved"]);
+        return { first: async () => null };
+      }
+      if (sql.includes("INSERT OR IGNORE INTO user_publish_jobs")) {
+        return { run: async () => { writes.push({ sql, values }); return { meta: { changes: 0 } }; } };
+      }
+      throw new Error("Unexpected SQL in YouTube atomic-claim test: " + sql);
+    } };
+  } } };
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => { externalFetchCount++; throw new Error("YouTube must not be called"); };
+  try {
+    const request = new Request("https://agent.example/v2/publishing/youtube/publish", {
+      method: "POST",
+      headers: { "content-type": "video/mp4", "x-source-job-id": "job-approved", "x-publish-confirmed": "true",
+        "x-video-title": "Approved video", "x-video-description": "Summary", "x-video-privacy": "private" },
+      body: new Uint8Array([1, 2, 3])
+    });
+    const response = await routePublishing(request, env, new URL(request.url), { id: "user-A" });
+    assert.equal(response.status, 409);
+    assert.deepEqual(await response.json(), { error: "PUBLISH_ALREADY_IN_PROGRESS" });
+    assert.equal(writes.length, 1);
+    assert.equal(writes[0].sql.includes("INSERT OR IGNORE"), true);
+    assert.equal(externalFetchCount, 0);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("publishing history returns only the authenticated account's records", async () => {
   let owner = null;
   const env = { DB: { prepare(sql) {
