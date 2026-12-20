@@ -1333,6 +1333,9 @@ test("YouTube resumable upload start records a controlled failure when OAuth is 
     const failedUpdate = writes.find(x => x.sql.includes("SET status='failed',error_code=?"));
     assert.ok(failedUpdate);
     assert.equal(failedUpdate.values.length, 4);
-    assert.equal(failedUpdate.values[2], "publishId" === "never" ? "" : failedUpdate.values[2]);
+    const insertClaim = writes.find(x => x.sql.includes("INSERT OR IGNORE INTO user_publish_jobs"));
+    assert.ok(insertClaim);
+    assert.equal(failedUpdate.values[2], insertClaim.values[0]);
+    assert.equal(failedUpdate.values[3], "user-A");
   } finally { globalThis.fetch = originalFetch; }
 });
