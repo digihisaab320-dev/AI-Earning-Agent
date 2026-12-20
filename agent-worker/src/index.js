@@ -525,6 +525,15 @@ function validateDigitalProduct(value, marketResearch = null) {
       researchKeywordMatches, researchSuggestionCount: researchedTerms.size,
       listingFields: ["customerProblem","audience","productPositioning","differentiation","marketResearchSummary","searchIntentKeywords","instructions","listingDescription","keywords","qaChecklist"] } };
 }
+export function longVideoCategoryFitValid(value, categoryDescription) {
+  return Boolean(value && typeof value === "object" &&
+    safeText(value.categoryFit?.category, 1000) === safeText(categoryDescription, 1000) &&
+    safeText(value.categoryFit?.selectedTopic, 300) === safeText(value.topic, 300) &&
+    safeText(value.categoryFit?.fitExplanation, 500).length >= 80);
+}
+export function longVideoRequiresFactualSources(categoryDescription) {
+  return /\\b(true|real[- ]life|real[- ]world|historical|history|mystery|mysteries|unsolved|disappearance|survival|true[- ]crime|documentary|factual|actual incident)\\b/i.test(String(categoryDescription || ""));
+}
 function validateOutput(studio, value, shortPreferences = null, topicHint = "", forceLongVideo = false, marketResearch = null) {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("INVALID_OUTPUT");
   // Gemini may omit display metadata while still returning the requested payload.
@@ -552,9 +561,10 @@ function validateOutput(studio, value, shortPreferences = null, topicHint = "", 
     if (value.format !== "youtube_long" || words < bounds.min || words > bounds.max ||
         Math.abs(sceneVoiceoverWords - words) > Math.max(20, Math.ceil(words * 0.1)) ||
         !safeText(value.description, 4500) || !safeText(value.thumbnailBrief, 500) || !chaptersValid ||
-         !value.categoryFit || safeText(value.categoryFit.category, 1000) !== shortPreferences.categoryDescription ||
-         safeText(value.categoryFit.selectedTopic, 300) !== safeText(value.topic, 300) ||
-         safeText(value.categoryFit.fitExplanation, 500).length < 80 ||
+         !longVideoCategoryFitValid(value, shortPreferences.categoryDescription) ||
+         (longVideoRequiresFactualSources(shortPreferences.categoryDescription) &&
+           (!Array.isArray(value.sourceSuggestions) || !value.sourceSuggestions.some(url => /^https:\/\//i.test(String(url || ""))) ||
+            !Array.isArray(value.factChecks) || value.factChecks.filter(item => safeText(item?.claim, 500).length >= 20 && /^https:\/\//i.test(String(item?.sourceUrl || ""))).length < 3)) ||
         !Array.isArray(value.hashtags) || value.hashtags.length < 3 ||
         !Array.isArray(value.scenes) || value.scenes.length !== 18 ||
         sceneSeconds !== expectedSeconds || !sceneVisualBriefsAreSpecific(value.scenes) ||
@@ -567,7 +577,8 @@ function validateOutput(studio, value, shortPreferences = null, topicHint = "", 
         !safeText(value.description, 4500) ? "description_missing" :
         !safeText(value.thumbnailBrief, 500) ? "thumbnail_brief_missing" :
         !chaptersValid ? "chapter_structure_invalid" :
-         !value.categoryFit || safeText(value.categoryFit.category, 1000) !== shortPreferences.categoryDescription || safeText(value.categoryFit.selectedTopic, 300) !== safeText(value.topic, 300) || safeText(value.categoryFit.fitExplanation, 500).length < 80 ? "category_fit_missing_or_invalid" :
+         !longVideoCategoryFitValid(value, shortPreferences.categoryDescription) ? "category_fit_missing_or_invalid" :
+         (longVideoRequiresFactualSources(shortPreferences.categoryDescription) && (!Array.isArray(value.sourceSuggestions) || !value.sourceSuggestions.some(url => /^https:\/\//i.test(String(url || ""))) || !Array.isArray(value.factChecks) || value.factChecks.filter(item => safeText(item?.claim, 500).length >= 20 && /^https:\/\//i.test(String(item?.sourceUrl || ""))).length < 3)) ? "factual_story_sources_or_fact_checks_missing" :
         !Array.isArray(value.hashtags) || value.hashtags.length < 3 ? "hashtags_incomplete" :
         !Array.isArray(value.scenes) || value.scenes.length !== 18 ? "scene_count_invalid" :
         sceneSeconds !== expectedSeconds ? "scene_duration_sum_" + sceneSeconds + "_expected_" + expectedSeconds : "scene_fields_invalid");
@@ -666,7 +677,7 @@ async function generateJob(env, job) {
       : [];
     // Long-form topics must come from the account category research before broad trends.
     const categoryResearchTopic = longVideoCategoryResearch.find(item => safeText(item.title, 160))?.title || "";
-    const topic = safeText(job.topicHint || (job.forceLongVideo === true ? categoryResearchTopic : "") || candidateTopics[0], 160);
+    const topic = safeText((job.forceLongVideo === true ? categoryResearchTopic : "") || job.topicHint || candidateTopics[0], 160);
     const productResearch = job.studio === "product" ? await collectProductMarketResearch(topic) : null;
     if (productResearch) evidence.push(productResearch);
     if (job.studio === "book") {
