@@ -264,6 +264,11 @@ test("long-form YouTube drafts require a full narrated 16:9 scene plan, chapters
     title: "How the human brain learns",
     summary: "An automatically timed long-form explainer.",
     topic: "Learning and memory",
+    categoryFit: {
+      category: "Science explainers",
+      selectedTopic: "Learning and memory",
+      fitExplanation: "This topic explains a core science subject through a structured, evidence-led educational video for the selected channel."
+    },
     script: Array(18).fill(sceneText).join(" "),
     description: "An educational video about learning and memory.",
     hashtags: ["#science", "#learning", "#education"],
