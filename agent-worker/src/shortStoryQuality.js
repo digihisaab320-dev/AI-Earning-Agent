@@ -1,12 +1,12 @@
-const STORY_CATEGORY_PATTERN = /\\b(stories|story|kahani|mystery|mysterious|true[ -]?(?:real[ -]?)?(?:life|story|stories)|real[ -]life|biograph|documentary[ -]?story)\\b/i;
-const FACTUAL_CATEGORY_PATTERN = /\\b(true|real[ -]?life|documentary|historical|actual incident|true crime)\\b/i;
+const STORY_CATEGORY_PATTERN = /\b(stories|story|kahani|mystery|mysterious|true[ -]?(?:real[ -]?)?(?:life|story|stories)|real[ -]life|biograph|documentary[ -]?story)\b/i;
+const FACTUAL_CATEGORY_PATTERN = /\b(true|real[ -]?life|documentary|historical|actual incident|true crime)\b/i;
 const REQUIRED_STORY_BEATS = ["hook", "setup", "clue", "reveal", "payoff"];
 
 function plain(value, max = 2000) {
-  return String(value ?? "").replace(/[\\u0000-\\u001f\\u007f]/g, " ").replace(/\\s+/g, " ").trim().slice(0, max);
+  return String(value ?? "").replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
 }
 function words(value) {
-  return plain(value, 12000).match(/[\\p{L}\\p{N}]+/gu) || [];
+  return plain(value, 12000).match(/[\p{L}\p{N}]+/gu) || [];
 }
 export function isShortStoryCategory(categoryDescription) {
   return STORY_CATEGORY_PATTERN.test(plain(categoryDescription, 1000));
@@ -33,11 +33,11 @@ export function validateShortStoryQuality(value, categoryDescription, researchEv
     "Every scene needs distinct spoken narration; no empty or repeated scene voiceovers.");
   const ending = voiceovers[4] || "";
   const endingHasResolution = /[.!?।]$/.test(ending) && words(ending).length >= 7 &&
-    !/\\b(to be continued|more to come|what happened next|stay tuned)\\b/i.test(ending);
+    !/\b(to be continued|more to come|what happened next|stay tuned)\b/i.test(ending);
   add("earned_ending", endingHasResolution,
     "The final scene must resolve the central question or deliver a complete emotional/practical payoff.");
   const script = plain(value?.script, 12000);
-  const narrationMatches = script && voiceovers.join(" ").replace(/\\s+/g, " ").trim() === script.replace(/\\s+/g, " ").trim();
+  const narrationMatches = Boolean(script) && voiceovers.join(" ") === script;
   add("script_scene_sync", narrationMatches,
     "The complete script must exactly match the five scene voiceovers in order.");
   const factualCategory = FACTUAL_CATEGORY_PATTERN.test(plain(categoryDescription, 1000));
@@ -45,10 +45,9 @@ export function validateShortStoryQuality(value, categoryDescription, researchEv
   const editorialLabel = plain(value?.editorialLabel, 100);
   const limitations = Array.isArray(value?.limitations) ? value.limitations.map(item => plain(item, 500)) : [];
   const factualChecks = Array.isArray(value?.factChecks) ? value.factChecks : [];
-  const suppliedUrls = new Set((researchEvidence || []).flatMap(item => [
-    ...(Array.isArray(item?.results) ? item.results.map(result => result?.url) : []),
-    ...(Array.isArray(item?.topics) ? [] : [])
-  ]).map(url => plain(url, 1000)).filter(url => url.startsWith("https://")));
+  const suppliedUrls = new Set((researchEvidence || []).flatMap(item =>
+    Array.isArray(item?.results) ? item.results.map(result => result?.url) : []
+  ).map(url => plain(url, 1000)).filter(url => url.startsWith("https://")));
   if (storyType === "fictional" || storyType === "inspired") {
     const explicitlyLabeled = /काल्पनिक|fictional|inspired/i.test(editorialLabel + " " + plain(value?.description, 2000));
     const disclosed = limitations.some(item => /fiction|काल्पनिक|inspired/i.test(item));
