@@ -50,6 +50,12 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
     var youtubeConnected by remember { mutableStateOf(false) }
     var gumroadConnected by remember { mutableStateOf(false) }
     var gumroadDrafts by remember { mutableStateOf<Map<String, JSONObject>>(emptyMap()) }
+    var gumroadProducts by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
+    var gumroadOptimizations by remember { mutableStateOf<Map<String, JSONObject>>(emptyMap()) }
+    var optimizingGumroadIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var optimizerMessage by remember { mutableStateOf("") }
+    var confirmProductOptimization by remember { mutableStateOf<Pair<String, JSONObject>?>(null) }
+    var applySuggestedPrice by remember { mutableStateOf(false) }
     var gumroadPriceMinor by remember { mutableStateOf("") }
     var confirmGumroadDraft by remember { mutableStateOf<JSONObject?>(null) }
     var confirmPublishJob by remember { mutableStateOf<AgentJob?>(null) }
@@ -168,6 +174,28 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
                 }
             }
     }
+    fun analyzeGumroadProduct(productId: String) {
+        if (productId in optimizingGumroadIds) return
+        optimizingGumroadIds = optimizingGumroadIds + productId
+        optimizerMessage = "Analyzing product listing with your private Gemini connection…"
+        executor.execute {
+            try {
+                val response = api.optimizeGumroadProduct(productId)
+                val optimization = response.getJSONObject("optimization")
+                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                    gumroadOptimizations = gumroadOptimizations + (productId to optimization)
+                    optimizingGumroadIds = optimizingGumroadIds - productId
+                    optimizerMessage = "Optimization ready. Nothing has changed on Gumroad."
+                }
+            } catch (e: Exception) {
+                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                    optimizingGumroadIds = optimizingGumroadIds - productId
+                    optimizerMessage = e.message ?: "Product optimization failed."
+                }
+            }
+        }
+    }
+
     fun loadJobs() {
         if (!store.isConfigured()) { connected = false; message = "Agent service is not configured yet."; return }
         runAsync {
@@ -191,10 +219,17 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
                     draft.optString("source_job_id").takeIf { it.isNotBlank() }?.let { it to draft }
                 }.toMap()
             } else emptyMap()
+            val productCatalog = if (studioKey == "product" && connectedToGumroad) {
+                try {
+                    val products = api.gumroadProducts().optJSONArray("products") ?: JSONArray()
+                    (0 until products.length()).mapNotNull { products.optJSONObject(it) }
+                } catch (_: Exception) { emptyList() }
+            } else emptyList()
             android.os.Handler(android.os.Looper.getMainLooper()).post {
                 youtubeConnected = connectedToYoutube
                 gumroadConnected = connectedToGumroad
                 gumroadDrafts = draftMap
+                gumroadProducts = productCatalog
                 jobs = result
                 youtubePublishHistory = publishHistory
                 shortsPrefs?.optJSONObject("preferences")?.let { prefs ->
@@ -327,6 +362,58 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
                 Icon(Icons.Default.Refresh, null); Text(" Refresh")
             }
             if (!connected) Button(onClick = openConnection, modifier = Modifier.fillMaxWidth()) { Icon(Icons.Default.Cloud, null); Text(" Connect Agent Service") }
+        }
+        if (studioKey == "product") {
+            item {
+                Card {
+                    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                        Text("Gumroad Product Optimizer", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Text("Your connected seller account's existing listings are checked privately. The agent prepares improved titles, descriptions, buyer previews, tags and free promotional content. No listing is changed automatically.", style = MaterialTheme.typography.bodySmall)
+                        if (!gumroadConnected) {
+                            Text("Connect your Gumroad seller account to inspect existing products.", style = MaterialTheme.typography.bodySmall)
+                            OutlinedButton(onClick = openConnection, modifier = Modifier.fillMaxWidth()) { Text("Connect Gumroad") }
+                        } else if (gumroadProducts.isEmpty()) {
+                            Text("No existing Gumroad products were returned. Refresh after confirming your seller connection.", style = MaterialTheme.typography.bodySmall)
+                        }
+                        optimizerMessage.takeIf { it.isNotBlank() }?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                        gumroadProducts.forEach { product ->
+                            Divider()
+                            Text(product.optString("name"), fontWeight = FontWeight.SemiBold)
+                            Text("Price: " + product.optString("currency") + " " + (product.optInt("price") / 100.0), style = MaterialTheme.typography.bodySmall)
+                            if (product.optString("short_url").isNotBlank()) Text(product.optString("short_url"), style = MaterialTheme.typography.bodySmall)
+                            val productId = product.optString("id")
+                            val optimization = gumroadOptimizations[productId]
+                            if (optimization == null) {
+                                OutlinedButton(
+                                    enabled = productId !in optimizingGumroadIds && !busy,
+                                    onClick = { analyzeGumroadProduct(productId) },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    if (productId in optimizingGumroadIds) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                                    Spacer(Modifier.width(8.dp)); Text("Analyze & improve this listing")
+                                }
+                            } else {
+                                Text("Suggested title", fontWeight = FontWeight.SemiBold)
+                                Text(optimization.optString("title"), style = MaterialTheme.typography.bodySmall)
+                                Text("Suggested description", fontWeight = FontWeight.SemiBold)
+                                Text(optimization.optString("description"), style = MaterialTheme.typography.bodySmall)
+                                val tags = optimization.optJSONArray("tags") ?: JSONArray()
+                                Text("Suggested tags: " + (0 until tags.length()).joinToString(", ") { tags.optString(it) }, style = MaterialTheme.typography.bodySmall)
+                                val preview = optimization.optJSONObject("buyerPreview") ?: JSONObject()
+                                Text("Buyer preview: " + preview.optString("whoItsFor") + "\nIncluded: " + preview.optString("whatIsIncluded") + "\nHow to use: " + preview.optString("howToUse"), style = MaterialTheme.typography.bodySmall)
+                                val fileAudit = optimization.optJSONObject("fileAudit")
+                                Text("Downloadable file audit: " + (fileAudit?.optString("status") ?: "not_inspected") + ". " + (fileAudit?.optString("reason") ?: "The product ZIP was not downloaded or inspected."), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                                val kit = optimization.optJSONObject("marketingKit") ?: JSONObject()
+                                val pins = kit.optJSONArray("pinterest") ?: JSONArray()
+                                Text("Free marketing kit: " + pins.length() + " Pinterest ideas, " + (kit.optJSONArray("instagram") ?: JSONArray()).length() + " Instagram captions.", style = MaterialTheme.typography.bodySmall)
+                                Button(onClick = { applySuggestedPrice = false; confirmProductOptimization = productId to optimization }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+                                    Text("Review & approve listing update")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
         if (jobs.isEmpty()) {
             item {
@@ -495,6 +582,49 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
         }
         item { Text("YouTube and Gumroad require content approval plus a separate Publish Now confirmation. YouTube uploads default to Private. Gumroad draft creation never makes a product public; KDP and Google Play Books remain ready-to-upload hand-off.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         item { TextButton(onClick = openApprovals) { Text("Open Approval Center") } }
+    }
+    val pendingProductOptimization = confirmProductOptimization
+    if (pendingProductOptimization != null) {
+        val productId = pendingProductOptimization.first
+        val optimization = pendingProductOptimization.second
+        val suggestedPrice = if (optimization.isNull("suggestedPriceMinor")) null else optimization.optLong("suggestedPriceMinor")
+        AlertDialog(
+            onDismissRequest = { if (!busy) confirmProductOptimization = null },
+            title = { Text("Approve Gumroad listing changes?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Only the title and description will be updated after your confirmation. Suggested tags and promotional posts remain recommendations.")
+                    Text("New title: " + optimization.optString("title"), fontWeight = FontWeight.SemiBold)
+                    Text("New description: " + optimization.optString("description"), style = MaterialTheme.typography.bodySmall)
+                    if (suggestedPrice != null) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(checked = applySuggestedPrice, onCheckedChange = { applySuggestedPrice = it })
+                            Text("Also update price to " + (suggestedPrice / 100.0), style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                    Text("The downloadable file, cover image and tags will NOT be changed by this action. File-level quality review is still required.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                }
+            },
+            confirmButton = {
+                Button(enabled = !busy, onClick = {
+                    confirmProductOptimization = null
+                    runAsync {
+                        val response = api.applyGumroadProductOptimization(productId, optimization, applySuggestedPrice)
+                        val refreshed = api.gumroadProducts().optJSONArray("products") ?: JSONArray()
+                        val products = (0 until refreshed.length()).mapNotNull { refreshed.optJSONObject(it) }
+                        android.os.Handler(android.os.Looper.getMainLooper()).post {
+                            gumroadProducts = products
+                            gumroadOptimizations = gumroadOptimizations - productId
+                            optimizerMessage = "Approved listing changes applied. " + response.optString("productId")
+                            busy = false
+                        }
+                    }
+                }) { Text("Confirm & apply changes") }
+            },
+            dismissButton = {
+                TextButton(enabled = !busy, onClick = { confirmProductOptimization = null }) { Text("Cancel") }
+            }
+        )
     }
     val selectedGumroadDraft = confirmGumroadDraft
     if (selectedGumroadDraft != null) {
