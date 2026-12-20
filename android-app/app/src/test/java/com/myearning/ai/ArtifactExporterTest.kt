@@ -173,4 +173,14 @@ class ArtifactExporterTest {
         }
     }
 
+    @Test
+    fun productExportNamesStayUniqueAfterSanitizationAndSuffixCollisions() {
+        assertEquals(
+            listOf("my_file.md", "2_1_my_file.md", "3_1_2_1_my_file.md", "4_1_my_file.md"),
+            ArtifactExporter.productExportFileNames(
+                listOf("my file.md", "my@file.md", "2_1_my_file.md", "my file.md")
+            )
+        )
+    }
+
 }
