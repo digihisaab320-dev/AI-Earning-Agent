@@ -407,7 +407,7 @@ fun ApprovalCenterScreen(openStudio: (String) -> Unit) {
                     Text(job.title.ifBlank { "Untitled generated draft" }, fontWeight = FontWeight.Bold)
                     Text(if (isLongVideo) "YOUTUBE LONG VIDEO" else job.studio.replace('_', ' ').uppercase(), color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelSmall)
                     if (job.summary.isNotBlank()) Text(job.summary, style = MaterialTheme.typography.bodySmall)
-                    if (job.studio == "shorts") ShortApprovalPreview(job)
+                    if (job.studio == "shorts") ShortApprovalPreview(job, api)
                     Text("Status: Waiting for content review", fontWeight = FontWeight.SemiBold)
                     if (job.artifact == null) {
                         if (job.id in detailLoadingIds) {
@@ -500,7 +500,7 @@ fun ApprovalCenterScreen(openStudio: (String) -> Unit) {
                     Text(job.title.ifBlank { "Untitled generated draft" }, fontWeight = FontWeight.Bold)
                     Text(if (isLongVideo) "YOUTUBE LONG VIDEO" else job.studio.replace('_', ' ').uppercase(), color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelSmall)
                     if (job.summary.isNotBlank()) Text(job.summary, style = MaterialTheme.typography.bodySmall)
-                    if (job.studio == "shorts") ShortApprovalPreview(job)
+                    if (job.studio == "shorts") ShortApprovalPreview(job, api)
                     Text("✓ Approved • Publishing not yet authorized", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
                     job.artifact?.let { ArtifactPreview(job.studio, it) }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -582,7 +582,7 @@ fun ApprovalCenterScreen(openStudio: (String) -> Unit) {
 
 
 @Composable
-private fun ShortApprovalPreview(job: AgentJob) {
+private fun ShortApprovalPreview(job: AgentJob, api: AgentApiClient) {
     val context = LocalContext.current
     var previewFile by remember(job.id) { mutableStateOf<java.io.File?>(null) }
     var previewMessage by remember(job.id) { mutableStateOf("Prepare a playable video preview on this device before deciding.") }
@@ -617,7 +617,7 @@ private fun ShortApprovalPreview(job: AgentJob) {
                         previewMessage = "Rendering the preview on this phone…"
                         val renderArtifact = JSONObject(artifact.toString()).put("jobId", job.id)
                         Executors.newSingleThreadExecutor().execute {
-                            ShortVideoRenderer(context).render(renderArtifact) { file, result ->
+                            ShortVideoRenderer(context, api).render(renderArtifact) { file, result ->
                                 Handler(Looper.getMainLooper()).post {
                                     previewFile = file
                                     previewMessage = result
