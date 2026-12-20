@@ -2,6 +2,15 @@ import sqlite3
 from pathlib import Path
 
 root = Path(__file__).resolve().parents[1]
+
+# Keep the production deployment script aligned with additive D1 schema changes.
+deploy_workflow = (root.parent / ".github/workflows/deploy-agent-worker.yml").read_text()
+assert "migrations/0018_gumroad_draft_creation_claims.sql" in deploy_workflow
+# Migration 0017 contains ALTER TABLE statements and must remain behind the
+# independent column-existence guards below, not be replayed unconditionally.
+assert "migrations/0017_fair_account_batch_rotation.sql" not in deploy_workflow
+assert 'SELECT batch_user_id FROM shared_automation_state LIMIT 0' in deploy_workflow
+assert 'SELECT batch_completed_count FROM shared_automation_state LIMIT 0' in deploy_workflow
 db = sqlite3.connect(":memory:")
 db.execute("PRAGMA foreign_keys = ON")
 db.executescript((root / "schema.sql").read_text())
