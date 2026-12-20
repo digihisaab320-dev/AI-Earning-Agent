@@ -567,15 +567,24 @@ async function startYouTubeResumableUpload(request, env, user) {
   const timestamp = new Date().toISOString();
   const publishId = existing?.id || crypto.randomUUID();
   const metadata = { title, description, ...(uniqueTags.length ? { tags: uniqueTags } : {}), categoryId: "27" };
+  const requestMetadata = JSON.stringify({ title, privacyStatus: privacy, contentType: "video/mp4", bytes: totalBytes });
+  let claimed = false;
   if (existing) {
-    await env.DB.prepare("UPDATE user_publish_jobs SET status='uploading',error_code=NULL,publish_confirmed_at=?,request_metadata_json=?,updated_at=? WHERE id=? AND user_id=?")
-      .bind(timestamp, JSON.stringify({ title, privacyStatus: privacy, contentType: "video/mp4", bytes: totalBytes }), timestamp, publishId, user.id).run();
+    // A resumable session may only be restarted from a terminal state. The
+    // conditional update is the atomic claim shared by concurrent Publish Now calls.
+    const retryClaim = await env.DB.prepare(
+      "UPDATE user_publish_jobs SET status='uploading',error_code=NULL,publish_confirmed_at=?,request_metadata_json=?,updated_at=? " +
+      "WHERE id=? AND user_id=? AND platform='youtube' AND status IN ('failed','cancelled')"
+    ).bind(timestamp, requestMetadata, timestamp, publishId, user.id).run();
+    claimed = Number(retryClaim?.meta?.changes || 0) > 0;
   } else {
-    await env.DB.prepare(
-      "INSERT INTO user_publish_jobs(id,user_id,source_job_id,platform,status,idempotency_key,content_approved_at,publish_confirmed_at,request_metadata_json,created_at,updated_at) VALUES(?,?,?,'youtube','uploading',?,?,?,?,?,?)"
+    const insertClaim = await env.DB.prepare(
+      "INSERT OR IGNORE INTO user_publish_jobs(id,user_id,source_job_id,platform,status,idempotency_key,content_approved_at,publish_confirmed_at,request_metadata_json,created_at,updated_at) VALUES(?,?,?,'youtube','uploading',?,?,?,?,?,?)"
     ).bind(publishId, user.id, jobId, user.id + ':' + jobId + ':youtube', job.reviewed_at, timestamp,
-      JSON.stringify({ title, privacyStatus: privacy, contentType: "video/mp4", bytes: totalBytes }), timestamp, timestamp).run();
+      requestMetadata, timestamp, timestamp).run();
+    claimed = Number(insertClaim?.meta?.changes || 0) > 0;
   }
+  if (!claimed) return json({ error: "PUBLISH_ALREADY_IN_PROGRESS" }, 409);
   try {
     const accessToken = await freshYouTubeAccessToken(env, user.id);
     const init = await fetch("https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status", {
