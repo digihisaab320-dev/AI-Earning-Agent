@@ -607,7 +607,7 @@ async function startYouTubeResumableUpload(request, env, user) {
   } catch (error) {
     const code = safe(error?.message || "YOUTUBE_UPLOAD_SESSION_FAILED", 120);
     await env.DB.prepare("UPDATE user_publish_jobs SET status='failed',error_code=?,updated_at=? WHERE id=? AND user_id=?")
-      .bind(code, new Date().toISOString(), publishId, user.id, verificationClaimToken).run();
+      .bind(code, new Date().toISOString(), publishId, user.id).run();
     return json({ error: code }, 502);
   }
 }
