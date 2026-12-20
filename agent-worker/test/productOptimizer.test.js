@@ -13,6 +13,11 @@ test("normalizes seller product metadata without exposing unrelated fields", () 
   assert.equal("customer_email" in product, false);
 });
 
+test("normalization preserves paragraph breaks in buyer-facing descriptions", () => {
+  const product = normalizeGumroadProduct({ id: "p", name: "Product", description: "First paragraph.\\n\\nSecond paragraph." });
+  assert.match(product.description, /First paragraph\\.\\n\\nSecond paragraph\\./);
+});
+
 test("optimizer prompt explicitly prevents false file-audit and sales claims", () => {
   const prompt = buildProductOptimizationPrompt({ id: "p", name: "Budget template", price: 499 });
   assert.match(prompt, /file bytes and contents are NOT supplied/i);
