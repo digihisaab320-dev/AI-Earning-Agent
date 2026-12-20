@@ -783,6 +783,69 @@ test("Gumroad Publish Now does not mark draft or audit when finalization claim i
   } finally { globalThis.fetch = originalFetch; }
 });
 
+
+test("Gumroad Publish Now refuses to mark published when Gumroad does not confirm enable", async () => {
+  const keyBytes = new Uint8Array(32).fill(14);
+  const key = await crypto.subtle.importKey("raw", keyBytes, "AES-GCM", false, ["encrypt"]);
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const cipher = new Uint8Array(await crypto.subtle.encrypt(
+    { name: "AES-GCM", iv }, key, new TextEncoder().encode("gumroad-finalize-token")
+  ));
+  const tokenCiphertext = Buffer.from(iv).toString("base64") + "." + Buffer.from(cipher).toString("base64");
+  const writes = [];
+  const env = {
+    USER_CREDENTIALS_ENCRYPTION_KEY: Buffer.from(keyBytes).toString("base64"),
+    DB: { prepare(sql) { return { bind(...values) { return {
+      first: async () => {
+        if (sql.includes("SELECT * FROM user_gumroad_drafts")) return {
+          id: "draft-finalize", source_job_id: "job-finalize", status: "draft",
+          external_product_id: "product-finalize", external_url: "https://gumroad.com/l/finalize",
+          product_name: "Finalize test", price_minor: 499, currency: "USD", created_at: "2026-12-20T00:00:00Z"
+        };
+        if (sql.includes("SELECT status,external_url FROM user_publish_jobs")) return null;
+        if (sql.includes("SELECT external_account_id,account_label,connection_status,metadata_json")) {
+          return { external_account_id: "seller-finalize", account_label: "Seller", connection_status: "active", metadata_json: "{}" };
+        }
+        if (sql.includes("SELECT access_token_ciphertext")) return {
+          access_token_ciphertext: tokenCiphertext, token_expires_at: null, connection_status: "active"
+        };
+        if (sql.includes("SELECT gumroad_account_id FROM user_gumroad_draft_accounts")) {
+          return { gumroad_account_id: "seller-finalize" };
+        }
+        throw new Error("Unexpected SQL: " + sql);
+      },
+      run: async () => {
+        writes.push({ sql, values });
+        return { meta: { changes: sql.includes("INSERT OR IGNORE") ? 1 : 0 } };
+      }
+    }; } }; } }
+  };
+  const originalFetch = globalThis.fetch;
+  const requests = [];
+  globalThis.fetch = async url => {
+    requests.push(String(url));
+    if (String(url).includes("/v2/user?access_token=")) return new Response(JSON.stringify({
+      success: true, user: { user_id: "seller-finalize", name: "Seller" }
+    }), { status: 200, headers: { "content-type": "application/json" } });
+    if (String(url).includes("/products/product-finalize/enable")) return new Response(JSON.stringify({ success: false }), {
+      status: 200, headers: { "content-type": "application/json" }
+    });
+    throw new Error("Unexpected Gumroad request: " + url);
+  };
+  try {
+    const response = await routePublishing(new Request(
+      "https://agent.example/v2/publishing/gumroad/drafts/draft-finalize/publish",
+      { method: "POST", headers: { "x-publish-confirmed": "true" } }
+    ), env, new URL("https://agent.example/v2/publishing/gumroad/drafts/draft-finalize/publish"), { id: "user-finalize" });
+    assert.equal(response.status, 502);
+    assert.deepEqual(await response.json(), { error: "GUMROAD_ENABLE_NOT_CONFIRMED" });
+    assert.equal(requests.length, 2);
+    assert.equal(writes.some(x => x.sql.includes("SET status='published'")), false);
+    assert.equal(writes.some(x => x.sql.includes("UPDATE user_gumroad_drafts SET status='published'")), false);
+    assert.equal(writes.some(x => x.sql.includes("INSERT INTO user_audit_log")), false);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
 test("Gumroad Publish Now refuses external publish when neither atomic claim succeeds", async () => {
   const keyBytes = new Uint8Array(32).fill(5);
   const key = await crypto.subtle.importKey("raw", keyBytes, "AES-GCM", false, ["encrypt"]);
