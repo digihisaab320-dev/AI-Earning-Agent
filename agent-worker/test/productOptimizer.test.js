@@ -14,8 +14,8 @@ test("normalizes seller product metadata without exposing unrelated fields", () 
 });
 
 test("normalization preserves paragraph breaks in buyer-facing descriptions", () => {
-  const product = normalizeGumroadProduct({ id: "p", name: "Product", description: "First paragraph.\\n\\nSecond paragraph." });
-  assert.match(product.description, /First paragraph\\.\\n\\nSecond paragraph\\./);
+  const product = normalizeGumroadProduct({ id: "p", name: "Product", description: "First paragraph.\n\nSecond paragraph." });
+  assert.match(product.description, /First paragraph\\.\n\nSecond paragraph\\./);
 });
 
 test("optimizer prompt explicitly prevents false file-audit and sales claims", () => {
