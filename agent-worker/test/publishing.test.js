@@ -1651,3 +1651,104 @@ test("Gumroad draft creation blocks retries while a prior external product resul
     globalThis.fetch = originalFetch;
   }
 });
+
+
+test("Gumroad draft creation does not create a second product when D1 persistence fails after remote creation", async () => {
+  const keyBytes = new Uint8Array(32).fill(20);
+  const key = await crypto.subtle.importKey("raw", keyBytes, "AES-GCM", false, ["encrypt"]);
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const cipher = new Uint8Array(await crypto.subtle.encrypt(
+    { name: "AES-GCM", iv }, key, new TextEncoder().encode("gumroad-ambiguous-create-token")
+  ));
+  const tokenCiphertext = Buffer.from(iv).toString("base64") + "." + Buffer.from(cipher).toString("base64");
+  const zip = Buffer.from("approved-and-verified-product-zip");
+  const digest = createHash("sha256").update(zip).digest("hex");
+  let claimInsertCount = 0;
+  let productCreateCount = 0;
+  const env = {
+    USER_CREDENTIALS_ENCRYPTION_KEY: Buffer.from(keyBytes).toString("base64"),
+    DB: {
+      batch: async () => { throw new Error("D1_WRITE_TEMPORARILY_UNAVAILABLE"); },
+      prepare(sql) {
+        return { bind(...values) {
+          return {
+            first: async () => {
+              if (sql.includes("FROM user_jobs WHERE id=? AND user_id=?")) return {
+                id: "job-product", title: "Approved kit", status: "ready_for_review",
+                review_decision: "approved", reviewed_at: "2026-12-14T00:00:00Z",
+                artifact_json: JSON.stringify({
+                  output: { listingDescription: "An approved useful kit" },
+                  exportVerification: { sha256: digest, bytes: zip.length, entries: ["README.md"] }
+                })
+              };
+              if (sql.includes("FROM user_gumroad_drafts WHERE user_id=? AND source_job_id=?")) return null;
+              if (sql.includes("SELECT external_account_id,account_label,connection_status,metadata_json")) {
+                return { external_account_id: "seller-A", account_label: "Seller A", connection_status: "active", metadata_json: "{}" };
+              }
+              if (sql.includes("SELECT access_token_ciphertext")) return {
+                access_token_ciphertext: tokenCiphertext, token_expires_at: null, connection_status: "active"
+              };
+              throw new Error("Unexpected database read: " + sql);
+            },
+            run: async () => {
+              if (sql.includes("INSERT OR IGNORE INTO user_gumroad_draft_creation_claims")) {
+                claimInsertCount++;
+                return { meta: { changes: claimInsertCount === 1 ? 1 : 0 } };
+              }
+              if (sql.includes("UPDATE user_gumroad_draft_creation_claims SET status='creating'")) {
+                return { meta: { changes: 0 } };
+              }
+              return { meta: { changes: 1 } };
+            }
+          };
+        } };
+      }
+    }
+  };
+  const originalFetch = globalThis.fetch;
+  const requests = [];
+  globalThis.fetch = async (url, init = {}) => {
+    const target = String(url);
+    const parsed = new URL(target);
+    requests.push({ url: target, method: init.method || "GET" });
+    if (parsed.pathname === "/v2/user") return new Response(JSON.stringify({
+      success: true, user: { user_id: "seller-A", name: "Seller A" }
+    }), { status: 200, headers: { "content-type": "application/json" } });
+    if (parsed.pathname === "/v2/files/presign") return new Response(JSON.stringify({
+      upload_id: "upload-1", key: "product-zip",
+      parts: [{ part_number: 1, presigned_url: "https://s3.amazonaws.com/test-bucket/product.zip" }]
+    }), { status: 200, headers: { "content-type": "application/json" } });
+    if (parsed.hostname === "s3.amazonaws.com") return new Response("", { status: 200, headers: { etag: '"test-etag"' } });
+    if (parsed.pathname === "/v2/files/complete") return new Response(JSON.stringify({
+      file_url: "https://files.gumroad.com/product.zip"
+    }), { status: 200, headers: { "content-type": "application/json" } });
+    if (parsed.pathname === "/v2/products" && init.method === "POST") {
+      productCreateCount++;
+      return new Response(JSON.stringify({ success: true, product: {
+        id: "gumroad-product-created-once", short_url: "https://gumroad.com/l/created-once"
+      } }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    throw new Error("Unexpected network request: " + target);
+  };
+  const makeRequest = () => new Request("https://agent.example/v2/publishing/gumroad/drafts", {
+    method: "POST", headers: {
+      "content-type": "application/zip", "x-source-job-id": "job-product",
+      "x-product-name": "Approved+kit", "x-product-description": "An+approved+useful+kit",
+      "x-product-price-minor": "999"
+    }, body: zip
+  });
+  try {
+    const first = await routePublishing(makeRequest(), env,
+      new URL("https://agent.example/v2/publishing/gumroad/drafts"), { id: "owner-A" });
+    assert.equal(first.status, 502);
+    assert.deepEqual(await first.json(), { error: "D1_WRITE_TEMPORARILY_UNAVAILABLE" });
+    const second = await routePublishing(makeRequest(), env,
+      new URL("https://agent.example/v2/publishing/gumroad/drafts"), { id: "owner-A" });
+    assert.equal(second.status, 409);
+    assert.deepEqual(await second.json(), { error: "GUMROAD_DRAFT_CREATION_REQUIRES_RECONCILIATION" });
+    assert.equal(productCreateCount, 1);
+    assert.equal(claimInsertCount, 2);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
