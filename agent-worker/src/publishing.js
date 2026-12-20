@@ -364,11 +364,15 @@ export async function getGumroadProductsForUser(env, user) {
   const identity = await loadGumroadIdentity(env, user.id);
   if (!identity.verified) throw new Error(identity.error || "GUMROAD_IDENTITY_NOT_VERIFIED");
   const products = [];
+  const seenIds = new Set();
   for (let page = 1; page <= 10; page++) {
     const response = await gumroadApi("/products?page=" + page, identity.accessToken, "GET", null);
     const rows = Array.isArray(response.products) ? response.products : [];
-    products.push(...rows);
-    if (rows.length === 0 || rows.length < 100) break;
+    if (rows.length === 0) break;
+    const freshRows = rows.filter(product => product?.id && !seenIds.has(String(product.id)));
+    if (freshRows.length === 0) break;
+    for (const product of freshRows) seenIds.add(String(product.id));
+    products.push(...freshRows);
   }
   return products.map(product => ({
     id: safe(product.id, 120),
