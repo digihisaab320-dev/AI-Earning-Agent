@@ -81,6 +81,9 @@ fun ApprovalCenterScreen(openStudio: (String) -> Unit) {
     val executor = remember { Executors.newSingleThreadExecutor() }
     // Keep destructive account actions independent from long-running Short preview rendering.
     val deleteExecutor = remember { Executors.newSingleThreadExecutor() }
+    DisposableEffect(deleteExecutor) {
+        onDispose { deleteExecutor.shutdown() }
+    }
     val connected = remember { store.isConfigured() }
     var refresh by remember { mutableIntStateOf(0) }
     var serverJobs by remember { mutableStateOf<List<AgentJob>>(emptyList()) }
