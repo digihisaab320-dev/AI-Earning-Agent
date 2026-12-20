@@ -386,7 +386,7 @@ export async function getGumroadProductsForUser(env, user) {
     sales_count: Number.isFinite(Number(product.sales_count)) ? Math.max(0, Number(product.sales_count)) : null,
     sales_usd_cents: Number.isFinite(Number(product.sales_usd_cents)) ? Math.max(0, Number(product.sales_usd_cents)) : null,
     thumbnail_url: /^https:\/\//i.test(String(product.thumbnail_url || "")) ? safe(product.thumbnail_url, 1000) : "",
-    file_info: product.file_info && typeof product.file_info === "object" ? product.file_info : {}
+    file_info_available: Boolean(product.file_info && typeof product.file_info === "object" && Object.keys(product.file_info).length)
   })).filter(product => product.id && product.name);
 }
 
