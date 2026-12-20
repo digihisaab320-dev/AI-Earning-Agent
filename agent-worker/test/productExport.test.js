@@ -45,6 +45,8 @@ function makeZip(entries) {
   return Buffer.concat([...local, directoryBytes, end]);
 }
 
+const coverBytes = () => { const bytes = Buffer.alloc(1200, 1); bytes[0] = 0xff; bytes[1] = 0xd8; bytes[1198] = 0xff; bytes[1199] = 0xd9; return bytes; };
+
 const validEntries = () => [
   ["product/cover.jpg", Buffer.alloc(1200, 1)],
   ["product/guide.txt", Buffer.from("A useful product guide with real content.")],
@@ -175,4 +177,18 @@ test("Worker accepts matching ZIP data descriptors and rejects tampered descript
   const descriptor = damaged.indexOf(firstCompressed) + firstCompressed.length;
   damaged.writeUInt32LE(0, descriptor + 4);
   await assert.rejects(() => inspectProductZip(damaged), /PRODUCT_EXPORT_ZIP_DESCRIPTOR_INVALID/);
+});
+
+
+test("Worker rejects unsafe normalized paths and non-JPEG cover payloads", async () => {
+  const badPath = makeZip([
+    ["product/cover.jpg", coverBytes()],
+    ["product//nested.txt", Buffer.from("unsafe normalized path")],
+    ["product/planner.txt", Buffer.from("A useful product planner with real content.")],
+    ["README.md", Buffer.from("# Product\n\nInstructions and listing details for the customer.\n")]
+  ]);
+  await assert.rejects(() => inspectProductZip(badPath), /PRODUCT_EXPORT_ZIP_PATH_INVALID/);
+  const badCoverEntries = validEntries();
+  badCoverEntries[0][1] = Buffer.alloc(1200, 1);
+  await assert.rejects(() => inspectProductZip(makeZip(badCoverEntries)), /PRODUCT_EXPORT_COVER_INVALID/);
 });
