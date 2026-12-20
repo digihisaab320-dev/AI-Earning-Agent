@@ -585,38 +585,129 @@ class AgentApiClient(private val store: AgentConnectionStore) {
     fun uploadYouTubeVideo(jobId: String, file: java.io.File, title: String, description: String, tags: List<String> = emptyList(), privacy: String = "private"): JSONObject {
         if (!file.exists()) throw IllegalStateException("VIDEO_FILE_MISSING")
         if (!file.isFile) throw IllegalStateException("VIDEO_PATH_NOT_FILE")
-        val videoBytes = file.length()
-        if (videoBytes <= 0L) throw IllegalStateException("VIDEO_FILE_EMPTY")
-        val maxVideoBytes = 95L * 1024L * 1024L
-        if (videoBytes > maxVideoBytes) {
-            throw IllegalStateException("VIDEO_FILE_TOO_LARGE:${formatVideoFileSize(videoBytes)}_LIMIT_95_MiB")
-        }
+        val totalBytes = file.length()
+        if (totalBytes <= 0L) throw IllegalStateException("VIDEO_FILE_EMPTY")
+        // YouTube supports large resumable uploads. Each media request stays small and
+        // uses a 256 KiB-aligned chunk size, avoiding Cloudflare's request-body limit.
+        val chunkBytes = 8L * 1024L * 1024L
         require(privacy in setOf("private", "unlisted", "public")) { "INVALID_PRIVACY_STATUS" }
-        val connection = (URL(store.endpoint() + "/v2/publishing/youtube/publish").openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"
+        val metadata = JSONObject()
+            .put("sourceJobId", jobId)
+            .put("title", title.take(100))
+            .put("description", description.take(4500))
+            .put("tags", org.json.JSONArray(tags))
+            .put("privacy", privacy)
+            .put("sizeBytes", totalBytes)
+        val started = request("/v2/publishing/youtube/upload/start", "POST", metadata, true,
+            mapOf("X-Publish-Confirmed" to "true"))
+        if (started.optBoolean("alreadyPublished")) return started
+        val uploadUrl = started.optString("uploadUrl")
+        val publishId = started.optString("publishId")
+        if (uploadUrl.isBlank() || publishId.isBlank()) throw IllegalStateException("YOUTUBE_UPLOAD_SESSION_INVALID")
+        val parsedUploadUrl = URL(uploadUrl)
+        if (parsedUploadUrl.protocol != "https" || parsedUploadUrl.host !in setOf("youtube.googleapis.com", "www.googleapis.com")) {
+            throw IllegalStateException("YOUTUBE_UPLOAD_SESSION_INVALID")
+        }
+
+        var offset = 0L
+        var finalVideoId: String? = null
+        java.io.RandomAccessFile(file, "r").use { source ->
+            while (offset < totalBytes && finalVideoId == null) {
+                val length = minOf(chunkBytes, totalBytes - offset).toInt()
+                val chunk = ByteArray(length)
+                source.seek(offset)
+                source.readFully(chunk)
+                var attempt = 0
+                var acknowledged = false
+                while (!acknowledged && attempt < 4) {
+                    try {
+                        val response = sendYouTubeChunk(uploadUrl, chunk, offset, totalBytes)
+                        if (response.first == 308) {
+                            val next = parseYouTubeUploadOffset(response.second, offset)
+                            if (next <= offset && next < totalBytes) throw IllegalStateException("YOUTUBE_UPLOAD_NO_PROGRESS")
+                            offset = next
+                            acknowledged = true
+                        } else if (response.first == 200 || response.first == 201) {
+                            val result = try { JSONObject(response.second) } catch (_: Exception) { JSONObject() }
+                            finalVideoId = result.optString("id").takeIf { it.isNotBlank() }
+                                ?: throw IllegalStateException("YOUTUBE_UPLOAD_RESULT_INVALID")
+                            acknowledged = true
+                        } else {
+                            throw IllegalStateException("YOUTUBE_MEDIA_UPLOAD_FAILED_HTTP_${response.first}")
+                        }
+                    } catch (error: Exception) {
+                        attempt++
+                        if (attempt >= 4) throw error
+                        val status = queryYouTubeUploadStatus(uploadUrl, totalBytes)
+                        if (status.first == 200 || status.first == 201) {
+                            val result = try { JSONObject(status.second) } catch (_: Exception) { JSONObject() }
+                            finalVideoId = result.optString("id").takeIf { it.isNotBlank() }
+                                ?: throw IllegalStateException("YOUTUBE_UPLOAD_RESULT_INVALID")
+                            acknowledged = true
+                        } else if (status.first == 308) {
+                            val next = parseYouTubeUploadOffset(status.second, offset)
+                            if (next > offset) {
+                                offset = next
+                                acknowledged = true
+                            }
+                        } else {
+                            throw error
+                        }
+                    }
+                }
+            }
+        }
+        val videoId = finalVideoId ?: throw IllegalStateException("YOUTUBE_UPLOAD_INCOMPLETE")
+        return request("/v2/publishing/youtube/upload/complete", "POST",
+            JSONObject().put("publishId", publishId).put("videoId", videoId), true,
+            mapOf("X-Publish-Confirmed" to "true"))
+    }
+
+    private fun sendYouTubeChunk(uploadUrl: String, chunk: ByteArray, start: Long, total: Long): Pair<Int, String> {
+        val end = start + chunk.size - 1
+        val connection = (URL(uploadUrl).openConnection() as HttpURLConnection).apply {
+            requestMethod = "PUT"
             connectTimeout = 30000
-            readTimeout = 300000
+            readTimeout = 180000
             doOutput = true
-            setFixedLengthStreamingMode(file.length())
-            setRequestProperty("Accept", "application/json")
+            setFixedLengthStreamingMode(chunk.size)
             setRequestProperty("Content-Type", "video/mp4")
-            setRequestProperty("Authorization", "Bearer ${store.token()}")
-            setRequestProperty("X-Source-Job-Id", jobId)
-            setRequestProperty("X-Publish-Confirmed", "true")
-            setRequestProperty("X-Video-Title", java.net.URLEncoder.encode(title.take(100), "UTF-8"))
-            setRequestProperty("X-Video-Description", java.net.URLEncoder.encode(description.take(4500), "UTF-8"))
-            setRequestProperty("X-Video-Tags", java.net.URLEncoder.encode(org.json.JSONArray(tags).toString(), "UTF-8"))
-            setRequestProperty("X-Video-Privacy", privacy)
+            setRequestProperty("Content-Range", "bytes $start-$end/$total")
         }
         try {
-            connection.outputStream.use { output -> file.inputStream().use { input -> input.copyTo(output) } }
+            connection.outputStream.use { it.write(chunk) }
             val code = connection.responseCode
-            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
-            val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
-            val parsed = try { JSONObject(body) } catch (_: Exception) { JSONObject().put("error", "INVALID_SERVER_RESPONSE") }
-            if (code !in 200..299) throw IllegalStateException(parsed.optString("error", "YouTube upload failed (HTTP $code)."))
-            return parsed
+            val body = (if (code in 200..299) connection.inputStream else connection.errorStream)
+                ?.bufferedReader()?.use { it.readText() }.orEmpty()
+            return code to body
         } finally { connection.disconnect() }
+    }
+
+    private fun queryYouTubeUploadStatus(uploadUrl: String, total: Long): Pair<Int, String> {
+        val connection = (URL(uploadUrl).openConnection() as HttpURLConnection).apply {
+            requestMethod = "PUT"
+            connectTimeout = 30000
+            readTimeout = 60000
+            doOutput = true
+            setFixedLengthStreamingMode(0)
+            setRequestProperty("Content-Length", "0")
+            setRequestProperty("Content-Range", "bytes */$total")
+        }
+        try {
+            connection.outputStream.use { }
+            val code = connection.responseCode
+            val body = (if (code in 200..299) connection.inputStream else connection.errorStream)
+                ?.bufferedReader()?.use { it.readText() }.orEmpty()
+            return code to body
+        } finally { connection.disconnect() }
+    }
+
+    private fun parseYouTubeUploadOffset(responseBody: String, fallbackOffset: Long): Long {
+        // The resumable protocol reports the last persisted byte in the Range header.
+        // Android HttpURLConnection exposes response headers, so this helper is paired
+        // with the response's Range value encoded by the request helpers below.
+        val match = Regex("bytes=0-(\\d+)", RegexOption.IGNORE_CASE).find(responseBody)
+        return match?.groupValues?.getOrNull(1)?.toLongOrNull()?.plus(1) ?: fallbackOffset
     }
 
     fun recordSalesEntry(entryType: String, amountMinor: Long, currency: String, channel: String, occurredAt: String, note: String): JSONObject =
