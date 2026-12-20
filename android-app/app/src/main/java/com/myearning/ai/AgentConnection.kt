@@ -623,7 +623,7 @@ class AgentApiClient(private val store: AgentConnectionStore) {
                     try {
                         val response = sendYouTubeChunk(uploadUrl, chunk, offset, totalBytes)
                         if (response.first == 308) {
-                            val next = parseYouTubeUploadOffset(response.second, offset)
+                            val next = parseYouTubeUploadOffset(response.third, offset)
                             if (next <= offset && next < totalBytes) throw IllegalStateException("YOUTUBE_UPLOAD_NO_PROGRESS")
                             offset = next
                             acknowledged = true
@@ -645,7 +645,7 @@ class AgentApiClient(private val store: AgentConnectionStore) {
                                 ?: throw IllegalStateException("YOUTUBE_UPLOAD_RESULT_INVALID")
                             acknowledged = true
                         } else if (status.first == 308) {
-                            val next = parseYouTubeUploadOffset(status.second, offset)
+                            val next = parseYouTubeUploadOffset(status.third, offset)
                             if (next > offset) {
                                 offset = next
                                 acknowledged = true
@@ -663,7 +663,7 @@ class AgentApiClient(private val store: AgentConnectionStore) {
             mapOf("X-Publish-Confirmed" to "true"))
     }
 
-    private fun sendYouTubeChunk(uploadUrl: String, chunk: ByteArray, start: Long, total: Long): Pair<Int, String> {
+    private fun sendYouTubeChunk(uploadUrl: String, chunk: ByteArray, start: Long, total: Long): Triple<Int, String, String> {
         val end = start + chunk.size - 1
         val connection = (URL(uploadUrl).openConnection() as HttpURLConnection).apply {
             requestMethod = "PUT"
@@ -679,11 +679,11 @@ class AgentApiClient(private val store: AgentConnectionStore) {
             val code = connection.responseCode
             val body = (if (code in 200..299) connection.inputStream else connection.errorStream)
                 ?.bufferedReader()?.use { it.readText() }.orEmpty()
-            return code to body
+            return Triple(code, body, connection.getHeaderField("Range").orEmpty())
         } finally { connection.disconnect() }
     }
 
-    private fun queryYouTubeUploadStatus(uploadUrl: String, total: Long): Pair<Int, String> {
+    private fun queryYouTubeUploadStatus(uploadUrl: String, total: Long): Triple<Int, String, String> {
         val connection = (URL(uploadUrl).openConnection() as HttpURLConnection).apply {
             requestMethod = "PUT"
             connectTimeout = 30000
