@@ -360,6 +360,64 @@ async function listGumroadDrafts(env, user) {
   ).bind(user.id).all();
   return json({ drafts: rows.results || [] });
 }
+export async function getGumroadProductsForUser(env, user) {
+  const identity = await loadGumroadIdentity(env, user.id);
+  if (!identity.verified) throw new Error(identity.error || "GUMROAD_IDENTITY_NOT_VERIFIED");
+  const products = [];
+  for (let page = 1; page <= 10; page++) {
+    const response = await gumroadApi("/products?page=" + page, identity.accessToken, "GET", null);
+    const rows = Array.isArray(response.products) ? response.products : [];
+    products.push(...rows);
+    if (rows.length === 0 || rows.length < 100) break;
+  }
+  return products.map(product => ({
+    id: safe(product.id, 120),
+    name: safe(product.name, 180),
+    description: safe(product.description, 5000),
+    price: Number.isFinite(Number(product.price)) ? Math.max(0, Number(product.price)) : null,
+    currency: safe(product.currency, 12).toUpperCase(),
+    short_url: /^https:\/\//i.test(String(product.short_url || "")) ? safe(product.short_url, 500) : "",
+    published: product.published === true,
+    tags: Array.isArray(product.tags) ? product.tags.map(tag => safe(tag, 60)).filter(Boolean).slice(0, 20) : [],
+    sales_count: Number.isFinite(Number(product.sales_count)) ? Math.max(0, Number(product.sales_count)) : null,
+    sales_usd_cents: Number.isFinite(Number(product.sales_usd_cents)) ? Math.max(0, Number(product.sales_usd_cents)) : null,
+    thumbnail_url: /^https:\/\//i.test(String(product.thumbnail_url || "")) ? safe(product.thumbnail_url, 1000) : "",
+    file_info: product.file_info && typeof product.file_info === "object" ? product.file_info : {}
+  })).filter(product => product.id && product.name);
+}
+
+export async function applyGumroadProductMetadata(env, user, productId, updates) {
+  const id = safe(productId, 120);
+  const name = safe(updates?.name, 100);
+  const description = safe(updates?.description, 5000);
+  const price = updates?.price === undefined || updates?.price === null ? null : Number(updates.price);
+  if (!id || !name || description.length < 180 ||
+      (price !== null && (!Number.isSafeInteger(price) || price < 1 || price > 100000000))) {
+    throw new Error("GUMROAD_PRODUCT_UPDATE_INVALID");
+  }
+  const identity = await loadGumroadIdentity(env, user.id);
+  if (!identity.verified) throw new Error(identity.error || "GUMROAD_IDENTITY_NOT_VERIFIED");
+  const products = await getGumroadProductsForUser(env, user);
+  if (!products.some(product => product.id === id)) throw new Error("GUMROAD_PRODUCT_NOT_OWNED_BY_ACCOUNT");
+  const form = new URLSearchParams({ name, description });
+  if (price !== null) form.set("price", String(price));
+  const response = await gumroadApi("/products/" + encodeURIComponent(id), identity.accessToken, "PUT", form);
+  const timestamp = new Date().toISOString();
+  await env.DB.prepare("INSERT INTO user_audit_log(user_id,event,detail_json,created_at) VALUES(?,?,?,?)")
+    .bind(user.id, "gumroad_product_listing_optimized", JSON.stringify({
+      productId: id, nameUpdated: true, descriptionUpdated: true, priceUpdated: price !== null
+    }), timestamp).run();
+  const updated = response.product || response;
+  return {
+    ok: response.success !== false,
+    productId: id,
+    name: safe(updated.name || name, 100),
+    descriptionUpdated: true,
+    price: price !== null ? price : (Number.isFinite(Number(updated.price)) ? Number(updated.price) : null),
+    shortUrl: safe(updated.short_url || updated.url || "", 500)
+  };
+}
+
 async function publishGumroadDraft(request, env, user, draftId) {
   if (request.headers.get("x-publish-confirmed") !== "true") return json({ error: "EXPLICIT_PUBLISH_CONFIRMATION_REQUIRED" }, 400);
   const draft = await env.DB.prepare("SELECT * FROM user_gumroad_drafts WHERE id=? AND user_id=?").bind(draftId, user.id).first();
