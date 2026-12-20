@@ -492,6 +492,31 @@ class AgentApiClient(private val store: AgentConnectionStore) {
 
     fun gumroadDrafts(): JSONObject = request("/v2/publishing/gumroad/drafts", "GET", null, true)
 
+    fun gumroadProducts(): JSONObject = request("/v2/publishing/gumroad/products", "GET", null, true)
+
+    fun optimizeGumroadProduct(productId: String): JSONObject {
+        val encodedId = java.net.URLEncoder.encode(productId, "UTF-8").replace("+", "%20")
+        return request("/v2/product-optimizer/products/$encodedId/analyze", "POST", JSONObject(), true)
+    }
+
+    fun applyGumroadProductOptimization(productId: String, optimization: JSONObject, applyPrice: Boolean): JSONObject {
+        val encodedId = java.net.URLEncoder.encode(productId, "UTF-8").replace("+", "%20")
+        val body = JSONObject()
+            .put("title", optimization.optString("title"))
+            .put("description", optimization.optString("description"))
+            .put("applyPrice", applyPrice)
+        if (applyPrice && !optimization.isNull("suggestedPriceMinor")) {
+            body.put("suggestedPriceMinor", optimization.optLong("suggestedPriceMinor"))
+        }
+        return request(
+            "/v2/product-optimizer/products/$encodedId/apply",
+            "PUT",
+            body,
+            true,
+            mapOf("X-Product-Update-Confirmed" to "true")
+        )
+    }
+
     fun recordProductExportVerification(jobId: String, file: java.io.File): JSONObject {
         require(file.isFile && file.length() in 300..(50L * 1024L * 1024L)) { "PRODUCT_FILE_SIZE_INVALID" }
         val connection = (URL(store.endpoint() + "/v2/jobs/$jobId/export-verification").openConnection() as HttpURLConnection).apply {
