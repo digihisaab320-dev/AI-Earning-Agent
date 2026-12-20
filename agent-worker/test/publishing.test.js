@@ -1315,7 +1315,7 @@ test("YouTube expired resumable session is server-verified before account-scoped
     USER_CREDENTIALS_ENCRYPTION_KEY: Buffer.from(keyBytes).toString("base64"),
     DB: { prepare(sql) { return { bind(...args) { return {
       first: async () => sql.includes("FROM user_publish_jobs WHERE id=? AND user_id=?") ? {
-        id: "publish-A", status: "uploading",
+        id: "publish-A", source_job_id: "job-long", status: "uploading",
         request_metadata_json: JSON.stringify({ bytes: 1024 }),
         result_metadata_json: JSON.stringify({ uploadUrlCiphertext: encryptedUrl })
       } : null,
