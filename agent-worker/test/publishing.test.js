@@ -807,3 +807,93 @@ test("YouTube resumable upload completion verifies the uploaded video with the o
     assert.equal(statements.some(x => x.values.includes("youtube_video_published")), true);
   } finally { globalThis.fetch = originalFetch; }
 });
+
+
+test("publishing analytics returns per-account basic YouTube stats and clearly excludes retention metrics", async () => {
+  const keyBytes = new Uint8Array(32).fill(9);
+  const key = await crypto.subtle.importKey("raw", keyBytes, "AES-GCM", false, ["encrypt"]);
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const cipher = new Uint8Array(await crypto.subtle.encrypt(
+    { name: "AES-GCM", iv }, key, new TextEncoder().encode("youtube-private-access-token")
+  ));
+  const tokenCiphertext = Buffer.from(iv).toString("base64") + "." + Buffer.from(cipher).toString("base64");
+  const requestedUsers = [];
+  const env = {
+    USER_CREDENTIALS_ENCRYPTION_KEY: Buffer.from(keyBytes).toString("base64"),
+    DB: { prepare(sql) {
+      return { bind(...args) {
+        if (sql.includes("FROM user_publish_jobs published")) {
+          requestedUsers.push(args[0]);
+          return { all: async () => ({ results: [
+            { videoId: "video-123456", videoUrl: "https://www.youtube.com/watch?v=video-123456", title: "Useful short", studio: "shorts", publishedAt: "2026-12-19T00:00:00Z" }
+          ] }) };
+        }
+        if (sql.includes("SELECT access_token_ciphertext,refresh_token_ciphertext,token_expires_at,connection_status")) {
+          requestedUsers.push(args[0]);
+          return { first: async () => ({ access_token_ciphertext: tokenCiphertext, refresh_token_ciphertext: null,
+            token_expires_at: new Date(Date.now() + 3600000).toISOString(), connection_status: "active" }) };
+        }
+        if (sql.includes("SELECT external_account_id,account_label,connection_status,metadata_json")) {
+          requestedUsers.push(args[0]);
+          return { first: async () => null };
+        }
+        throw new Error("Unexpected SQL in analytics test: " + sql);
+      } };
+    } }
+  };
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    assert.match(String(url), /^https:\/\/www\.googleapis\.com\/youtube\/v3\/videos\?/);
+    assert.equal(init.headers.authorization, "Bearer youtube-private-access-token");
+    return new Response(JSON.stringify({ items: [{
+      id: "video-123456",
+      snippet: { title: "Useful short", publishedAt: "2026-12-19T00:00:00Z" },
+      statistics: { viewCount: "1200", likeCount: "44", commentCount: "7" },
+      contentDetails: { duration: "PT31S" }
+    }] }), { status: 200, headers: { "content-type": "application/json" } });
+  };
+  try {
+    const response = await routePublishing(
+      new Request("https://agent.example/v2/publishing/analytics"),
+      env, new URL("https://agent.example/v2/publishing/analytics"), { id: "user-B" }
+    );
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.equal(body.youtube.status, "available");
+    assert.equal(body.youtube.videos[0].views, 1200);
+    assert.equal(body.youtube.videos[0].likes, 44);
+    assert.equal(body.youtube.videos[0].comments, 7);
+    assert.equal(body.youtube.retentionMetricsAvailable, false);
+    assert.match(body.youtube.note, /Audience retention/);
+    assert.equal(body.gumroad.status, "not_connected");
+    assert.ok(requestedUsers.every(id => id === "user-B"));
+    assert.equal(JSON.stringify(body).includes("youtube-private-access-token"), false);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("publishing analytics reports no videos without querying YouTube", async () => {
+  let videoQueryCount = 0;
+  const env = { DB: { prepare(sql) {
+    return { bind() { 
+      if (sql.includes("FROM user_publish_jobs published")) return { all: async () => ({ results: [] }) };
+      if (sql.includes("SELECT external_account_id,account_label,connection_status,metadata_json")) return { first: async () => null };
+      throw new Error("Unexpected SQL in empty analytics test");
+    } };
+  } } };
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => { videoQueryCount++; throw new Error("Should not call YouTube"); };
+  try {
+    const response = await routePublishing(
+      new Request("https://agent.example/v2/publishing/analytics"),
+      env, new URL("https://agent.example/v2/publishing/analytics"), { id: "user-A" }
+    );
+    const body = await response.json();
+    assert.equal(response.status, 200);
+    assert.equal(body.youtube.status, "no_published_videos");
+    assert.equal(videoQueryCount, 0);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
