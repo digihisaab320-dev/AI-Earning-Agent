@@ -635,6 +635,19 @@ async function completeYouTubeResumableUpload(request, env, user) {
     });
   }
   if (publish.status !== "uploading") return json({ error: "PUBLISH_JOB_NOT_UPLOADING" }, 409);
+  // Completion verification is also an external side effect boundary. Claim it
+  // atomically so duplicate client retries cannot both verify and write audit rows.
+  // A stale claim can be recovered after five minutes if the Worker was interrupted.
+  const verificationStartedAt = new Date().toISOString();
+  const staleVerificationBefore = new Date(Date.now() - 5 * 60 * 1000).toISOString();
+  const verificationClaim = await env.DB.prepare(
+    "UPDATE user_publish_jobs SET error_code='YOUTUBE_COMPLETION_VERIFYING',updated_at=? " +
+    "WHERE id=? AND user_id=? AND platform='youtube' AND status='uploading' " +
+    "AND (COALESCE(error_code,'')!='YOUTUBE_COMPLETION_VERIFYING' OR updated_at<?)"
+  ).bind(verificationStartedAt, publishId, user.id, staleVerificationBefore).run();
+  if (Number(verificationClaim?.meta?.changes || 0) === 0) {
+    return json({ error: "YOUTUBE_COMPLETION_ALREADY_IN_PROGRESS" }, 409);
+  }
   try {
     const accessToken = await freshYouTubeAccessToken(env, user.id);
     const check = await fetch("https://www.googleapis.com/youtube/v3/videos?part=snippet,status&id=" + encodeURIComponent(videoId), {
@@ -649,14 +662,14 @@ async function completeYouTubeResumableUpload(request, env, user) {
     const privacy = video.status?.privacyStatus || metadata.privacyStatus || "private";
     const videoUrl = "https://www.youtube.com/watch?v=" + encodeURIComponent(videoId);
     const timestamp = new Date().toISOString();
-    await env.DB.prepare("UPDATE user_publish_jobs SET status='published',external_item_id=?,external_url=?,result_metadata_json=?,completed_at=?,updated_at=? WHERE id=? AND user_id=? AND status='uploading'")
+    await env.DB.prepare("UPDATE user_publish_jobs SET status='published',external_item_id=?,external_url=?,result_metadata_json=?,error_code=NULL,completed_at=?,updated_at=? WHERE id=? AND user_id=? AND status='uploading' AND error_code='YOUTUBE_COMPLETION_VERIFYING'")
       .bind(videoId, videoUrl, JSON.stringify({ privacyStatus: privacy }), timestamp, timestamp, publishId, user.id).run();
     await env.DB.prepare("INSERT INTO user_audit_log(user_id,job_id,event,detail_json,created_at) VALUES(?,?,?,?,?)")
       .bind(user.id, publish.source_job_id, "youtube_video_published", JSON.stringify({ videoId, privacyStatus: privacy }), timestamp).run();
     return json({ ok: true, videoId, videoUrl, privacyStatus: privacy });
   } catch (error) {
     const code = safe(error?.message || "YOUTUBE_UPLOAD_CONFIRMATION_FAILED", 120);
-    await env.DB.prepare("UPDATE user_publish_jobs SET error_code=?,updated_at=? WHERE id=? AND user_id=? AND status='uploading'")
+    await env.DB.prepare("UPDATE user_publish_jobs SET error_code=?,updated_at=? WHERE id=? AND user_id=? AND status='uploading' AND error_code='YOUTUBE_COMPLETION_VERIFYING'")
       .bind(code, new Date().toISOString(), publishId, user.id).run();
     return json({ error: code }, 502);
   }
