@@ -29,7 +29,7 @@ export function buildProductOptimizationPrompt(product) {
     "Return valid JSON only. Do not invent features, deliverables, customer results, sales, reviews, demand, competitor facts, statistics, citations, or file contents.",
     "Optimize the existing Gumroad listing using only the supplied product metadata. Preserve the product's actual scope. If information is missing, say it is missing and do not fill it with guesses.",
     "The downloadable file bytes and contents are NOT supplied. Never claim to have inspected the ZIP, spreadsheet formulas, workbook usability, instructions, or actual preview images. Set fileAudit.status to 'not_inspected' and explain that a local product-file audit is still required.",
-    "Create a clearer title (max 100 characters), persuasive but factual description (max 4500 characters), 5-10 specific tag suggestions, buyer-facing contents/benefits preview, and a small organic marketing kit.",
+    "Create a clearer title (max 100 characters), persuasive but factual description (max 4500 characters), 5-10 specific tag suggestions, each 2-20 characters, buyer-facing contents/benefits preview, and a small organic marketing kit.",
     "Marketing kit: 3 Pinterest pin concepts with titles/descriptions, 2 Instagram post captions, and 1 LinkedIn post only if the product audience fits LinkedIn. Do not suggest spam, fake reviews, paid ads, or unrelated audiences.",
     "Price is only a recommendation. Do not imply guaranteed sales. Return suggestedPriceMinor as null unless the supplied product data and stated scope justify a cautious range; explain uncertainty.",
     "JSON schema: {title,description,tags:[...],changes:[...],buyerPreview:{whoItsFor,whatIsIncluded,howToUse,limitations},suggestedPriceMinor:number|null,priceRationale,marketingKit:{pinterest:[{title,description}],instagram:[...],linkedin:string},fileAudit:{status,reason},limitations:[...]}",
@@ -41,7 +41,7 @@ export function validateProductOptimization(value) {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("PRODUCT_OPTIMIZATION_INVALID");
   const title = clean(value.title, 100);
   const description = clean(value.description, 4500);
-  const tags = Array.isArray(value.tags) ? [...new Set(value.tags.map(tag => clean(tag, 40).toLowerCase()).filter(Boolean))].slice(0, 10) : [];
+  const tags = Array.isArray(value.tags) ? [...new Set(value.tags.map(tag => clean(tag, 20).toLowerCase()).filter(tag => tag.length >= 2))].slice(0, 10) : [];
   const changes = Array.isArray(value.changes) ? value.changes.map(item => clean(item, 240)).filter(Boolean).slice(0, 12) : [];
   const preview = value.buyerPreview && typeof value.buyerPreview === "object" ? value.buyerPreview : {};
   const buyerPreview = {
