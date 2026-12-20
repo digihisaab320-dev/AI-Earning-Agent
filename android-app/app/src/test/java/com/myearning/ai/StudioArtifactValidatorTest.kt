@@ -42,3 +42,23 @@ class StudioArtifactValidatorTest {
         assertEquals(710, StudioArtifactValidator.wordCount(chapter.body))
     }
 }
+
+
+    @Test fun rejectsDuplicateChapterTitlesAndRepeatedChapterBodies() {
+        val valid = listOf(
+            chapter.copy(title = "Chapter 1"),
+            chapter.copy(title = "Chapter 2", body = (1..710).joinToString(" ") { "different" }),
+            chapter.copy(title = "Chapter 3", body = (1..710).joinToString(" ") { "third" }),
+            chapter.copy(title = "Chapter 4", body = (1..710).joinToString(" ") { "fourth" })
+        )
+        fun validate(chapters: List<StudioArtifactValidator.Chapter>) =
+            StudioArtifactValidator.validateBook(
+                "Title", "Subtitle", "Audience", "Summary", "Positioning",
+                "This practical guide gives readers a clear framework, detailed examples, actionable steps, common mistakes to avoid, and a repeatable process they can use immediately. It explains the reasoning behind each step and includes enough context for beginners to apply the material with confidence.",
+                listOf("one", "two", "three"), listOf("manual verification"), chapters
+            )
+        assertThrows(IllegalArgumentException::class.java) { validate(valid.map { it.copy(title = "Repeated") }) }
+        assertThrows(IllegalArgumentException::class.java) {
+            validate(valid.mapIndexed { index, item -> if (index == 1) item.copy(body = valid[0].body) else item })
+        }
+    }
