@@ -862,6 +862,8 @@ async function publishYouTubeVideo(request, env, user) {
     claimed = Number(insertClaim?.meta?.changes || 0) > 0;
   }
   if (!claimed) return json({ error: "PUBLISH_ALREADY_IN_PROGRESS" }, 409);
+  let externalVideoId = null;
+  let publicationPersisted = false;
   try {
     const accessToken = await freshYouTubeAccessToken(env, user.id);
     const metadata = {
@@ -891,15 +893,30 @@ async function publishYouTubeVideo(request, env, user) {
     const result = await uploaded.json();
     const videoId = safe(result.id, 80);
     if (!videoId) throw new Error("YOUTUBE_UPLOAD_RESULT_INVALID");
+    externalVideoId = videoId;
     const videoUrl = "https://www.youtube.com/watch?v=" + encodeURIComponent(videoId);
-    await env.DB.prepare("UPDATE user_publish_jobs SET status='published',external_item_id=?,external_url=?,result_metadata_json=?,completed_at=?,updated_at=? WHERE id=? AND user_id=?")
+    const finalized = await env.DB.prepare("UPDATE user_publish_jobs SET status='published',external_item_id=?,external_url=?,result_metadata_json=?,completed_at=?,updated_at=? WHERE id=? AND user_id=? AND platform='youtube' AND status='uploading'")
       .bind(videoId, videoUrl, JSON.stringify({ privacyStatus: privacy }), new Date().toISOString(), new Date().toISOString(), publishId, user.id).run();
+    if (Number(finalized?.meta?.changes || 0) === 0) throw new Error("YOUTUBE_PUBLISH_CLAIM_LOST");
+    publicationPersisted = true;
     await env.DB.prepare("INSERT INTO user_audit_log(user_id,job_id,event,detail_json,created_at) VALUES(?,?,?,?,?)")
       .bind(user.id, jobId, "youtube_video_published", JSON.stringify({ videoId, privacyStatus: privacy }), new Date().toISOString()).run();
     return json({ ok: true, videoId, videoUrl, privacyStatus: privacy });
   } catch (error) {
     const code = safe(error?.message || "YOUTUBE_PUBLISH_FAILED", 120);
-    await env.DB.prepare("UPDATE user_publish_jobs SET status='failed',error_code=?,updated_at=? WHERE id=? AND user_id=?")
+    if (externalVideoId && publicationPersisted) {
+      // The video is durably recorded as published. A secondary audit-write failure
+      // must never downgrade it to failed and permit a duplicate upload on retry.
+      return json({ ok: true, videoId: externalVideoId,
+        videoUrl: "https://www.youtube.com/watch?v=" + encodeURIComponent(externalVideoId),
+        privacyStatus: privacy, auditWarning: "PUBLISH_AUDIT_PENDING" });
+    }
+    if (externalVideoId) {
+      // YouTube confirmed the upload but persistence did not. Keep the atomic claim
+      // in uploading state so a retry cannot create a second copy of the video.
+      return json({ error: "YOUTUBE_PUBLISH_RESULT_PERSISTENCE_PENDING", videoId: externalVideoId }, 502);
+    }
+    await env.DB.prepare("UPDATE user_publish_jobs SET status='failed',error_code=?,updated_at=? WHERE id=? AND user_id=? AND platform='youtube' AND status='uploading'")
       .bind(code, new Date().toISOString(), publishId, user.id).run();
     return json({ error: code }, 502);
   }
