@@ -587,6 +587,8 @@ class AgentApiClient(private val store: AgentConnectionStore) {
         if (!file.isFile) throw IllegalStateException("VIDEO_PATH_NOT_FILE")
         val totalBytes = file.length()
         if (totalBytes <= 0L) throw IllegalStateException("VIDEO_FILE_EMPTY")
+        // Keep the existing, already-working Shorts/small-video upload path unchanged.
+        if (totalBytes <= 95L * 1024L * 1024L) return uploadYouTubeVideoLegacy(jobId, file, title, description, tags, privacy)
         // YouTube supports large resumable uploads. Each media request stays small and
         // uses a 256 KiB-aligned chunk size, avoiding Cloudflare's request-body limit.
         val chunkBytes = 8L * 1024L * 1024L
@@ -663,6 +665,34 @@ class AgentApiClient(private val store: AgentConnectionStore) {
             mapOf("X-Publish-Confirmed" to "true"))
     }
 
+    private fun uploadYouTubeVideoLegacy(jobId: String, file: java.io.File, title: String, description: String, tags: List<String>, privacy: String): JSONObject {
+        val connection = (URL(store.endpoint() + "/v2/publishing/youtube/publish").openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = 30000
+            readTimeout = 300000
+            doOutput = true
+            setFixedLengthStreamingMode(file.length())
+            setRequestProperty("Accept", "application/json")
+            setRequestProperty("Content-Type", "video/mp4")
+            setRequestProperty("Authorization", "Bearer ${store.token()}")
+            setRequestProperty("X-Source-Job-Id", jobId)
+            setRequestProperty("X-Publish-Confirmed", "true")
+            setRequestProperty("X-Video-Title", java.net.URLEncoder.encode(title.take(100), "UTF-8"))
+            setRequestProperty("X-Video-Description", java.net.URLEncoder.encode(description.take(4500), "UTF-8"))
+            setRequestProperty("X-Video-Tags", java.net.URLEncoder.encode(org.json.JSONArray(tags).toString(), "UTF-8"))
+            setRequestProperty("X-Video-Privacy", privacy)
+        }
+        try {
+            connection.outputStream.use { output -> file.inputStream().use { input -> input.copyTo(output) } }
+            val code = connection.responseCode
+            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+            val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            val parsed = try { JSONObject(body) } catch (_: Exception) { JSONObject().put("error", "INVALID_SERVER_RESPONSE") }
+            if (code !in 200..299) throw IllegalStateException(parsed.optString("error", "YouTube upload failed (HTTP $code)."))
+            return parsed
+        } finally { connection.disconnect() }
+    }
+
     private fun sendYouTubeChunk(uploadUrl: String, chunk: ByteArray, start: Long, total: Long): Triple<Int, String, String> {
         val end = start + chunk.size - 1
         val connection = (URL(uploadUrl).openConnection() as HttpURLConnection).apply {
@@ -690,7 +720,6 @@ class AgentApiClient(private val store: AgentConnectionStore) {
             readTimeout = 60000
             doOutput = true
             setFixedLengthStreamingMode(0)
-            setRequestProperty("Content-Length", "0")
             setRequestProperty("Content-Range", "bytes */$total")
         }
         try {
