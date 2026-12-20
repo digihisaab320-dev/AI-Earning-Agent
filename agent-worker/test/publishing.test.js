@@ -901,6 +901,11 @@ test("YouTube resumable upload start creates an approved per-user session withou
     assert.equal(requests.length, 1);
     assert.equal(requests[0].init.headers["x-upload-content-length"], "267600000");
     assert.equal(statements.some(x => x.sql.includes("INSERT OR IGNORE INTO user_publish_jobs")), true);
+    const savedSession = statements.find(x => x.sql.includes("UPDATE user_publish_jobs SET result_metadata_json"));
+    assert.ok(savedSession);
+    const savedMetadata = JSON.parse(savedSession.values[0]);
+    assert.ok(savedMetadata.uploadUrlCiphertext);
+    assert.equal(savedMetadata.uploadUrlCiphertext.includes("session-1"), false);
   } finally { globalThis.fetch = originalFetch; }
 });
 
@@ -1292,5 +1297,42 @@ test("YouTube resumable upload start returns the encrypted server session for th
     assert.equal(body.uploadUrl, uploadUrl);
     assert.equal(lookups.every(x => x.values.includes("user-A")), true);
     assert.equal(externalCalls, 0);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+
+test("YouTube resumable upload start records a controlled failure when OAuth is unavailable", async () => {
+  const writes = [];
+  const env = {
+    DB: { prepare(sql) {
+      return { bind(...values) {
+        return {
+          first: async () => {
+            if (sql.includes("FROM user_jobs WHERE id=? AND user_id=?")) return {
+              id: "job-long", title: "Approved long video", summary: "Summary", status: "ready_for_review",
+              review_decision: "approved", reviewed_at: "2026-12-20T00:00:00Z"
+            };
+            if (sql.includes("FROM user_publish_jobs WHERE user_id=? AND source_job_id=? AND platform='youtube'")) return null;
+            return null;
+          },
+          run: async () => { writes.push({ sql, values }); return { meta: { changes: 1 } }; }
+        };
+      } };
+    } }
+  };
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => { throw new Error("OAuth should not be called without a connection"); };
+  try {
+    const response = await routePublishing(new Request("https://agent.example/v2/publishing/youtube/upload/start", {
+      method: "POST", headers: { "content-type": "application/json", "x-publish-confirmed": "true" },
+      body: JSON.stringify({ sourceJobId: "job-long", title: "Approved long video", description: "Approved description",
+        privacy: "private", sizeBytes: 267600000 })
+    }), env, new URL("https://agent.example/v2/publishing/youtube/upload/start"), { id: "user-A" });
+    assert.equal(response.status, 502);
+    assert.deepEqual(await response.json(), { error: "YOUTUBE_NOT_CONNECTED" });
+    const failedUpdate = writes.find(x => x.sql.includes("SET status='failed',error_code=?"));
+    assert.ok(failedUpdate);
+    assert.equal(failedUpdate.values.length, 4);
+    assert.equal(failedUpdate.values[2], "publishId" === "never" ? "" : failedUpdate.values[2]);
   } finally { globalThis.fetch = originalFetch; }
 });
