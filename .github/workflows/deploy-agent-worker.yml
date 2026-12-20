@@ -31,14 +31,12 @@ jobs:
           CF_D1_ID: ${{ secrets.CLOUDFLARE_D1_DATABASE_ID }}
         run: |
           if [ -z "$CF_API_TOKEN" ] || [ -z "$CF_ACCOUNT_ID" ] || [ -z "$CF_D1_ID" ]; then
-            echo "ready=false" >> "$GITHUB_OUTPUT"
-            echo "Deployment skipped: Cloudflare GitHub secrets are not configured."
-          else
-            echo "ready=true" >> "$GITHUB_OUTPUT"
+            echo "Cloudflare deployment secrets are missing; refusing to report a skipped deployment as successful." >&2
+            exit 1
           fi
+          echo "ready=true" >> "$GITHUB_OUTPUT"
 
       - name: Apply D1 schema and deploy Worker
-        if: steps.credentials.outputs.ready == 'true'
         working-directory: agent-worker
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -64,12 +62,17 @@ jobs:
           npx --yes wrangler@4 d1 execute myearning-agent --remote --file=migrations/0014_sequential_studios_and_monthly_ebooks.sql
           npx --yes wrangler@4 d1 execute myearning-agent --remote --file=migrations/0015_gumroad_draft_account_identity.sql
           npx --yes wrangler@4 d1 execute myearning-agent --remote --file=migrations/0016_horde_image_generation.sql
-          # This migration adds columns, so guard it: this workflow replays the
-          # historical idempotent schema files on every manual deployment.
-          if ! npx --yes wrangler@4 d1 execute myearning-agent --remote --command "SELECT batch_user_id,batch_completed_count FROM shared_automation_state LIMIT 0" >/dev/null 2>&1; then
-            npx --yes wrangler@4 d1 execute myearning-agent --remote --file=migrations/0017_fair_account_batch_rotation.sql
+          # Check each added column independently so a partially applied migration
+          # can safely resume without attempting to add an existing column again.
+          if ! npx --yes wrangler@4 d1 execute myearning-agent --remote --command "SELECT batch_user_id FROM shared_automation_state LIMIT 0" >/dev/null 2>&1; then
+            npx --yes wrangler@4 d1 execute myearning-agent --remote --command "ALTER TABLE shared_automation_state ADD COLUMN batch_user_id TEXT"
           else
-            echo "Fair account batch migration already applied."
+            echo "batch_user_id already exists."
+          fi
+          if ! npx --yes wrangler@4 d1 execute myearning-agent --remote --command "SELECT batch_completed_count FROM shared_automation_state LIMIT 0" >/dev/null 2>&1; then
+            npx --yes wrangler@4 d1 execute myearning-agent --remote --command "ALTER TABLE shared_automation_state ADD COLUMN batch_completed_count INTEGER NOT NULL DEFAULT 0 CHECK (batch_completed_count BETWEEN 0 AND 3)"
+          else
+            echo "batch_completed_count already exists."
           fi
 
 
@@ -81,7 +84,6 @@ jobs:
           npx --yes wrangler@4 deploy --keep-vars
 
       - name: Verify deployed Worker health
-        if: steps.credentials.outputs.ready == 'true'
         env:
           WORKER_HEALTH_URL: https://myearning-ai-backend.digitalhisaab-app.workers.dev/health
         run: |
