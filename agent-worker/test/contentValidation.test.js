@@ -16,7 +16,7 @@ const photoBrief = (index) => [
   "Close-up documentary photograph of a glass recycling worker sorting clear bottles on a conveyor, bright industrial light, machinery visible behind.",
   "Documentary photograph of a student building a small robot at a classroom workbench, warm daylight, wires and tools arranged nearby.",
   "Wide documentary photograph of a mountain river flowing past a hydroelectric dam, misty morning light, forested slopes and water visible."
-][index % 12];
+][index % 12] + " Distinct editorial frame " + (index + 1) + ".";
 
 function shortDraft() {
   return {
@@ -258,19 +258,19 @@ test("long-form YouTube preferences use automatic duration and preserve Shorts d
 
 test("long-form YouTube drafts require a full narrated 16:9 scene plan, chapters and matching script", () => {
   const preferences = { videoMode: "long", durationSeconds: 30, longDurationMinutes: 7, categoryDescription: "Science explainers", language: "English" };
-  const sceneText = words(130);
+  const sceneText = words(73);
   const draft = {
     format: "youtube_long",
     title: "How the human brain learns",
     summary: "An automatically timed long-form explainer.",
     topic: "Learning and memory",
-    script: Array(10).fill(sceneText).join(" "),
+    script: Array(18).fill(sceneText).join(" "),
     description: "An educational video about learning and memory.",
     hashtags: ["#science", "#learning", "#education"],
     language: "English",
     thumbnailBrief: "A bright split-screen brain and book illustration.",
     chapters: Array.from({ length: 5 }, (_, i) => ({ title: "Chapter " + i, startSeconds: i * 60 })),
-    scenes: Array.from({ length: 10 }, (_, i) => ({
+    scenes: Array.from({ length: 18 }, (_, i) => ({
       seconds: 42, visualBrief: photoBrief(i), caption: "Chapter point " + i, voiceover: sceneText
     }))
   };
