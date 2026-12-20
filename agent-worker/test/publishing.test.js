@@ -1243,3 +1243,54 @@ test("YouTube resumable completion refuses duplicate verification when the atomi
     globalThis.fetch = originalFetch;
   }
 });
+
+
+test("YouTube resumable upload start returns the encrypted server session for the same approved account after restart", async () => {
+  const keyBytes = new Uint8Array(32).fill(9);
+  const key = await crypto.subtle.importKey("raw", keyBytes, "AES-GCM", false, ["encrypt"]);
+  const uploadUrl = "https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&upload_id=private-session";
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const cipher = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, new TextEncoder().encode(uploadUrl)));
+  const encryptedUrl = Buffer.from(iv).toString("base64") + "." + Buffer.from(cipher).toString("base64");
+  const lookups = [];
+  const env = {
+    USER_CREDENTIALS_ENCRYPTION_KEY: Buffer.from(keyBytes).toString("base64"),
+    DB: { prepare(sql) {
+      return { bind(...values) {
+        return {
+          first: async () => {
+            lookups.push({ sql, values });
+            if (sql.includes("FROM user_jobs WHERE id=? AND user_id=?")) return {
+              id: "job-long", title: "Approved long video", summary: "Summary", status: "ready_for_review",
+              review_decision: "approved", reviewed_at: "2026-12-20T00:00:00Z"
+            };
+            if (sql.includes("FROM user_publish_jobs WHERE user_id=? AND source_job_id=? AND platform='youtube'")) return {
+              id: "publish-A", status: "uploading",
+              request_metadata_json: JSON.stringify({ bytes: 267600000 }),
+              result_metadata_json: JSON.stringify({ uploadUrlCiphertext: encryptedUrl, totalBytes: 267600000 })
+            };
+            return null;
+          },
+          run: async () => ({ meta: { changes: 0 } })
+        };
+      } };
+    } }
+  };
+  const originalFetch = globalThis.fetch;
+  let externalCalls = 0;
+  globalThis.fetch = async () => { externalCalls++; throw new Error("must reuse the existing resumable session"); };
+  try {
+    const response = await routePublishing(new Request("https://agent.example/v2/publishing/youtube/upload/start", {
+      method: "POST", headers: { "content-type": "application/json", "x-publish-confirmed": "true" },
+      body: JSON.stringify({ sourceJobId: "job-long", title: "Approved long video", description: "Approved description",
+        privacy: "private", sizeBytes: 267600000 })
+    }), env, new URL("https://agent.example/v2/publishing/youtube/upload/start"), { id: "user-A" });
+    const body = await response.json();
+    assert.equal(response.status, 200);
+    assert.equal(body.resumed, true);
+    assert.equal(body.publishId, "publish-A");
+    assert.equal(body.uploadUrl, uploadUrl);
+    assert.equal(lookups.every(x => x.values.includes("user-A")), true);
+    assert.equal(externalCalls, 0);
+  } finally { globalThis.fetch = originalFetch; }
+});
