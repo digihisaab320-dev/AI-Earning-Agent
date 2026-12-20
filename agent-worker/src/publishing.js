@@ -559,10 +559,32 @@ async function startYouTubeResumableUpload(request, env, user) {
     return json({ error: "CONTENT_APPROVAL_REQUIRED" }, 409);
   }
   const existing = await env.DB.prepare(
-    "SELECT id,status,external_item_id,external_url FROM user_publish_jobs WHERE user_id=? AND source_job_id=? AND platform='youtube'"
+    "SELECT id,status,external_item_id,external_url,request_metadata_json,result_metadata_json,error_code FROM user_publish_jobs WHERE user_id=? AND source_job_id=? AND platform='youtube'"
   ).bind(user.id, jobId).first();
   if (existing?.status === "published") {
     return json({ ok: true, alreadyPublished: true, videoId: existing.external_item_id, videoUrl: existing.external_url });
+  }
+  if (existing?.status === "uploading") {
+    if (String(existing.error_code || "").startsWith("YOUTUBE_COMPLETION_VERIFYING:")) {
+      return json({ error: "YOUTUBE_COMPLETION_ALREADY_IN_PROGRESS" }, 409);
+    }
+    let prior = {};
+    try { prior = JSON.parse(existing.result_metadata_json || "{}"); } catch {}
+    if (prior.uploadUrlCiphertext) {
+      const uploadUrl = await decrypt(env, prior.uploadUrlCiphertext);
+      let uploadHost = "";
+      try { uploadHost = new URL(uploadUrl).hostname; } catch {}
+      const previousRequest = (() => { try { return JSON.parse(existing.request_metadata_json || "{}"); } catch { return {}; } })();
+      if (!["youtube.googleapis.com", "www.googleapis.com"].includes(uploadHost) ||
+          Number(previousRequest.bytes) !== totalBytes) {
+        return json({ error: "YOUTUBE_UPLOAD_SESSION_MISMATCH" }, 409);
+      }
+      return json({
+        ok: true, resumed: true, publishId: existing.id, uploadUrl,
+        chunkBytes: 8 * 1024 * 1024, totalBytes
+      });
+    }
+    return json({ error: "PUBLISH_ALREADY_IN_PROGRESS" }, 409);
   }
   const timestamp = new Date().toISOString();
   const publishId = existing?.id || crypto.randomUUID();
@@ -603,6 +625,17 @@ async function startYouTubeResumableUpload(request, env, user) {
     if (!init.ok || !uploadUrl || !["youtube.googleapis.com", "www.googleapis.com"].includes(uploadHost)) {
       throw new Error("YOUTUBE_UPLOAD_SESSION_FAILED");
     }
+    const sessionMetadata = JSON.stringify({
+      uploadUrlCiphertext: await encrypt(env, uploadUrl),
+      sessionCreatedAt: new Date().toISOString(),
+      totalBytes
+    });
+    const savedSession = await env.DB.prepare(
+      "UPDATE user_publish_jobs SET result_metadata_json=?,updated_at=? " +
+      "WHERE id=? AND user_id=? AND platform='youtube' AND status='uploading' " +
+      "AND (COALESCE(error_code,'') NOT LIKE 'YOUTUBE_COMPLETION_VERIFYING:%')"
+    ).bind(sessionMetadata, new Date().toISOString(), publishId, user.id).run();
+    if (Number(savedSession?.meta?.changes || 0) === 0) throw new Error("YOUTUBE_UPLOAD_SESSION_SAVE_FAILED");
     return json({ ok: true, publishId, uploadUrl, chunkBytes: 8 * 1024 * 1024, totalBytes });
   } catch (error) {
     const code = safe(error?.message || "YOUTUBE_UPLOAD_SESSION_FAILED", 120);
