@@ -510,6 +510,35 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
                                 Text((if (passed) "✓ " else "⚠ ") + check.optString("check") + ": " + detail, style = MaterialTheme.typography.bodySmall)
                             }
                         }
+                        val storyOutput = job.artifact?.optJSONObject("output")
+                        val storyQuality = storyOutput?.optJSONObject("storyQuality")
+                        if (studioKey == "shorts" && storyQuality != null && storyQuality.optBoolean("applicable")) {
+                            Text("Story quality review", fontWeight = FontWeight.SemiBold)
+                            Text("Story type: " + storyQuality.optString("storyType", storyOutput.optString("storyType", "not declared")) +
+                                " • " + (if (storyQuality.optBoolean("passed")) "Automated checks passed" else "Automated checks failed"),
+                                style = MaterialTheme.typography.bodySmall)
+                            val editorialLabel = storyOutput.optString("editorialLabel")
+                            if (editorialLabel.isNotBlank()) Text("Viewer-facing label: $editorialLabel", style = MaterialTheme.typography.bodySmall)
+                            val storyChecks = storyQuality.optJSONArray("checks") ?: JSONArray()
+                            for (index in 0 until storyChecks.length()) {
+                                val check = storyChecks.optJSONObject(index) ?: continue
+                                Text((if (check.optBoolean("passed")) "✓ " else "⚠ ") +
+                                    check.optString("id") + ": " + check.optString("detail"),
+                                    style = MaterialTheme.typography.bodySmall)
+                            }
+                            val limitations = storyOutput.optJSONArray("limitations") ?: JSONArray()
+                            for (index in 0 until limitations.length()) {
+                                val note = limitations.optString(index)
+                                if (note.isNotBlank()) Text("Disclosure: $note", style = MaterialTheme.typography.bodySmall)
+                            }
+                            if (storyQuality.optString("storyType") == "factual") {
+                                Text("Human fact-check required: automated source matching is not proof that the incident or every claim is true. Review the sources before approval or publishing.",
+                                    color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                            } else {
+                                Text("Check the visible fictional/inspired label and story meaning before approval.",
+                                    style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
                         if (studioKey == "product" && job.status == "ready_for_review" && job.reviewDecision == "approved" && preparedFiles[job.id] != null) {
                             val existingDraft = gumroadDrafts[job.id]
                             if (!gumroadConnected) {
