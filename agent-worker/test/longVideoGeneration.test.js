@@ -37,7 +37,7 @@ function makeDraft(sceneCount = 18, wordCount = 1300) {
 test("long video uses one fixed word target and internal 420-second scene baseline", () => {
   assert.deepEqual(longVideoScriptWordBounds(5), { min: 1200, max: 1400, target: 1300 });
   assert.deepEqual(longVideoScriptWordBounds(10), { min: 1200, max: 1400, target: 1300 });
-  for (const sceneCount of [8, 10, 12, 18]) {
+  for (const sceneCount of [18]) {
     const result = normalizeLongVideoOutput(makeDraft(sceneCount), 7);
     assert.equal(result.format, "youtube_long");
     assert.equal(result.scenes.length, sceneCount);
@@ -48,6 +48,12 @@ test("long video uses one fixed word target and internal 420-second scene baseli
     const words = result.script.trim().split(/\s+/).filter(Boolean).length;
     assert.ok(words >= 1200 && words <= 1400);
     assert.ok(result.hashtags.length >= 3);
+  }
+});
+
+test("new long videos require exactly 18 scenes", () => {
+  for (const sceneCount of [8, 10, 12]) {
+    assert.throws(() => normalizeLongVideoOutput(makeDraft(sceneCount), 7), /scene_count_.*_expected_exactly_18/);
   }
 });
 
