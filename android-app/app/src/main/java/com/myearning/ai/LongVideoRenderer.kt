@@ -237,7 +237,7 @@ class LongVideoRenderer(context: Context, private val api: AgentApiClient) {
                     .setAudioMimeType(MimeTypes.AUDIO_AAC)
                     .setEncoderFactory(
                         DefaultEncoderFactory.Builder(app)
-                            .setRequestedVideoEncoderSettings(VideoEncoderSettings.Builder().setBitrate(800_000).build())
+                            .setRequestedVideoEncoderSettings(VideoEncoderSettings.Builder().setBitrate(600_000).build())
                             .build()
                     )
                     .addListener(object : Transformer.Listener {
