@@ -41,7 +41,7 @@ function bookDraft() {
     positioning: "A practical beginner-friendly guide with actionable exercises.",
     description: "This practical guide gives readers a clear framework, detailed examples, actionable steps, common mistakes to avoid, and a repeatable process they can use immediately. It explains the reasoning behind each step and includes enough context for beginners to apply the material with confidence.",
     keywords: ["learning", "practical guide", "skills"],
-    chapters: Array.from({ length: 4 }, (_, i) => ({ title: "Chapter " + i, body: words(700) })),
+    chapters: Array.from({ length: 4 }, (_, i) => ({ title: "Chapter " + i, body: words(700) + " section" + i })),
     sourceNotes: ["Verify references manually before publication."]
   };
 }
@@ -86,8 +86,13 @@ test("rejects repeated or generic icon-style scene visuals", () => {
   generic.scenes[1].visualBrief = "A simple vector icon on a soft gradient background with a generic symbol and no real photographic subject.";
   assert.throws(() => validateOutput("shorts", generic), /SHORTS_OUTPUT_INCOMPLETE_OR_INVALID_DURATION/);
   const nonEnglish = shortDraft();
-  nonEnglish.scenes[2].visualBrief = "एक किसान सुबह खेत में मिट्टी की जाँच कर रहा है और पीछे हरे पौधे दिखाई दे रहे हैं।";
-  assert.throws(() => validateOutput("shorts", nonEnglish), /SHORTS_OUTPUT_INCOMPLETE_OR_INVALID_DURATION/);
+  nonEnglish.scenes[2].visualBrief = "एक किसान सुबह खेत में मिट्टी की जाँच कर रहा है और पीछे हरे पौधे दिखाई दे रहे हैं। किसान मिट्टी का नमूना लेकर फसल की स्थिति ध्यान से जाँचता है।";
+  assert.equal(validateOutput("shorts", nonEnglish).title, "A useful science fact");
+  const duplicateNonEnglish = shortDraft();
+  duplicateNonEnglish.scenes[2].visualBrief = duplicateNonEnglish.scenes[1].visualBrief.replace("solar panels", "सौर पैनल");
+  duplicateNonEnglish.scenes[3].visualBrief = "एक किसान सुबह खेत में मिट्टी की जाँच कर रहा है और पीछे हरे पौधे दिखाई दे रहे हैं। किसान मिट्टी का नमूना लेकर फसल की स्थिति ध्यान से जाँचता है।";
+  duplicateNonEnglish.scenes[4].visualBrief = duplicateNonEnglish.scenes[3].visualBrief;
+  assert.throws(() => validateOutput("shorts", duplicateNonEnglish), /SHORTS_OUTPUT_INCOMPLETE_OR_INVALID_DURATION/);
 });
 
 test("Short render script is reconstructed from authoritative scene voiceovers", () => {
@@ -311,4 +316,14 @@ test("rejects ebooks with duplicate keywords or blank source notes", () => {
   const blankSources = bookDraft();
   blankSources.sourceNotes = ["   "];
   assert.throws(() => validateOutput("book", blankSources), /BOOK_OUTPUT_INCOMPLETE/);
+});
+
+
+test("rejects ebooks with repeated chapter titles or copied chapter bodies", () => {
+  const repeatedTitles = bookDraft();
+  repeatedTitles.chapters[1].title = repeatedTitles.chapters[0].title.toUpperCase();
+  assert.throws(() => validateOutput("book", repeatedTitles), /BOOK_OUTPUT_INCOMPLETE/);
+  const repeatedBodies = bookDraft();
+  repeatedBodies.chapters[2].body = repeatedBodies.chapters[0].body.replace(/\\s+/g, "  ");
+  assert.throws(() => validateOutput("book", repeatedBodies), /BOOK_OUTPUT_INCOMPLETE/);
 });

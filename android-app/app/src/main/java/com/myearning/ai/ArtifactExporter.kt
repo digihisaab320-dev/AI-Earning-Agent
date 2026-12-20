@@ -281,14 +281,13 @@ object ArtifactExporter {
                 val coverFile = File(dir, "${base}_cover.jpg")
                 writeProductCoverJpeg(coverFile, output)
                 require(coverFile.length() > 10000) { "Product listing cover export did not pass basic validation." }
-                addFile(zip, coverFile, "product/cover.jpg")
+                addStoredFile(zip, coverFile, "product/cover.jpg")
                 val files = output.optJSONArray("files") ?: error("Product files are missing.")
                 require(files.length() >= 2) { "Product package is incomplete." }
-                val usedNames = mutableSetOf<String>()
+                val exportNames = productExportFileNames((0 until files.length()).map { files.getJSONObject(it).optString("name") })
                 for (i in 0 until files.length()) {
                     val item = files.getJSONObject(i)
-                    val originalName = safeName(item.optString("name"))
-                    val name = if (usedNames.add(originalName)) originalName else "${i + 1}_$originalName"
+                    val name = exportNames[i]
                     val body = item.optString("content")
                     require(name.isNotBlank() && body.isNotBlank()) { "A product file is empty." }
                     addBytes(zip, "product/$name", body.toByteArray(Charsets.UTF_8))
@@ -601,6 +600,28 @@ object ArtifactExporter {
         }
     }
 
+    internal fun addStoredFile(zip: ZipOutputStream, file: File, entryName: String) {
+        val crc = CRC32()
+        file.inputStream().use { input ->
+            val buffer = ByteArray(8192)
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                crc.update(buffer, 0, count)
+            }
+        }
+        val size = file.length()
+        val entry = ZipEntry(entryName).apply {
+            method = ZipEntry.STORED
+            this.size = size
+            compressedSize = size
+            this.crc = crc.value
+        }
+        zip.putNextEntry(entry)
+        file.inputStream().use { it.copyTo(zip) }
+        zip.closeEntry()
+    }
+
     private fun addFile(zip: ZipOutputStream, file: File, entryName: String) {
         zip.putNextEntry(ZipEntry(entryName)); file.inputStream().use { it.copyTo(zip) }; zip.closeEntry()
     }
@@ -608,5 +629,19 @@ object ArtifactExporter {
         zip.putNextEntry(ZipEntry(name)); zip.write(bytes); zip.closeEntry()
     }
     private fun safeName(value: String): String = value.lowercase().replace(Regex("[^a-z0-9._-]+"), "_").trim('_').take(80).ifBlank { "deliverable" }
+
+    internal fun productExportFileNames(fileNames: List<String>): List<String> {
+        val used = mutableSetOf<String>()
+        return fileNames.mapIndexed { index, value ->
+            val base = safeName(value)
+            var candidate = base
+            var collision = 1
+            while (!used.add(candidate)) {
+                candidate = "${index + 1}_${collision}_$base"
+                collision++
+            }
+            candidate
+        }
+    }
     private fun xml(value: String): String = value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&apos;")
 }

@@ -24,6 +24,9 @@ test("optimizer prompt explicitly prevents false file-audit and sales claims", (
   const prompt = buildProductOptimizationPrompt({ id: "p", name: "Budget template", price: 499 });
   assert.match(prompt, /file bytes and contents are NOT supplied/i);
   assert.match(prompt, /Do not invent features, deliverables, customer results, sales/i);
+  assert.match(prompt, /Sales evidence handling/);
+  assert.match(prompt, /never infer conversion rate, traffic, buyer satisfaction/);
+  assert.match(prompt, /never guarantee that a listing change will increase sales/);
   assert.match(prompt, /suggestedPriceMinor/);
 });
 

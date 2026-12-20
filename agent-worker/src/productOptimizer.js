@@ -33,6 +33,8 @@ export function buildProductOptimizationPrompt(product) {
     "Marketing kit: 3 Pinterest pin concepts with titles/descriptions, 2 Instagram post captions, and 1 LinkedIn post only if the product audience fits LinkedIn. Do not suggest spam, fake reviews, paid ads, or unrelated audiences.",
     "Price is only a recommendation. Do not imply guaranteed sales. Return suggestedPriceMinor as null unless the supplied product data and stated scope justify a cautious range; explain uncertainty.",
     "JSON schema: {title,description,tags:[...],changes:[...],buyerPreview:{whoItsFor,whatIsIncluded,howToUse,limitations},suggestedPriceMinor:number|null,priceRationale,marketingKit:{pinterest:[{title,description}],instagram:[...],linkedin:string},fileAudit:{status,reason},limitations:[...]}",
+    "Sales evidence handling: salesCount and salesUsdCents, when present, are actual seller-account snapshot fields. You may describe these exact observed totals with an as-of caveat, but never infer conversion rate, traffic, buyer satisfaction, repeat purchases, or why sales happened. If null or absent, state that sales data is unavailable. Do not present a zero as proof of no demand unless the field is explicitly supplied as zero.",
+    "Use observed sales totals only to frame cautious next experiments (for example, improve clarity or test a more specific audience); never guarantee that a listing change will increase sales and never fabricate customer feedback.",
     "Existing listing data: " + JSON.stringify(safe)
   ].join("\n");
 }

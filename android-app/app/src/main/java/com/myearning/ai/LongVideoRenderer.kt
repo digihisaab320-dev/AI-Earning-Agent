@@ -52,7 +52,10 @@ class LongVideoRenderer(context: Context, private val api: AgentApiClient) {
                 return
             }
             video.delete()
-            val visualResponse = api.findSceneVisuals(data.map { it.optString("visualBrief") }, out.optJSONObject("characterBible")?.optString("description"))
+            val visualResponse = findSceneVisualsWithRetry(
+                data.map { it.optString("visualBrief") },
+                out.optJSONObject("characterBible")?.optString("description")
+            )
             val visualAssets = visualResponse.optJSONArray("assets") ?: JSONArray()
             require(visualResponse.optBoolean("ready") && visualAssets.length() == data.size) {
                 "Distinct licensed photo visuals could not be found for every Long Video scene. Video remains blocked instead of using generic icons or text cards."
@@ -99,6 +102,29 @@ class LongVideoRenderer(context: Context, private val api: AgentApiClient) {
                 images.forEach { it.delete() }; audio.forEach { it.delete() }; callback(null, e.message ?: "Narration validation failed.")
             }
         } catch (e: Exception) { callback(null, readablePreviewError(e, "Could not prepare long video.")) }
+    }
+
+
+    /** Retry one provider-wide image-search rate limit without regenerating or changing the approved scene plan. */
+    private fun findSceneVisualsWithRetry(briefs: List<String>, characterDescription: String?): JSONObject {
+        var attempt = 0
+        while (true) {
+            try {
+                return api.findSceneVisuals(briefs, characterDescription)
+            } catch (error: Exception) {
+                val raw = error.message.orEmpty()
+                val retryAfter = sceneVisualRetryDelaySeconds(raw)?.toLong()
+                    ?: throw error
+                if (attempt >= 1) throw error
+                attempt++
+                try {
+                    Thread.sleep(retryAfter * 1000L)
+                } catch (interrupted: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    throw IllegalStateException("Preview retry was cancelled. Your project is safe.", interrupted)
+                }
+            }
+        }
     }
 
     private fun readablePreviewError(error: Exception, fallback: String): String {

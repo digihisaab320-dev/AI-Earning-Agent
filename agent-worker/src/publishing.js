@@ -457,31 +457,41 @@ async function publishGumroadDraft(request, env, user, draftId) {
   const token = identity.accessToken;
   const timestamp = new Date().toISOString();
   const publishId = crypto.randomUUID();
-  await env.DB.prepare(
+  const insertClaim = await env.DB.prepare(
     "INSERT OR IGNORE INTO user_publish_jobs(id,user_id,source_job_id,platform,status,idempotency_key,content_approved_at,publish_confirmed_at,external_item_id,external_url,request_metadata_json,created_at,updated_at) " +
     "VALUES(?,?,?,'gumroad','uploading',?,?,?,?,?,?,?,?)"
   ).bind(publishId, user.id, draft.source_job_id, user.id + ':' + draft.source_job_id + ':gumroad',
     draft.created_at, timestamp, draft.external_product_id, draft.external_url,
     JSON.stringify({ productName: draft.product_name, priceMinor: draft.price_minor, currency: draft.currency }), timestamp, timestamp).run();
-  await env.DB.prepare(
-    "UPDATE user_publish_jobs SET status='uploading',error_code=NULL,publish_confirmed_at=?,updated_at=? " +
-    "WHERE user_id=? AND source_job_id=? AND platform='gumroad' AND status<>'published'"
-  ).bind(timestamp, timestamp, user.id, draft.source_job_id).run();
+  // Claim retries from failed/cancelled only with a conditional update. This closes
+  // the race where two Publish Now requests both pass the initial status read.
+  let claimed = Number(insertClaim?.meta?.changes || 0) > 0;
+  if (!claimed) {
+    const retryClaim = await env.DB.prepare(
+      "UPDATE user_publish_jobs SET status='uploading',error_code=NULL,publish_confirmed_at=?,updated_at=? " +
+      "WHERE user_id=? AND source_job_id=? AND platform='gumroad' AND status IN ('failed','cancelled')"
+    ).bind(timestamp, timestamp, user.id, draft.source_job_id).run();
+    claimed = Number(retryClaim?.meta?.changes || 0) > 0;
+  }
+  if (!claimed) return json({ error: "PUBLISH_ALREADY_IN_PROGRESS" }, 409);
   try {
     const enabled = await gumroadApi("/products/" + encodeURIComponent(draft.external_product_id) + "/enable", token, "PUT", null);
-    await env.DB.prepare("UPDATE user_gumroad_drafts SET status='published',publish_confirmed_at=?,updated_at=? WHERE id=? AND user_id=?")
-      .bind(timestamp, timestamp, draftId, user.id).run();
-    await env.DB.prepare(
+    const finalized = await env.DB.prepare(
       "UPDATE user_publish_jobs SET status='published',external_item_id=?,external_url=?,result_metadata_json=?,completed_at=?,updated_at=? " +
-      "WHERE user_id=? AND source_job_id=? AND platform='gumroad'"
+      "WHERE user_id=? AND source_job_id=? AND platform='gumroad' AND status='uploading'"
     ).bind(draft.external_product_id, draft.external_url, JSON.stringify({ success: enabled.success !== false }),
       timestamp, timestamp, user.id, draft.source_job_id).run();
+    if (Number(finalized?.meta?.changes || 0) === 0) {
+      return json({ error: "GUMROAD_PUBLISH_CLAIM_LOST" }, 409);
+    }
+    await env.DB.prepare("UPDATE user_gumroad_drafts SET status='published',publish_confirmed_at=?,updated_at=? WHERE id=? AND user_id=?")
+      .bind(timestamp, timestamp, draftId, user.id).run();
     await env.DB.prepare("INSERT INTO user_audit_log(user_id,job_id,event,detail_json,created_at) VALUES(?,?,?,?,?)")
       .bind(user.id, draft.source_job_id, "gumroad_product_published", JSON.stringify({ productId: draft.external_product_id }), timestamp).run();
     return json({ ok: true, productUrl: draft.external_url, status: "published" });
   } catch (error) {
     const code = safe(error?.message || "GUMROAD_PUBLISH_FAILED", 120);
-    await env.DB.prepare("UPDATE user_publish_jobs SET status='failed',error_code=?,updated_at=? WHERE user_id=? AND source_job_id=? AND platform='gumroad'")
+    await env.DB.prepare("UPDATE user_publish_jobs SET status='failed',error_code=?,updated_at=? WHERE user_id=? AND source_job_id=? AND platform='gumroad' AND status='uploading'")
       .bind(code, new Date().toISOString(), user.id, draft.source_job_id).run();
     return json({ error: code }, 502);
   }
@@ -552,23 +562,58 @@ async function startYouTubeResumableUpload(request, env, user) {
     return json({ error: "CONTENT_APPROVAL_REQUIRED" }, 409);
   }
   const existing = await env.DB.prepare(
-    "SELECT id,status,external_item_id,external_url FROM user_publish_jobs WHERE user_id=? AND source_job_id=? AND platform='youtube'"
+    "SELECT id,status,external_item_id,external_url,request_metadata_json,result_metadata_json,error_code FROM user_publish_jobs WHERE user_id=? AND source_job_id=? AND platform='youtube'"
   ).bind(user.id, jobId).first();
   if (existing?.status === "published") {
     return json({ ok: true, alreadyPublished: true, videoId: existing.external_item_id, videoUrl: existing.external_url });
   }
+  if (existing?.status === "uploading") {
+    if (String(existing.error_code || "").startsWith("YOUTUBE_COMPLETION_VERIFYING:")) {
+      return json({ error: "YOUTUBE_COMPLETION_ALREADY_IN_PROGRESS" }, 409);
+    }
+    let prior = {};
+    try { prior = JSON.parse(existing.result_metadata_json || "{}"); } catch {}
+    if (prior.uploadUrlCiphertext) {
+      const uploadUrl = await decrypt(env, prior.uploadUrlCiphertext);
+      let uploadHost = "";
+      try { uploadHost = new URL(uploadUrl).hostname; } catch {}
+      const previousRequest = (() => { try { return JSON.parse(existing.request_metadata_json || "{}"); } catch { return {}; } })();
+      if (!["youtube.googleapis.com", "www.googleapis.com"].includes(uploadHost) ||
+          Number(previousRequest.bytes) !== totalBytes ||
+          previousRequest.title !== title ||
+          previousRequest.description !== description ||
+          previousRequest.privacyStatus !== privacy ||
+          JSON.stringify(Array.isArray(previousRequest.tags) ? previousRequest.tags : []) !== JSON.stringify(uniqueTags)) {
+        return json({ error: "YOUTUBE_UPLOAD_SESSION_MISMATCH" }, 409);
+      }
+      return json({
+        ok: true, resumed: true, publishId: existing.id, uploadUrl,
+        chunkBytes: 8 * 1024 * 1024, totalBytes
+      });
+    }
+    return json({ error: "PUBLISH_ALREADY_IN_PROGRESS" }, 409);
+  }
   const timestamp = new Date().toISOString();
   const publishId = existing?.id || crypto.randomUUID();
   const metadata = { title, description, ...(uniqueTags.length ? { tags: uniqueTags } : {}), categoryId: "27" };
+  const requestMetadata = JSON.stringify({ title, description, tags: uniqueTags, privacyStatus: privacy, contentType: "video/mp4", bytes: totalBytes });
+  let claimed = false;
   if (existing) {
-    await env.DB.prepare("UPDATE user_publish_jobs SET status='uploading',error_code=NULL,publish_confirmed_at=?,request_metadata_json=?,updated_at=? WHERE id=? AND user_id=?")
-      .bind(timestamp, JSON.stringify({ title, privacyStatus: privacy, contentType: "video/mp4", bytes: totalBytes }), timestamp, publishId, user.id).run();
+    // A resumable session may only be restarted from a terminal state. The
+    // conditional update is the atomic claim shared by concurrent Publish Now calls.
+    const retryClaim = await env.DB.prepare(
+      "UPDATE user_publish_jobs SET status='uploading',error_code=NULL,publish_confirmed_at=?,request_metadata_json=?,updated_at=? " +
+      "WHERE id=? AND user_id=? AND platform='youtube' AND status IN ('failed','cancelled')"
+    ).bind(timestamp, requestMetadata, timestamp, publishId, user.id).run();
+    claimed = Number(retryClaim?.meta?.changes || 0) > 0;
   } else {
-    await env.DB.prepare(
-      "INSERT INTO user_publish_jobs(id,user_id,source_job_id,platform,status,idempotency_key,content_approved_at,publish_confirmed_at,request_metadata_json,created_at,updated_at) VALUES(?,?,?,'youtube','uploading',?,?,?,?,?,?)"
+    const insertClaim = await env.DB.prepare(
+      "INSERT OR IGNORE INTO user_publish_jobs(id,user_id,source_job_id,platform,status,idempotency_key,content_approved_at,publish_confirmed_at,request_metadata_json,created_at,updated_at) VALUES(?,?,?,'youtube','uploading',?,?,?,?,?,?)"
     ).bind(publishId, user.id, jobId, user.id + ':' + jobId + ':youtube', job.reviewed_at, timestamp,
-      JSON.stringify({ title, privacyStatus: privacy, contentType: "video/mp4", bytes: totalBytes }), timestamp, timestamp).run();
+      requestMetadata, timestamp, timestamp).run();
+    claimed = Number(insertClaim?.meta?.changes || 0) > 0;
   }
+  if (!claimed) return json({ error: "PUBLISH_ALREADY_IN_PROGRESS" }, 409);
   try {
     const accessToken = await freshYouTubeAccessToken(env, user.id);
     const init = await fetch("https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status", {
@@ -587,6 +632,17 @@ async function startYouTubeResumableUpload(request, env, user) {
     if (!init.ok || !uploadUrl || !["youtube.googleapis.com", "www.googleapis.com"].includes(uploadHost)) {
       throw new Error("YOUTUBE_UPLOAD_SESSION_FAILED");
     }
+    const sessionMetadata = JSON.stringify({
+      uploadUrlCiphertext: await encrypt(env, uploadUrl),
+      sessionCreatedAt: new Date().toISOString(),
+      totalBytes
+    });
+    const savedSession = await env.DB.prepare(
+      "UPDATE user_publish_jobs SET result_metadata_json=?,updated_at=? " +
+      "WHERE id=? AND user_id=? AND platform='youtube' AND status='uploading' " +
+      "AND (COALESCE(error_code,'') NOT LIKE 'YOUTUBE_COMPLETION_VERIFYING:%')"
+    ).bind(sessionMetadata, new Date().toISOString(), publishId, user.id).run();
+    if (Number(savedSession?.meta?.changes || 0) === 0) throw new Error("YOUTUBE_UPLOAD_SESSION_SAVE_FAILED");
     return json({ ok: true, publishId, uploadUrl, chunkBytes: 8 * 1024 * 1024, totalBytes });
   } catch (error) {
     const code = safe(error?.message || "YOUTUBE_UPLOAD_SESSION_FAILED", 120);
@@ -595,6 +651,60 @@ async function startYouTubeResumableUpload(request, env, user) {
     return json({ error: code }, 502);
   }
 }
+
+async function recoverExpiredYouTubeResumableUpload(request, env, user) {
+  if (request.headers.get("x-publish-confirmed") !== "true") return json({ error: "EXPLICIT_PUBLISH_CONFIRMATION_REQUIRED" }, 400);
+  let input;
+  try { input = await request.json(); } catch { return json({ error: "INVALID_UPLOAD_RESULT" }, 400); }
+  const publishId = safe(input?.publishId, 80);
+  if (!publishId) return json({ error: "INVALID_UPLOAD_RESULT" }, 400);
+  const row = await env.DB.prepare(
+    "SELECT id,source_job_id,status,request_metadata_json,result_metadata_json,error_code FROM user_publish_jobs WHERE id=? AND user_id=? AND platform='youtube'"
+  ).bind(publishId, user.id).first();
+  if (!row) return json({ error: "PUBLISH_JOB_NOT_FOUND" }, 404);
+  if (row.status !== "uploading") return json({ error: "PUBLISH_JOB_NOT_UPLOADING" }, 409);
+  if (String(row.error_code || "").startsWith("YOUTUBE_COMPLETION_VERIFYING:")) {
+    return json({ error: "YOUTUBE_COMPLETION_ALREADY_IN_PROGRESS" }, 409);
+  }
+  let metadata = {}, result = {};
+  try { metadata = JSON.parse(row.request_metadata_json || "{}"); result = JSON.parse(row.result_metadata_json || "{}"); } catch {}
+  const totalBytes = Number(metadata.bytes);
+  if (!result.uploadUrlCiphertext || !Number.isSafeInteger(totalBytes) || totalBytes < 1) {
+    return json({ error: "YOUTUBE_UPLOAD_SESSION_INVALID" }, 409);
+  }
+  let uploadUrl;
+  try {
+    uploadUrl = await decrypt(env, result.uploadUrlCiphertext);
+    const parsed = new URL(uploadUrl);
+    if (parsed.protocol !== "https:" || !["youtube.googleapis.com", "www.googleapis.com"].includes(parsed.hostname)) {
+      return json({ error: "YOUTUBE_UPLOAD_SESSION_INVALID" }, 409);
+    }
+  } catch { return json({ error: "YOUTUBE_UPLOAD_SESSION_INVALID" }, 409); }
+  let status;
+  try {
+    const probe = await fetch(uploadUrl, {
+      method: "PUT",
+      headers: { "Content-Range": "bytes */" + totalBytes }
+    });
+    status = probe.status;
+  } catch { return json({ error: "YOUTUBE_UPLOAD_SESSION_CHECK_FAILED" }, 502); }
+  if (status !== 404 && status !== 410) {
+    if (status === 308) return json({ ok: true, expired: false, resumable: true });
+    if (status === 200 || status === 201) return json({ error: "YOUTUBE_UPLOAD_ALREADY_COMPLETED_RETRY_STATUS_CHECK" }, 409);
+    return json({ error: "YOUTUBE_UPLOAD_SESSION_CHECK_FAILED", providerStatus: status }, 502);
+  }
+  const timestamp = new Date().toISOString();
+  const expired = await env.DB.prepare(
+    "UPDATE user_publish_jobs SET status='failed',error_code='YOUTUBE_UPLOAD_SESSION_EXPIRED',updated_at=? " +
+    "WHERE id=? AND user_id=? AND platform='youtube' AND status='uploading' " +
+    "AND (COALESCE(error_code,'') NOT LIKE 'YOUTUBE_COMPLETION_VERIFYING:%')"
+  ).bind(timestamp, publishId, user.id).run();
+  if (Number(expired?.meta?.changes || 0) === 0) return json({ error: "YOUTUBE_UPLOAD_RECOVERY_CLAIM_LOST" }, 409);
+  await env.DB.prepare("INSERT INTO user_audit_log(user_id,job_id,event,detail_json,created_at) VALUES(?,?,?,?,?)")
+    .bind(user.id, row.source_job_id, "youtube_upload_session_expired", JSON.stringify({ publishId, providerStatus: status }), timestamp).run();
+  return json({ ok: true, expired: true, retryAllowed: true });
+}
+
 async function completeYouTubeResumableUpload(request, env, user) {
   if (request.headers.get("x-publish-confirmed") !== "true") return json({ error: "EXPLICIT_PUBLISH_CONFIRMATION_REQUIRED" }, 400);
   let input;
@@ -603,13 +713,36 @@ async function completeYouTubeResumableUpload(request, env, user) {
   const videoId = safe(input?.videoId, 80);
   if (!publishId || !/^[A-Za-z0-9_-]{6,80}$/.test(videoId)) return json({ error: "INVALID_UPLOAD_RESULT" }, 400);
   const publish = await env.DB.prepare(
-    "SELECT id,source_job_id,status,request_metadata_json FROM user_publish_jobs WHERE id=? AND user_id=? AND platform='youtube'"
+    "SELECT id,source_job_id,status,request_metadata_json,external_item_id,external_url FROM user_publish_jobs WHERE id=? AND user_id=? AND platform='youtube'"
   ).bind(publishId, user.id).first();
   if (!publish) return json({ error: "PUBLISH_JOB_NOT_FOUND" }, 404);
   if (publish.status === "published") {
-    return json({ ok: true, alreadyPublished: true, videoId, videoUrl: "https://www.youtube.com/watch?v=" + encodeURIComponent(videoId) });
+    // Idempotent retries must return the server-verified publication, never a
+    // caller-supplied video ID that could point to an unrelated video.
+    const publishedVideoId = safe(publish.external_item_id, 80);
+    if (!publishedVideoId) return json({ error: "PUBLISHED_VIDEO_RECORD_INVALID" }, 409);
+    return json({
+      ok: true,
+      alreadyPublished: true,
+      videoId: publishedVideoId,
+      videoUrl: publish.external_url || "https://www.youtube.com/watch?v=" + encodeURIComponent(publishedVideoId)
+    });
   }
   if (publish.status !== "uploading") return json({ error: "PUBLISH_JOB_NOT_UPLOADING" }, 409);
+  // Completion verification is also an external side effect boundary. Claim it
+  // atomically so duplicate client retries cannot both verify and write audit rows.
+  // A stale claim can be recovered after five minutes if the Worker was interrupted.
+  const verificationStartedAt = new Date().toISOString();
+  const staleVerificationBefore = new Date(Date.now() - 5 * 60 * 1000).toISOString();
+  const verificationClaimToken = "YOUTUBE_COMPLETION_VERIFYING:" + crypto.randomUUID();
+  const verificationClaim = await env.DB.prepare(
+    "UPDATE user_publish_jobs SET error_code=?,updated_at=? " +
+    "WHERE id=? AND user_id=? AND platform='youtube' AND status='uploading' " +
+    "AND (COALESCE(error_code,'') NOT LIKE 'YOUTUBE_COMPLETION_VERIFYING:%' OR updated_at<?)"
+  ).bind(verificationClaimToken, verificationStartedAt, publishId, user.id, staleVerificationBefore).run();
+  if (Number(verificationClaim?.meta?.changes || 0) === 0) {
+    return json({ error: "YOUTUBE_COMPLETION_ALREADY_IN_PROGRESS" }, 409);
+  }
   try {
     const accessToken = await freshYouTubeAccessToken(env, user.id);
     const check = await fetch("https://www.googleapis.com/youtube/v3/videos?part=snippet,status&id=" + encodeURIComponent(videoId), {
@@ -624,15 +757,18 @@ async function completeYouTubeResumableUpload(request, env, user) {
     const privacy = video.status?.privacyStatus || metadata.privacyStatus || "private";
     const videoUrl = "https://www.youtube.com/watch?v=" + encodeURIComponent(videoId);
     const timestamp = new Date().toISOString();
-    await env.DB.prepare("UPDATE user_publish_jobs SET status='published',external_item_id=?,external_url=?,result_metadata_json=?,completed_at=?,updated_at=? WHERE id=? AND user_id=? AND status='uploading'")
-      .bind(videoId, videoUrl, JSON.stringify({ privacyStatus: privacy }), timestamp, timestamp, publishId, user.id).run();
+    const finalized = await env.DB.prepare("UPDATE user_publish_jobs SET status='published',external_item_id=?,external_url=?,result_metadata_json=?,error_code=NULL,completed_at=?,updated_at=? WHERE id=? AND user_id=? AND status='uploading' AND error_code=?")
+      .bind(videoId, videoUrl, JSON.stringify({ privacyStatus: privacy }), timestamp, timestamp, publishId, user.id, verificationClaimToken).run();
+    if (Number(finalized?.meta?.changes || 0) === 0) {
+      return json({ error: "YOUTUBE_COMPLETION_CLAIM_LOST" }, 409);
+    }
     await env.DB.prepare("INSERT INTO user_audit_log(user_id,job_id,event,detail_json,created_at) VALUES(?,?,?,?,?)")
       .bind(user.id, publish.source_job_id, "youtube_video_published", JSON.stringify({ videoId, privacyStatus: privacy }), timestamp).run();
     return json({ ok: true, videoId, videoUrl, privacyStatus: privacy });
   } catch (error) {
     const code = safe(error?.message || "YOUTUBE_UPLOAD_CONFIRMATION_FAILED", 120);
-    await env.DB.prepare("UPDATE user_publish_jobs SET error_code=?,updated_at=? WHERE id=? AND user_id=? AND status='uploading'")
-      .bind(code, new Date().toISOString(), publishId, user.id).run();
+    await env.DB.prepare("UPDATE user_publish_jobs SET error_code=?,updated_at=? WHERE id=? AND user_id=? AND status='uploading' AND error_code=?")
+      .bind(code, new Date().toISOString(), publishId, user.id, verificationClaimToken).run();
     return json({ error: code }, 502);
   }
 }
@@ -677,15 +813,22 @@ async function publishYouTubeVideo(request, env, user) {
   if (existing && ["queued", "uploading"].includes(existing.status)) return json({ error: "PUBLISH_ALREADY_IN_PROGRESS" }, 409);
   const timestamp = new Date().toISOString();
   const publishId = existing?.id || crypto.randomUUID();
+  const requestMetadata = JSON.stringify({ title, privacyStatus: privacy, contentType: "video/mp4", bytes: video.byteLength });
+  let claimed = false;
   if (existing) {
-    await env.DB.prepare("UPDATE user_publish_jobs SET status='uploading',error_code=NULL,publish_confirmed_at=?,updated_at=? WHERE id=? AND user_id=?")
-      .bind(timestamp, timestamp, publishId, user.id).run();
+    const retryClaim = await env.DB.prepare(
+      "UPDATE user_publish_jobs SET status='uploading',error_code=NULL,publish_confirmed_at=?,updated_at=? " +
+      "WHERE id=? AND user_id=? AND platform='youtube' AND status IN ('failed','cancelled')"
+    ).bind(timestamp, timestamp, publishId, user.id).run();
+    claimed = Number(retryClaim?.meta?.changes || 0) > 0;
   } else {
-    await env.DB.prepare(
-      "INSERT INTO user_publish_jobs(id,user_id,source_job_id,platform,status,idempotency_key,content_approved_at,publish_confirmed_at,request_metadata_json,created_at,updated_at) VALUES(?,?,?,'youtube','uploading',?,?,?,?,?,?)"
+    const insertClaim = await env.DB.prepare(
+      "INSERT OR IGNORE INTO user_publish_jobs(id,user_id,source_job_id,platform,status,idempotency_key,content_approved_at,publish_confirmed_at,request_metadata_json,created_at,updated_at) VALUES(?,?,?,'youtube','uploading',?,?,?,?,?,?)"
     ).bind(publishId, user.id, jobId, user.id + ':' + jobId + ':youtube', job.reviewed_at, timestamp,
-      JSON.stringify({ title, privacyStatus: privacy, contentType: "video/mp4", bytes: video.byteLength }), timestamp, timestamp).run();
+      requestMetadata, timestamp, timestamp).run();
+    claimed = Number(insertClaim?.meta?.changes || 0) > 0;
   }
+  if (!claimed) return json({ error: "PUBLISH_ALREADY_IN_PROGRESS" }, 409);
   try {
     const accessToken = await freshYouTubeAccessToken(env, user.id);
     const metadata = {
@@ -727,6 +870,86 @@ async function publishYouTubeVideo(request, env, user) {
       .bind(code, new Date().toISOString(), publishId, user.id).run();
     return json({ error: code }, 502);
   }
+}
+async function publishingAnalytics(env, user) {
+  const rows = await env.DB.prepare(
+    "SELECT published.external_item_id AS videoId,published.external_url AS videoUrl,j.title,j.studio,published.completed_at AS publishedAt " +
+    "FROM user_publish_jobs published LEFT JOIN user_jobs j ON j.id=published.source_job_id AND j.user_id=published.user_id " +
+    "WHERE published.user_id=? AND published.platform='youtube' AND published.status='published' " +
+    "AND published.external_item_id IS NOT NULL ORDER BY COALESCE(published.completed_at,published.updated_at) DESC LIMIT 50"
+  ).bind(user.id).all();
+  const publishedVideos = rows.results || [];
+  let youtube = { status: "no_published_videos", metricsScope: "basic_video_statistics_only", retentionMetricsAvailable: false, videos: [] };
+  if (publishedVideos.length) {
+    try {
+      const token = await freshYouTubeAccessToken(env, user.id);
+      const videos = [];
+      for (let offset = 0; offset < publishedVideos.length; offset += 50) {
+        const batch = publishedVideos.slice(offset, offset + 50);
+        const url = new URL("https://www.googleapis.com/youtube/v3/videos");
+        url.searchParams.set("part", "statistics,snippet,contentDetails");
+        url.searchParams.set("id", batch.map(item => item.videoId).join(","));
+        const response = await fetch(url, { headers: { authorization: "Bearer " + token } });
+        if (!response.ok) throw new Error("YOUTUBE_ANALYTICS_API_" + response.status);
+        const payload = await response.json();
+        for (const item of payload.items || []) {
+          const source = batch.find(row => row.videoId === item.id);
+          const stats = item.statistics || {};
+          videos.push({
+            videoId: item.id,
+            title: safe(item.snippet?.title || source?.title || "", 180),
+            studio: safe(source?.studio || "", 40),
+            videoUrl: source?.videoUrl || "https://www.youtube.com/watch?v=" + encodeURIComponent(item.id),
+            publishedAt: source?.publishedAt || item.snippet?.publishedAt || null,
+            views: Number.isFinite(Number(stats.viewCount)) ? Number(stats.viewCount) : null,
+            likes: Number.isFinite(Number(stats.likeCount)) ? Number(stats.likeCount) : null,
+            comments: Number.isFinite(Number(stats.commentCount)) ? Number(stats.commentCount) : null,
+            duration: safe(item.contentDetails?.duration || "", 30)
+          });
+        }
+      }
+      youtube = {
+        status: "available",
+        metricsScope: "basic_video_statistics_only",
+        retentionMetricsAvailable: false,
+        note: "Views, likes and comments are current YouTube Data API snapshots. Audience retention, impressions and click-through rate are not included.",
+        videos
+      };
+    } catch (error) {
+      youtube = {
+        status: "unavailable",
+        metricsScope: "basic_video_statistics_only",
+        retentionMetricsAvailable: false,
+        error: safe(error?.message || "YOUTUBE_ANALYTICS_UNAVAILABLE", 120),
+        videos: []
+      };
+    }
+  }
+  let gumroad = { status: "not_connected", metricsScope: "seller_product_sales_totals_only", products: [] };
+  try {
+    const products = await getGumroadProductsForUser(env, user);
+    gumroad = {
+      status: "available",
+      metricsScope: "seller_product_sales_totals_only",
+      note: "Sales count and gross USD totals are current Gumroad product snapshots; customer reviews, traffic and conversion are not inferred.",
+      products: products.map(product => ({
+        productId: product.id,
+        name: product.name,
+        url: product.short_url,
+        salesCount: product.sales_count,
+        salesUsdCents: product.sales_usd_cents
+      }))
+    };
+  } catch (error) {
+    const code = safe(error?.message || "GUMROAD_ANALYTICS_UNAVAILABLE", 120);
+    gumroad = {
+      status: code === "GUMROAD_NOT_CONNECTED" ? "not_connected" : "unavailable",
+      metricsScope: "seller_product_sales_totals_only",
+      error: code,
+      products: []
+    };
+  }
+  return json({ retrievedAt: new Date().toISOString(), youtube, gumroad });
 }
 async function listConnections(env, user) {
   const rows = await env.DB.prepare(
@@ -787,6 +1010,7 @@ export async function routePublishing(request, env, url, user = null) {
     });
   }
   if (url.pathname === "/v2/publishing/history" && request.method === "GET") return listPublishingHistory(env, user);
+  if (url.pathname === "/v2/publishing/analytics" && request.method === "GET") return publishingAnalytics(env, user);
   if (url.pathname === "/v2/publishing/connections" && request.method === "GET") return json({ connections: await listConnections(env, user) });
   if (url.pathname === "/v2/publishing/gumroad/identity" && request.method === "GET") {
     const identity = await loadGumroadIdentity(env, user.id);
@@ -804,6 +1028,7 @@ export async function routePublishing(request, env, url, user = null) {
   const gumroadPublishMatch = url.pathname.match(new RegExp("^/v2/publishing/gumroad/drafts/([A-Za-z0-9-]+)/publish$"));
   if (gumroadPublishMatch && request.method === "POST") return publishGumroadDraft(request, env, user, gumroadPublishMatch[1]);
   if (url.pathname === "/v2/publishing/youtube/upload/start" && request.method === "POST") return startYouTubeResumableUpload(request, env, user);
+  if (url.pathname === "/v2/publishing/youtube/upload/recover" && request.method === "POST") return recoverExpiredYouTubeResumableUpload(request, env, user);
   if (url.pathname === "/v2/publishing/youtube/upload/complete" && request.method === "POST") return completeYouTubeResumableUpload(request, env, user);
   if (url.pathname === "/v2/publishing/youtube/publish" && request.method === "POST") return publishYouTubeVideo(request, env, user);
   const match = url.pathname.match(/^\/v2\/publishing\/connections\/(youtube|gumroad|amazon_kdp|google_play_books)$/);

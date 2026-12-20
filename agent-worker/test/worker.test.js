@@ -283,7 +283,7 @@ test("Short validator requires five scenes and a duration under 40 seconds", () 
 
 test("Book validator rejects incomplete chapter bodies", () => {
   const body = Array(700).fill("original").join(" ");
-  const valid = { title: "A practical guide", summary: "A guide summary", subtitle: "A practical subtitle", audience: "Adult learners", positioning: "A practical beginner-friendly guide.", description: "This practical guide gives readers a clear framework, detailed examples, actionable steps, common mistakes to avoid, and a repeatable process they can use immediately. It explains the reasoning behind each step and includes enough context for beginners to apply the material with confidence.", keywords: ["learning", "practical guide", "skills"], sourceNotes: ["Verify all references"], chapters: Array.from({ length: 4 }, (_, i) => ({ title: "Chapter " + i, body })) };
+  const valid = { title: "A practical guide", summary: "A guide summary", subtitle: "A practical subtitle", audience: "Adult learners", positioning: "A practical beginner-friendly guide.", description: "This practical guide gives readers a clear framework, detailed examples, actionable steps, common mistakes to avoid, and a repeatable process they can use immediately. It explains the reasoning behind each step and includes enough context for beginners to apply the material with confidence.", keywords: ["learning", "practical guide", "skills"], sourceNotes: ["Verify all references"], chapters: Array.from({ length: 4 }, (_, i) => ({ title: "Chapter " + i, body: body + " section" + i })) };
   assert.equal(validateOutput("book", valid).chapters.length, 4);
   assert.throws(() => validateOutput("book", { ...valid, chapters: valid.chapters.map((chapter, i) => i === 0 ? { ...chapter, body: "Too short" } : chapter) }), /BOOK_OUTPUT_INCOMPLETE/);
 });
@@ -1018,6 +1018,8 @@ function makeVerifiedProductZip(entries) {
   return Buffer.concat([...local, directoryBytes, end]);
 }
 
+const verifiedCover = () => { const bytes = Buffer.alloc(1200, 7); bytes[0] = 0xff; bytes[1] = 0xd8; bytes[1198] = 0xff; bytes[1199] = 0xd9; return bytes; };
+
 test("authenticated product export verification binds the uploaded ZIP to the owner's artifact manifest", async () => {
   const token = "product-export-test-session";
   const tokenHash = createHash("sha256").update(token).digest("base64");
@@ -1028,7 +1030,7 @@ test("authenticated product export verification binds the uploaded ZIP to the ow
     qualityChecks: [{ check: "final_deliverable_export", passed: false }]
   };
   const zip = makeVerifiedProductZip([
-    ["product/cover.jpg", Buffer.alloc(1200, 7)],
+    ["product/cover.jpg", verifiedCover()],
     ["product/guide.md", Buffer.from("# Guide\n\n".padEnd(180, "g"))],
     ["product/tracker.csv", Buffer.from("date,value\n".padEnd(180, "t"))],
     ["README.md", Buffer.from("# Toolkit\n\nCustomer instructions and listing information.\n".padEnd(100, "r"))]
@@ -1096,7 +1098,7 @@ test("product export manifest includes the Android-generated budget workbook", a
     qualityChecks: [{ check: "final_deliverable_export", passed: false }]
   };
   const zip = makeVerifiedProductZip([
-    ["product/cover.jpg", Buffer.alloc(1200, 7)],
+    ["product/cover.jpg", verifiedCover()],
     ["product/guide.md", Buffer.from("# Guide\\n\\n".padEnd(180, "g"))],
     ["product/tracker.csv", Buffer.from("date,value\\n".padEnd(180, "t"))],
     ["product/Zero-Friction-Budget-Workbook.xlsx", Buffer.from("PK".padEnd(6000, "x"))],
@@ -1126,7 +1128,7 @@ test("product export manifest includes the Android-generated budget workbook", a
     headers: { authorization: "Bearer " + token, "content-type": "application/zip" },
     body: zip
   }), env);
-  assert.equal(response.status, 200);
+  assert.equal(response.status, 200, await response.clone().text());
   const body = await response.json();
   assert.equal(body.verified, true);
   assert.ok(savedArtifact.exportVerification.entries.includes("product/Zero-Friction-Budget-Workbook.xlsx"));

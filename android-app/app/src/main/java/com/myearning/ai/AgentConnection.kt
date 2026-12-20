@@ -28,7 +28,8 @@ internal fun sceneVisualRetryDelaySeconds(message: String): Int? {
     if (!normalized.contains("PIXABAY_RATE_LIMITED") &&
         !normalized.contains("OPENVERSE_RATE_LIMITED") &&
         !normalized.contains("PIXABAY_SEARCH_FAILED_429") &&
-        !normalized.contains("OPENVERSE_SEARCH_FAILED_429")) return null
+        !normalized.contains("OPENVERSE_SEARCH_FAILED_429") &&
+        !Regex("HTTP\\s*429").containsMatchIn(normalized)) return null
     val seconds = Regex("Retry after (\\d+) seconds", RegexOption.IGNORE_CASE)
         .find(message)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 60
     return seconds.coerceIn(1, 120)
@@ -495,6 +496,7 @@ class AgentApiClient(private val store: AgentConnectionStore) {
     fun gumroadDrafts(): JSONObject = request("/v2/publishing/gumroad/drafts", "GET", null, true)
 
     fun gumroadProducts(): JSONObject = request("/v2/publishing/gumroad/products", "GET", null, true)
+    fun publishingAnalytics(): JSONObject = request("/v2/publishing/analytics", "GET", null, true)
 
     fun optimizeGumroadProduct(productId: String): JSONObject {
         val encodedId = java.net.URLEncoder.encode(productId, "UTF-8").replace("+", "%20")
@@ -611,8 +613,26 @@ class AgentApiClient(private val store: AgentConnectionStore) {
             throw IllegalStateException("YOUTUBE_UPLOAD_SESSION_INVALID")
         }
 
+        // A status query before sending bytes recovers the server-acknowledged
+        // offset when the app was closed or the network dropped during a prior run.
         var offset = 0L
         var finalVideoId: String? = null
+        val initialStatus = queryYouTubeUploadStatus(uploadUrl, totalBytes)
+        when (initialStatus.first) {
+            308 -> offset = parseYouTubeUploadOffset(initialStatus.third, 0L)
+            200, 201 -> {
+                val result = try { JSONObject(initialStatus.second) } catch (_: Exception) { JSONObject() }
+                finalVideoId = result.optString("id").takeIf { it.isNotBlank() }
+                    ?: throw IllegalStateException("YOUTUBE_UPLOAD_RESULT_INVALID")
+            }
+            404, 410 -> {
+                val recovery = request("/v2/publishing/youtube/upload/recover", "POST",
+                    JSONObject().put("publishId", publishId), true, mapOf("X-Publish-Confirmed" to "true"))
+                if (recovery.optBoolean("expired")) throw IllegalStateException("YOUTUBE_UPLOAD_SESSION_EXPIRED_RETRY_PUBLISH")
+                throw IllegalStateException("YOUTUBE_UPLOAD_SESSION_RECOVERY_REQUIRED")
+            }
+            else -> throw IllegalStateException("YOUTUBE_UPLOAD_SESSION_STATUS_FAILED_HTTP_${initialStatus.first}")
+        }
         java.io.RandomAccessFile(file, "r").use { source ->
             while (offset < totalBytes && finalVideoId == null) {
                 val length = minOf(chunkBytes, totalBytes - offset).toInt()

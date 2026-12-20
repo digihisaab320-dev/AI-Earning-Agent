@@ -148,13 +148,9 @@ class ShortVideoRenderer(context: Context, private val api: AgentApiClient) {
                 return api.findSceneVisuals(briefs, characterDescription)
             } catch (error: Exception) {
                 val raw = error.message.orEmpty()
-                val isRateLimited = raw.contains("OPENVERSE_RATE_LIMITED", ignoreCase = true) ||
-                    raw.contains("OPENVERSE_SEARCH_FAILED_429", ignoreCase = true) ||
-                    Regex("HTTP\\s*429", RegexOption.IGNORE_CASE).containsMatchIn(raw)
-                if (!isRateLimited || attempt >= 1) throw error
-                val retryAfter = Regex("Retry after (\\d+) seconds", RegexOption.IGNORE_CASE)
-                    .find(raw)?.groupValues?.getOrNull(1)?.toLongOrNull()
-                    ?.coerceIn(1L, 60L) ?: 15L
+                val retryAfter = sceneVisualRetryDelaySeconds(raw)?.toLong()
+                    ?: throw error
+                if (attempt >= 1) throw error
                 attempt++
                 try {
                     Thread.sleep(retryAfter * 1000L)

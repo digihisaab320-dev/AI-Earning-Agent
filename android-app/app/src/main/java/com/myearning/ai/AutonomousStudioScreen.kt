@@ -571,8 +571,13 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
                                 }
                                 publishStatus == "uploading" || job.id in publishingJobIds -> {
                                     LinearProgressIndicator(Modifier.fillMaxWidth())
-                                    Text("YouTube upload is in progress. Do not press Publish again.", style = MaterialTheme.typography.bodySmall)
+                                    Text("YouTube upload is in progress. If the app or network was interrupted, resume from the last server-confirmed byte.", style = MaterialTheme.typography.bodySmall)
                                     OutlinedButton(enabled = !busy, onClick = { loadJobs() }, modifier = Modifier.fillMaxWidth()) { Icon(Icons.Default.Refresh, null); Text(" Refresh upload status") }
+                                    if (youtubeConnected && preparedFiles[job.id] != null) {
+                                        Button(enabled = !busy, onClick = { publishPrivacy = "private"; confirmPublishJob = job }, modifier = Modifier.fillMaxWidth()) {
+                                            Icon(Icons.Default.Publish, null); Text(" Resume YouTube upload")
+                                        }
+                                    }
                                 }
                                 !youtubeConnected -> {
                                 Text("Draft approved. Connect your own YouTube channel before publishing.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
