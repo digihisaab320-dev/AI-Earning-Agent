@@ -64,7 +64,7 @@ test("long video rejects missing scene narration instead of fabricating content"
 });
 
 test("long video rejects 773-word narration and requires automatic expansion", () => {
-  const draft = makeDraft(10, 773);
+  const draft = makeDraft(18, 773);
   assert.throws(() => normalizeLongVideoOutput(draft, 7), /narration_words_773_expected_1200_to_1400/);
 });
 
