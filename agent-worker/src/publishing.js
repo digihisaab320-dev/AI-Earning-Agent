@@ -302,6 +302,20 @@ async function createGumroadDraft(request, env, user) {
   if (!identity.verified) return json({ error: identity.error || "GUMROAD_IDENTITY_NOT_VERIFIED" }, 409);
   const token = identity.accessToken;
   const currency = identity.currency || "ACCOUNT_DEFAULT";
+  const claimTimestamp = new Date().toISOString();
+  const claimId = crypto.randomUUID();
+  const initialClaim = await env.DB.prepare(
+    "INSERT OR IGNORE INTO user_gumroad_draft_creation_claims(id,user_id,source_job_id,gumroad_account_id,status,created_at,updated_at) VALUES(?,?,?,?,'creating',?,?)"
+  ).bind(claimId, user.id, jobId, identity.accountId, claimTimestamp, claimTimestamp).run();
+  let creationClaimed = Number(initialClaim?.meta?.changes || 0) > 0;
+  if (!creationClaimed) {
+    const retryClaim = await env.DB.prepare(
+      "UPDATE user_gumroad_draft_creation_claims SET status='creating',updated_at=? WHERE user_id=? AND source_job_id=? AND gumroad_account_id=? AND status='failed'"
+    ).bind(claimTimestamp, user.id, jobId, identity.accountId).run();
+    creationClaimed = Number(retryClaim?.meta?.changes || 0) > 0;
+  }
+  if (!creationClaimed) return json({ error: "GUMROAD_DRAFT_CREATION_REQUIRES_RECONCILIATION" }, 409);
+  let productCreateStarted = false;
   try {
     const presignForm = new URLSearchParams({ filename: "myearning-product.zip", file_size: String(bytes.byteLength) });
     const presign = await gumroadApi("/files/presign", token, "POST", presignForm);
@@ -328,6 +342,9 @@ async function createGumroadDraft(request, env, user) {
     productForm.set("published", "false");
     productForm.set("files[][url]", complete.file_url);
     productForm.set("files[][name]", "MyEarning product package.zip");
+    // From this point onward a network error can mean Gumroad created the
+    // product but its response was lost. Keep the durable claim blocking retries.
+    productCreateStarted = true;
     const product = await gumroadApi("/products", token, "POST", productForm);
     const external = product.product || product;
     const externalId = safe(external.id, 100);
@@ -335,16 +352,31 @@ async function createGumroadDraft(request, env, user) {
     const timestamp = new Date().toISOString();
     const draftId = crypto.randomUUID();
     const productUrl = safe(external.short_url || external.url || "", 500);
-    await env.DB.prepare(
-      "INSERT INTO user_gumroad_drafts(id,user_id,source_job_id,external_product_id,external_url,product_name,price_minor,currency,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?, 'draft',?,?)"
-    ).bind(draftId, user.id, jobId, externalId, productUrl, productName, priceMinor, currency, timestamp, timestamp).run();
-    await env.DB.prepare(
-      "INSERT INTO user_gumroad_draft_accounts(draft_id,user_id,source_job_id,gumroad_account_id,created_at) VALUES(?,?,?,?,?)"
-    ).bind(draftId, user.id, jobId, identity.accountId, timestamp).run();
+    // Persist the draft, its seller binding, and the completed claim atomically.
+    // If this batch fails after Gumroad created the product, the 'creating' claim
+    // remains and prevents a second external product from being created on retry.
+    await env.DB.batch([
+      env.DB.prepare(
+        "INSERT INTO user_gumroad_drafts(id,user_id,source_job_id,external_product_id,external_url,product_name,price_minor,currency,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?, 'draft',?,?)"
+      ).bind(draftId, user.id, jobId, externalId, productUrl, productName, priceMinor, currency, timestamp, timestamp),
+      env.DB.prepare(
+        "INSERT INTO user_gumroad_draft_accounts(draft_id,user_id,source_job_id,gumroad_account_id,created_at) VALUES(?,?,?,?,?)"
+      ).bind(draftId, user.id, jobId, identity.accountId, timestamp),
+      env.DB.prepare(
+        "UPDATE user_gumroad_draft_creation_claims SET status='completed',updated_at=? WHERE user_id=? AND source_job_id=? AND status='creating'"
+      ).bind(timestamp, user.id, jobId)
+    ]);
     await env.DB.prepare("INSERT INTO user_audit_log(user_id,job_id,event,detail_json,created_at) VALUES(?,?,?,?,?)")
       .bind(user.id, jobId, "gumroad_draft_created", JSON.stringify({ productId: externalId, priceMinor, currency }), timestamp).run();
     return json({ ok: true, draftId, productId: externalId, productUrl, status: "draft", priceMinor, currency });
   } catch (error) {
+    // Only failures before the product-create request are known not to have
+    // produced an external product. Those claims may be safely retried.
+    if (!productCreateStarted) {
+      await env.DB.prepare(
+        "UPDATE user_gumroad_draft_creation_claims SET status='failed',updated_at=? WHERE user_id=? AND source_job_id=? AND status='creating'"
+      ).bind(new Date().toISOString(), user.id, jobId).run();
+    }
     return json({ error: safe(error?.message || "GUMROAD_DRAFT_CREATE_FAILED", 120) }, 502);
   }
 }
@@ -476,6 +508,7 @@ async function publishGumroadDraft(request, env, user, draftId) {
   if (!claimed) return json({ error: "PUBLISH_ALREADY_IN_PROGRESS" }, 409);
   try {
     const enabled = await gumroadApi("/products/" + encodeURIComponent(draft.external_product_id) + "/enable", token, "PUT", null);
+    if (enabled?.success !== true) throw new Error("GUMROAD_ENABLE_NOT_CONFIRMED");
     const finalized = await env.DB.prepare(
       "UPDATE user_publish_jobs SET status='published',external_item_id=?,external_url=?,result_metadata_json=?,completed_at=?,updated_at=? " +
       "WHERE user_id=? AND source_job_id=? AND platform='gumroad' AND status='uploading'"
