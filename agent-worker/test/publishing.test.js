@@ -1271,7 +1271,7 @@ test("YouTube resumable upload start returns the encrypted server session for th
             };
             if (sql.includes("FROM user_publish_jobs WHERE user_id=? AND source_job_id=? AND platform='youtube'")) return {
               id: "publish-A", status: "uploading",
-              request_metadata_json: JSON.stringify({ bytes: 267600000 }),
+              request_metadata_json: JSON.stringify({ title: "Approved long video", description: "Approved description", tags: [], privacyStatus: "private", bytes: 267600000 }),
               result_metadata_json: JSON.stringify({ uploadUrlCiphertext: encryptedUrl, totalBytes: 267600000 })
             };
             return null;
@@ -1300,6 +1300,45 @@ test("YouTube resumable upload start returns the encrypted server session for th
   } finally { globalThis.fetch = originalFetch; }
 });
 
+
+
+test("YouTube resumable upload rejects changed approved metadata when reusing an existing session", async () => {
+  const keyBytes = new Uint8Array(32).fill(11);
+  const key = await crypto.subtle.importKey("raw", keyBytes, "AES-GCM", false, ["encrypt"]);
+  const uploadUrl = "https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&upload_id=metadata-bound";
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const cipher = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, new TextEncoder().encode(uploadUrl)));
+  const encryptedUrl = Buffer.from(iv).toString("base64") + "." + Buffer.from(cipher).toString("base64");
+  const env = {
+    USER_CREDENTIALS_ENCRYPTION_KEY: Buffer.from(keyBytes).toString("base64"),
+    DB: { prepare(sql) { return { bind() { return { first: async () => {
+      if (sql.includes("FROM user_jobs WHERE id=? AND user_id=?")) return {
+        id: "job-long", title: "Approved long video", summary: "Summary", status: "ready_for_review",
+        review_decision: "approved", reviewed_at: "2026-12-20T00:00:00Z"
+      };
+      if (sql.includes("FROM user_publish_jobs WHERE user_id=? AND source_job_id=? AND platform='youtube'")) return {
+        id: "publish-A", status: "uploading",
+        request_metadata_json: JSON.stringify({ title: "Approved long video", description: "Approved description",
+          tags: [], privacyStatus: "private", bytes: 267600000 }),
+        result_metadata_json: JSON.stringify({ uploadUrlCiphertext: encryptedUrl })
+      };
+      return null;
+    } }; } }; } }
+  };
+  const originalFetch = globalThis.fetch;
+  let externalCalls = 0;
+  globalThis.fetch = async () => { externalCalls++; throw new Error("must not create another upload session"); };
+  try {
+    const response = await routePublishing(new Request("https://agent.example/v2/publishing/youtube/upload/start", {
+      method: "POST", headers: { "content-type": "application/json", "x-publish-confirmed": "true" },
+      body: JSON.stringify({ sourceJobId: "job-long", title: "Changed title", description: "Approved description",
+        privacy: "private", sizeBytes: 267600000 })
+    }), env, new URL("https://agent.example/v2/publishing/youtube/upload/start"), { id: "user-A" });
+    assert.equal(response.status, 409);
+    assert.deepEqual(await response.json(), { error: "YOUTUBE_UPLOAD_SESSION_MISMATCH" });
+    assert.equal(externalCalls, 0);
+  } finally { globalThis.fetch = originalFetch; }
+});
 
 test("YouTube resumable upload start records a controlled failure when OAuth is unavailable", async () => {
   const writes = [];
