@@ -1302,6 +1302,76 @@ test("YouTube resumable upload start returns the encrypted server session for th
 
 
 
+
+test("YouTube expired resumable session is server-verified before account-scoped retry is allowed", async () => {
+  const keyBytes = new Uint8Array(32).fill(12);
+  const key = await crypto.subtle.importKey("raw", keyBytes, "AES-GCM", false, ["encrypt"]);
+  const uploadUrl = "https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&upload_id=expired-session";
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const cipher = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, new TextEncoder().encode(uploadUrl)));
+  const encryptedUrl = Buffer.from(iv).toString("base64") + "." + Buffer.from(cipher).toString("base64");
+  const writes = [];
+  const env = {
+    USER_CREDENTIALS_ENCRYPTION_KEY: Buffer.from(keyBytes).toString("base64"),
+    DB: { prepare(sql) { return { bind(...args) { return {
+      first: async () => sql.includes("FROM user_publish_jobs WHERE id=? AND user_id=?") ? {
+        id: "publish-A", status: "uploading",
+        request_metadata_json: JSON.stringify({ bytes: 1024 }),
+        result_metadata_json: JSON.stringify({ uploadUrlCiphertext: encryptedUrl })
+      } : null,
+      run: async () => { writes.push({ sql, args }); return { meta: { changes: 1 } }; }
+    }; } }; } }
+  };
+  const originalFetch = globalThis.fetch;
+  let probes = 0;
+  globalThis.fetch = async (url, options) => {
+    probes++;
+    assert.equal(url, uploadUrl);
+    assert.equal(options.headers["Content-Range"], "bytes */1024");
+    return new Response(null, { status: 410 });
+  };
+  try {
+    const response = await routePublishing(new Request("https://agent.example/v2/publishing/youtube/upload/recover", {
+      method: "POST", headers: { "content-type": "application/json", "x-publish-confirmed": "true" },
+      body: JSON.stringify({ publishId: "publish-A" })
+    }), env, new URL("https://agent.example/v2/publishing/youtube/upload/recover"), { id: "user-A" });
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { ok: true, expired: true, retryAllowed: true });
+    assert.equal(probes, 1);
+    assert.match(writes[0].sql, /WHERE id=\? AND user_id=\? AND platform='youtube'/);
+    assert.equal(writes[0].args[1], "publish-A");
+    assert.equal(writes[0].args[2], "user-A");
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test("YouTube resumable recovery does not reset an active session", async () => {
+  const keyBytes = new Uint8Array(32).fill(13);
+  const key = await crypto.subtle.importKey("raw", keyBytes, "AES-GCM", false, ["encrypt"]);
+  const uploadUrl = "https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&upload_id=still-active";
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const cipher = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, new TextEncoder().encode(uploadUrl)));
+  const encryptedUrl = Buffer.from(iv).toString("base64") + "." + Buffer.from(cipher).toString("base64");
+  let writes = 0;
+  const env = {
+    USER_CREDENTIALS_ENCRYPTION_KEY: Buffer.from(keyBytes).toString("base64"),
+    DB: { prepare(sql) { return { bind() { return {
+      first: async () => ({ id: "publish-A", status: "uploading", request_metadata_json: JSON.stringify({ bytes: 2048 }),
+        result_metadata_json: JSON.stringify({ uploadUrlCiphertext: encryptedUrl }) }),
+      run: async () => { writes++; return { meta: { changes: 1 } }; }
+    }; } }; } }
+  };
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response(null, { status: 308 });
+  try {
+    const response = await routePublishing(new Request("https://agent.example/v2/publishing/youtube/upload/recover", {
+      method: "POST", headers: { "content-type": "application/json", "x-publish-confirmed": "true" },
+      body: JSON.stringify({ publishId: "publish-A" })
+    }), env, new URL("https://agent.example/v2/publishing/youtube/upload/recover"), { id: "user-A" });
+    assert.deepEqual(await response.json(), { ok: true, expired: false, resumable: true });
+    assert.equal(writes, 0);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
 test("YouTube resumable upload rejects changed approved metadata when reusing an existing session", async () => {
   const keyBytes = new Uint8Array(32).fill(11);
   const key = await crypto.subtle.importKey("raw", keyBytes, "AES-GCM", false, ["encrypt"]);
