@@ -18,7 +18,7 @@ export function normalizeGumroadProduct(product) {
     salesCount: Number.isFinite(Number(product.sales_count)) ? Math.max(0, Number(product.sales_count)) : null,
     salesUsdCents: Number.isFinite(Number(product.sales_usd_cents)) ? Math.max(0, Number(product.sales_usd_cents)) : null,
     thumbnailUrl: /^https:\/\//i.test(String(product.thumbnail_url || "")) ? clean(product.thumbnail_url, 1000) : "",
-    fileInfoAvailable: Boolean(product.file_info && Object.keys(product.file_info).length)
+    fileInfoAvailable: product.file_info_available === true || Boolean(product.file_info && Object.keys(product.file_info).length)
   };
 }
 
