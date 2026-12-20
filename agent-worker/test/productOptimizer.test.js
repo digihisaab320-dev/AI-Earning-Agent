@@ -48,6 +48,7 @@ test("validates optimization output and forces file audit to remain uninspected"
     fileAudit: { status: "passed", reason: "model claims it inspected a file" },
     limitations: []
   });
+  assert.ok(result.tags.every(tag => tag.length >= 2 && tag.length <= 20));
   assert.equal(result.fileAudit.status, "not_inspected");
   assert.ok(result.limitations.some(item => /Downloadable product files were not inspected/.test(item)));
 });
