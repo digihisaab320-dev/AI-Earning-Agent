@@ -84,6 +84,11 @@ fun ApprovalCenterScreen(openStudio: (String) -> Unit) {
     val store = remember { AgentConnectionStore(context) }
     val api = remember { AgentApiClient(store) }
     val executor = remember { Executors.newSingleThreadExecutor() }
+    // Keep destructive account actions independent from long-running Short preview rendering.
+    val deleteExecutor = remember { Executors.newSingleThreadExecutor() }
+    DisposableEffect(deleteExecutor) {
+        onDispose { deleteExecutor.shutdown() }
+    }
     val connected = remember { store.isConfigured() }
     var refresh by remember { mutableIntStateOf(0) }
     var serverJobs by remember { mutableStateOf<List<AgentJob>>(emptyList()) }
@@ -312,17 +317,21 @@ fun ApprovalCenterScreen(openStudio: (String) -> Unit) {
     }
 
     fun deleteServerJob(job: AgentJob) {
-        selectedDeleteJob = null
         reviewingId = job.id
-        executor.execute {
+        deleteExecutor.execute {
             try {
-                api.deleteJob(job.id)
+                val result = api.deleteJob(job.id)
+                if (!result.optBoolean("ok") || !result.optBoolean("deleted")) {
+                    throw IllegalStateException(result.optString("error").ifBlank { "DELETE_NOT_CONFIRMED" })
+                }
+                val refreshedJobs = listOf("book", "product", "shorts").flatMap { api.listJobSummaries(it) }
+                    .filter { it.status == "ready_for_review" && it.reviewDecision != "rejected" }
+                    .sortedByDescending { it.id }
                 shortPreviews[job.id]?.delete()
                 longPreviews[job.id]?.delete()
                 LongVideoRenderService.deleteSavedResult(context, job.id)
                 Handler(Looper.getMainLooper()).post {
-                    serverJobs = serverJobs.filterNot { it.id == job.id }
-                    shortPreviews[job.id]?.delete()
+                    serverJobs = refreshedJobs
                     shortPreviews = shortPreviews - job.id
                     shortPreviewMessages = shortPreviewMessages - job.id
                     longPreviews = longPreviews - job.id
@@ -331,8 +340,9 @@ fun ApprovalCenterScreen(openStudio: (String) -> Unit) {
                     longPreviewMessages = longPreviewMessages - job.id
                     detailMessages = detailMessages - job.id
                     detailLoadingIds = detailLoadingIds - job.id
+                    selectedDeleteJob = null
                     reviewingId = null
-                    serverMessage = "Draft deleted from this account. Other accounts and publishing records were not changed."
+                    serverMessage = "Draft permanently deleted from this account. Other accounts and publishing records were not changed."
                 }
             } catch (error: Exception) {
                 Handler(Looper.getMainLooper()).post {
