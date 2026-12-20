@@ -86,8 +86,13 @@ test("rejects repeated or generic icon-style scene visuals", () => {
   generic.scenes[1].visualBrief = "A simple vector icon on a soft gradient background with a generic symbol and no real photographic subject.";
   assert.throws(() => validateOutput("shorts", generic), /SHORTS_OUTPUT_INCOMPLETE_OR_INVALID_DURATION/);
   const nonEnglish = shortDraft();
-  nonEnglish.scenes[2].visualBrief = "एक किसान सुबह खेत में मिट्टी की जाँच कर रहा है और पीछे हरे पौधे दिखाई दे रहे हैं।";
-  assert.throws(() => validateOutput("shorts", nonEnglish), /SHORTS_OUTPUT_INCOMPLETE_OR_INVALID_DURATION/);
+  nonEnglish.scenes[2].visualBrief = "एक किसान सुबह खेत में मिट्टी की जाँच कर रहा है और पीछे हरे पौधे दिखाई दे रहे हैं। किसान मिट्टी का नमूना लेकर फसल की स्थिति ध्यान से जाँचता है।";
+  assert.equal(validateOutput("shorts", nonEnglish).title, "A useful science fact");
+  const duplicateNonEnglish = shortDraft();
+  duplicateNonEnglish.scenes[2].visualBrief = duplicateNonEnglish.scenes[1].visualBrief.replace("solar panels", "सौर पैनल");
+  duplicateNonEnglish.scenes[3].visualBrief = "एक किसान सुबह खेत में मिट्टी की जाँच कर रहा है और पीछे हरे पौधे दिखाई दे रहे हैं। किसान मिट्टी का नमूना लेकर फसल की स्थिति ध्यान से जाँचता है।";
+  duplicateNonEnglish.scenes[4].visualBrief = duplicateNonEnglish.scenes[3].visualBrief;
+  assert.throws(() => validateOutput("shorts", duplicateNonEnglish), /SHORTS_OUTPUT_INCOMPLETE_OR_INVALID_DURATION/);
 });
 
 test("Short render script is reconstructed from authoritative scene voiceovers", () => {
