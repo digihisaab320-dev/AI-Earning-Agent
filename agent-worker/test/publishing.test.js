@@ -1512,3 +1512,72 @@ test("YouTube resumable upload start records a controlled failure when OAuth is 
     assert.equal(failedUpdate.values[3], "user-A");
   } finally { globalThis.fetch = originalFetch; }
 });
+
+
+test("YouTube Publish Now never downgrades a durably published video when audit logging fails", async () => {
+  const keyBytes = new Uint8Array(32).fill(23);
+  const key = await crypto.subtle.importKey("raw", keyBytes, "AES-GCM", false, ["encrypt"]);
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const cipher = new Uint8Array(await crypto.subtle.encrypt(
+    { name: "AES-GCM", iv }, key, new TextEncoder().encode("youtube-access-token")
+  ));
+  const tokenCiphertext = Buffer.from(iv).toString("base64") + "." + Buffer.from(cipher).toString("base64");
+  const writes = [];
+  const env = {
+    USER_CREDENTIALS_ENCRYPTION_KEY: Buffer.from(keyBytes).toString("base64"),
+    DB: { prepare(sql) {
+      return { bind(...values) {
+        return {
+          first: async () => {
+            if (sql.includes("FROM user_jobs WHERE id=? AND user_id=?")) return {
+              id: "job-approved", title: "Approved video", summary: "Summary",
+              status: "ready_for_review", review_decision: "approved", reviewed_at: "2026-12-20T00:00:00Z"
+            };
+            if (sql.includes("FROM user_publish_jobs WHERE user_id=? AND source_job_id=? AND platform='youtube'")) return null;
+            if (sql.includes("SELECT access_token_ciphertext,refresh_token_ciphertext,token_expires_at,connection_status")) {
+              return { access_token_ciphertext: tokenCiphertext, refresh_token_ciphertext: null,
+                token_expires_at: new Date(Date.now() + 3600000).toISOString(), connection_status: "active" };
+            }
+            return null;
+          },
+          run: async () => {
+            writes.push({ sql, values });
+            if (sql.includes("SET status='published'")) return { meta: { changes: 1 } };
+            if (sql.includes("INSERT INTO user_audit_log")) throw new Error("AUDIT_STORAGE_TEMPORARILY_UNAVAILABLE");
+            return { meta: { changes: 1 } };
+          }
+        };
+      } };
+    } }
+  };
+  const originalFetch = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = async url => {
+    calls++;
+    if (calls === 1) return new Response(null, { status: 200, headers: {
+      location: "https://www.googleapis.com/upload/youtube/v3/videos?upload_id=session-1"
+    } });
+    if (calls === 2) return new Response(JSON.stringify({ id: "video-confirmed-123" }), {
+      status: 200, headers: { "content-type": "application/json" }
+    });
+    throw new Error("Unexpected additional YouTube request");
+  };
+  try {
+    const request = new Request("https://agent.example/v2/publishing/youtube/publish", {
+      method: "POST",
+      headers: { "content-type": "video/mp4", "x-source-job-id": "job-approved", "x-publish-confirmed": "true",
+        "x-video-title": "Approved video", "x-video-description": "Summary", "x-video-privacy": "private" },
+      body: new Uint8Array([1, 2, 3])
+    });
+    const response = await routePublishing(request, env, new URL(request.url), { id: "user-A" });
+    const body = await response.json();
+    assert.equal(response.status, 200);
+    assert.equal(body.ok, true);
+    assert.equal(body.videoId, "video-confirmed-123");
+    assert.equal(body.auditWarning, "PUBLISH_AUDIT_PENDING");
+    assert.equal(writes.some(item => item.sql.includes("SET status='failed'")), false);
+    assert.equal(writes.some(item => item.sql.includes("SET status='published'") && item.sql.includes("status='uploading'")), true);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
