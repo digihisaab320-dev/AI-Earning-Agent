@@ -499,12 +499,20 @@ class AgentApiClient(private val store: AgentConnectionStore) {
         return request("/v2/product-optimizer/products/$encodedId/analyze", "POST", JSONObject(), true)
     }
 
-    fun applyGumroadProductOptimization(productId: String, optimization: JSONObject, applyPrice: Boolean): JSONObject {
+    fun applyGumroadProductOptimization(productId: String, optimization: JSONObject, applyPrice: Boolean, applyTags: Boolean): JSONObject {
         val encodedId = java.net.URLEncoder.encode(productId, "UTF-8").replace("+", "%20")
+        val preview = optimization.optJSONObject("buyerPreview") ?: JSONObject()
+        val tags = optimization.optJSONArray("tags") ?: JSONArray()
+        val bodyTags = JSONArray()
+        for (index in 0 until tags.length()) bodyTags.put(tags.optString(index))
         val body = JSONObject()
             .put("title", optimization.optString("title"))
             .put("description", optimization.optString("description"))
             .put("applyPrice", applyPrice)
+            .put("applySummary", true)
+            .put("customSummary", preview.optString("whatIsIncluded").take(250))
+            .put("applyTags", applyTags)
+            .put("tags", bodyTags)
         if (applyPrice && !optimization.isNull("suggestedPriceMinor")) {
             body.put("suggestedPriceMinor", optimization.optLong("suggestedPriceMinor"))
         }
