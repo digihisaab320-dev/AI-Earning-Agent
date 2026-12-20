@@ -39,14 +39,14 @@ function isMonthlyEbookTask(task) {
 }
 function sequencePositionForTask(task) {
   const reason = String(task?.reason || "");
-  const currentMatch = /^SEQUENCE_V2_STEP:(\\d+)(?::LONG_VIDEO)?$/.exec(reason);
+  const currentMatch = /^SEQUENCE_V2_STEP:(\d+)(?::LONG_VIDEO)?$/.exec(reason);
   if (currentMatch) {
     const position = Number(currentMatch[1]);
     return Number.isInteger(position) && position >= 0 && position < SEQUENCE_STEPS.length ? position : null;
   }
   // Older queued tasks used a four-step sequence with a second Product slot.
   // Normalize by category so those tasks resume without being reinterpreted.
-  const legacyMatch = /^SEQUENCE_STEP:(\\d+)(?::LONG_VIDEO)?$/.exec(reason);
+  const legacyMatch = /^SEQUENCE_STEP:(\d+)(?::LONG_VIDEO)?$/.exec(reason);
   if (!legacyMatch) return null;
   const legacyPosition = Number(legacyMatch[1]);
   if (!Number.isInteger(legacyPosition) || legacyPosition < 0 || legacyPosition >= LEGACY_SEQUENCE_STEPS.length) return null;
