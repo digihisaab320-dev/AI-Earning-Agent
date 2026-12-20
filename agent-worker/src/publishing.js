@@ -619,11 +619,20 @@ async function completeYouTubeResumableUpload(request, env, user) {
   const videoId = safe(input?.videoId, 80);
   if (!publishId || !/^[A-Za-z0-9_-]{6,80}$/.test(videoId)) return json({ error: "INVALID_UPLOAD_RESULT" }, 400);
   const publish = await env.DB.prepare(
-    "SELECT id,source_job_id,status,request_metadata_json FROM user_publish_jobs WHERE id=? AND user_id=? AND platform='youtube'"
+    "SELECT id,source_job_id,status,request_metadata_json,external_item_id,external_url FROM user_publish_jobs WHERE id=? AND user_id=? AND platform='youtube'"
   ).bind(publishId, user.id).first();
   if (!publish) return json({ error: "PUBLISH_JOB_NOT_FOUND" }, 404);
   if (publish.status === "published") {
-    return json({ ok: true, alreadyPublished: true, videoId, videoUrl: "https://www.youtube.com/watch?v=" + encodeURIComponent(videoId) });
+    // Idempotent retries must return the server-verified publication, never a
+    // caller-supplied video ID that could point to an unrelated video.
+    const publishedVideoId = safe(publish.external_item_id, 80);
+    if (!publishedVideoId) return json({ error: "PUBLISHED_VIDEO_RECORD_INVALID" }, 409);
+    return json({
+      ok: true,
+      alreadyPublished: true,
+      videoId: publishedVideoId,
+      videoUrl: publish.external_url || "https://www.youtube.com/watch?v=" + encodeURIComponent(publishedVideoId)
+    });
   }
   if (publish.status !== "uploading") return json({ error: "PUBLISH_JOB_NOT_UPLOADING" }, 409);
   try {
