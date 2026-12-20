@@ -534,7 +534,20 @@ export function longVideoCategoryFitValid(value, categoryDescription) {
 export function longVideoRequiresFactualSources(categoryDescription) {
   return /\b(true|real[- ]life|real[- ]world|historical|history|mystery|mysteries|unsolved|disappearance|survival|true[- ]crime|documentary|factual|actual incident)\b/i.test(String(categoryDescription || ""));
 }
-function validateOutput(studio, value, shortPreferences = null, topicHint = "", forceLongVideo = false, marketResearch = null) {
+export function longVideoFactualEvidenceValid(value, categoryDescription, researchEvidence = []) {
+  if (!longVideoRequiresFactualSources(categoryDescription)) return true;
+  const allowedUrls = new Set((researchEvidence || [])
+    .filter(item => item?.kind === "shorts_category_research")
+    .flatMap(item => item.results || [])
+    .map(item => safeText(item?.url, 1000))
+    .filter(url => /^https:\/\//i.test(url)));
+  const sourceSuggestions = Array.isArray(value?.sourceSuggestions) ? value.sourceSuggestions : [];
+  const factChecks = Array.isArray(value?.factChecks) ? value.factChecks : [];
+  return sourceSuggestions.some(url => allowedUrls.has(safeText(url, 1000))) &&
+    factChecks.filter(item => safeText(item?.claim, 500).length >= 20 &&
+      allowedUrls.has(safeText(item?.sourceUrl, 1000))).length >= 3;
+}
+function validateOutput(studio, value, shortPreferences = null, topicHint = "", forceLongVideo = false, marketResearch = null, researchEvidence = []) {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("INVALID_OUTPUT");
   // Gemini may omit display metadata while still returning the requested payload.
   // Derive metadata from real generated content; studio completeness checks below
@@ -562,9 +575,7 @@ function validateOutput(studio, value, shortPreferences = null, topicHint = "", 
         Math.abs(sceneVoiceoverWords - words) > Math.max(20, Math.ceil(words * 0.1)) ||
         !safeText(value.description, 4500) || !safeText(value.thumbnailBrief, 500) || !chaptersValid ||
          !longVideoCategoryFitValid(value, shortPreferences.categoryDescription) ||
-         (longVideoRequiresFactualSources(shortPreferences.categoryDescription) &&
-           (!Array.isArray(value.sourceSuggestions) || !value.sourceSuggestions.some(url => /^https:\/\//i.test(String(url || ""))) ||
-            !Array.isArray(value.factChecks) || value.factChecks.filter(item => safeText(item?.claim, 500).length >= 20 && /^https:\/\//i.test(String(item?.sourceUrl || ""))).length < 3)) ||
+         !longVideoFactualEvidenceValid(value, shortPreferences.categoryDescription, researchEvidence) ||
         !Array.isArray(value.hashtags) || value.hashtags.length < 3 ||
         !Array.isArray(value.scenes) || value.scenes.length !== 18 ||
         sceneSeconds !== expectedSeconds || !sceneVisualBriefsAreSpecific(value.scenes) ||
@@ -578,7 +589,7 @@ function validateOutput(studio, value, shortPreferences = null, topicHint = "", 
         !safeText(value.thumbnailBrief, 500) ? "thumbnail_brief_missing" :
         !chaptersValid ? "chapter_structure_invalid" :
          !longVideoCategoryFitValid(value, shortPreferences.categoryDescription) ? "category_fit_missing_or_invalid" :
-         (longVideoRequiresFactualSources(shortPreferences.categoryDescription) && (!Array.isArray(value.sourceSuggestions) || !value.sourceSuggestions.some(url => /^https:\/\//i.test(String(url || ""))) || !Array.isArray(value.factChecks) || value.factChecks.filter(item => safeText(item?.claim, 500).length >= 20 && /^https:\/\//i.test(String(item?.sourceUrl || ""))).length < 3)) ? "factual_story_sources_or_fact_checks_missing" :
+         !longVideoFactualEvidenceValid(value, shortPreferences.categoryDescription, researchEvidence) ? "factual_story_sources_or_fact_checks_missing" :
         !Array.isArray(value.hashtags) || value.hashtags.length < 3 ? "hashtags_incomplete" :
         !Array.isArray(value.scenes) || value.scenes.length !== 18 ? "scene_count_invalid" :
         sceneSeconds !== expectedSeconds ? "scene_duration_sum_" + sceneSeconds + "_expected_" + expectedSeconds : "scene_fields_invalid");
@@ -734,7 +745,7 @@ async function generateJob(env, job) {
       let modelOutput = await callModel(env, prompt + retryInstruction, job.studio === "book" ? 12000 : (job.studio === "shorts" && job.forceLongVideo === true ? 16000 : 7000), job.user_id || null);
       let candidate;
       try {
-        candidate = validateOutput(job.studio, modelOutput, shortPreferences, topic, job.forceLongVideo === true, productResearch);
+        candidate = validateOutput(job.studio, modelOutput, shortPreferences, topic, job.forceLongVideo === true, productResearch, evidence);
       } catch (validationError) {
         const isLongVideo = job.studio === "shorts" && job.forceLongVideo === true;
         const isProduct = job.studio === "product" && /^PRODUCT_/.test(String(validationError?.message || ""));
@@ -754,7 +765,7 @@ async function generateJob(env, job) {
             const repairPrompt = prompt + "\nREPAIR ATTEMPT " + repairAttempt + " OF 2. Return a complete corrected JSON object only. Fix this exact validation failure: " + safeText(lastValidationError.message, 180) + ". The previous narration contains " + repairTargets.currentWords + " words; the minimum is " + repairTargets.minimumWords + ", so add at least " + repairTargets.additionalWordsRequired + " meaningful words. Keep exactly " + repairTargets.sceneCount + " scenes. Each scene voiceover must contain at least " + repairTargets.minimumWordsPerScene + " words; aim for about " + repairTargets.targetWordsPerScene + " words per scene. Expand with topic-specific explanation, concrete examples, context, useful transitions and practical detail—not repetition, padding or generic filler. Do not merely restate the existing draft. Include valid captions and visualBriefs, 4–8 chapters, description, thumbnailBrief and at least 3 hashtags. Scene voiceovers are the authoritative narration; script must exactly match their combined text. Total narration MUST contain " + repairTargets.minimumWords + "–" + repairTargets.maximumWords + " words. Scene seconds are placeholders; the system normalizes them to 420 seconds for visual pacing, while final video duration follows actual TTS audio. Language: " + shortPreferences.language + ". Do not shorten narration to fit scene times. Previous output to repair: " + JSON.stringify(modelOutput).slice(0, 48000);
             modelOutput = await callModel(env, repairPrompt, 16000, job.user_id || null);
             try {
-              candidate = validateOutput(job.studio, modelOutput, shortPreferences, topic, true, productResearch);
+              candidate = validateOutput(job.studio, modelOutput, shortPreferences, topic, true, productResearch, evidence);
               repaired = true;
             } catch (repairError) {
               lastValidationError = repairError;
