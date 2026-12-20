@@ -628,7 +628,9 @@ object ArtifactExporter {
     private fun addBytes(zip: ZipOutputStream, name: String, bytes: ByteArray) {
         zip.putNextEntry(ZipEntry(name)); zip.write(bytes); zip.closeEntry()
     }
-    private fun safeName(value: String): String = value    internal fun productExportFileNames(fileNames: List<String>): List<String> {
+    private fun safeName(value: String): String = value.lowercase().replace(Regex("[^a-z0-9._-]+"), "_").trim('_').take(80).ifBlank { "deliverable" }
+
+    internal fun productExportFileNames(fileNames: List<String>): List<String> {
         val used = mutableSetOf<String>()
         return fileNames.mapIndexed { index, value ->
             val base = safeName(value)
@@ -641,6 +643,5 @@ object ArtifactExporter {
             candidate
         }
     }
-.lowercase().replace(Regex("[^a-z0-9._-]+"), "_").trim('_').take(80).ifBlank { "deliverable" }
     private fun xml(value: String): String = value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&apos;")
 }
