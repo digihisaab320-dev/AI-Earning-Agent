@@ -1098,7 +1098,7 @@ test("product export manifest includes the Android-generated budget workbook", a
     qualityChecks: [{ check: "final_deliverable_export", passed: false }]
   };
   const zip = makeVerifiedProductZip([
-    ["product/cover.jpg", Buffer.alloc(1200, 7)],
+    ["product/cover.jpg", verifiedCover()],
     ["product/guide.md", Buffer.from("# Guide\\n\\n".padEnd(180, "g"))],
     ["product/tracker.csv", Buffer.from("date,value\\n".padEnd(180, "t"))],
     ["product/Zero-Friction-Budget-Workbook.xlsx", Buffer.from("PK".padEnd(6000, "x"))],
