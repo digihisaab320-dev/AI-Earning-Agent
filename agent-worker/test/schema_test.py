@@ -11,6 +11,8 @@ assert "migrations/0018_gumroad_draft_creation_claims.sql" in deploy_workflow
 assert "migrations/0017_fair_account_batch_rotation.sql" not in deploy_workflow
 assert 'SELECT batch_user_id FROM shared_automation_state LIMIT 0' in deploy_workflow
 assert 'SELECT batch_completed_count FROM shared_automation_state LIMIT 0' in deploy_workflow
+assert "agent-worker/.deploy-production-once" in deploy_workflow
+assert "inputs.source_ref || github.ref" in deploy_workflow
 db = sqlite3.connect(":memory:")
 db.execute("PRAGMA foreign_keys = ON")
 db.executescript((root / "schema.sql").read_text())
