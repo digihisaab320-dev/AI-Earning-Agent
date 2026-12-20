@@ -1202,3 +1202,44 @@ test("Gumroad draft rejects a product ZIP that differs from the verified export"
     globalThis.fetch = originalFetch;
   }
 });
+
+
+test("YouTube resumable completion refuses duplicate verification when the atomic claim is held", async () => {
+  const writes = [];
+  const env = {
+    DB: { prepare(sql) {
+      return { bind(...values) {
+        return {
+          first: async () => {
+            if (sql.includes("SELECT id,source_job_id,status,request_metadata_json,external_item_id,external_url FROM user_publish_jobs")) {
+              assert.deepEqual(values, ["publish-A", "user-A"]);
+              return {
+                id: "publish-A", source_job_id: "job-long", status: "uploading",
+                request_metadata_json: JSON.stringify({ title: "Approved long video", privacyStatus: "private" })
+              };
+            }
+            return null;
+          },
+          run: async () => { writes.push({ sql, values }); return { meta: { changes: 0 } }; }
+        };
+      } };
+    } }
+  };
+  const originalFetch = globalThis.fetch;
+  let externalCalls = 0;
+  globalThis.fetch = async () => { externalCalls++; throw new Error("verification must not start"); };
+  try {
+    const response = await routePublishing(new Request("https://agent.example/v2/publishing/youtube/upload/complete", {
+      method: "POST", headers: { "content-type": "application/json", "x-publish-confirmed": "true" },
+      body: JSON.stringify({ publishId: "publish-A", videoId: "video-123456" })
+    }), env, new URL("https://agent.example/v2/publishing/youtube/upload/complete"), { id: "user-A" });
+    assert.equal(response.status, 409);
+    assert.deepEqual(await response.json(), { error: "YOUTUBE_COMPLETION_ALREADY_IN_PROGRESS" });
+    assert.equal(writes.length, 1);
+    assert.equal(writes[0].sql.includes("error_code='YOUTUBE_COMPLETION_VERIFYING'"), true);
+    assert.equal(writes[0].sql.includes("updated_at<?"), true);
+    assert.equal(externalCalls, 0);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
