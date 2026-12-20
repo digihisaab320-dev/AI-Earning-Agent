@@ -21,7 +21,7 @@ const photoBrief = (index) => {
     " with soft directional lighting, medium camera framing, and detailed real-world background visible.";
 };
 
-function makeLongVideo({ sceneCount = 8, wordsPerScene = 163, seconds = 1 } = {}) {
+function makeLongVideo({ sceneCount = 18, wordsPerScene = 73, seconds = 1 } = {}) {
   return {
     title: "How everyday technology works",
     summary: "A practical explanation of familiar technology.",
@@ -37,18 +37,18 @@ function makeLongVideo({ sceneCount = 8, wordsPerScene = 163, seconds = 1 } = {}
 test("normalizes long-video scene timing placeholders independently of actual narration duration", () => {
   const output = normalizeLongVideoOutput(makeLongVideo(), 5);
   assert.equal(output.format, "youtube_long");
-  assert.equal(output.scenes.length, 8);
+  assert.equal(output.scenes.length, 18);
   assert.equal(output.scenes.reduce((sum, scene) => sum + scene.seconds, 0), 420);
   assert.ok(output.scenes.every(scene => Number.isInteger(scene.seconds) && scene.seconds >= 10));
   assert.equal(output.chapters.length, 4);
   assert.equal(output.hashtags.length, 3);
-  assert.equal(output.script.split(/\s+/).filter(Boolean).length, 1304);
+  assert.equal(output.script.split(/\s+/).filter(Boolean).length, 1314);
 });
 
 test("reports an actionable scene-count diagnostic", () => {
   assert.throws(
     () => normalizeLongVideoOutput(makeLongVideo({ sceneCount: 7 }), 5),
-    /LONG_VIDEO_OUTPUT_INCOMPLETE_OR_INVALID_DURATION:scene_count_7_expected_8_to_12/
+    /LONG_VIDEO_OUTPUT_INCOMPLETE_OR_INVALID_DURATION:scene_count_7_expected_8_to_18/
   );
 });
 
