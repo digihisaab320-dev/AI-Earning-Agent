@@ -1,6 +1,13 @@
 package com.myearning.ai
 
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
+import java.io.File
+import java.io.FileOutputStream
+import java.util.zip.ZipFile
+import java.util.zip.ZipOutputStream
+import java.util.zip.ZipEntry
 import org.junit.Test
 
 class ArtifactExporterTest {
@@ -136,6 +143,33 @@ class ArtifactExporterTest {
                 listOf(Triple("one.md", "text/markdown", repeated), Triple("two.csv", "text/csv", csv)),
                 listOf("one", "two", "three"), listOf("a", "b", "c", "d")
             )
+        }
+    }
+
+    @Test
+    fun storesProductCoverWithoutDeflationForWorkerZipVerification() {
+        val source = File.createTempFile("product-cover", ".jpg")
+        val archive = File.createTempFile("product-package", ".zip")
+        val jpeg = ByteArray(1200) { (it % 251).toByte() }.apply {
+            this[0] = 0xff.toByte()
+            this[1] = 0xd8.toByte()
+            this[size - 2] = 0xff.toByte()
+            this[size - 1] = 0xd9.toByte()
+        }
+        try {
+            source.writeBytes(jpeg)
+            ZipOutputStream(FileOutputStream(archive)).use { zip ->
+                ArtifactExporter.addStoredFile(zip, source, "product/cover.jpg")
+            }
+            ZipFile(archive).use { zip ->
+                val entry = zip.getEntry("product/cover.jpg")
+                assertEquals(ZipEntry.STORED, entry.method)
+                assertEquals(jpeg.size.toLong(), entry.size)
+                assertArrayEquals(jpeg, zip.getInputStream(entry).use { it.readBytes() })
+            }
+        } finally {
+            source.delete()
+            archive.delete()
         }
     }
 
