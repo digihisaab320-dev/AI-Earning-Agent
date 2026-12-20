@@ -703,3 +703,107 @@ test("Gumroad draft listing reflects published publish-history state for the own
   assert.equal(body.drafts.length, 1);
   assert.equal(body.drafts[0].status, "published");
 });
+
+
+test("YouTube resumable upload start creates an approved per-user session without proxying video bytes", async () => {
+  const keyBytes = new Uint8Array(32).fill(7);
+  const key = await crypto.subtle.importKey("raw", keyBytes, "AES-GCM", false, ["encrypt"]);
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const cipher = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, new TextEncoder().encode("youtube-access-token")));
+  const tokenCiphertext = Buffer.from(iv).toString("base64") + "." + Buffer.from(cipher).toString("base64");
+  const statements = [];
+  const env = {
+    USER_CREDENTIALS_ENCRYPTION_KEY: Buffer.from(keyBytes).toString("base64"),
+    DB: { prepare(sql) {
+      return { bind(...values) {
+        return {
+          first: async () => {
+            if (sql.includes("FROM user_jobs WHERE id=? AND user_id=?")) return {
+              id: "job-long", title: "Approved long video", summary: "Summary", status: "ready_for_review",
+              review_decision: "approved", reviewed_at: "2026-12-20T00:00:00Z"
+            };
+            if (sql.includes("FROM user_publish_jobs WHERE user_id=? AND source_job_id=? AND platform='youtube'")) return null;
+            if (sql.includes("SELECT access_token_ciphertext,refresh_token_ciphertext")) return {
+              access_token_ciphertext: tokenCiphertext, token_expires_at: new Date(Date.now() + 3600000).toISOString(), connection_status: "active"
+            };
+            return null;
+          },
+          run: async () => { statements.push({ sql, values }); return { meta: { changes: 1 } }; }
+        };
+      } };
+    } }
+  };
+  const originalFetch = globalThis.fetch;
+  const requests = [];
+  globalThis.fetch = async (url, init = {}) => {
+    requests.push({ url: String(url), init });
+    return new Response(null, { status: 200, headers: { location: "https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&upload_id=session-1" } });
+  };
+  try {
+    const response = await routePublishing(new Request("https://agent.example/v2/publishing/youtube/upload/start", {
+      method: "POST", headers: { "content-type": "application/json", "x-publish-confirmed": "true" },
+      body: JSON.stringify({ sourceJobId: "job-long", title: "Approved long video", description: "Approved description",
+        privacy: "private", sizeBytes: 267600000, tags: ["education"] })
+    }), env, new URL("https://agent.example/v2/publishing/youtube/upload/start"), { id: "user-A" });
+    const body = await response.json();
+    assert.equal(response.status, 200);
+    assert.equal(body.chunkBytes, 8 * 1024 * 1024);
+    assert.equal(body.totalBytes, 267600000);
+    assert.ok(body.publishId);
+    assert.match(body.uploadUrl, /^https:\/\/www\.googleapis\.com\//);
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0].init.headers["x-upload-content-length"], "267600000");
+    assert.equal(statements.some(x => x.sql.includes("INSERT INTO user_publish_jobs")), true);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test("YouTube resumable upload completion verifies the uploaded video with the owner's OAuth token", async () => {
+  const keyBytes = new Uint8Array(32).fill(8);
+  const key = await crypto.subtle.importKey("raw", keyBytes, "AES-GCM", false, ["encrypt"]);
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const cipher = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, new TextEncoder().encode("youtube-access-token")));
+  const tokenCiphertext = Buffer.from(iv).toString("base64") + "." + Buffer.from(cipher).toString("base64");
+  const statements = [];
+  const env = {
+    USER_CREDENTIALS_ENCRYPTION_KEY: Buffer.from(keyBytes).toString("base64"),
+    DB: { prepare(sql) {
+      return { bind(...values) {
+        return {
+          first: async () => {
+            if (sql.includes("SELECT id,source_job_id,status,request_metadata_json FROM user_publish_jobs")) {
+              assert.deepEqual(values, ["publish-A", "user-A"]);
+              return { id: "publish-A", source_job_id: "job-long", status: "uploading",
+                request_metadata_json: JSON.stringify({ title: "Approved long video", privacyStatus: "private" }) };
+            }
+            if (sql.includes("SELECT access_token_ciphertext,refresh_token_ciphertext")) return {
+              access_token_ciphertext: tokenCiphertext, token_expires_at: new Date(Date.now() + 3600000).toISOString(), connection_status: "active"
+            };
+            return null;
+          },
+          run: async () => { statements.push({ sql, values }); return { meta: { changes: 1 } }; }
+        };
+      } };
+    } }
+  };
+  const originalFetch = globalThis.fetch;
+  let verifiedUrl = "";
+  globalThis.fetch = async (url, init = {}) => {
+    verifiedUrl = String(url);
+    assert.equal(init.headers.authorization, "Bearer youtube-access-token");
+    return new Response(JSON.stringify({ items: [{ id: "video-123456", snippet: { title: "Approved long video" },
+      status: { privacyStatus: "private" } }] }), { status: 200, headers: { "content-type": "application/json" } });
+  };
+  try {
+    const response = await routePublishing(new Request("https://agent.example/v2/publishing/youtube/upload/complete", {
+      method: "POST", headers: { "content-type": "application/json", "x-publish-confirmed": "true" },
+      body: JSON.stringify({ publishId: "publish-A", videoId: "video-123456" })
+    }), env, new URL("https://agent.example/v2/publishing/youtube/upload/complete"), { id: "user-A" });
+    const body = await response.json();
+    assert.equal(response.status, 200);
+    assert.equal(body.videoId, "video-123456");
+    assert.equal(body.privacyStatus, "private");
+    assert.match(verifiedUrl, /youtube\.googleapis\.com\/youtube\/v3\/videos/);
+    assert.equal(statements.some(x => x.sql.includes("SET status='published'")), true);
+    assert.equal(statements.some(x => x.sql.includes("youtube_video_published")), true);
+  } finally { globalThis.fetch = originalFetch; }
+});
