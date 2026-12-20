@@ -24,7 +24,6 @@ jobs:
           ref: ${{ inputs.source_ref }}
 
       - name: Check deployment secrets
-        id: credentials
         env:
           CF_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CF_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -34,7 +33,6 @@ jobs:
             echo "Cloudflare deployment secrets are missing; refusing to report a skipped deployment as successful." >&2
             exit 1
           fi
-          echo "ready=true" >> "$GITHUB_OUTPUT"
 
       - name: Apply D1 schema and deploy Worker
         working-directory: agent-worker
@@ -88,5 +86,14 @@ jobs:
           WORKER_HEALTH_URL: https://myearning-ai-backend.digitalhisaab-app.workers.dev/health
         run: |
           set -euo pipefail
-          response="$(curl --fail --silent --show-error "$WORKER_HEALTH_URL")"
-          printf '%s' "$response" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d.get("ok") is True, "Worker health endpoint did not return ok=true"; assert d.get("configured") is True, "Worker DB/encryption configuration is not ready"; assert d.get("diagnostics",{}).get("encryptionKeyValid") is True, "Worker encryption key validation failed"; print("Worker health verified: database bound and encryption key valid.")'
+          for attempt in $(seq 1 12); do
+            response="$(curl --fail --silent --show-error "$WORKER_HEALTH_URL" 2>/dev/null || true)"
+            if [ -n "$response" ] && printf '%s' "$response" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d.get("ok") is True; assert d.get("configured") is True; assert d.get("diagnostics",{}).get("encryptionKeyValid") is True' 2>/dev/null; then
+              echo "Worker health verified: database bound and encryption key valid."
+              exit 0
+            fi
+            echo "Worker health not ready yet (attempt $attempt/12); retrying."
+            sleep 5
+          done
+          echo "Worker health verification failed after deployment." >&2
+          exit 1
