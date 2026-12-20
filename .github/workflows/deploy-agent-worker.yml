@@ -73,4 +73,18 @@ jobs:
           fi
 
 
+          # Fail closed if any schema required by the merged Worker is missing.
+          npx --yes wrangler@4 d1 execute myearning-agent --remote --command "SELECT batch_user_id,batch_completed_count FROM shared_automation_state LIMIT 0"
+          npx --yes wrangler@4 d1 execute myearning-agent --remote --command "SELECT user_id,source_job_id,platform,status FROM user_publish_jobs LIMIT 0"
+          npx --yes wrangler@4 d1 execute myearning-agent --remote --command "SELECT id,user_id,horde_request_id,status FROM horde_image_jobs LIMIT 0"
+
           npx --yes wrangler@4 deploy --keep-vars
+
+      - name: Verify deployed Worker health
+        if: steps.credentials.outputs.ready == 'true'
+        env:
+          WORKER_HEALTH_URL: https://myearning-ai-backend.digitalhisaab-app.workers.dev/health
+        run: |
+          set -euo pipefail
+          response="$(curl --fail --silent --show-error "$WORKER_HEALTH_URL")"
+          printf '%s' "$response" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d.get("ok") is True, "Worker health endpoint did not return ok=true"; assert d.get("configured") is True, "Worker DB/encryption configuration is not ready"; assert d.get("diagnostics",{}).get("encryptionKeyValid") is True, "Worker encryption key validation failed"; print("Worker health verified: database bound and encryption key valid.")'
