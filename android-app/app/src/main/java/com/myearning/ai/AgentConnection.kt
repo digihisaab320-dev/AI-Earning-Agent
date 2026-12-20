@@ -28,7 +28,8 @@ internal fun sceneVisualRetryDelaySeconds(message: String): Int? {
     if (!normalized.contains("PIXABAY_RATE_LIMITED") &&
         !normalized.contains("OPENVERSE_RATE_LIMITED") &&
         !normalized.contains("PIXABAY_SEARCH_FAILED_429") &&
-        !normalized.contains("OPENVERSE_SEARCH_FAILED_429")) return null
+        !normalized.contains("OPENVERSE_SEARCH_FAILED_429") &&
+        !Regex("HTTP\\s*429").containsMatchIn(normalized)) return null
     val seconds = Regex("Retry after (\\d+) seconds", RegexOption.IGNORE_CASE)
         .find(message)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 60
     return seconds.coerceIn(1, 120)
