@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { longVideoScriptWordBounds, normalizeLongVideoOutput, resolveYoutubeTaskMode } from "../src/index.js";
+import { longVideoScriptWordBounds, normalizeLongVideoOutput, resolveYoutubeTaskMode, longVideoCategoryFitValid, longVideoRequiresFactualSources } from "../src/index.js";
 
 const photoBrief = (index) => [
   "Documentary photograph of a scientist examining a glass beaker in a bright research laboratory, soft window light, medium close-up, detailed instruments behind.",
@@ -72,4 +72,22 @@ test("saved YouTube video preference cannot change a scheduled Shorts task type"
   assert.equal(resolveYoutubeTaskMode(false), "shorts");
   assert.equal(resolveYoutubeTaskMode(undefined), "shorts");
   assert.equal(resolveYoutubeTaskMode(true), "long");
+});
+
+
+test("long-video category contract must match the saved per-account description and selected topic", () => {
+  const category = "Mystery & True Real-Life Stories";
+  const valid = {
+    topic: "The documented disappearance of a lighthouse keeper",
+    categoryFit: {
+      category,
+      selectedTopic: "The documented disappearance of a lighthouse keeper",
+      fitExplanation: "This is a documented real-life disappearance case, told as a chronological mystery story with evidence and unresolved questions."
+    }
+  };
+  assert.equal(longVideoCategoryFitValid(valid, category), true);
+  assert.equal(longVideoCategoryFitValid(valid, "Personal finance explainers"), false);
+  assert.equal(longVideoCategoryFitValid({ ...valid, categoryFit: { ...valid.categoryFit, selectedTopic: "A generic investigation tutorial" } }, category), false);
+  assert.equal(longVideoRequiresFactualSources(category), true);
+  assert.equal(longVideoRequiresFactualSources("Beginner productivity tutorials"), false);
 });
