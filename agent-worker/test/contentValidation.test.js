@@ -212,7 +212,7 @@ test("Shorts preferences accept only free-TTS-supported languages and durations 
 });
 
 test("Shorts output must match the account's saved target duration", () => {
-  const preferences = { durationSeconds: 25, categoryDescription: "History stories explained simply", language: "Hindi" };
+  const preferences = { durationSeconds: 25, categoryDescription: "History facts explained simply", language: "Hindi" };
   const draft = shortDraft();
   draft.script = words(60);
   const narrationWords = words(60).split(" ");
