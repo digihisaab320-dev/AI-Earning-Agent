@@ -11,6 +11,8 @@ assert "migrations/0018_gumroad_draft_creation_claims.sql" in deploy_workflow
 assert "migrations/0017_fair_account_batch_rotation.sql" not in deploy_workflow
 assert 'SELECT batch_user_id FROM shared_automation_state LIMIT 0' in deploy_workflow
 assert 'SELECT batch_completed_count FROM shared_automation_state LIMIT 0' in deploy_workflow
+assert "agent-worker/.deploy-production-once" in deploy_workflow
+assert "inputs.source_ref || github.ref" in deploy_workflow
 db = sqlite3.connect(":memory:")
 db.execute("PRAGMA foreign_keys = ON")
 db.executescript((root / "schema.sql").read_text())
@@ -313,3 +315,5 @@ assert db.execute("SELECT status FROM user_gumroad_drafts WHERE user_id='u1' AND
 
 # Reapplying the new preference migration must be safe on every manual deploy.
 db.executescript((root / "migrations/0012_youtube_long_video_preferences.sql").read_text())
+
+# Deployment trigger is one-time and only activated by the explicit marker file on main.
