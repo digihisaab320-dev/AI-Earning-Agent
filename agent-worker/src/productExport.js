@@ -92,7 +92,11 @@ export async function inspectProductZip(input) {
     let name;
     try { name = decoder.decode(bytes.subarray(cursor + 46, cursor + 46 + nameLength)); }
     catch { throw new Error("PRODUCT_EXPORT_ZIP_FILENAME_INVALID"); }
-    if (name.startsWith("/") || name.includes("\\") || name.split("/").some(part => part === "..") || unique.has(name)) {
+    const pathParts = name.split("/");
+    const safeParts = name.endsWith("/") ? pathParts.slice(0, -1) : pathParts;
+    if (name.startsWith("/") || name.includes("\\") || /^(?:[a-z]:|\\\\)/i.test(name) ||
+        safeParts.some(part => !part || part === "." || part === "..") ||
+        /[\\u0000-\\u001f\\u007f]/.test(name) || unique.has(name)) {
       throw new Error("PRODUCT_EXPORT_ZIP_PATH_INVALID");
     }
     unique.add(name);
@@ -141,7 +145,15 @@ export async function inspectProductZip(input) {
     if (!name.endsWith("/")) {
       if (uncompressedSize <= 0) throw new Error("PRODUCT_EXPORT_EMPTY_FILE");
       if (name === "README.md") { hasReadme = true; if (uncompressedSize < 40) throw new Error("PRODUCT_EXPORT_README_INVALID"); }
-      if (name === "product/cover.jpg") { hasCover = true; if (uncompressedSize < 1000) throw new Error("PRODUCT_EXPORT_COVER_INVALID"); }
+      if (name === "product/cover.jpg") {
+        hasCover = true;
+        const cover = bytes.subarray(dataOffset, dataOffset + compressedSize);
+        // Cover is stored uncompressed by the package builder; require JPEG SOI/EOI markers.
+        if (method !== 0 || uncompressedSize < 1000 || cover[0] !== 0xff || cover[1] !== 0xd8 ||
+            cover[cover.length - 2] !== 0xff || cover[cover.length - 1] !== 0xd9) {
+          throw new Error("PRODUCT_EXPORT_COVER_INVALID");
+        }
+      }
       if (name.startsWith("product/") && name !== "product/cover.jpg") productFileCount++;
       names.push(name);
     }
