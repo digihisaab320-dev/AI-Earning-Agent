@@ -74,7 +74,7 @@ test("FLUX generates and privately stores a scene using the same account's compa
   const mock = fluxTestEnv();
   const result = await generateFluxSceneImage({
     prompt: "A cinematic documentary portrait of the same protagonist walking through a quiet old city street at dawn",
-    sceneIndex: 1, userId: "account-1", env: mock.env,
+    sceneIndex: 17, userId: "account-1", env: mock.env,
     width: 1024, height: 768, referenceAssetKeys: ["account-1/character/master.png"]
   });
   assert.equal(mock.aiCalls, 1);
