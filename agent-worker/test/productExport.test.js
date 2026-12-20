@@ -48,7 +48,7 @@ function makeZip(entries) {
 const coverBytes = () => { const bytes = Buffer.alloc(1200, 1); bytes[0] = 0xff; bytes[1] = 0xd8; bytes[1198] = 0xff; bytes[1199] = 0xd9; return bytes; };
 
 const validEntries = () => [
-  ["product/cover.jpg", Buffer.alloc(1200, 1)],
+  ["product/cover.jpg", coverBytes()],
   ["product/guide.txt", Buffer.from("A useful product guide with real content.")],
   ["product/planner.txt", Buffer.from("A useful product planner with real content.")],
   ["README.md", Buffer.from("# Product\n\nInstructions and listing details for the customer.\n")]
@@ -65,13 +65,13 @@ test("Worker inspects actual ZIP bytes, matches required package files and calcu
 
 test("Worker rejects incomplete, unsafe and malformed ZIP packages", async () => {
   const incomplete = makeZip([
-    ["product/cover.jpg", Buffer.alloc(1200, 1)],
+    ["product/cover.jpg", coverBytes()],
     ["product/guide.txt", Buffer.from("A useful product guide with real content.")],
     ["README.md", Buffer.from("# Product\n\nInstructions and listing details for the customer.\n")]
   ]);
   await assert.rejects(() => inspectProductZip(incomplete), /PRODUCT_EXPORT_PACKAGE_INCOMPLETE/);
   const unsafe = makeZip([
-    ["product/cover.jpg", Buffer.alloc(1200, 1)],
+    ["product/cover.jpg", coverBytes()],
     ["product/..\\escape.txt", Buffer.from("unsafe path")],
     ["product/planner.txt", Buffer.from("A useful product planner with real content.")],
     ["README.md", Buffer.from("# Product\n\nInstructions and listing details for the customer.\n")]
