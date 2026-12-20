@@ -284,11 +284,10 @@ object ArtifactExporter {
                 addStoredFile(zip, coverFile, "product/cover.jpg")
                 val files = output.optJSONArray("files") ?: error("Product files are missing.")
                 require(files.length() >= 2) { "Product package is incomplete." }
-                val usedNames = mutableSetOf<String>()
+                val exportNames = productExportFileNames((0 until files.length()).map { files.getJSONObject(it).optString("name") })
                 for (i in 0 until files.length()) {
                     val item = files.getJSONObject(i)
-                    val originalName = safeName(item.optString("name"))
-                    val name = if (usedNames.add(originalName)) originalName else "${i + 1}_$originalName"
+                    val name = exportNames[i]
                     val body = item.optString("content")
                     require(name.isNotBlank() && body.isNotBlank()) { "A product file is empty." }
                     addBytes(zip, "product/$name", body.toByteArray(Charsets.UTF_8))
@@ -629,6 +628,19 @@ object ArtifactExporter {
     private fun addBytes(zip: ZipOutputStream, name: String, bytes: ByteArray) {
         zip.putNextEntry(ZipEntry(name)); zip.write(bytes); zip.closeEntry()
     }
-    private fun safeName(value: String): String = value.lowercase().replace(Regex("[^a-z0-9._-]+"), "_").trim('_').take(80).ifBlank { "deliverable" }
+    private fun safeName(value: String): String = value    internal fun productExportFileNames(fileNames: List<String>): List<String> {
+        val used = mutableSetOf<String>()
+        return fileNames.mapIndexed { index, value ->
+            val base = safeName(value)
+            var candidate = base
+            var collision = 1
+            while (!used.add(candidate)) {
+                candidate = "${index + 1}_${collision}_$base"
+                collision++
+            }
+            candidate
+        }
+    }
+.lowercase().replace(Regex("[^a-z0-9._-]+"), "_").trim('_').take(80).ifBlank { "deliverable" }
     private fun xml(value: String): String = value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&apos;")
 }
