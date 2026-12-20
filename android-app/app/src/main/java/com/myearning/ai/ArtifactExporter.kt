@@ -281,7 +281,7 @@ object ArtifactExporter {
                 val coverFile = File(dir, "${base}_cover.jpg")
                 writeProductCoverJpeg(coverFile, output)
                 require(coverFile.length() > 10000) { "Product listing cover export did not pass basic validation." }
-                addFile(zip, coverFile, "product/cover.jpg")
+                addStoredFile(zip, coverFile, "product/cover.jpg")
                 val files = output.optJSONArray("files") ?: error("Product files are missing.")
                 require(files.length() >= 2) { "Product package is incomplete." }
                 val usedNames = mutableSetOf<String>()
@@ -599,6 +599,28 @@ object ArtifactExporter {
             val packageXml = """<?xml version="1.0" encoding="UTF-8"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="bookid"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="bookid">urn:uuid:${java.util.UUID.randomUUID()}</dc:identifier><dc:title>${xml(output.optString("title"))}</dc:title><dc:language>en</dc:language><dc:creator>MyEarning AI</dc:creator><meta property="dcterms:modified">${java.time.Instant.now()}</meta></metadata><manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>$manifest</manifest><spine>$spine</spine></package>"""
             addBytes(zip, "OEBPS/content.opf", packageXml.toByteArray(Charsets.UTF_8))
         }
+    }
+
+    internal fun addStoredFile(zip: ZipOutputStream, file: File, entryName: String) {
+        val crc = CRC32()
+        file.inputStream().use { input ->
+            val buffer = ByteArray(8192)
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                crc.update(buffer, 0, count)
+            }
+        }
+        val size = file.length()
+        val entry = ZipEntry(entryName).apply {
+            method = ZipEntry.STORED
+            this.size = size
+            compressedSize = size
+            this.crc = crc.value
+        }
+        zip.putNextEntry(entry)
+        file.inputStream().use { it.copyTo(zip) }
+        zip.closeEntry()
     }
 
     private fun addFile(zip: ZipOutputStream, file: File, entryName: String) {
