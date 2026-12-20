@@ -476,19 +476,22 @@ async function publishGumroadDraft(request, env, user, draftId) {
   if (!claimed) return json({ error: "PUBLISH_ALREADY_IN_PROGRESS" }, 409);
   try {
     const enabled = await gumroadApi("/products/" + encodeURIComponent(draft.external_product_id) + "/enable", token, "PUT", null);
-    await env.DB.prepare("UPDATE user_gumroad_drafts SET status='published',publish_confirmed_at=?,updated_at=? WHERE id=? AND user_id=?")
-      .bind(timestamp, timestamp, draftId, user.id).run();
-    await env.DB.prepare(
+    const finalized = await env.DB.prepare(
       "UPDATE user_publish_jobs SET status='published',external_item_id=?,external_url=?,result_metadata_json=?,completed_at=?,updated_at=? " +
-      "WHERE user_id=? AND source_job_id=? AND platform='gumroad'"
+      "WHERE user_id=? AND source_job_id=? AND platform='gumroad' AND status='uploading'"
     ).bind(draft.external_product_id, draft.external_url, JSON.stringify({ success: enabled.success !== false }),
       timestamp, timestamp, user.id, draft.source_job_id).run();
+    if (Number(finalized?.meta?.changes || 0) === 0) {
+      return json({ error: "GUMROAD_PUBLISH_CLAIM_LOST" }, 409);
+    }
+    await env.DB.prepare("UPDATE user_gumroad_drafts SET status='published',publish_confirmed_at=?,updated_at=? WHERE id=? AND user_id=?")
+      .bind(timestamp, timestamp, draftId, user.id).run();
     await env.DB.prepare("INSERT INTO user_audit_log(user_id,job_id,event,detail_json,created_at) VALUES(?,?,?,?,?)")
       .bind(user.id, draft.source_job_id, "gumroad_product_published", JSON.stringify({ productId: draft.external_product_id }), timestamp).run();
     return json({ ok: true, productUrl: draft.external_url, status: "published" });
   } catch (error) {
     const code = safe(error?.message || "GUMROAD_PUBLISH_FAILED", 120);
-    await env.DB.prepare("UPDATE user_publish_jobs SET status='failed',error_code=?,updated_at=? WHERE user_id=? AND source_job_id=? AND platform='gumroad'")
+    await env.DB.prepare("UPDATE user_publish_jobs SET status='failed',error_code=?,updated_at=? WHERE user_id=? AND source_job_id=? AND platform='gumroad' AND status='uploading'")
       .bind(code, new Date().toISOString(), user.id, draft.source_job_id).run();
     return json({ error: code }, 502);
   }
