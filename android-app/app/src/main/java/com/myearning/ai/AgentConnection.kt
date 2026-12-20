@@ -702,10 +702,8 @@ class AgentApiClient(private val store: AgentConnectionStore) {
         } finally { connection.disconnect() }
     }
 
-    private fun parseYouTubeUploadOffset(responseBody: String, fallbackOffset: Long): Long {
-        // The resumable protocol reports the last persisted byte in the Range header.
-        // Android HttpURLConnection exposes response headers, so this helper is paired
-        // with the response's Range value encoded by the request helpers below.
+    private fun parseYouTubeUploadOffset(rangeHeader: String, fallbackOffset: Long): Long {
+        // YouTube reports the last persisted byte in its Range response header.
         val match = Regex("bytes=0-(\\d+)", RegexOption.IGNORE_CASE).find(responseBody)
         return match?.groupValues?.getOrNull(1)?.toLongOrNull()?.plus(1) ?: fallbackOffset
     }
