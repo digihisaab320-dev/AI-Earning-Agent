@@ -28,7 +28,7 @@ class LongVideoRenderer(context: Context, private val api: AgentApiClient) {
             val out = artifact.optJSONObject("output") ?: error("Long-video artifact is missing.")
             require(out.optString("format") == "youtube_long") { "This is not a long-form video draft." }
             val scenes = out.optJSONArray("scenes") ?: error("Scene plan is missing.")
-            require(scenes.length() in 8..18) { "Long videos need 8–12 scenes." }
+            require(scenes.length() in 8..18) { "Long videos need 8–18 scenes." }
             val data = (0 until scenes.length()).map { scenes.getJSONObject(it) }
             require(data.all { it.optInt("seconds") >= 10 && it.optString("caption").isNotBlank() &&
                 it.optString("visualBrief").isNotBlank() && it.optString("voiceover").trim().split(Regex("\\s+")).size >= 20 }) {
