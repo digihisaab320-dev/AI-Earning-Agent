@@ -1,6 +1,6 @@
 const clean = (value, max = 5000) => String(value ?? "")
   .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, " ")
-  .replace(/\s+/g, " ").trim().slice(0, max);
+  .replace(/[ \t]+/g, " ").replace(/\n{3,}/g, "\n\n").trim().slice(0, max);
 
 export function normalizeGumroadProduct(product) {
   if (!product || typeof product !== "object" || Array.isArray(product)) throw new Error("GUMROAD_PRODUCT_INVALID");
