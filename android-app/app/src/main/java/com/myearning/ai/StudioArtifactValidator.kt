@@ -21,5 +21,13 @@ object StudioArtifactValidator {
                 "Chapter ${index + 1} is incomplete; each chapter needs at least 700 words."
             }
         }
+        val normalizedTitles = chapters.map { it.title.trim().lowercase().replace(Regex("\\s+"), " ") }
+        require(normalizedTitles.distinct().size == chapters.size) {
+            "Book chapters must have distinct titles."
+        }
+        val normalizedBodies = chapters.map { it.body.trim().lowercase().replace(Regex("\\s+"), " ") }
+        require(normalizedBodies.distinct().size == chapters.size) {
+            "Book chapters must contain distinct content, not repeated copies."
+        }
     }
 }
