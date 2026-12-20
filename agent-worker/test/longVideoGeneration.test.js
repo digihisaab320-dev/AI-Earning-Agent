@@ -15,9 +15,9 @@ const photoBrief = (index) => [
   "Close-up documentary photograph of a glass recycling worker sorting clear bottles on a conveyor, bright industrial light, machinery visible behind.",
   "Documentary photograph of a student building a small robot at a classroom workbench, warm daylight, wires and tools arranged nearby.",
   "Wide documentary photograph of a mountain river flowing past a hydroelectric dam, misty morning light, forested slopes and water visible."
-][index % 12];
+][index % 12] + " Distinct editorial frame " + (index + 1) + ".";
 
-function makeDraft(sceneCount = 10, wordCount = 1300) {
+function makeDraft(sceneCount = 18, wordCount = 1300) {
   const wordsPerScene = Math.floor(wordCount / sceneCount);
   const remainder = wordCount - wordsPerScene * sceneCount;
   const scenes = Array.from({ length: sceneCount }, (_, index) => ({
@@ -37,7 +37,7 @@ function makeDraft(sceneCount = 10, wordCount = 1300) {
 test("long video uses one fixed word target and internal 420-second scene baseline", () => {
   assert.deepEqual(longVideoScriptWordBounds(5), { min: 1200, max: 1400, target: 1300 });
   assert.deepEqual(longVideoScriptWordBounds(10), { min: 1200, max: 1400, target: 1300 });
-  for (const sceneCount of [8, 10, 12]) {
+  for (const sceneCount of [8, 10, 12, 18]) {
     const result = normalizeLongVideoOutput(makeDraft(sceneCount), 7);
     assert.equal(result.format, "youtube_long");
     assert.equal(result.scenes.length, sceneCount);
