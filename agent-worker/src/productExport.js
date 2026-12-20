@@ -73,6 +73,8 @@ export async function inspectProductZip(input) {
   const unique = new Set();
   let cursor = centralOffset;
   let expandedBytes = 0;
+  const localRanges = [];
+  const localOffsets = new Set();
   let hasReadme = false, hasCover = false, productFileCount = 0;
   for (let index = 0; index < entryCount; index++) {
     if (cursor + 46 > endOffset || readU32(bytes, cursor) !== 0x02014b50) throw new Error("PRODUCT_EXPORT_ZIP_ENTRY_INVALID");
@@ -98,7 +100,9 @@ export async function inspectProductZip(input) {
       throw new Error("PRODUCT_EXPORT_EXPANDED_SIZE_INVALID");
     }
     expandedBytes += uncompressedSize;
-    if (localOffset + 30 > centralOffset || readU32(bytes, localOffset) !== 0x04034b50) throw new Error("PRODUCT_EXPORT_ZIP_LOCAL_HEADER_INVALID");
+    if (localOffset + 30 > centralOffset || localOffsets.has(localOffset) ||
+        readU32(bytes, localOffset) !== 0x04034b50) throw new Error("PRODUCT_EXPORT_ZIP_LOCAL_HEADER_INVALID");
+    localOffsets.add(localOffset);
     const localFlags = readU16(bytes, localOffset + 6), localMethod = readU16(bytes, localOffset + 8);
     const localCrc = readU32(bytes, localOffset + 14);
     const localCompressedSize = readU32(bytes, localOffset + 18), localUncompressedSize = readU32(bytes, localOffset + 22);
@@ -114,6 +118,24 @@ export async function inspectProductZip(input) {
     try { localName = decoder.decode(bytes.subarray(localOffset + 30, localOffset + 30 + localNameLength)); }
     catch { throw new Error("PRODUCT_EXPORT_ZIP_FILENAME_INVALID"); }
     if (localName !== name) throw new Error("PRODUCT_EXPORT_ZIP_NAME_MISMATCH");
+    const dataEnd = dataOffset + compressedSize;
+    let memberEnd = dataEnd;
+    if ((flags & 0x0008) !== 0) {
+      // Streaming ZIP writers may place a data descriptor after the compressed bytes.
+      // Accept the optional signature, but always require its CRC and sizes to match
+      // the central directory; never let the descriptor run into the next header.
+      if (dataEnd + 12 > centralOffset) throw new Error("PRODUCT_EXPORT_ZIP_DESCRIPTOR_INVALID");
+      const hasSignature = readU32(bytes, dataEnd) === 0x08074b50;
+      const descriptorOffset = dataEnd + (hasSignature ? 4 : 0);
+      if (descriptorOffset + 12 > centralOffset ||
+          readU32(bytes, descriptorOffset) !== crc ||
+          readU32(bytes, descriptorOffset + 4) !== compressedSize ||
+          readU32(bytes, descriptorOffset + 8) !== uncompressedSize) {
+        throw new Error("PRODUCT_EXPORT_ZIP_DESCRIPTOR_INVALID");
+      }
+      memberEnd = descriptorOffset + 12;
+    }
+    localRanges.push([localOffset, memberEnd]);
     // Verify both stored and DEFLATE members against their declared expanded size and CRC.
     await verifyMemberPayload(bytes, dataOffset, compressedSize, uncompressedSize, crc, method);
     if (!name.endsWith("/")) {
@@ -124,6 +146,12 @@ export async function inspectProductZip(input) {
       names.push(name);
     }
     cursor = next;
+  }
+  localRanges.sort((a, b) => a[0] - b[0]);
+  for (let index = 1; index < localRanges.length; index++) {
+    if (localRanges[index][0] < localRanges[index - 1][1]) {
+      throw new Error("PRODUCT_EXPORT_ZIP_MEMBER_OVERLAP");
+    }
   }
   if (cursor !== endOffset || !hasReadme || !hasCover || productFileCount < 2) throw new Error("PRODUCT_EXPORT_PACKAGE_INCOMPLETE");
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
