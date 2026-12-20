@@ -38,3 +38,9 @@ class SceneVisualRetryTest {
         assertNull(sceneVisualRetryDelaySeconds("SCENE_VISUAL_UNAVAILABLE"))
     }
 }
+
+    @Test
+    fun recognizesGenericHttp429AsRetryableButNotOtherProviderErrors() {
+        assertEquals(60, sceneVisualRetryDelaySeconds("HTTP 429 Too Many Requests"))
+        assertNull(sceneVisualRetryDelaySeconds("HTTP 503 Service Unavailable"))
+    }
