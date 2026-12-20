@@ -70,7 +70,7 @@ export function validateShortStoryQuality(value, categoryDescription, researchEv
         return plain(item?.claim, 500).length >= 20 &&
           /^https:\/\//i.test(sourceUrl) && suppliedUrls.has(sourceUrl) &&
           sourceUrls.includes(sourceUrl) &&
-          /needs human review|needs verification|review required|unverified/i.test(plain(item?.status, 80));
+          /needs[_ -]human[_ -]review|needs[_ -]verification|review[_ -]required|unverified/i.test(plain(item?.status, 80));
       });
     add("factual_source_traceability", traceable && claimsTraceable,
       "Real-life claims need supplied source links and at least three claim-level fact checks marked for human verification; RSS snippets alone do not prove a story.");
