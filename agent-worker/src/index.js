@@ -5,7 +5,7 @@ import { generateFluxSceneImage, fluxImageEngineLimits } from "./fluxImageEngine
 import { submitHordeSceneImage, processHordeImageQueue } from "./hordeImageEngine.js";
 import { routePublishing, getGumroadProductsForUser, applyGumroadProductMetadata } from "./publishing.js";
 import { buildProductOptimizationPrompt, validateProductOptimization } from "./productOptimizer.js";
-import { inspectProductZip } from "./productExport.js";
+import { inspectProductZip, productExportFileNames } from "./productExport.js";
 import { collectProductMarketResearch } from "./productResearch.js";
 import { oauthConnectPage } from "./oauthConnectPage.js";
 import { passphraseSetupPage } from "./passphraseSetupPage.js";
@@ -2460,15 +2460,7 @@ async function handleUserApi(request, env, url, user) {
     try { artifact = JSON.parse(job.artifact_json || "{}"); } catch { return json({ error: "ARTIFACT_INVALID" }, 409); }
     const output = artifact.output || {};
     const files = Array.isArray(output.files) ? output.files : [];
-    const safeName = value => String(value || "").toLowerCase().replace(/[^a-z0-9._-]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 80) || "deliverable";
-    const expected = ["README.md", "product/cover.jpg"];
-    const used = new Set();
-    for (let index = 0; index < files.length; index++) {
-      const base = safeName(files[index]?.name);
-      const name = used.has(base) ? (index + 1) + "_" + base : base;
-      used.add(base);
-      expected.push("product/" + name);
-    }
+    const expected = ["README.md", "product/cover.jpg", ...productExportFileNames(files).map(name => "product/" + name)];
     // The Android exporter adds this generated workbook for budget-themed products.
     // Keep the server-side manifest in lockstep with the exact client export rules.
     const budgetText = [output.title, output.customerProblem, output.listingDescription, output.summary]
