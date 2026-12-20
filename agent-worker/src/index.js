@@ -79,7 +79,7 @@ export function longVideoScriptWordBounds(_durationMinutes = 7) {
 
 function longVideoRepairTargets(durationMinutes, sceneCount, currentWords) {
   const bounds = longVideoScriptWordBounds(durationMinutes);
-  const count = Math.max(8, Math.min(18, Number.isInteger(Number(sceneCount)) ? Number(sceneCount) : 18));
+  const count = 18;
   const words = Math.max(0, Number(currentWords) || 0);
   return {
     sceneCount: count,
@@ -379,7 +379,7 @@ export function normalizeLongVideoOutput(value, durationMinutes) {
   const bounds = longVideoScriptWordBounds(durationMinutes);
   const expectedSeconds = 420; // internal scene-timing baseline only; final MP4 follows actual TTS audio.
   if (!Array.isArray(value.scenes)) throw longVideoValidationFailure("scenes_missing_or_not_array");
-  if (value.scenes.length < 8 || value.scenes.length > 18) throw longVideoValidationFailure("scene_count_" + value.scenes.length + "_expected_8_to_18");
+  if (value.scenes.length !== 18) throw longVideoValidationFailure("scene_count_" + value.scenes.length + "_expected_exactly_18");
   const scenes = value.scenes.map(scene => ({ ...scene, seconds: Number(scene?.seconds),
     voiceover: safeText(scene?.voiceover, 5000), caption: safeText(scene?.caption, 180), visualBrief: safeText(scene?.visualBrief, 500) }));
   const invalidScene = scenes.findIndex(scene => !scene.voiceover || !scene.caption || !scene.visualBrief || scene.voiceover.split(/\s+/).filter(Boolean).length < 20);
@@ -553,7 +553,7 @@ function validateOutput(studio, value, shortPreferences = null, topicHint = "", 
         Math.abs(sceneVoiceoverWords - words) > Math.max(20, Math.ceil(words * 0.1)) ||
         !safeText(value.description, 4500) || !safeText(value.thumbnailBrief, 500) || !chaptersValid ||
         !Array.isArray(value.hashtags) || value.hashtags.length < 3 ||
-        !Array.isArray(value.scenes) || value.scenes.length < 8 || value.scenes.length > 18 ||
+        !Array.isArray(value.scenes) || value.scenes.length !== 18 ||
         sceneSeconds !== expectedSeconds || !sceneVisualBriefsAreSpecific(value.scenes) ||
         value.scenes.some(scene => !Number.isInteger(Number(scene.seconds)) || Number(scene.seconds) < 10 ||
           !safeText(scene.visualBrief, 500) || !safeText(scene.caption, 180) ||
@@ -565,7 +565,7 @@ function validateOutput(studio, value, shortPreferences = null, topicHint = "", 
         !safeText(value.thumbnailBrief, 500) ? "thumbnail_brief_missing" :
         !chaptersValid ? "chapter_structure_invalid" :
         !Array.isArray(value.hashtags) || value.hashtags.length < 3 ? "hashtags_incomplete" :
-        !Array.isArray(value.scenes) || value.scenes.length < 8 || value.scenes.length > 18 ? "scene_count_invalid" :
+        !Array.isArray(value.scenes) || value.scenes.length !== 18 ? "scene_count_invalid" :
         sceneSeconds !== expectedSeconds ? "scene_duration_sum_" + sceneSeconds + "_expected_" + expectedSeconds : "scene_fields_invalid");
     }
   } else if (studio === "shorts") {
