@@ -476,6 +476,7 @@ async function publishGumroadDraft(request, env, user, draftId) {
   if (!claimed) return json({ error: "PUBLISH_ALREADY_IN_PROGRESS" }, 409);
   try {
     const enabled = await gumroadApi("/products/" + encodeURIComponent(draft.external_product_id) + "/enable", token, "PUT", null);
+    if (enabled?.success !== true) throw new Error("GUMROAD_ENABLE_NOT_CONFIRMED");
     const finalized = await env.DB.prepare(
       "UPDATE user_publish_jobs SET status='published',external_item_id=?,external_url=?,result_metadata_json=?,completed_at=?,updated_at=? " +
       "WHERE user_id=? AND source_job_id=? AND platform='gumroad' AND status='uploading'"
