@@ -1128,7 +1128,7 @@ test("product export manifest includes the Android-generated budget workbook", a
     headers: { authorization: "Bearer " + token, "content-type": "application/zip" },
     body: zip
   }), env);
-  assert.equal(response.status, 200);
+  assert.equal(response.status, 200, await response.clone().text());
   const body = await response.json();
   assert.equal(body.verified, true);
   assert.ok(savedArtifact.exportVerification.entries.includes("product/Zero-Friction-Budget-Workbook.xlsx"));
