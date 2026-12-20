@@ -41,7 +41,7 @@ function bookDraft() {
     positioning: "A practical beginner-friendly guide with actionable exercises.",
     description: "This practical guide gives readers a clear framework, detailed examples, actionable steps, common mistakes to avoid, and a repeatable process they can use immediately. It explains the reasoning behind each step and includes enough context for beginners to apply the material with confidence.",
     keywords: ["learning", "practical guide", "skills"],
-    chapters: Array.from({ length: 4 }, (_, i) => ({ title: "Chapter " + i, body: words(700) })),
+    chapters: Array.from({ length: 4 }, (_, i) => ({ title: "Chapter " + i, body: words(700) + " section" + i })),
     sourceNotes: ["Verify references manually before publication."]
   };
 }
