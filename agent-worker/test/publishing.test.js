@@ -900,7 +900,7 @@ test("YouTube resumable upload start creates an approved per-user session withou
     assert.match(body.uploadUrl, /^https:\/\/www\.googleapis\.com\//);
     assert.equal(requests.length, 1);
     assert.equal(requests[0].init.headers["x-upload-content-length"], "267600000");
-    assert.equal(statements.some(x => x.sql.includes("INSERT INTO user_publish_jobs")), true);
+    assert.equal(statements.some(x => x.sql.includes("INSERT OR IGNORE INTO user_publish_jobs")), true);
   } finally { globalThis.fetch = originalFetch; }
 });
 
