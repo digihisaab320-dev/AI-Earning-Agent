@@ -91,3 +91,12 @@ test("Worker rejects oversized expanded product archives", async () => {
   zip.writeUInt32LE(expandedSize, central + 24);
   await assert.rejects(() => inspectProductZip(zip), /PRODUCT_EXPORT_EXPANDED_SIZE_INVALID/);
 });
+
+test("Worker rejects stored ZIP payloads whose bytes no longer match their CRC", async () => {
+  const zip = makeZip(validEntries());
+  const marker = Buffer.from("A useful product guide with real content.");
+  const offset = zip.indexOf(marker);
+  assert.notEqual(offset, -1);
+  zip[offset + 4] ^= 0x01;
+  await assert.rejects(() => inspectProductZip(zip), /PRODUCT_EXPORT_ZIP_CRC_MISMATCH/);
+});
