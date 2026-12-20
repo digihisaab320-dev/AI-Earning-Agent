@@ -117,6 +117,30 @@ function nextAvailableStudio(current) {
   return STUDIO_SEQUENCE.includes(current) ? current : STUDIO_SEQUENCE[0];
 }
 
+async function readRequestBodyAtMost(request, maxBytes) {
+  const reader = request.body?.getReader();
+  if (!reader) return new Uint8Array();
+  const chunks = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel("BODY_SIZE_LIMIT_EXCEEDED").catch(() => {});
+        throw new Error("PRODUCT_EXPORT_SIZE_INVALID");
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
+  return bytes;
+}
 function json(data, status = 200, extraHeaders = {}) {
   return new Response(JSON.stringify(data), {
     status,
@@ -2420,13 +2444,16 @@ async function handleUserApi(request, env, url, user) {
   const exportMatch = url.pathname.match(new RegExp("^/v2/jobs/([a-f0-9-]+)/export-verification$", "i"));
   if (exportMatch && request.method === "POST") {
     if (!(request.headers.get("content-type") || "").toLowerCase().startsWith("application/zip")) return json({ error: "ZIP_PRODUCT_FILE_REQUIRED" }, 415);
-    let report;
-    try { report = await inspectProductZip(await request.arrayBuffer()); }
-    catch (error) { return json({ error: safeText(error?.message || "PRODUCT_EXPORT_INVALID", 120) }, 400); }
+    // Authorize the account-owned job before reading an attacker-controlled archive.
     const job = await env.DB.prepare("SELECT id,studio,status,artifact_json,qa_json FROM user_jobs WHERE id=? AND user_id=?")
       .bind(exportMatch[1], user.id).first();
     if (!job) return json({ error: "JOB_NOT_FOUND" }, 404);
     if (job.studio !== "product" || job.status !== "ready_for_review") return json({ error: "PRODUCT_EXPORT_NOT_ALLOWED" }, 409);
+    const declaredLength = Number(request.headers.get("content-length") || 0);
+    if (declaredLength > 50 * 1024 * 1024) return json({ error: "PRODUCT_EXPORT_SIZE_INVALID" }, 413);
+    let report;
+    try { report = await inspectProductZip(await readRequestBodyAtMost(request, 50 * 1024 * 1024)); }
+    catch (error) { return json({ error: safeText(error?.message || "PRODUCT_EXPORT_INVALID", 120) }, 400); }
     let artifact;
     try { artifact = JSON.parse(job.artifact_json || "{}"); } catch { return json({ error: "ARTIFACT_INVALID" }, 409); }
     const output = artifact.output || {};
