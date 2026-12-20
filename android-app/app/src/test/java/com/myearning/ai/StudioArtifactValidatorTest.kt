@@ -12,7 +12,7 @@ class StudioArtifactValidatorTest {
             "Title", "Subtitle", "Audience", "Summary", "Positioning",
             "This practical guide gives readers a clear framework, detailed examples, actionable steps, common mistakes to avoid, and a repeatable process they can use immediately. It explains the reasoning behind each step and includes enough context for beginners to apply the material with confidence.",
             listOf("one", "two", "three"), listOf("manual verification"),
-            listOf(chapter, chapter, chapter, chapter)
+            listOf(chapter.copy(title = "Chapter 1"), chapter.copy(title = "Chapter 2", body = (1..710).joinToString(" ") { "second" }), chapter.copy(title = "Chapter 3", body = (1..710).joinToString(" ") { "third" }), chapter.copy(title = "Chapter 4", body = (1..710).joinToString(" ") { "fourth" }))
         )
         assertThrows(IllegalArgumentException::class.java) {
             StudioArtifactValidator.validateBook(
