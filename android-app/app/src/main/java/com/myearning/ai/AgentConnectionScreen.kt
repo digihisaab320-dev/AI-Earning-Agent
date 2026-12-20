@@ -59,6 +59,8 @@ fun AgentConnectionScreen(back: () -> Unit, reconnect: () -> Unit = {}, refreshP
     var gumroadIdentitySummary by remember { mutableStateOf("Gumroad seller identity has not been checked yet.") }
     var youtubeSetupMessage by remember { mutableStateOf("Checking Worker OAuth setup…") }
     var gumroadSetupMessage by remember { mutableStateOf("Checking Worker OAuth setup…") }
+    var publishingAnalytics by remember { mutableStateOf(JSONObject()) }
+    var analyticsLoaded by remember { mutableStateOf(false) }
     var sessionRejected by remember { mutableStateOf(false) }
     fun formatQuotaMonitor(quota: JSONObject): String {
         val resetRaw = quota.optString("resetAt", "")
@@ -171,6 +173,23 @@ fun AgentConnectionScreen(back: () -> Unit, reconnect: () -> Unit = {}, refreshP
         }
     }
 
+    fun refreshPublishingAnalytics() {
+        try {
+            val snapshot = api.publishingAnalytics()
+            Handler(Looper.getMainLooper()).post {
+                publishingAnalytics = snapshot
+                analyticsLoaded = true
+            }
+        } catch (error: Exception) {
+            Handler(Looper.getMainLooper()).post {
+                publishingAnalytics = JSONObject()
+                    .put("youtube", JSONObject().put("status", "unavailable").put("error", error.message ?: "Request failed"))
+                    .put("gumroad", JSONObject().put("status", "unavailable").put("error", error.message ?: "Request failed"))
+                analyticsLoaded = true
+            }
+        }
+    }
+
     fun runTask(action: () -> String) {
         if (!taskRunning.compareAndSet(false, true)) return
         busy = true
@@ -248,6 +267,7 @@ fun AgentConnectionScreen(back: () -> Unit, reconnect: () -> Unit = {}, refreshP
                 availableProviders = if (available == null) emptyList() else (0 until available.length()).map { available.getString(it) }
                 refreshReadiness()
                 refreshPublishing()
+                refreshPublishingAnalytics()
                 "Signed in. " + if (configured) "Your AI provider is configured." else "Add your Gemini free-tier API key."
             }
         }
@@ -257,6 +277,7 @@ fun AgentConnectionScreen(back: () -> Unit, reconnect: () -> Unit = {}, refreshP
         if (refreshPublishingSignal > 0 && store.isConfigured()) {
             runTask {
                 refreshPublishing()
+                refreshPublishingAnalytics()
                 "YouTube and Gumroad connection status refreshed after returning from authorization."
             }
         }
@@ -524,6 +545,62 @@ fun AgentConnectionScreen(back: () -> Unit, reconnect: () -> Unit = {}, refreshP
                             refreshPublishing()
                             "Publishing connection status refreshed."
                         } }, modifier = Modifier.fillMaxWidth()) { Text("Refresh connections") }
+                    }
+                }
+            }
+            item(key = "publishing_analytics_card") {
+                Card {
+                    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Publishing performance", fontWeight = FontWeight.Bold)
+                        Text("Current snapshots from your connected YouTube channel and Gumroad seller account. Only this signed-in account's published videos and products are included.",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        val youtubeMetrics = publishingAnalytics.optJSONObject("youtube") ?: JSONObject()
+                        val youtubeVideos = youtubeMetrics.optJSONArray("videos") ?: org.json.JSONArray()
+                        Text("YouTube", fontWeight = FontWeight.SemiBold)
+                        when (youtubeMetrics.optString("status", "not_loaded")) {
+                            "available" -> {
+                                if (youtubeVideos.length() == 0) Text("No published videos found yet.", style = MaterialTheme.typography.bodySmall)
+                                for (index in 0 until minOf(youtubeVideos.length(), 5)) {
+                                    val video = youtubeVideos.optJSONObject(index) ?: continue
+                                    Text(video.optString("title", "Published video"), fontWeight = FontWeight.Medium)
+                                    Text("Views: ${if (video.isNull("views")) "—" else video.optLong("views").toString()}  •  Likes: ${if (video.isNull("likes")) "—" else video.optLong("likes").toString()}  •  Comments: ${if (video.isNull("comments")) "—" else video.optLong("comments").toString()}",
+                                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    TextButton(onClick = {
+                                        val link = video.optString("videoUrl")
+                                        if (link.startsWith("https://www.youtube.com/")) context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link)))
+                                    }) { Text("Open video") }
+                                }
+                                Text(youtubeMetrics.optString("note", "Basic video statistics only. Audience retention, impressions and click-through rate are not available here."),
+                                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            "no_published_videos" -> Text("No published YouTube videos to measure yet.", style = MaterialTheme.typography.bodySmall)
+                            "not_connected" -> Text("Connect YouTube to view performance.", style = MaterialTheme.typography.bodySmall)
+                            else -> Text("YouTube metrics unavailable: " + youtubeMetrics.optString("error", "Refresh to retry."), style = MaterialTheme.typography.bodySmall)
+                        }
+                        HorizontalDivider()
+                        val gumroadMetrics = publishingAnalytics.optJSONObject("gumroad") ?: JSONObject()
+                        val gumroadProducts = gumroadMetrics.optJSONArray("products") ?: org.json.JSONArray()
+                        Text("Gumroad", fontWeight = FontWeight.SemiBold)
+                        when (gumroadMetrics.optString("status", "not_loaded")) {
+                            "available" -> {
+                                if (gumroadProducts.length() == 0) Text("No Gumroad products returned by the connected seller account.", style = MaterialTheme.typography.bodySmall)
+                                for (index in 0 until minOf(gumroadProducts.length(), 5)) {
+                                    val product = gumroadProducts.optJSONObject(index) ?: continue
+                                    val cents = product.optLong("salesUsdCents", 0L)
+                                    Text(product.optString("name", "Product"), fontWeight = FontWeight.Medium)
+                                    Text("Sales: ${product.optLong("salesCount", 0L)}  •  Gross USD: $${String.format(java.util.Locale.US, "%.2f", cents / 100.0)}",
+                                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                Text(gumroadMetrics.optString("note", "Sales totals only; traffic, conversion and customer satisfaction are not inferred."),
+                                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            "not_connected" -> Text("Connect Gumroad to view product sales.", style = MaterialTheme.typography.bodySmall)
+                            else -> Text("Gumroad metrics unavailable: " + gumroadMetrics.optString("error", "Refresh to retry."), style = MaterialTheme.typography.bodySmall)
+                        }
+                        OutlinedButton(enabled = !busy, onClick = { runTask { refreshPublishingAnalytics(); "Publishing performance snapshot refreshed." } },
+                            modifier = Modifier.fillMaxWidth()) { Text(if (analyticsLoaded) "Refresh performance" else "Load performance") }
+                        Text("These are current snapshots, not historical trends. Audience retention, impressions, click-through rate, customer reviews and conversion rate are not shown unless a supported data source provides them.",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
