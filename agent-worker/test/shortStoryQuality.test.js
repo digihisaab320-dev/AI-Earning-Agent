@@ -58,3 +58,50 @@ test("does not apply story-only checks to non-story Shorts categories", () => {
   assert.equal(result.applicable, false);
   assert.equal(result.passed, true);
 });
+
+test("accepts factual stories only when three distinct claims map to supplied category research", () => {
+  const story = sync(baseStory());
+  story.storyType = "factual";
+  story.editorialLabel = "तथ्य-आधारित कहानी — मानवीय जाँच आवश्यक";
+  story.description = "उपलब्ध स्रोतों पर आधारित कहानी; सभी दावों की मानवीय जाँच आवश्यक है।";
+  story.limitations = ["RSS शोध केवल शुरुआती संकेत है; सभी दावों की स्वतंत्र मानवीय पुष्टि बाकी है।"];
+  const urls = [
+    "https://news.example.org/report-a",
+    "https://news.example.org/report-b",
+    "https://news.example.org/report-c"
+  ];
+  story.sourceSuggestions = urls;
+  story.factChecks = urls.map((sourceUrl, index) => ({
+    claim: [
+      "पहला अलग तथ्यात्मक दावा, जिसे संबंधित स्रोत से स्वतंत्र रूप से जाँचना आवश्यक है।",
+      "दूसरा अलग तथ्यात्मक दावा, जिसे संबंधित स्रोत से स्वतंत्र रूप से जाँचना आवश्यक है।",
+      "तीसरा अलग तथ्यात्मक दावा, जिसे संबंधित स्रोत से स्वतंत्र रूप से जाँचना आवश्यक है।"
+    ][index],
+    sourceUrl,
+    status: "needs_human_review"
+  }));
+  const evidence = [{ kind: "shorts_category_research", results: urls.map(url => ({ url })) }];
+  const result = validateShortStoryQuality(story, "True Real-Life Stories", evidence);
+  assert.equal(result.checks.find(item => item.id === "factual_source_traceability").passed, true);
+  assert.equal(result.passed, true);
+});
+
+test("rejects duplicate claims and sources not present in category research", () => {
+  const story = sync(baseStory());
+  story.storyType = "factual";
+  story.editorialLabel = "तथ्य-आधारित";
+  const trusted = "https://news.example.org/trusted";
+  const unrelated = "https://trend.example.org/not-a-story-source";
+  story.sourceSuggestions = [trusted, unrelated];
+  story.factChecks = [1, 2, 3].map(() => ({
+    claim: "एक ही दोहराया गया तथ्यात्मक दावा, जिसकी स्वतंत्र जाँच आवश्यक है।",
+    sourceUrl: trusted,
+    status: "needs_human_review"
+  }));
+  const evidence = [
+    { kind: "shorts_category_research", results: [{ url: trusted }] },
+    { kind: "trend_feed", results: [{ url: unrelated }] }
+  ];
+  const result = validateShortStoryQuality(story, "True Real-Life Stories", evidence);
+  assert.equal(result.checks.find(item => item.id === "factual_source_traceability").passed, false);
+});
