@@ -684,15 +684,22 @@ async function publishYouTubeVideo(request, env, user) {
   if (existing && ["queued", "uploading"].includes(existing.status)) return json({ error: "PUBLISH_ALREADY_IN_PROGRESS" }, 409);
   const timestamp = new Date().toISOString();
   const publishId = existing?.id || crypto.randomUUID();
+  const requestMetadata = JSON.stringify({ title, privacyStatus: privacy, contentType: "video/mp4", bytes: video.byteLength });
+  let claimed = false;
   if (existing) {
-    await env.DB.prepare("UPDATE user_publish_jobs SET status='uploading',error_code=NULL,publish_confirmed_at=?,updated_at=? WHERE id=? AND user_id=?")
-      .bind(timestamp, timestamp, publishId, user.id).run();
+    const retryClaim = await env.DB.prepare(
+      "UPDATE user_publish_jobs SET status='uploading',error_code=NULL,publish_confirmed_at=?,updated_at=? " +
+      "WHERE id=? AND user_id=? AND platform='youtube' AND status IN ('failed','cancelled')"
+    ).bind(timestamp, timestamp, publishId, user.id).run();
+    claimed = Number(retryClaim?.meta?.changes || 0) > 0;
   } else {
-    await env.DB.prepare(
-      "INSERT INTO user_publish_jobs(id,user_id,source_job_id,platform,status,idempotency_key,content_approved_at,publish_confirmed_at,request_metadata_json,created_at,updated_at) VALUES(?,?,?,'youtube','uploading',?,?,?,?,?,?)"
+    const insertClaim = await env.DB.prepare(
+      "INSERT OR IGNORE INTO user_publish_jobs(id,user_id,source_job_id,platform,status,idempotency_key,content_approved_at,publish_confirmed_at,request_metadata_json,created_at,updated_at) VALUES(?,?,?,'youtube','uploading',?,?,?,?,?,?)"
     ).bind(publishId, user.id, jobId, user.id + ':' + jobId + ':youtube', job.reviewed_at, timestamp,
-      JSON.stringify({ title, privacyStatus: privacy, contentType: "video/mp4", bytes: video.byteLength }), timestamp, timestamp).run();
+      requestMetadata, timestamp, timestamp).run();
+    claimed = Number(insertClaim?.meta?.changes || 0) > 0;
   }
+  if (!claimed) return json({ error: "PUBLISH_ALREADY_IN_PROGRESS" }, 409);
   try {
     const accessToken = await freshYouTubeAccessToken(env, user.id);
     const metadata = {
