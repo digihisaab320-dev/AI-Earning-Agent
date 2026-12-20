@@ -804,6 +804,6 @@ test("YouTube resumable upload completion verifies the uploaded video with the o
     assert.equal(body.privacyStatus, "private");
     assert.match(verifiedUrl, /www\.googleapis\.com\/youtube\/v3\/videos/);
     assert.equal(statements.some(x => x.sql.includes("SET status='published'")), true);
-    assert.equal(statements.some(x => x.sql.includes("youtube_video_published")), true);
+    assert.equal(statements.some(x => x.values.includes("youtube_video_published")), true);
   } finally { globalThis.fetch = originalFetch; }
 });
