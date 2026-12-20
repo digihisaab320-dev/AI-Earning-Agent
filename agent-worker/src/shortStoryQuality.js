@@ -1,4 +1,4 @@
-const STORY_CATEGORY_PATTERN = /\b(stories|story|kahani|mystery|mysterious|true[ -]?(?:real[ -]?)?(?:life|story|stories)|real[ -]life|biograph|documentary[ -]?story)\b/i;
+const STORY_CATEGORY_PATTERN = /\b(stories|story|kahani|mystery|mysteries|mysterious|true[ -]?crime|true[ -]?(?:real[ -]?)?(?:life|story|stories)|real[ -]life|biograph|documentary[ -]?story)\b/i;
 const FACTUAL_CATEGORY_PATTERN = /\b(true|real[ -]?life|documentary|historical|actual incident|true crime)\b/i;
 const REQUIRED_STORY_BEATS = ["hook", "setup", "clue", "reveal", "payoff"];
 
