@@ -403,7 +403,7 @@ export async function applyGumroadProductMetadata(env, user, productId, updates)
   const description = safe(updates?.description, 5000);
   const price = updates?.price === undefined || updates?.price === null ? null : Number(updates.price);
   const summary = updates?.summary === undefined || updates?.summary === null ? "" : safe(updates.summary, 250);
-  const tags = Array.isArray(updates?.tags) ? [...new Set(updates.tags.map(tag => safe(tag, 40).toLowerCase()).filter(Boolean))].slice(0, 10) : null;
+  const tags = Array.isArray(updates?.tags) ? [...new Set(updates.tags.map(tag => safe(tag, 20).toLowerCase()).filter(tag => tag.length >= 2))].slice(0, 10) : null;
   if (!id || !name || description.length < 180 ||
       (price !== null && (!Number.isSafeInteger(price) || price < 1 || price > 100000000)) ||
       (tags !== null && (tags.length < 3 || tags.some(tag => tag.length < 2)))) {
