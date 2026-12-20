@@ -656,7 +656,7 @@ async function recoverExpiredYouTubeResumableUpload(request, env, user) {
   const publishId = safe(input?.publishId, 80);
   if (!publishId) return json({ error: "INVALID_UPLOAD_RESULT" }, 400);
   const row = await env.DB.prepare(
-    "SELECT id,status,request_metadata_json,result_metadata_json,error_code FROM user_publish_jobs WHERE id=? AND user_id=? AND platform='youtube'"
+    "SELECT id,source_job_id,status,request_metadata_json,result_metadata_json,error_code FROM user_publish_jobs WHERE id=? AND user_id=? AND platform='youtube'"
   ).bind(publishId, user.id).first();
   if (!row) return json({ error: "PUBLISH_JOB_NOT_FOUND" }, 404);
   if (row.status !== "uploading") return json({ error: "PUBLISH_JOB_NOT_UPLOADING" }, 409);
@@ -681,7 +681,7 @@ async function recoverExpiredYouTubeResumableUpload(request, env, user) {
   try {
     const probe = await fetch(uploadUrl, {
       method: "PUT",
-      headers: { "Content-Length": "0", "Content-Range": "bytes */" + totalBytes }
+      headers: { "Content-Range": "bytes */" + totalBytes }
     });
     status = probe.status;
   } catch { return json({ error: "YOUTUBE_UPLOAD_SESSION_CHECK_FAILED" }, 502); }
@@ -698,7 +698,7 @@ async function recoverExpiredYouTubeResumableUpload(request, env, user) {
   ).bind(timestamp, publishId, user.id).run();
   if (Number(expired?.meta?.changes || 0) === 0) return json({ error: "YOUTUBE_UPLOAD_RECOVERY_CLAIM_LOST" }, 409);
   await env.DB.prepare("INSERT INTO user_audit_log(user_id,job_id,event,detail_json,created_at) VALUES(?,?,?,?,?)")
-    .bind(user.id, null, "youtube_upload_session_expired", JSON.stringify({ publishId, providerStatus: status }), timestamp).run();
+    .bind(user.id, row.source_job_id, "youtube_upload_session_expired", JSON.stringify({ publishId, providerStatus: status }), timestamp).run();
   return json({ ok: true, expired: true, retryAllowed: true });
 }
 
