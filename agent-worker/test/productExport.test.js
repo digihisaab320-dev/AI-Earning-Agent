@@ -175,7 +175,7 @@ test("Worker accepts matching ZIP data descriptors and rejects tampered descript
   const result = await inspectProductZip(zip);
   assert.equal(result.entries.length, 4);
   const damaged = makeDeflatedZip(validEntries(), true);
-  const firstCompressed = deflateRawSync(validEntries()[0][1]);
+  const firstCompressed = deflateRawSync(validEntries()[1][1]);
   const descriptor = damaged.indexOf(firstCompressed) + firstCompressed.length;
   damaged.writeUInt32LE(0, descriptor + 4);
   await assert.rejects(() => inspectProductZip(damaged), /PRODUCT_EXPORT_ZIP_DESCRIPTOR_INVALID/);
