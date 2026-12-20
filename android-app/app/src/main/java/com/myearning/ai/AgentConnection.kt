@@ -613,8 +613,20 @@ class AgentApiClient(private val store: AgentConnectionStore) {
             throw IllegalStateException("YOUTUBE_UPLOAD_SESSION_INVALID")
         }
 
+        // A status query before sending bytes recovers the server-acknowledged
+        // offset when the app was closed or the network dropped during a prior run.
         var offset = 0L
         var finalVideoId: String? = null
+        val initialStatus = queryYouTubeUploadStatus(uploadUrl, totalBytes)
+        when (initialStatus.first) {
+            308 -> offset = parseYouTubeUploadOffset(initialStatus.third, 0L)
+            200, 201 -> {
+                val result = try { JSONObject(initialStatus.second) } catch (_: Exception) { JSONObject() }
+                finalVideoId = result.optString("id").takeIf { it.isNotBlank() }
+                    ?: throw IllegalStateException("YOUTUBE_UPLOAD_RESULT_INVALID")
+            }
+            else -> throw IllegalStateException("YOUTUBE_UPLOAD_SESSION_STATUS_FAILED_HTTP_${initialStatus.first}")
+        }
         java.io.RandomAccessFile(file, "r").use { source ->
             while (offset < totalBytes && finalVideoId == null) {
                 val length = minOf(chunkBytes, totalBytes - offset).toInt()
