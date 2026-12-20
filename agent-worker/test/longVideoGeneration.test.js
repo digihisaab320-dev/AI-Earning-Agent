@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { longVideoScriptWordBounds, normalizeLongVideoOutput, resolveYoutubeTaskMode } from "../src/index.js";
+import { longVideoScriptWordBounds, normalizeLongVideoOutput, resolveYoutubeTaskMode, longVideoCategoryFitValid, longVideoRequiresFactualSources, longVideoFactualEvidenceValid } from "../src/index.js";
 
 const photoBrief = (index) => [
   "Documentary photograph of a scientist examining a glass beaker in a bright research laboratory, soft window light, medium close-up, detailed instruments behind.",
@@ -72,4 +72,43 @@ test("saved YouTube video preference cannot change a scheduled Shorts task type"
   assert.equal(resolveYoutubeTaskMode(false), "shorts");
   assert.equal(resolveYoutubeTaskMode(undefined), "shorts");
   assert.equal(resolveYoutubeTaskMode(true), "long");
+});
+
+
+test("long-video category contract must match the saved per-account description and selected topic", () => {
+  const category = "Mystery & True Real-Life Stories";
+  const valid = {
+    topic: "The documented disappearance of a lighthouse keeper",
+    categoryFit: {
+      category,
+      selectedTopic: "The documented disappearance of a lighthouse keeper",
+      fitExplanation: "This is a documented real-life disappearance case, told as a chronological mystery story with evidence and unresolved questions."
+    }
+  };
+  assert.equal(longVideoCategoryFitValid(valid, category), true);
+  assert.equal(longVideoCategoryFitValid(valid, "Personal finance explainers"), false);
+  assert.equal(longVideoCategoryFitValid({ ...valid, categoryFit: { ...valid.categoryFit, selectedTopic: "A generic investigation tutorial" } }, category), false);
+  assert.equal(longVideoRequiresFactualSources(category), true);
+  assert.equal(longVideoRequiresFactualSources("Beginner productivity tutorials"), false);
+});
+
+test("factual long-video claims must cite URLs present in the account category research", () => {
+  const category = "Mystery & True Real-Life Stories";
+  const researchEvidence = [{ kind: "shorts_category_research", results: [
+    { url: "https://news.example/case-report" },
+    { url: "https://archive.example/historical-record" }
+  ] }];
+  const draft = {
+    sourceSuggestions: ["https://news.example/case-report"],
+    factChecks: [
+      { claim: "A documented witness statement was recorded in the official case file.", sourceUrl: "https://news.example/case-report" },
+      { claim: "The historical record confirms the location and date of the reported event.", sourceUrl: "https://archive.example/historical-record" },
+      { claim: "Investigators later published a separate chronology of the incident.", sourceUrl: "https://news.example/case-report" }
+    ]
+  };
+  assert.equal(longVideoFactualEvidenceValid(draft, category, researchEvidence), true);
+  const inventedLink = structuredClone(draft);
+  inventedLink.factChecks[2].sourceUrl = "https://made-up.example/source";
+  assert.equal(longVideoFactualEvidenceValid(inventedLink, category, researchEvidence), false);
+  assert.equal(longVideoFactualEvidenceValid({}, "Beginner productivity tutorials", []), true);
 });
