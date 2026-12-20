@@ -110,7 +110,9 @@ function makeDeflatedZip(entries, withDescriptor = false) {
   let offset = 0;
   for (const [name, raw] of entries) {
     const data = Buffer.isBuffer(raw) ? raw : Buffer.from(raw);
-    const compressed = deflateRawSync(data);
+    const useDeflate = name !== "product/cover.jpg";
+    const compressed = useDeflate ? deflateRawSync(data) : data;
+    const method = useDeflate ? 8 : 0;
     const filename = Buffer.from(name), crc = (() => {
       let value = 0xffffffff;
       for (const byte of data) {
@@ -122,7 +124,7 @@ function makeDeflatedZip(entries, withDescriptor = false) {
     const header = Buffer.alloc(30);
     header.writeUInt32LE(0x04034b50, 0); header.writeUInt16LE(20, 4);
     header.writeUInt16LE(withDescriptor ? 8 : 0, 6);
-    header.writeUInt16LE(8, 8);
+    header.writeUInt16LE(method, 8);
     if (!withDescriptor) {
       header.writeUInt32LE(crc, 14);
       header.writeUInt32LE(compressed.length, 18); header.writeUInt32LE(data.length, 22);
@@ -141,7 +143,7 @@ function makeDeflatedZip(entries, withDescriptor = false) {
     directory.writeUInt32LE(0x02014b50, 0); directory.writeUInt16LE(20, 4);
     directory.writeUInt16LE(20, 6);
     directory.writeUInt16LE(withDescriptor ? 8 : 0, 8);
-    directory.writeUInt16LE(8, 10);
+    directory.writeUInt16LE(method, 10);
     directory.writeUInt32LE(crc, 16); directory.writeUInt32LE(compressed.length, 20);
     directory.writeUInt32LE(data.length, 24); directory.writeUInt16LE(filename.length, 28);
     directory.writeUInt32LE(offset, 42);
