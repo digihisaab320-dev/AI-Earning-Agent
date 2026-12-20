@@ -1236,7 +1236,7 @@ test("YouTube resumable completion refuses duplicate verification when the atomi
     assert.equal(response.status, 409);
     assert.deepEqual(await response.json(), { error: "YOUTUBE_COMPLETION_ALREADY_IN_PROGRESS" });
     assert.equal(writes.length, 1);
-    assert.equal(writes[0].sql.includes("error_code='YOUTUBE_COMPLETION_VERIFYING'"), true);
+    assert.equal(writes[0].sql.includes("YOUTUBE_COMPLETION_VERIFYING:%"), true);
     assert.equal(writes[0].sql.includes("updated_at<?"), true);
     assert.equal(externalCalls, 0);
   } finally {
