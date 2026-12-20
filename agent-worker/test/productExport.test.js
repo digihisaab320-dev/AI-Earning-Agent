@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createHash, deflateRawSync } from "node:crypto";
+import { createHash } from "node:crypto";
+import { deflateRawSync } from "node:zlib";
 import { inspectProductZip } from "../src/productExport.js";
 
 function makeZip(entries) {
