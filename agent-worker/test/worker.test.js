@@ -1018,6 +1018,8 @@ function makeVerifiedProductZip(entries) {
   return Buffer.concat([...local, directoryBytes, end]);
 }
 
+const verifiedCover = () => { const bytes = Buffer.alloc(1200, 7); bytes[0] = 0xff; bytes[1] = 0xd8; bytes[1198] = 0xff; bytes[1199] = 0xd9; return bytes; };
+
 test("authenticated product export verification binds the uploaded ZIP to the owner's artifact manifest", async () => {
   const token = "product-export-test-session";
   const tokenHash = createHash("sha256").update(token).digest("base64");
@@ -1028,7 +1030,7 @@ test("authenticated product export verification binds the uploaded ZIP to the ow
     qualityChecks: [{ check: "final_deliverable_export", passed: false }]
   };
   const zip = makeVerifiedProductZip([
-    ["product/cover.jpg", Buffer.alloc(1200, 7)],
+    ["product/cover.jpg", verifiedCover()],
     ["product/guide.md", Buffer.from("# Guide\n\n".padEnd(180, "g"))],
     ["product/tracker.csv", Buffer.from("date,value\n".padEnd(180, "t"))],
     ["README.md", Buffer.from("# Toolkit\n\nCustomer instructions and listing information.\n".padEnd(100, "r"))]
