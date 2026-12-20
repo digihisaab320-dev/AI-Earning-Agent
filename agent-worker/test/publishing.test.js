@@ -970,3 +970,53 @@ test("publishing analytics reads Gumroad sales only from the requesting account"
     globalThis.fetch = originalFetch;
   }
 });
+
+
+test("Gumroad draft rejects a product ZIP that differs from the verified export", async () => {
+  const productZip = Buffer.from("a different locally supplied package");
+  const requestedSql = [];
+  let externalFetchCount = 0;
+  const env = { DB: { prepare(sql) {
+    requestedSql.push(sql);
+    return { bind(...values) {
+      assert.deepEqual(values, ["job-product-B", "user-B"]);
+      return { first: async () => ({
+        id: "job-product-B",
+        title: "Approved Toolkit",
+        status: "ready_for_review",
+        review_decision: "approved",
+        reviewed_at: "2026-12-20T00:00:00.000Z",
+        artifact_json: JSON.stringify({
+          output: { listingDescription: "A practical customer-ready toolkit." },
+          exportVerification: {
+            sha256: "a".repeat(64),
+            bytes: productZip.length,
+            entries: ["README.md", "product/cover.jpg", "product/guide.md", "product/tracker.csv"]
+          }
+        })
+      }) };
+    } };
+  } } };
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => { externalFetchCount++; throw new Error("Gumroad must not be called"); };
+  try {
+    const request = new Request("https://agent.example/v2/publishing/gumroad/drafts", {
+      method: "POST",
+      headers: {
+        "content-type": "application/zip",
+        "x-source-job-id": "job-product-B",
+        "x-product-name": "Approved Toolkit",
+        "x-product-description": "A practical customer-ready toolkit.",
+        "x-product-price-minor": "999"
+      },
+      body: productZip
+    });
+    const response = await routePublishing(request, env, new URL(request.url), { id: "user-B" });
+    assert.equal(response.status, 409);
+    assert.deepEqual(await response.json(), { error: "PRODUCT_EXPORT_DIGEST_MISMATCH" });
+    assert.equal(externalFetchCount, 0);
+    assert.equal(requestedSql.length, 1);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
