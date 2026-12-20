@@ -178,7 +178,8 @@ private fun MyEarningApp(
     // Home remains the root screen; only Back from Home exits the app.
     BackHandler(enabled = unlocked && page != "Home") {
         page = when (page) {
-            "Research", "Studios", "More", "Approvals" -> "Home"
+            "Research" -> "More"
+            "Publishing Performance", "Studios", "More", "Approvals" -> "Home"
             "Book Studio", "Product Studio", "Shorts Studio", "Long Video Studio", "Trading" -> "Studios"
             "Published History", "Settings", "Agent Connection" -> "More"
             "Finance" -> "Agent Connection"
@@ -207,8 +208,8 @@ private fun MyEarningApp(
         }
     }
 
-    val nav = listOf("Home", "Research", "Studios", "More")
-    val navIcons = listOf(Icons.Default.Home, Icons.Default.Search, Icons.Default.MenuBook, Icons.Default.MoreHoriz)
+    val nav = listOf("Home", "Publishing Performance", "Studio", "More")
+    val navIcons = listOf(Icons.Default.Home, Icons.Default.BarChart, Icons.Default.MenuBook, Icons.Default.MoreHoriz)
 
     MaterialTheme(colorScheme = lightColorScheme(
         primary = Purple,
@@ -249,8 +250,8 @@ private fun MyEarningApp(
                 NavigationBar(containerColor = Color.White) {
                     nav.forEachIndexed { i, label ->
                         NavigationBarItem(
-                            selected = page == label || (label == "Studios" && page in listOf("Book Studio", "Product Studio", "Shorts Studio", "Long Video Studio")),
-                            onClick = { page = label },
+                            selected = page == label || (label == "Studio" && page in listOf("Studios", "Book Studio", "Product Studio", "Shorts Studio", "Long Video Studio")),
+                            onClick = { page = if (label == "Studio") "Studios" else label },
                             icon = { Icon(navIcons[i], null) },
                             label = { Text(label, fontWeight = if (page == label) FontWeight.SemiBold else FontWeight.Normal) },
                             colors = NavigationBarItemDefaults.colors(
@@ -268,6 +269,7 @@ private fun MyEarningApp(
             Box(Modifier.fillMaxSize().padding(padding)) {
                 when (page) {
                     "Home" -> HomeScreen(ideas.size, paused, agentApi, connectionStore.isConfigured(), { page = "Research" }, { page = "Studios" }, { page = "Approvals" })
+                    "Publishing Performance" -> PublishingPerformanceScreen { page = "Home" }
                     "Research" -> ResearchScreen(ideas, agentApi, connectionStore.isConfigured()) { idea ->
                         if (ideas.none { it.title.equals(idea.title, ignoreCase = true) }) {
                             ideas = ideas + idea
@@ -719,8 +721,8 @@ private fun StudioScreen(title: String, subtitle: String, steps: List<String>, b
 @Composable
 private fun MoreScreen(navigate: (String) -> Unit) {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        item { Text("Business Management", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold); Text("Manage approvals, records and agent preferences.", color = Muted) }
-        
+        item { Text("Business Management", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold); Text("Manage research, approvals, records and agent preferences.", color = Muted) }
+        item { MenuItem("Opportunity Research", "View public research signals and saved ideas", Icons.Default.Search) { navigate("Research") } }
         item { MenuItem("YouTube Shorts Studio", "Sequence: two digital products, one Short, then one long video", Icons.Default.SmartDisplay) { navigate("Shorts Studio") } }
         item { MenuItem("Account & AI Provider", "Sign in and securely connect your Gemini free-tier key", Icons.Default.Cloud) { navigate("Agent Connection") } }
         item { MenuItem("Approval Center", "Review actions requiring your permission", Icons.Default.VerifiedUser) { navigate("Approvals") } }
