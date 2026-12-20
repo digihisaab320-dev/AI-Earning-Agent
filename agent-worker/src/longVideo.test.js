@@ -55,7 +55,7 @@ test("reports an actionable scene-count diagnostic", () => {
 test("reports narration word-count diagnostics instead of a generic duration error", () => {
   assert.throws(
     () => normalizeLongVideoOutput(makeLongVideo({ wordsPerScene: 20 }), 5),
-    /LONG_VIDEO_OUTPUT_INCOMPLETE_OR_INVALID_DURATION:narration_words_160_expected_1200_to_1400/
+    /LONG_VIDEO_OUTPUT_INCOMPLETE_OR_INVALID_DURATION:narration_words_360_expected_1200_to_1400/
   );
 });
 
