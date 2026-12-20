@@ -103,7 +103,7 @@ test("Worker rejects stored ZIP payloads whose bytes no longer match their CRC",
 });
 
 
-function makeDeflatedZip(entries) {
+function makeDeflatedZip(entries, withDescriptor = false) {
   const local = [], central = [];
   let offset = 0;
   for (const [name, raw] of entries) {
@@ -119,18 +119,32 @@ function makeDeflatedZip(entries) {
     })();
     const header = Buffer.alloc(30);
     header.writeUInt32LE(0x04034b50, 0); header.writeUInt16LE(20, 4);
-    header.writeUInt16LE(8, 8); header.writeUInt32LE(crc, 14);
-    header.writeUInt32LE(compressed.length, 18); header.writeUInt32LE(data.length, 22);
+    header.writeUInt16LE(withDescriptor ? 8 : 0, 6);
+    header.writeUInt16LE(8, 8);
+    if (!withDescriptor) {
+      header.writeUInt32LE(crc, 14);
+      header.writeUInt32LE(compressed.length, 18); header.writeUInt32LE(data.length, 22);
+    }
     header.writeUInt16LE(filename.length, 26);
     local.push(header, filename, compressed);
+    if (withDescriptor) {
+      const descriptor = Buffer.alloc(16);
+      descriptor.writeUInt32LE(0x08074b50, 0);
+      descriptor.writeUInt32LE(crc, 4);
+      descriptor.writeUInt32LE(compressed.length, 8);
+      descriptor.writeUInt32LE(data.length, 12);
+      local.push(descriptor);
+    }
     const directory = Buffer.alloc(46);
     directory.writeUInt32LE(0x02014b50, 0); directory.writeUInt16LE(20, 4);
-    directory.writeUInt16LE(20, 6); directory.writeUInt16LE(8, 10);
+    directory.writeUInt16LE(20, 6);
+    directory.writeUInt16LE(withDescriptor ? 8 : 0, 8);
+    directory.writeUInt16LE(8, 10);
     directory.writeUInt32LE(crc, 16); directory.writeUInt32LE(compressed.length, 20);
     directory.writeUInt32LE(data.length, 24); directory.writeUInt16LE(filename.length, 28);
     directory.writeUInt32LE(offset, 42);
     central.push(directory, filename);
-    offset += header.length + filename.length + compressed.length;
+    offset += header.length + filename.length + compressed.length + (withDescriptor ? 16 : 0);
   }
   const directoryBytes = Buffer.concat(central), end = Buffer.alloc(22);
   end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(entries.length, 8);
@@ -149,4 +163,16 @@ test("Worker verifies DEFLATE member expansion size and CRC", async () => {
   assert.notEqual(offset, -1);
   zip[offset + 1] ^= 0x20;
   await assert.rejects(() => inspectProductZip(zip), /PRODUCT_EXPORT_ZIP_DEFLATE_INVALID|PRODUCT_EXPORT_ZIP_CRC_MISMATCH/);
+});
+
+
+test("Worker accepts matching ZIP data descriptors and rejects tampered descriptors", async () => {
+  const zip = makeDeflatedZip(validEntries(), true);
+  const result = await inspectProductZip(zip);
+  assert.equal(result.entries.length, 4);
+  const damaged = makeDeflatedZip(validEntries(), true);
+  const firstCompressed = deflateRawSync(validEntries()[0][1]);
+  const descriptor = damaged.indexOf(firstCompressed) + firstCompressed.length;
+  damaged.writeUInt32LE(0, descriptor + 4);
+  await assert.rejects(() => inspectProductZip(damaged), /PRODUCT_EXPORT_ZIP_DESCRIPTOR_INVALID/);
 });
