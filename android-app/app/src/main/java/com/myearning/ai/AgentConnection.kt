@@ -583,7 +583,14 @@ class AgentApiClient(private val store: AgentConnectionStore) {
             mapOf("X-Publish-Confirmed" to "true"))
 
     fun uploadYouTubeVideo(jobId: String, file: java.io.File, title: String, description: String, tags: List<String> = emptyList(), privacy: String = "private"): JSONObject {
-        require(file.isFile && file.length() in 1..(95L * 1024L * 1024L)) { "VIDEO_FILE_SIZE_INVALID" }
+        if (!file.exists()) throw IllegalStateException("VIDEO_FILE_MISSING")
+        if (!file.isFile) throw IllegalStateException("VIDEO_PATH_NOT_FILE")
+        val videoBytes = file.length()
+        if (videoBytes <= 0L) throw IllegalStateException("VIDEO_FILE_EMPTY")
+        val maxVideoBytes = 95L * 1024L * 1024L
+        if (videoBytes > maxVideoBytes) {
+            throw IllegalStateException("VIDEO_FILE_TOO_LARGE:${formatVideoFileSize(videoBytes)}_LIMIT_95_MiB")
+        }
         require(privacy in setOf("private", "unlisted", "public")) { "INVALID_PRIVACY_STATUS" }
         val connection = (URL(store.endpoint() + "/v2/publishing/youtube/publish").openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
