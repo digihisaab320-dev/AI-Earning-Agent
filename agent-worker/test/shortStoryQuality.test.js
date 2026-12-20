@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { isShortStoryCategory, validateShortStoryQuality } from "../src/shortStoryQuality.js";
 
 const baseStory = () => ({
-  hook: "उस रात दरवाज़े पर कौन आया?",
+  hook: "उस रात आधी रात को दरवाज़े पर तीन बार दस्तक हुई।",
   storyType: "fictional",
   editorialLabel: "काल्पनिक कहानी",
   title: "आखिरी दस्तक",
