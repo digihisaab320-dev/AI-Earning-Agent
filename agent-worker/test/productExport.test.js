@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
+import { createHash, deflateRawSync } from "node:crypto";
 import { inspectProductZip } from "../src/productExport.js";
 
 function makeZip(entries) {
@@ -99,4 +99,53 @@ test("Worker rejects stored ZIP payloads whose bytes no longer match their CRC",
   assert.notEqual(offset, -1);
   zip[offset + 4] ^= 0x01;
   await assert.rejects(() => inspectProductZip(zip), /PRODUCT_EXPORT_ZIP_CRC_MISMATCH/);
+});
+
+
+function makeDeflatedZip(entries) {
+  const local = [], central = [];
+  let offset = 0;
+  for (const [name, raw] of entries) {
+    const data = Buffer.isBuffer(raw) ? raw : Buffer.from(raw);
+    const compressed = deflateRawSync(data);
+    const filename = Buffer.from(name), crc = (() => {
+      let value = 0xffffffff;
+      for (const byte of data) {
+        value ^= byte;
+        for (let bit = 0; bit < 8; bit++) value = (value >>> 1) ^ (0xedb88320 & -(value & 1));
+      }
+      return (value ^ 0xffffffff) >>> 0;
+    })();
+    const header = Buffer.alloc(30);
+    header.writeUInt32LE(0x04034b50, 0); header.writeUInt16LE(20, 4);
+    header.writeUInt16LE(8, 8); header.writeUInt32LE(crc, 14);
+    header.writeUInt32LE(compressed.length, 18); header.writeUInt32LE(data.length, 22);
+    header.writeUInt16LE(filename.length, 26);
+    local.push(header, filename, compressed);
+    const directory = Buffer.alloc(46);
+    directory.writeUInt32LE(0x02014b50, 0); directory.writeUInt16LE(20, 4);
+    directory.writeUInt16LE(20, 6); directory.writeUInt16LE(8, 10);
+    directory.writeUInt32LE(crc, 16); directory.writeUInt32LE(compressed.length, 20);
+    directory.writeUInt32LE(data.length, 24); directory.writeUInt16LE(filename.length, 28);
+    directory.writeUInt32LE(offset, 42);
+    central.push(directory, filename);
+    offset += header.length + filename.length + compressed.length;
+  }
+  const directoryBytes = Buffer.concat(central), end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(entries.length, 8);
+  end.writeUInt16LE(entries.length, 10); end.writeUInt32LE(directoryBytes.length, 12);
+  end.writeUInt32LE(offset, 16);
+  return Buffer.concat([...local, directoryBytes, end]);
+}
+
+test("Worker verifies DEFLATE member expansion size and CRC", async () => {
+  const entries = validEntries();
+  const zip = makeDeflatedZip(entries);
+  const result = await inspectProductZip(zip);
+  assert.equal(result.entries.length, 4);
+  const marker = Buffer.from("A useful product guide with real content.");
+  const offset = zip.indexOf(deflateRawSync(marker));
+  assert.notEqual(offset, -1);
+  zip[offset + 1] ^= 0x20;
+  await assert.rejects(() => inspectProductZip(zip), /PRODUCT_EXPORT_ZIP_DEFLATE_INVALID|PRODUCT_EXPORT_ZIP_CRC_MISMATCH/);
 });
