@@ -267,9 +267,11 @@ class AgentApiClient(private val store: AgentConnectionStore) {
 
         var stockResponse: JSONObject? = null
         var stockFailure = ""
-        if (missing.isNotEmpty()) {
+        val remainingBeforeStock = missingSceneVisualIndexes(generated.toList())
+        if (remainingBeforeStock.isNotEmpty()) {
+            // Query licensed stock sources only for scenes that both free AI providers failed to supply.
             val scenes = JSONArray()
-            briefs.forEach { scenes.put(it.trim()) }
+            remainingBeforeStock.forEach { scenes.put(briefs[it].trim()) }
             stockResponse = try {
                 var attempt = 0
                 var response: JSONObject? = null
@@ -293,13 +295,13 @@ class AgentApiClient(private val store: AgentConnectionStore) {
             val stockAssets = stockResponse?.optJSONArray("assets") ?: JSONArray()
             for (i in 0 until stockAssets.length()) {
                 val asset = stockAssets.optJSONObject(i) ?: continue
-                val sceneIndex = asset.optInt("sceneIndex", -1)
-                if (sceneIndex in missing && generated[sceneIndex] == null && !asset.optString("imageUrl").isNullOrBlank()) {
+                val localSceneIndex = asset.optInt("sceneIndex", -1)
+                val sceneIndex = remainingBeforeStock.getOrNull(localSceneIndex) ?: continue
+                if (generated[sceneIndex] == null && !asset.optString("imageUrl").isNullOrBlank()) {
+                    asset.put("sceneIndex", sceneIndex)
                     generated[sceneIndex] = asset
                 }
             }
-
-
         }
         val assets = JSONArray()
         val stillMissing = missingSceneVisualIndexes(generated.toList())
