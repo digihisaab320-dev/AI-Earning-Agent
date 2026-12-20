@@ -625,6 +625,12 @@ class AgentApiClient(private val store: AgentConnectionStore) {
                 finalVideoId = result.optString("id").takeIf { it.isNotBlank() }
                     ?: throw IllegalStateException("YOUTUBE_UPLOAD_RESULT_INVALID")
             }
+            404, 410 -> {
+                val recovery = request("/v2/publishing/youtube/upload/recover", "POST",
+                    JSONObject().put("publishId", publishId), true, mapOf("X-Publish-Confirmed" to "true"))
+                if (recovery.optBoolean("expired")) throw IllegalStateException("YOUTUBE_UPLOAD_SESSION_EXPIRED_RETRY_PUBLISH")
+                throw IllegalStateException("YOUTUBE_UPLOAD_SESSION_RECOVERY_REQUIRED")
+            }
             else -> throw IllegalStateException("YOUTUBE_UPLOAD_SESSION_STATUS_FAILED_HTTP_${initialStatus.first}")
         }
         java.io.RandomAccessFile(file, "r").use { source ->
