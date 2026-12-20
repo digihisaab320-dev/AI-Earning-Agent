@@ -45,9 +45,13 @@ export function validateShortStoryQuality(value, categoryDescription, researchEv
   const editorialLabel = plain(value?.editorialLabel, 100);
   const limitations = Array.isArray(value?.limitations) ? value.limitations.map(item => plain(item, 500)) : [];
   const factualChecks = Array.isArray(value?.factChecks) ? value.factChecks : [];
-  const suppliedUrls = new Set((researchEvidence || []).flatMap(item =>
-    Array.isArray(item?.results) ? item.results.map(result => result?.url) : []
-  ).map(url => plain(url, 1000)).filter(url => url.startsWith("https://")));
+  // Only category-specific research links may support a factual story.
+  // Trend feeds and unrelated evidence are discovery signals, not story sources.
+  const suppliedUrls = new Set((researchEvidence || [])
+    .filter(item => item?.kind === "shorts_category_research")
+    .flatMap(item => Array.isArray(item?.results) ? item.results.map(result => result?.url) : [])
+    .map(url => plain(url, 1000))
+    .filter(url => /^https:\/\//i.test(url)));
   if (storyType === "fictional" || storyType === "inspired") {
     const explicitlyLabeled = /काल्पनिक|fictional|inspired/i.test(editorialLabel + " " + plain(value?.description, 2000));
     const disclosed = limitations.some(item => /fiction|काल्पनिक|inspired/i.test(item));
@@ -56,12 +60,18 @@ export function validateShortStoryQuality(value, categoryDescription, researchEv
   } else if (storyType === "factual") {
     const sourceSuggestions = Array.isArray(value?.sourceSuggestions) ? value.sourceSuggestions : [];
     const sourceUrls = sourceSuggestions.map(item => typeof item === "string" ? plain(item, 1000) : plain(item?.url, 1000));
-    const traceable = sourceUrls.length > 0 && sourceUrls.every(url => url.startsWith("https://")) &&
-      sourceUrls.some(url => suppliedUrls.has(url));
-    const claimsTraceable = factualChecks.length >= 3 && factualChecks.every(item =>
-      plain(item?.claim, 500).length >= 20 && plain(item?.sourceUrl, 1000).startsWith("https://") &&
-      sourceUrls.includes(plain(item?.sourceUrl, 1000)) &&
-      /needs human review|needs verification|review required|unverified/i.test(plain(item?.status, 80)));
+    const traceable = sourceUrls.length >= 1 &&
+      sourceUrls.every(url => /^https:\/\//i.test(url) && suppliedUrls.has(url));
+    const normalizedClaims = factualChecks.map(item => plain(item?.claim, 500).toLowerCase());
+    const claimsTraceable = factualChecks.length >= 3 &&
+      new Set(normalizedClaims.filter(claim => claim.length >= 20)).size >= 3 &&
+      factualChecks.every(item => {
+        const sourceUrl = plain(item?.sourceUrl, 1000);
+        return plain(item?.claim, 500).length >= 20 &&
+          /^https:\/\//i.test(sourceUrl) && suppliedUrls.has(sourceUrl) &&
+          sourceUrls.includes(sourceUrl) &&
+          /needs human review|needs verification|review required|unverified/i.test(plain(item?.status, 80));
+      });
     add("factual_source_traceability", traceable && claimsTraceable,
       "Real-life claims need supplied source links and at least three claim-level fact checks marked for human verification; RSS snippets alone do not prove a story.");
   } else {
