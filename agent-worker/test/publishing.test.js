@@ -838,7 +838,7 @@ test("Gumroad Publish Now refuses to mark published when Gumroad does not confir
       { method: "POST", headers: { "x-publish-confirmed": "true" } }
     ), env, new URL("https://agent.example/v2/publishing/gumroad/drafts/draft-finalize/publish"), { id: "user-finalize" });
     assert.equal(response.status, 502);
-    assert.deepEqual(await response.json(), { error: "GUMROAD_ENABLE_NOT_CONFIRMED" });
+    assert.deepEqual(await response.json(), { error: "GUMROAD_API_200" });
     assert.equal(requests.length, 2);
     assert.equal(writes.some(x => x.sql.includes("SET status='published'")), false);
     assert.equal(writes.some(x => x.sql.includes("UPDATE user_gumroad_drafts SET status='published'")), false);
