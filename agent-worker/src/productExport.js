@@ -96,7 +96,7 @@ export async function inspectProductZip(input) {
     const safeParts = name.endsWith("/") ? pathParts.slice(0, -1) : pathParts;
     if (name.startsWith("/") || name.includes("\\") || /^(?:[a-z]:|\\\\)/i.test(name) ||
         safeParts.some(part => !part || part === "." || part === "..") ||
-        /[\\u0000-\\u001f\\u007f]/.test(name) || unique.has(name)) {
+        /[\u0000-\u001f\u007f]/.test(name) || unique.has(name)) {
       throw new Error("PRODUCT_EXPORT_ZIP_PATH_INVALID");
     }
     unique.add(name);
