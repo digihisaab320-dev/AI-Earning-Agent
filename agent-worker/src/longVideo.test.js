@@ -18,7 +18,7 @@ const photoBrief = (index) => {
     "a mountain river flowing beside a hydroelectric dam"
   ];
   return "Documentary photograph of " + subjects[index % subjects.length] +
-    " with soft directional lighting, medium camera framing, and detailed real-world background visible.";
+    " with soft directional lighting, medium camera framing, and detailed real-world background visible. Distinct editorial frame " + (index + 1) + ".";
 };
 
 function makeLongVideo({ sceneCount = 18, wordsPerScene = 73, seconds = 1 } = {}) {
