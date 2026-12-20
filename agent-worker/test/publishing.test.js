@@ -738,7 +738,7 @@ test("Gumroad Publish Now refuses external publish when neither atomic claim suc
     assert.equal((await response.json()).error, "PUBLISH_ALREADY_IN_PROGRESS");
     assert.equal(writes.length, 2);
     assert.match(writes[0].sql, /INSERT OR IGNORE INTO user_publish_jobs/);
-    assert.match(writes[1].sql, /status IN \\('failed','cancelled'\\)/);
+    assert.equal(writes[1].sql.includes("status IN ('failed','cancelled')"), true);
     assert.equal(requests.length, 1);
     assert.equal(requests[0].includes("/v2/user?access_token="), true);
   } finally {
