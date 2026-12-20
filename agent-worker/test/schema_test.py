@@ -315,3 +315,5 @@ assert db.execute("SELECT status FROM user_gumroad_drafts WHERE user_id='u1' AND
 
 # Reapplying the new preference migration must be safe on every manual deploy.
 db.executescript((root / "migrations/0012_youtube_long_video_preferences.sql").read_text())
+
+# Deployment trigger is one-time and only activated by the explicit marker file on main.
