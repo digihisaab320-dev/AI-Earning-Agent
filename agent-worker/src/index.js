@@ -532,7 +532,7 @@ export function longVideoCategoryFitValid(value, categoryDescription) {
     safeText(value.categoryFit?.fitExplanation, 500).length >= 80);
 }
 export function longVideoRequiresFactualSources(categoryDescription) {
-  return /\\b(true|real[- ]life|real[- ]world|historical|history|mystery|mysteries|unsolved|disappearance|survival|true[- ]crime|documentary|factual|actual incident)\\b/i.test(String(categoryDescription || ""));
+  return /\b(true|real[- ]life|real[- ]world|historical|history|mystery|mysteries|unsolved|disappearance|survival|true[- ]crime|documentary|factual|actual incident)\b/i.test(String(categoryDescription || ""));
 }
 function validateOutput(studio, value, shortPreferences = null, topicHint = "", forceLongVideo = false, marketResearch = null) {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("INVALID_OUTPUT");
