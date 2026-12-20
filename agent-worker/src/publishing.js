@@ -576,7 +576,11 @@ async function startYouTubeResumableUpload(request, env, user) {
       try { uploadHost = new URL(uploadUrl).hostname; } catch {}
       const previousRequest = (() => { try { return JSON.parse(existing.request_metadata_json || "{}"); } catch { return {}; } })();
       if (!["youtube.googleapis.com", "www.googleapis.com"].includes(uploadHost) ||
-          Number(previousRequest.bytes) !== totalBytes) {
+          Number(previousRequest.bytes) !== totalBytes ||
+          previousRequest.title !== title ||
+          previousRequest.description !== description ||
+          previousRequest.privacyStatus !== privacy ||
+          JSON.stringify(Array.isArray(previousRequest.tags) ? previousRequest.tags : []) !== JSON.stringify(uniqueTags)) {
         return json({ error: "YOUTUBE_UPLOAD_SESSION_MISMATCH" }, 409);
       }
       return json({
@@ -589,7 +593,7 @@ async function startYouTubeResumableUpload(request, env, user) {
   const timestamp = new Date().toISOString();
   const publishId = existing?.id || crypto.randomUUID();
   const metadata = { title, description, ...(uniqueTags.length ? { tags: uniqueTags } : {}), categoryId: "27" };
-  const requestMetadata = JSON.stringify({ title, privacyStatus: privacy, contentType: "video/mp4", bytes: totalBytes });
+  const requestMetadata = JSON.stringify({ title, description, tags: uniqueTags, privacyStatus: privacy, contentType: "video/mp4", bytes: totalBytes });
   let claimed = false;
   if (existing) {
     // A resumable session may only be restarted from a terminal state. The
@@ -696,8 +700,11 @@ async function completeYouTubeResumableUpload(request, env, user) {
     const privacy = video.status?.privacyStatus || metadata.privacyStatus || "private";
     const videoUrl = "https://www.youtube.com/watch?v=" + encodeURIComponent(videoId);
     const timestamp = new Date().toISOString();
-    await env.DB.prepare("UPDATE user_publish_jobs SET status='published',external_item_id=?,external_url=?,result_metadata_json=?,error_code=NULL,completed_at=?,updated_at=? WHERE id=? AND user_id=? AND status='uploading' AND error_code=?")
+    const finalized = await env.DB.prepare("UPDATE user_publish_jobs SET status='published',external_item_id=?,external_url=?,result_metadata_json=?,error_code=NULL,completed_at=?,updated_at=? WHERE id=? AND user_id=? AND status='uploading' AND error_code=?")
       .bind(videoId, videoUrl, JSON.stringify({ privacyStatus: privacy }), timestamp, timestamp, publishId, user.id, verificationClaimToken).run();
+    if (Number(finalized?.meta?.changes || 0) === 0) {
+      return json({ error: "YOUTUBE_COMPLETION_CLAIM_LOST" }, 409);
+    }
     await env.DB.prepare("INSERT INTO user_audit_log(user_id,job_id,event,detail_json,created_at) VALUES(?,?,?,?,?)")
       .bind(user.id, publish.source_job_id, "youtube_video_published", JSON.stringify({ videoId, privacyStatus: privacy }), timestamp).run();
     return json({ ok: true, videoId, videoUrl, privacyStatus: privacy });
