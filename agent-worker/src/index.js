@@ -15,8 +15,9 @@ const JSON_HEADERS = { "content-type": "application/json; charset=utf-8", "cache
 const MAX_BODY_BYTES = 4096;
 const ALLOWED_STUDIOS = new Set(["shorts", "book", "product"]);
 const STUDIO_SEQUENCE = ["product", "shorts", "book"];
-const SEQUENCE_STEPS = Object.freeze(["product", "product", "shorts", "long"]);
-const SEQUENCE_LONG_VIDEO_REASON = "SEQUENCE_STEP:3:LONG_VIDEO";
+const LEGACY_SEQUENCE_STEPS = Object.freeze(["product", "product", "shorts", "long"]);
+const SEQUENCE_STEPS = Object.freeze(["product", "shorts", "long"]);
+const SEQUENCE_LONG_VIDEO_REASON = "SEQUENCE_V2_STEP:2:LONG_VIDEO";
 const MONTHLY_EBOOK_REASON_PREFIX = "MONTHLY_EBOOK_BATCH:";
 function sequenceStudioAt(position) {
   const step = SEQUENCE_STEPS[((Number(position) % SEQUENCE_STEPS.length) + SEQUENCE_STEPS.length) % SEQUENCE_STEPS.length];
@@ -25,25 +26,34 @@ function sequenceStudioAt(position) {
 export function nextAccountBatchState(currentUserId, completedCount, completingUserId, monthlyTask = false) {
   const count = Math.max(0, Number(completedCount) || 0);
   if (monthlyTask) return { batchUserId: currentUserId || null, completedCount: count };
-  // A replacement account starts its own four-success batch; never transfer
+  // A replacement account starts its own three-success batch; never transfer
   // another account's partial progress when the preferred account is unavailable.
   if (!currentUserId || currentUserId !== completingUserId) {
     return { batchUserId: completingUserId, completedCount: 1 };
   }
-  if (count + 1 >= 4) return { batchUserId: null, completedCount: 0 };
+  if (count + 1 >= 3) return { batchUserId: null, completedCount: 0 };
   return { batchUserId: completingUserId, completedCount: count + 1 };
 }
 function isMonthlyEbookTask(task) {
   return String(task?.reason || "").startsWith(MONTHLY_EBOOK_REASON_PREFIX);
 }
 function sequencePositionForTask(task) {
-  const match = /^SEQUENCE_STEP:(\d+)(?::LONG_VIDEO)?$/.exec(String(task?.reason || ""));
-  if (!match) return null;
-  const position = Number(match[1]);
-  return Number.isInteger(position) && position >= 0 && position < SEQUENCE_STEPS.length ? position : null;
+  const reason = String(task?.reason || "");
+  const currentMatch = /^SEQUENCE_V2_STEP:(\\d+)(?::LONG_VIDEO)?$/.exec(reason);
+  if (currentMatch) {
+    const position = Number(currentMatch[1]);
+    return Number.isInteger(position) && position >= 0 && position < SEQUENCE_STEPS.length ? position : null;
+  }
+  // Older queued tasks used a four-step sequence with a second Product slot.
+  // Normalize by category so those tasks resume without being reinterpreted.
+  const legacyMatch = /^SEQUENCE_STEP:(\\d+)(?::LONG_VIDEO)?$/.exec(reason);
+  if (!legacyMatch) return null;
+  const legacyPosition = Number(legacyMatch[1]);
+  if (!Number.isInteger(legacyPosition) || legacyPosition < 0 || legacyPosition >= LEGACY_SEQUENCE_STEPS.length) return null;
+  return SEQUENCE_STEPS.indexOf(LEGACY_SEQUENCE_STEPS[legacyPosition]);
 }
 function isSequenceLongVideoTask(task) {
-  return task?.reason === SEQUENCE_LONG_VIDEO_REASON || task?.reason === WEEKLY_LONG_VIDEO_REASON;
+  return /:LONG_VIDEO$/.test(String(task?.reason || "")) || task?.reason === WEEKLY_LONG_VIDEO_REASON;
 }
 function isTransientProviderError(code) {
   const match = /^PROVIDER_REQUEST_FAILED_(\d{3})$/.exec(String(code || ""));
@@ -1096,15 +1106,11 @@ export async function nextSharedDailySequencePosition(env, userId, startingPosit
     "GROUP BY category"
   ).bind(userId).all();
   const counts = new Map((rows.results || []).map(row => [row.category, Number(row.total || 0)]));
-  const limits = { product: 2, shorts: 1, long: 1 };
+  const limits = { product: 1, shorts: 1, long: 1 };
   for (let offset = 0; offset < SEQUENCE_STEPS.length; offset++) {
     const position = ((Number(startingPosition) || 0) + offset) % SEQUENCE_STEPS.length;
     const step = SEQUENCE_STEPS[position];
-    // The sequence contains "product" twice. Skip the already-consumed
-    // occurrence instead of repeatedly selecting the first product slot.
-    const occurrenceIndex = SEQUENCE_STEPS.slice(0, position).filter(item => item === step).length;
-    const completedForStep = Number(counts.get(step) || 0);
-    if (completedForStep <= occurrenceIndex && completedForStep < limits[step]) return position;
+    if (Number(counts.get(step) || 0) < limits[step]) return position;
   }
   return null;
 }
@@ -1233,7 +1239,7 @@ async function runSharedSequence(env, dependencies = {}) {
         "SELECT task.id,task.user_id,task.local_date,task.studio,task.topic,task.reason,task.status,task.job_id,task.error_code " +
         "FROM user_scheduled_tasks task JOIN user_agent_settings settings ON settings.user_id=task.user_id " +
         "JOIN provider_credentials credentials ON credentials.user_id=task.user_id AND credentials.provider='gemini' " +
-        "WHERE task.status='queued' AND task.error_code IS NULL AND task.reason LIKE 'SEQUENCE_STEP:%' " +
+        "WHERE task.status='queued' AND task.error_code IS NULL AND (task.reason LIKE 'SEQUENCE_STEP:%' OR task.reason LIKE 'SEQUENCE_V2_STEP:%') " +
         "AND settings.selected_provider='gemini' AND settings.automation_paused=0 AND settings.emergency_stop=0 " +
         "AND (?='' OR task.user_id=?) ORDER BY task.created_at ASC LIMIT 1"
       ).bind(batchUserId || "", batchUserId || "").first();
@@ -1290,7 +1296,7 @@ async function runSharedSequence(env, dependencies = {}) {
       if (!topics.length) return { status: "deferred", reason: "NO_RESEARCH_TOPICS_AVAILABLE" };
       topic = safeText(topics[0], 120) + (forceLongVideo ? " — long video" : " — " + studio) + " — step " + (position + 1);
       const proposedTaskId = id();
-      const reason = "SEQUENCE_STEP:" + position + (forceLongVideo ? ":LONG_VIDEO" : "");
+      const reason = "SEQUENCE_V2_STEP:" + position + (forceLongVideo ? ":LONG_VIDEO" : "");
       const inserted = await env.DB.prepare(
         "INSERT OR IGNORE INTO user_scheduled_tasks(id,user_id,local_date,studio,topic,reason,priority,status,created_at) VALUES(?,?,?,?,?,?,50,'queued',?)"
       ).bind(proposedTaskId, userId, clock.date, studio, topic, reason, now()).run();
@@ -2262,9 +2268,9 @@ async function handleUserApi(request, env, url, user) {
       "JOIN user_agent_settings settings ON settings.user_id=task.user_id " +
       "JOIN provider_credentials credentials ON credentials.user_id=task.user_id AND credentials.provider='gemini' " +
       "WHERE task.status IN ('queued','running') AND settings.selected_provider='gemini' AND settings.automation_paused=0 AND settings.emergency_stop=0 " +
-      "AND (task.reason LIKE 'SEQUENCE_STEP:%' OR task.reason LIKE 'MONTHLY_EBOOK_BATCH:%' OR task.error_code='WAITING_FOR_FREE_QUOTA' OR task.error_code LIKE 'PROVIDER_REQUEST_FAILED_5%') " +
+      "AND (task.reason LIKE 'SEQUENCE_STEP:%' OR task.reason LIKE 'SEQUENCE_V2_STEP:%' OR task.reason LIKE 'MONTHLY_EBOOK_BATCH:%' OR task.error_code='WAITING_FOR_FREE_QUOTA' OR task.error_code LIKE 'PROVIDER_REQUEST_FAILED_5%') " +
       "AND (?='' OR task.user_id=?) " +
-      "ORDER BY CASE WHEN task.status='running' THEN 0 WHEN task.reason LIKE 'MONTHLY_EBOOK_BATCH:%' THEN 1 WHEN task.reason LIKE 'SEQUENCE_STEP:%' THEN 2 ELSE 3 END,task.created_at ASC LIMIT 8"
+      "ORDER BY CASE WHEN task.status='running' THEN 0 WHEN task.reason LIKE 'MONTHLY_EBOOK_BATCH:%' THEN 1 WHEN task.reason LIKE 'SEQUENCE_STEP:%' OR task.reason LIKE 'SEQUENCE_V2_STEP:%' THEN 2 ELSE 3 END,task.created_at ASC LIMIT 8"
     ).bind(state.batch_user_id || "", state.batch_user_id || "").all();
     let queueRows = (rows.results || []).filter(row => row.id !== state.active_task_id);
     let inferredNext = false;
@@ -2472,7 +2478,7 @@ async function handleUserApi(request, env, url, user) {
         try { rejectedArtifact = JSON.parse(existing.artifact_json || "{}"); } catch {}
         const rejectedOutput = rejectedArtifact.output || {};
         const replacementMode = existing.studio === "shorts" && (rejectedOutput.videoMode === "long" || rejectedOutput.format === "youtube_long") ? "long" : existing.studio;
-        const replacementStart = replacementMode === "product" ? 0 : replacementMode === "shorts" ? 2 : 3;
+        const replacementStart = replacementMode === "product" ? 0 : replacementMode === "shorts" ? 1 : 2;
         const replacementPosition = await nextSharedDailySequencePosition(env, user.id, replacementStart);
         if (replacementPosition === null || SEQUENCE_STEPS[replacementPosition] !== replacementMode) {
           replacementReason = "DAILY_24_HOUR_GENERATION_LIMIT_REACHED";
