@@ -550,7 +550,7 @@ async function publishYouTubeVideo(request, env, user) {
   const contentType = request.headers.get("content-type") || "";
   if (!contentType.toLowerCase().startsWith("video/mp4")) return json({ error: "MP4_VIDEO_REQUIRED" }, 415);
   const video = await request.arrayBuffer();
-  if (!video.byteLength || video.byteLength > 80 * 1024 * 1024) return json({ error: "VIDEO_SIZE_OUT_OF_RANGE" }, 413);
+  if (!video.byteLength || video.byteLength > 95 * 1024 * 1024) return json({ error: "VIDEO_SIZE_OUT_OF_RANGE" }, 413);
   const job = await env.DB.prepare(
     "SELECT id,title,summary,status,review_decision,reviewed_at,artifact_json FROM user_jobs WHERE id=? AND user_id=?"
   ).bind(jobId, user.id).first();
