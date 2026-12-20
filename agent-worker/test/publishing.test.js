@@ -430,7 +430,9 @@ test("Gumroad approved product flow creates an unpublished draft from the verifi
   const digest = createHash("sha256").update(zip).digest("hex");
   const env = {
     USER_CREDENTIALS_ENCRYPTION_KEY: Buffer.from(keyBytes).toString("base64"),
-    DB: { prepare(sql) {
+    DB: {
+      batch: async statements => Promise.all(statements.map(statement => statement.run())),
+      prepare(sql) {
       return {
         bind(...values) {
           return {
