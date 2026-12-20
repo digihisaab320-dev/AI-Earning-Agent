@@ -184,7 +184,7 @@ class AgentApiClient(private val store: AgentConnectionStore) {
     fun dashboardSnapshot(): JSONObject = request("/v2/dashboard", "GET", null, true)
     fun researchSnapshot(): JSONObject = request("/v2/research", "GET", null, true)
     fun findSceneVisuals(briefs: List<String>, characterDescription: String? = null): JSONObject {
-        require(briefs.size in 5..12 && briefs.all { it.trim().length in 12..500 }) { "SCENE_VISUAL_BRIEFS_INVALID" }
+        require(briefs.size in 5..18 && briefs.all { it.trim().length in 12..500 }) { "SCENE_VISUAL_BRIEFS_INVALID" }
         // FLUX multi-reference inputs must be below 512x512. Create one private identity image.
         val referenceKeys = if (!characterDescription.isNullOrBlank() && characterDescription.trim().length in 30..500) {
             try {
@@ -228,43 +228,7 @@ class AgentApiClient(private val store: AgentConnectionStore) {
             pool.shutdownNow()
         }
 
-        var stockResponse: JSONObject? = null
-        var stockFailure = ""
-        if (missing.isNotEmpty()) {
-            val scenes = JSONArray()
-            briefs.forEach { scenes.put(it.trim()) }
-            stockResponse = try {
-                var attempt = 0
-                var response: JSONObject? = null
-                while (response == null) {
-                    try {
-                        response = request("/v2/scene-visuals", "POST", JSONObject().put("scenes", scenes), true)
-                    } catch (error: Exception) {
-                        val retryDelay = sceneVisualRetryDelaySeconds(error.message.orEmpty())
-                        if (attempt >= 1 || retryDelay == null) throw error
-                        // Provider 429s are temporary. Keep this preview alive and retry once
-                        // after the provider's Retry-After window instead of failing on both phones.
-                        Thread.sleep(retryDelay * 1000L)
-                        attempt++
-                    }
-                }
-                response
-            } catch (error: Exception) {
-                stockFailure = error.message.orEmpty().take(1200)
-                null
-            }
-            val stockAssets = stockResponse?.optJSONArray("assets") ?: JSONArray()
-            for (i in 0 until stockAssets.length()) {
-                val asset = stockAssets.optJSONObject(i) ?: continue
-                val sceneIndex = asset.optInt("sceneIndex", -1)
-                if (sceneIndex in missing && generated[sceneIndex] == null && !asset.optString("imageUrl").isNullOrBlank()) {
-                    generated[sceneIndex] = asset
-                }
-            }
-
-            // Stock-image providers are best-effort only. If a provider is throttled
-            // or has no relevant licensed match, retry the still-missing scenes through
-            // the free FLUX -> AI Horde generation route before blocking the video.
+            // Retry free FLUX -> AI Horde for failed scenes before using licensed stock media.
             val remaining = missingSceneVisualIndexes(generated.toList())
             if (remaining.isNotEmpty()) {
                 val retryPool = java.util.concurrent.Executors.newFixedThreadPool(minOf(2, remaining.size))
@@ -300,6 +264,42 @@ class AgentApiClient(private val store: AgentConnectionStore) {
                     retryPool.shutdownNow()
                 }
             }
+
+        var stockResponse: JSONObject? = null
+        var stockFailure = ""
+        if (missing.isNotEmpty()) {
+            val scenes = JSONArray()
+            briefs.forEach { scenes.put(it.trim()) }
+            stockResponse = try {
+                var attempt = 0
+                var response: JSONObject? = null
+                while (response == null) {
+                    try {
+                        response = request("/v2/scene-visuals", "POST", JSONObject().put("scenes", scenes), true)
+                    } catch (error: Exception) {
+                        val retryDelay = sceneVisualRetryDelaySeconds(error.message.orEmpty())
+                        if (attempt >= 1 || retryDelay == null) throw error
+                        // Provider 429s are temporary. Keep this preview alive and retry once
+                        // after the provider's Retry-After window instead of failing on both phones.
+                        Thread.sleep(retryDelay * 1000L)
+                        attempt++
+                    }
+                }
+                response
+            } catch (error: Exception) {
+                stockFailure = error.message.orEmpty().take(1200)
+                null
+            }
+            val stockAssets = stockResponse?.optJSONArray("assets") ?: JSONArray()
+            for (i in 0 until stockAssets.length()) {
+                val asset = stockAssets.optJSONObject(i) ?: continue
+                val sceneIndex = asset.optInt("sceneIndex", -1)
+                if (sceneIndex in missing && generated[sceneIndex] == null && !asset.optString("imageUrl").isNullOrBlank()) {
+                    generated[sceneIndex] = asset
+                }
+            }
+
+
         }
         val assets = JSONArray()
         val stillMissing = missingSceneVisualIndexes(generated.toList())
