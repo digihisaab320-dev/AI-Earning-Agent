@@ -457,16 +457,23 @@ async function publishGumroadDraft(request, env, user, draftId) {
   const token = identity.accessToken;
   const timestamp = new Date().toISOString();
   const publishId = crypto.randomUUID();
-  await env.DB.prepare(
+  const insertClaim = await env.DB.prepare(
     "INSERT OR IGNORE INTO user_publish_jobs(id,user_id,source_job_id,platform,status,idempotency_key,content_approved_at,publish_confirmed_at,external_item_id,external_url,request_metadata_json,created_at,updated_at) " +
     "VALUES(?,?,?,'gumroad','uploading',?,?,?,?,?,?,?,?)"
   ).bind(publishId, user.id, draft.source_job_id, user.id + ':' + draft.source_job_id + ':gumroad',
     draft.created_at, timestamp, draft.external_product_id, draft.external_url,
     JSON.stringify({ productName: draft.product_name, priceMinor: draft.price_minor, currency: draft.currency }), timestamp, timestamp).run();
-  await env.DB.prepare(
-    "UPDATE user_publish_jobs SET status='uploading',error_code=NULL,publish_confirmed_at=?,updated_at=? " +
-    "WHERE user_id=? AND source_job_id=? AND platform='gumroad' AND status<>'published'"
-  ).bind(timestamp, timestamp, user.id, draft.source_job_id).run();
+  // Claim retries from failed/cancelled only with a conditional update. This closes
+  // the race where two Publish Now requests both pass the initial status read.
+  let claimed = Number(insertClaim?.meta?.changes || 0) > 0;
+  if (!claimed) {
+    const retryClaim = await env.DB.prepare(
+      "UPDATE user_publish_jobs SET status='uploading',error_code=NULL,publish_confirmed_at=?,updated_at=? " +
+      "WHERE user_id=? AND source_job_id=? AND platform='gumroad' AND status IN ('failed','cancelled')"
+    ).bind(timestamp, timestamp, user.id, draft.source_job_id).run();
+    claimed = Number(retryClaim?.meta?.changes || 0) > 0;
+  }
+  if (!claimed) return json({ error: "PUBLISH_ALREADY_IN_PROGRESS" }, 409);
   try {
     const enabled = await gumroadApi("/products/" + encodeURIComponent(draft.external_product_id) + "/enable", token, "PUT", null);
     await env.DB.prepare("UPDATE user_gumroad_drafts SET status='published',publish_confirmed_at=?,updated_at=? WHERE id=? AND user_id=?")
