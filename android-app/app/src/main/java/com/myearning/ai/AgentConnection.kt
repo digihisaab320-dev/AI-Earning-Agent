@@ -704,7 +704,7 @@ class AgentApiClient(private val store: AgentConnectionStore) {
 
     private fun parseYouTubeUploadOffset(rangeHeader: String, fallbackOffset: Long): Long {
         // YouTube reports the last persisted byte in its Range response header.
-        val match = Regex("bytes=0-(\\d+)", RegexOption.IGNORE_CASE).find(responseBody)
+        val match = Regex("bytes=0-(\\d+)", RegexOption.IGNORE_CASE).find(rangeHeader)
         return match?.groupValues?.getOrNull(1)?.toLongOrNull()?.plus(1) ?: fallbackOffset
     }
 
