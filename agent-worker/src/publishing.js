@@ -728,6 +728,86 @@ async function publishYouTubeVideo(request, env, user) {
     return json({ error: code }, 502);
   }
 }
+async function publishingAnalytics(env, user) {
+  const rows = await env.DB.prepare(
+    "SELECT published.external_item_id AS videoId,published.external_url AS videoUrl,j.title,j.studio,published.completed_at AS publishedAt " +
+    "FROM user_publish_jobs published LEFT JOIN user_jobs j ON j.id=published.source_job_id AND j.user_id=published.user_id " +
+    "WHERE published.user_id=? AND published.platform='youtube' AND published.status='published' " +
+    "AND published.external_item_id IS NOT NULL ORDER BY COALESCE(published.completed_at,published.updated_at) DESC LIMIT 50"
+  ).bind(user.id).all();
+  const publishedVideos = rows.results || [];
+  let youtube = { status: "no_published_videos", metricsScope: "basic_video_statistics_only", retentionMetricsAvailable: false, videos: [] };
+  if (publishedVideos.length) {
+    try {
+      const token = await freshYouTubeAccessToken(env, user.id);
+      const videos = [];
+      for (let offset = 0; offset < publishedVideos.length; offset += 50) {
+        const batch = publishedVideos.slice(offset, offset + 50);
+        const url = new URL("https://www.googleapis.com/youtube/v3/videos");
+        url.searchParams.set("part", "statistics,snippet,contentDetails");
+        url.searchParams.set("id", batch.map(item => item.videoId).join(","));
+        const response = await fetch(url, { headers: { authorization: "Bearer " + token } });
+        if (!response.ok) throw new Error("YOUTUBE_ANALYTICS_API_" + response.status);
+        const payload = await response.json();
+        for (const item of payload.items || []) {
+          const source = batch.find(row => row.videoId === item.id);
+          const stats = item.statistics || {};
+          videos.push({
+            videoId: item.id,
+            title: safe(item.snippet?.title || source?.title || "", 180),
+            studio: safe(source?.studio || "", 40),
+            videoUrl: source?.videoUrl || "https://www.youtube.com/watch?v=" + encodeURIComponent(item.id),
+            publishedAt: source?.publishedAt || item.snippet?.publishedAt || null,
+            views: Number.isFinite(Number(stats.viewCount)) ? Number(stats.viewCount) : null,
+            likes: Number.isFinite(Number(stats.likeCount)) ? Number(stats.likeCount) : null,
+            comments: Number.isFinite(Number(stats.commentCount)) ? Number(stats.commentCount) : null,
+            duration: safe(item.contentDetails?.duration || "", 30)
+          });
+        }
+      }
+      youtube = {
+        status: "available",
+        metricsScope: "basic_video_statistics_only",
+        retentionMetricsAvailable: false,
+        note: "Views, likes and comments are current YouTube Data API snapshots. Audience retention, impressions and click-through rate are not included.",
+        videos
+      };
+    } catch (error) {
+      youtube = {
+        status: "unavailable",
+        metricsScope: "basic_video_statistics_only",
+        retentionMetricsAvailable: false,
+        error: safe(error?.message || "YOUTUBE_ANALYTICS_UNAVAILABLE", 120),
+        videos: []
+      };
+    }
+  }
+  let gumroad = { status: "not_connected", metricsScope: "seller_product_sales_totals_only", products: [] };
+  try {
+    const products = await getGumroadProductsForUser(env, user);
+    gumroad = {
+      status: "available",
+      metricsScope: "seller_product_sales_totals_only",
+      note: "Sales count and gross USD totals are current Gumroad product snapshots; customer reviews, traffic and conversion are not inferred.",
+      products: products.map(product => ({
+        productId: product.id,
+        name: product.name,
+        url: product.short_url,
+        salesCount: product.sales_count,
+        salesUsdCents: product.sales_usd_cents
+      }))
+    };
+  } catch (error) {
+    const code = safe(error?.message || "GUMROAD_ANALYTICS_UNAVAILABLE", 120);
+    gumroad = {
+      status: code === "GUMROAD_NOT_CONNECTED" ? "not_connected" : "unavailable",
+      metricsScope: "seller_product_sales_totals_only",
+      error: code,
+      products: []
+    };
+  }
+  return json({ retrievedAt: new Date().toISOString(), youtube, gumroad });
+}
 async function listConnections(env, user) {
   const rows = await env.DB.prepare(
     "SELECT platform,external_account_id,account_label,token_expires_at,scopes_json,connection_status,metadata_json,updated_at " +
@@ -787,6 +867,7 @@ export async function routePublishing(request, env, url, user = null) {
     });
   }
   if (url.pathname === "/v2/publishing/history" && request.method === "GET") return listPublishingHistory(env, user);
+  if (url.pathname === "/v2/publishing/analytics" && request.method === "GET") return publishingAnalytics(env, user);
   if (url.pathname === "/v2/publishing/connections" && request.method === "GET") return json({ connections: await listConnections(env, user) });
   if (url.pathname === "/v2/publishing/gumroad/identity" && request.method === "GET") {
     const identity = await loadGumroadIdentity(env, user.id);
