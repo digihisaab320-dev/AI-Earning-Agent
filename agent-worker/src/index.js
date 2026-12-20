@@ -3,7 +3,8 @@ import { reserveUniqueContent } from "./duplicateGuard.js";
 import { searchCommonsSceneVisuals } from "./commonsVisuals.js";
 import { generateFluxSceneImage, fluxImageEngineLimits } from "./fluxImageEngine.js";
 import { submitHordeSceneImage, processHordeImageQueue } from "./hordeImageEngine.js";
-import { routePublishing } from "./publishing.js";
+import { routePublishing, getGumroadProductsForUser, applyGumroadProductMetadata } from "./publishing.js";
+import { buildProductOptimizationPrompt, validateProductOptimization } from "./productOptimizer.js";
 import { inspectProductZip } from "./productExport.js";
 import { collectProductMarketResearch } from "./productResearch.js";
 import { oauthConnectPage } from "./oauthConnectPage.js";
@@ -1866,6 +1867,58 @@ async function handleDraftCleanup(request, env) {
 }
 
 async function handleUserApi(request, env, url, user) {
+  const productOptimizerAnalyze = url.pathname.match(/^\/v2\/product-optimizer\/products\/([^/]+)\/analyze$/);
+  if (productOptimizerAnalyze && request.method === "POST") {
+    let productId;
+    try { productId = decodeURIComponent(productOptimizerAnalyze[1]); } catch { return json({ error: "GUMROAD_PRODUCT_ID_INVALID" }, 400); }
+    try {
+      const products = await getGumroadProductsForUser(env, user);
+      const product = products.find(item => item.id === productId);
+      if (!product) return json({ error: "GUMROAD_PRODUCT_NOT_FOUND_OR_NOT_OWNED" }, 404);
+      await env.DB.prepare("UPDATE user_daily_limits SET model_calls=model_calls+1 WHERE user_id=? AND day_local=?")
+        .bind(user.id, localClock().date).run();
+      const modelOutput = await callModel(env, buildProductOptimizationPrompt(product), 5000, user.id);
+      const optimization = validateProductOptimization(modelOutput);
+      const timestamp = now();
+      await env.DB.prepare("INSERT INTO user_audit_log(user_id,event,detail_json,created_at) VALUES(?,?,?,?)")
+        .bind(user.id, "gumroad_product_optimization_generated", JSON.stringify({
+          productId, published: product.published, fileAuditStatus: optimization.fileAudit.status
+        }), timestamp).run();
+      return json({
+        ok: true, product, optimization, approvalRequired: true,
+        applyEndpoint: "/v2/product-optimizer/products/" + encodeURIComponent(productId) + "/apply",
+        note: "This is a proposed listing revision only. Nothing has been changed on Gumroad. Downloadable file contents were not inspected."
+      });
+    } catch (error) {
+      return json({ error: safeText(error?.message || "PRODUCT_OPTIMIZATION_FAILED", 140) }, 502);
+    }
+  }
+  const productOptimizerApply = url.pathname.match(/^\/v2\/product-optimizer\/products\/([^/]+)\/apply$/);
+  if (productOptimizerApply && request.method === "PUT") {
+    if (request.headers.get("x-product-update-confirmed") !== "true") {
+      return json({ error: "EXPLICIT_PRODUCT_UPDATE_APPROVAL_REQUIRED" }, 400);
+    }
+    let productId, body;
+    try {
+      productId = decodeURIComponent(productOptimizerApply[1]);
+      const raw = await request.text();
+      if (new TextEncoder().encode(raw).byteLength > 12000) return json({ error: "BODY_TOO_LARGE" }, 413);
+      body = JSON.parse(raw);
+    } catch { return json({ error: "INVALID_PRODUCT_UPDATE_REQUEST" }, 400); }
+    try {
+      const updates = {
+        name: body?.title,
+        description: body?.description,
+        summary: body?.applySummary === true ? body?.customSummary : null,
+        tags: body?.applyTags === true ? body?.tags : null,
+        price: body?.applyPrice === true ? body?.suggestedPriceMinor : null
+      };
+      const result = await applyGumroadProductMetadata(env, user, productId, updates);
+      return json({ ...result, approvalRecorded: true, tagsRequireManualApplication: true });
+    } catch (error) {
+      return json({ error: safeText(error?.message || "GUMROAD_PRODUCT_UPDATE_FAILED", 140) }, 502);
+    }
+  }
   if (url.pathname === "/v2/admin/draft-cleanup") return await handleDraftCleanup(request, env);
   const sceneAssetPrefix = "/v2/scene-visuals/assets/";
   if (url.pathname.startsWith(sceneAssetPrefix) && request.method === "GET") {
