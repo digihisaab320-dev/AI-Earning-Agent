@@ -629,7 +629,7 @@ fun PublishingPerformanceScreen(back: () -> Unit) {
                     Text(message, style = MaterialTheme.typography.bodySmall)
                     Button(onClick = { refresh() }, enabled = store.isConfigured() && !loading, modifier = Modifier.fillMaxWidth()) {
                         if (loading) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                        else Icon(androidx.compose.material.icons.Icons.Default.Refresh, null)
+                        else Text("↻", style = MaterialTheme.typography.titleMedium)
                         Spacer(Modifier.width(8.dp))
                         Text(if (loading) "Refreshing…" else if (loaded) "Refresh performance" else "Load performance")
                     }
