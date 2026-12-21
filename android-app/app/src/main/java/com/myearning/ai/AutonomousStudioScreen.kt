@@ -333,7 +333,7 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
                         Text(if (isLongVideoStudio) "These settings apply only to Long Video tasks. Shorts remain independent." else "These settings apply only to Shorts tasks. Long videos use their separate Studio.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         if (isLongVideoStudio) {
                             Text("Automatic duration • approximately 5–10 minutes", fontWeight = FontWeight.SemiBold)
-                            Text("Fixed 1,200–1,400 word story • Landscape 16:9 • 8–12 scenes • chapters • thumbnail brief", style = MaterialTheme.typography.bodySmall)
+                            Text("Fixed 1,200–1,400 word story • Landscape 16:9 • exactly 18 scenes • chapters • thumbnail brief", style = MaterialTheme.typography.bodySmall)
                         } else {
                             Text("Target duration: $shortsDuration seconds", fontWeight = FontWeight.SemiBold)
                             Slider(value = shortsDuration.toFloat(), onValueChange = { shortsDuration = it.toInt().coerceIn(5, 39); shortsPreferencesSaved = false }, valueRange = 5f..39f, steps = 33)
