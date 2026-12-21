@@ -238,3 +238,61 @@ test("provider connection test returns a safe network diagnostic without exposin
     globalThis.fetch = originalFetch;
   }
 });
+
+
+test("YouTube generation falls back once to the secondary free-tier Gemini model after HTTP 503", async () => {
+  const apiKey = "AIza-user-private-test-key-1234567890";
+  const encrypted = await encryptedKey(apiKey);
+  const originalFetch = globalThis.fetch;
+  const requestedUrls = [];
+  globalThis.fetch = async (url, options) => {
+    requestedUrls.push(String(url));
+    assert.equal(options.headers["x-goog-api-key"], apiKey);
+    if (requestedUrls.length === 1) {
+      return new Response(JSON.stringify({ error: { code: 503, message: "temporarily unavailable" } }), {
+        status: 503, headers: { "content-type": "application/json" }
+      });
+    }
+    return new Response(JSON.stringify({
+      candidates: [{ content: { parts: [{ text: JSON.stringify({ title: "Recovered", summary: "Fallback succeeded" }) }] } }]
+    }), { status: 200, headers: { "content-type": "application/json" } });
+  };
+  try {
+    const result = await callModel({
+      DB: userDb("gemini", encrypted.stored),
+      USER_CREDENTIALS_ENCRYPTION_KEY: encrypted.secret,
+      GEMINI_FREE_TIER_ONLY: "true"
+    }, "Return JSON", 128, "user-private-123", "gemini-3.1-flash-lite");
+    assert.deepEqual(result, { title: "Recovered", summary: "Fallback succeeded" });
+    assert.equal(requestedUrls.length, 2);
+    assert.match(requestedUrls[0], /models\\/gemini-3\\.5-flash-lite:generateContent/);
+    assert.match(requestedUrls[1], /models\\/gemini-3\\.1-flash-lite:generateContent/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("model failover is opt-in and does not change non-YouTube provider calls", async () => {
+  const apiKey = "AIza-user-private-test-key-1234567890";
+  const encrypted = await encryptedKey(apiKey);
+  const originalFetch = globalThis.fetch;
+  const requestedUrls = [];
+  globalThis.fetch = async url => {
+    requestedUrls.push(String(url));
+    return new Response("temporarily unavailable", { status: 503 });
+  };
+  try {
+    await assert.rejects(
+      callModel({
+        DB: userDb("gemini", encrypted.stored),
+        USER_CREDENTIALS_ENCRYPTION_KEY: encrypted.secret,
+        GEMINI_FREE_TIER_ONLY: "true"
+      }, "Return JSON", 128, "user-private-123"),
+      /PROVIDER_REQUEST_FAILED_503/
+    );
+    assert.equal(requestedUrls.length, 1);
+    assert.match(requestedUrls[0], /models\\/gemini-3\\.5-flash-lite:generateContent/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
