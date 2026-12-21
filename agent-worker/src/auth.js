@@ -380,7 +380,7 @@ async function authRoute(request, env, url) {
     }
     const body = await readJson(request);
     const phrase = typeof body?.passphrase === "string" ? body.passphrase : "";
-    if (phrase.length < 24 || phrase.length > 128 || /[\\r\\n]/.test(phrase) || phrase.trim() !== phrase) {
+    if (phrase.length < 24 || phrase.length > 128 || /[\r\n]/.test(phrase) || phrase.trim() !== phrase) {
       return reply({ error: "INVALID_PASSPHRASE_FORMAT" }, 400);
     }
     const existing = await env.DB.prepare(
