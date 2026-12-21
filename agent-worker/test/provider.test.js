@@ -265,8 +265,8 @@ test("YouTube generation falls back once to the secondary free-tier Gemini model
     }, "Return JSON", 128, "user-private-123", "gemini-3.1-flash-lite");
     assert.deepEqual(result, { title: "Recovered", summary: "Fallback succeeded" });
     assert.equal(requestedUrls.length, 2);
-    assert.match(requestedUrls[0], /models\\/gemini-3\\.5-flash-lite:generateContent/);
-    assert.match(requestedUrls[1], /models\\/gemini-3\\.1-flash-lite:generateContent/);
+    assert.ok(requestedUrls[0].includes("/models/gemini-3.5-flash-lite:generateContent"));
+    assert.ok(requestedUrls[1].includes("/models/gemini-3.1-flash-lite:generateContent"));
   } finally {
     globalThis.fetch = originalFetch;
   }
