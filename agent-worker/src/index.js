@@ -317,7 +317,7 @@ function mergeBookCatalogEvidence(sets) {
   }
   return merged;
 }
-async function callProviderModel(credential, prompt, maxTokens, env) {
+async function callProviderModel(credential, prompt, maxTokens, env, modelOverride = null) {
   let response, outputText = "";
   if (credential.provider === "gemini") {
     // Fail closed unless an operator has verified that this key belongs to a
@@ -325,7 +325,7 @@ async function callProviderModel(credential, prompt, maxTokens, env) {
     if (env.GEMINI_FREE_TIER_ONLY !== "true") throw new Error("FREE_TIER_NOT_CONFIRMED_ZERO_COST");
     // Pin generation to the currently free-tier-listed Flash-Lite model. Do not
     // honor a dashboard override that could silently select a billable model.
-    const model = "gemini-3.5-flash-lite";
+    const model = modelOverride || "gemini-3.5-flash-lite";
     const endpoint = "https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent";
     response = await fetch(endpoint, {
       method: "POST",
@@ -353,7 +353,7 @@ async function callProviderModel(credential, prompt, maxTokens, env) {
   if (!outputText) throw new Error("EMPTY_MODEL_RESPONSE");
   try { return JSON.parse(outputText); } catch { throw new Error("INVALID_MODEL_JSON"); }
 }
-async function callModel(env, prompt, maxTokens = 5000, userId = null) {
+async function callModel(env, prompt, maxTokens = 5000, userId = null, fallbackModel = null) {
   let credentials;
   if (userId) {
     const configured = await loadUserProviderCredential(env, userId);
@@ -372,11 +372,22 @@ async function callModel(env, prompt, maxTokens = 5000, userId = null) {
     try {
       return await callProviderModel(credentials[index], prompt, maxTokens, env);
     } catch (error) {
+      let providerError = error;
       const code = String(error?.message || "");
+      // YouTube generation may use one alternate free-tier Gemini model when
+      // the primary Flash-Lite endpoint is temporarily unavailable.
+      if (fallbackModel && code === "PROVIDER_REQUEST_FAILED_503" && fallbackModel !== "gemini-3.5-flash-lite") {
+        try {
+          return await callProviderModel(credentials[index], prompt, maxTokens, env, fallbackModel);
+        } catch (fallbackError) {
+          providerError = fallbackError;
+        }
+      }
+      const finalCode = String(providerError?.message || "");
       const canFallback = index === 0 && credentials.length > 1 &&
-        (error instanceof TypeError || code === "PROVIDER_AUTH_FAILED" || code === "PROVIDER_QUOTA_EXCEEDED" || code.startsWith("PROVIDER_REQUEST_FAILED_")) &&
+        (providerError instanceof TypeError || finalCode === "PROVIDER_AUTH_FAILED" || finalCode === "PROVIDER_QUOTA_EXCEEDED" || finalCode.startsWith("PROVIDER_REQUEST_FAILED_")) &&
         credentials[index + 1]?.provider !== "openai";
-      if (!canFallback) throw error;
+      if (!canFallback) throw providerError;
     }
   }
   throw new Error("AI_PROVIDER_NOT_CONFIGURED");
@@ -793,7 +804,7 @@ async function generateJob(env, job) {
           .bind(job.user_id, localClock().date).run();
       }
       const retryInstruction = attempt === 0 ? "" : "\nThe previous draft was rejected by the private cross-account originality guard. Create a substantially different topic angle, title, hook and complete body. Do not paraphrase the rejected concept. Choose another evidence-supported topic or return a genuinely distinct evergreen angle.";
-      let modelOutput = await callModel(env, prompt + retryInstruction, job.studio === "book" ? 12000 : (job.studio === "shorts" && job.forceLongVideo === true ? 16000 : 7000), job.user_id || null);
+      let modelOutput = await callModel(env, prompt + retryInstruction, job.studio === "book" ? 12000 : (job.studio === "shorts" && job.forceLongVideo === true ? 16000 : 7000), job.user_id || null, job.studio === "shorts" ? "gemini-3.1-flash-lite" : null);
       let candidate;
       try {
         candidate = validateOutput(job.studio, modelOutput, shortPreferences, topic, job.forceLongVideo === true, productResearch, evidence);
@@ -814,7 +825,7 @@ async function generateJob(env, job) {
             const currentNarrationWords = Number(currentWordMatch?.[1] || 0);
             const repairTargets = longVideoRepairTargets(shortPreferences.longDurationMinutes, modelOutput?.scenes?.length, currentNarrationWords);
             const repairPrompt = prompt + "\nREPAIR ATTEMPT " + repairAttempt + " OF 2. Return a complete corrected JSON object only. Fix this exact validation failure: " + safeText(lastValidationError.message, 180) + ". The previous narration contains " + repairTargets.currentWords + " words; the minimum is " + repairTargets.minimumWords + ", so add at least " + repairTargets.additionalWordsRequired + " meaningful words. Keep exactly " + repairTargets.sceneCount + " scenes. Each scene voiceover must contain at least " + repairTargets.minimumWordsPerScene + " words; aim for about " + repairTargets.targetWordsPerScene + " words per scene. Expand with topic-specific explanation, concrete examples, context, useful transitions and practical detail—not repetition, padding or generic filler. Do not merely restate the existing draft. Include valid captions and visualBriefs, 4–8 chapters, description, thumbnailBrief and at least 3 hashtags. Scene voiceovers are the authoritative narration; script must exactly match their combined text. Total narration MUST contain " + repairTargets.minimumWords + "–" + repairTargets.maximumWords + " words. Scene seconds are placeholders; the system normalizes them to 420 seconds for visual pacing, while final video duration follows actual TTS audio. Language: " + shortPreferences.language + ". Do not shorten narration to fit scene times. Previous output to repair: " + JSON.stringify(modelOutput).slice(0, 48000);
-            modelOutput = await callModel(env, repairPrompt, 16000, job.user_id || null);
+            modelOutput = await callModel(env, repairPrompt, 16000, job.user_id || null, job.studio === "shorts" ? "gemini-3.1-flash-lite" : null);
             try {
               candidate = validateOutput(job.studio, modelOutput, shortPreferences, topic, true, productResearch, evidence);
               repaired = true;
@@ -825,7 +836,7 @@ async function generateJob(env, job) {
           if (!repaired) throw lastValidationError;
         } else {
           const repairPrompt = prompt + "\nCORRECTION REQUIRED: Return a complete corrected JSON object only. Fix all PRODUCT validation issues. Supply two genuinely different practical files in two distinct supported formats, each with 200+ characters and 35+ meaningful words; valid CSV/Markdown/HTML/JSON structure; unique non-filler content; instructions of 100+ characters; listing description of 180+ characters; at least 3 distinct keywords and 4 actionable QA checks; productPositioning (40+ characters), differentiation (50+ characters), marketResearchSummary (100+ characters), and at least 4 searchIntentKeywords grounded in supplied research where available. Previous validation error: " + safeText(validationError.message, 180) + ". Previous output to correct: " + JSON.stringify(modelOutput).slice(0, 24000);
-          modelOutput = await callModel(env, repairPrompt, 9000, job.user_id || null);
+          modelOutput = await callModel(env, repairPrompt, 9000, job.user_id || null, job.studio === "shorts" ? "gemini-3.1-flash-lite" : null);
         }
         if (!isLongVideo) candidate = validateOutput(job.studio, modelOutput, shortPreferences, topic, job.forceLongVideo === true, productResearch);
       }
