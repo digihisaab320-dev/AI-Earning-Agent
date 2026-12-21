@@ -248,7 +248,7 @@ test("YouTube generation falls back once to the secondary free-tier Gemini model
   globalThis.fetch = async (url, options) => {
     requestedUrls.push(String(url));
     assert.equal(options.headers["x-goog-api-key"], apiKey);
-    if (requestedUrls.length === 1) {
+    if (requestedUrls.length <= 2) {
       return new Response(JSON.stringify({ error: { code: 503, message: "temporarily unavailable" } }), {
         status: 503, headers: { "content-type": "application/json" }
       });
@@ -261,12 +261,14 @@ test("YouTube generation falls back once to the secondary free-tier Gemini model
     const result = await callModel({
       DB: userDb("gemini", encrypted.stored),
       USER_CREDENTIALS_ENCRYPTION_KEY: encrypted.secret,
-      GEMINI_FREE_TIER_ONLY: "true"
+      GEMINI_FREE_TIER_ONLY: "true",
+      GEMINI_503_RETRY_DELAY_MS: "0"
     }, "Return JSON", 128, "user-private-123", "gemini-3.1-flash-lite");
     assert.deepEqual(result, { title: "Recovered", summary: "Fallback succeeded" });
-    assert.equal(requestedUrls.length, 2);
+    assert.equal(requestedUrls.length, 3);
     assert.ok(requestedUrls[0].includes("/models/gemini-3.5-flash-lite:generateContent"));
-    assert.ok(requestedUrls[1].includes("/models/gemini-3.1-flash-lite:generateContent"));
+    assert.ok(requestedUrls[1].includes("/models/gemini-3.5-flash-lite:generateContent"));
+    assert.ok(requestedUrls[2].includes("/models/gemini-3.1-flash-lite:generateContent"));
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -292,6 +294,42 @@ test("model failover is opt-in and does not change non-YouTube provider calls", 
     );
     assert.equal(requestedUrls.length, 1);
     assert.ok(requestedUrls[0].includes("/models/gemini-3.5-flash-lite:generateContent"));
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+
+test("YouTube Gemini fallback retries once after a secondary-model HTTP 503", async () => {
+  const apiKey = "AIza-user-private-test-key-1234567890";
+  const encrypted = await encryptedKey(apiKey);
+  const originalFetch = globalThis.fetch;
+  const requestedUrls = [];
+  globalThis.fetch = async (url, options) => {
+    requestedUrls.push(String(url));
+    assert.equal(options.headers["x-goog-api-key"], apiKey);
+    if (requestedUrls.length <= 3) {
+      return new Response(JSON.stringify({ error: { code: 503, message: "temporarily unavailable" } }), {
+        status: 503, headers: { "content-type": "application/json" }
+      });
+    }
+    return new Response(JSON.stringify({
+      candidates: [{ content: { parts: [{ text: JSON.stringify({ title: "Recovered", summary: "Retry succeeded" }) }] } }]
+    }), { status: 200, headers: { "content-type": "application/json" } });
+  };
+  try {
+    const result = await callModel({
+      DB: userDb("gemini", encrypted.stored),
+      USER_CREDENTIALS_ENCRYPTION_KEY: encrypted.secret,
+      GEMINI_FREE_TIER_ONLY: "true",
+      GEMINI_503_RETRY_DELAY_MS: "0"
+    }, "Return JSON", 128, "user-private-123", "gemini-3.1-flash-lite");
+    assert.deepEqual(result, { title: "Recovered", summary: "Retry succeeded" });
+    assert.equal(requestedUrls.length, 4);
+    assert.ok(requestedUrls[0].includes("/models/gemini-3.5-flash-lite:generateContent"));
+    assert.ok(requestedUrls[1].includes("/models/gemini-3.5-flash-lite:generateContent"));
+    assert.ok(requestedUrls[2].includes("/models/gemini-3.1-flash-lite:generateContent"));
+    assert.ok(requestedUrls[3].includes("/models/gemini-3.1-flash-lite:generateContent"));
   } finally {
     globalThis.fetch = originalFetch;
   }
