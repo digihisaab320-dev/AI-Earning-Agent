@@ -362,6 +362,53 @@ async function authRoute(request, env, url) {
       return reply({ error: "PASSPHRASE_SETUP_FAILED", stage, diagnosticCode: String(error?.name || "Error").slice(0, 40) }, 500);
     }
   }
+  // Temporary, single-use recovery for the pre-provisioned third private account.
+  // Requires a Worker Secret; target is deliberately fixed and cannot be supplied by callers.
+  if (url.pathname === "/v1/auth/passphrase/account3-recovery" && request.method === "POST") {
+    const targetUserId = "2f61cd05-83d2-49a2-9657-d7ef1909e400";
+    const recoveryKey = "account3_passphrase_recovery_20261221";
+    const expected = String(env.ACCOUNT3_PASSPHRASE_RECOVERY_TOKEN || "");
+    const supplied = request.headers.get("x-account3-recovery-token") || "";
+    if (expected.length < 32 || !constantTimeEqual(encoder.encode(supplied), encoder.encode(expected))) {
+      return reply({ error: "UNAUTHORIZED" }, 401);
+    }
+    if (!env.DB || typeof env.DB.batch !== "function") {
+      return reply({ error: "RECOVERY_DATABASE_UNAVAILABLE" }, 503);
+    }
+    if (await isRateLimited(env, "account3-passphrase-recovery:" + requestIp(request), 3)) {
+      return reply({ error: "RATE_LIMITED_TRY_LATER" }, 429);
+    }
+    const body = await readJson(request);
+    const phrase = typeof body?.passphrase === "string" ? body.passphrase : "";
+    if (phrase.length < 24 || phrase.length > 128 || /[\\r\\n]/.test(phrase) || phrase.trim() !== phrase) {
+      return reply({ error: "INVALID_PASSPHRASE_FORMAT" }, 400);
+    }
+    const existing = await env.DB.prepare(
+      "SELECT u.id FROM users u JOIN user_passphrases p ON p.user_id=u.id WHERE u.id=? AND u.disabled_at IS NULL"
+    ).bind(targetUserId).first();
+    if (!existing) return reply({ error: "ACCOUNT3_NOT_FOUND_OR_DISABLED" }, 404);
+    const consumed = await env.DB.prepare(
+      "SELECT 1 AS used FROM user_migration_state WHERE user_id=? AND migration_key=?"
+    ).bind(targetUserId, recoveryKey).first();
+    if (consumed) return reply({ error: "RECOVERY_ALREADY_USED" }, 409);
+    const salt = randomBytes(16);
+    const hash = await passwordHash(phrase, salt);
+    const timestamp = new Date().toISOString();
+    try {
+      // D1 batch is transactional. The unique marker makes concurrent/replayed
+      // requests fail closed; the passphrase update is committed only with it.
+      await env.DB.batch([
+        env.DB.prepare("INSERT INTO user_migration_state(user_id,migration_key,migrated_at) VALUES(?,?,?)")
+          .bind(targetUserId, recoveryKey, timestamp),
+        env.DB.prepare("UPDATE user_passphrases SET passphrase_hash=?,passphrase_salt=? WHERE user_id=?")
+          .bind(toBase64(hash), toBase64(salt), targetUserId)
+      ]);
+    } catch (error) {
+      logAuthFailure("account3_passphrase_recovery", "commit_single_use_reset", error);
+      return reply({ error: "RECOVERY_NOT_COMPLETED" }, 409);
+    }
+    return reply({ ok: true, account: 3, message: "Passphrase reset completed. Remove the recovery Worker Secret now." });
+  }
   if (url.pathname === "/v1/auth/passphrase/login" && request.method === "POST") {
     const body = await readJson(request);
     const phrase = typeof body?.passphrase === "string" ? body.passphrase : "";
