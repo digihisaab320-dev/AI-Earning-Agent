@@ -516,6 +516,23 @@ test("passphrase setup page requires a passing preflight before enabling registr
 });
 
 
+test("Account 3 mobile recovery page is same-origin, no-store and read-only on GET", async () => {
+  let touched = false;
+  const response = await routeUserAuthForTest(
+    new Request("https://agent.example/v1/auth/passphrase/account3-recovery"),
+    { DB: { prepare() { touched = true; throw new Error("GET must not access D1"); } } },
+    new URL("https://agent.example/v1/auth/passphrase/account3-recovery")
+  );
+  assert.equal(response.status, 200);
+  const html = await response.text();
+  assert.match(html, /Account 3 passphrase recovery/);
+  assert.match(html, /x-account3-recovery-token/);
+  assert.match(html, /credentials:"same-origin"/);
+  assert.match(response.headers.get("cache-control"), /no-store/);
+  assert.match(response.headers.get("content-security-policy"), /connect-src 'self'/);
+  assert.equal(touched, false);
+});
+
 test("Account 3 recovery rejects missing secret before touching D1", async () => {
   let touched = false;
   const DB = { prepare() { touched = true; throw new Error("D1 must not be touched"); } };
