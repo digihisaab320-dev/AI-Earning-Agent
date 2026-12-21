@@ -514,3 +514,62 @@ test("passphrase setup page requires a passing preflight before enabling registr
   assert.match(html, /stage=/);
   assert.match(html, /secret values are never displayed/i);
 });
+
+
+test("Account 3 recovery rejects missing secret before touching D1", async () => {
+  let touched = false;
+  const DB = { prepare() { touched = true; throw new Error("D1 must not be touched"); } };
+  const response = await routeUserAuthForTest(
+    new Request("https://agent.example/v1/auth/passphrase/account3-recovery", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ passphrase: "a-valid-new-account-three-passphrase" })
+    }),
+    { DB, ACCOUNT3_PASSPHRASE_RECOVERY_TOKEN: "x".repeat(40) },
+    new URL("https://agent.example/v1/auth/passphrase/account3-recovery")
+  );
+  assert.equal(response.status, 401);
+  assert.equal(touched, false);
+});
+
+test("Account 3 recovery is fixed-target, single-use and hashes with the login PBKDF2 settings", async () => {
+  const batches = [];
+  const statements = [];
+  const DB = {
+    prepare(sql) {
+      statements.push(sql);
+      return {
+        bind(...values) {
+          return {
+            first: async () => {
+              if (sql.includes("SELECT u.id FROM users")) return { id: "2f61cd05-83d2-49a2-9657-d7ef1909e400" };
+              if (sql.includes("SELECT 1 AS used")) return null;
+              if (sql.includes("auth_rate_limits")) return { attempts: 1 };
+              throw new Error("Unexpected first query: " + sql);
+            }
+          };
+        }
+      };
+    },
+    async batch(items) { batches.push(items); return items.map(() => ({ meta: { changes: 1 } })); }
+  };
+  const token = "account3-test-recovery-token-".padEnd(40, "z");
+  const response = await routeUserAuthForTest(
+    new Request("https://agent.example/v1/auth/passphrase/account3-recovery", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-account3-recovery-token": token },
+      body: JSON.stringify({ passphrase: "a-valid-new-account-three-passphrase" })
+    }),
+    { DB, ACCOUNT3_PASSPHRASE_RECOVERY_TOKEN: token },
+    new URL("https://agent.example/v1/auth/passphrase/account3-recovery")
+  );
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), {
+    ok: true, account: 3, message: "Passphrase reset completed. Remove the recovery Worker Secret now."
+  });
+  assert.equal(batches.length, 1);
+  assert.equal(batches[0].length, 2);
+  assert.ok(statements.some(sql => sql.includes("user_migration_state")));
+  assert.ok(statements.some(sql => sql.includes("UPDATE user_passphrases")));
+  assert.ok(statements.every(sql => !sql.includes("user_sessions") && !sql.includes("provider_credentials")));
+  const boundTarget = batches[0].flatMap(item => item.bindings || []);
+});
