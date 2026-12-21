@@ -353,6 +353,19 @@ async function callProviderModel(credential, prompt, maxTokens, env, modelOverri
   if (!outputText) throw new Error("EMPTY_MODEL_RESPONSE");
   try { return JSON.parse(outputText); } catch { throw new Error("INVALID_MODEL_JSON"); }
 }
+async function callProviderModelWith503Retry(credential, prompt, maxTokens, env, modelOverride = null) {
+  try {
+    return await callProviderModel(credential, prompt, maxTokens, env, modelOverride);
+  } catch (error) {
+    if (String(error?.message || "") !== "PROVIDER_REQUEST_FAILED_503") throw error;
+    // A short bounded backoff gives transient Gemini serving overload time to clear.
+    // This helper is used only by the YouTube generation path.
+    const configuredDelay = Number(env.GEMINI_503_RETRY_DELAY_MS);
+    const delayMs = Number.isFinite(configuredDelay) && configuredDelay >= 0 ? configuredDelay : 2500;
+    await new Promise(resolve => setTimeout(resolve, delayMs));
+    return await callProviderModel(credential, prompt, maxTokens, env, modelOverride);
+  }
+}
 async function callModel(env, prompt, maxTokens = 5000, userId = null, fallbackModel = null) {
   let credentials;
   if (userId) {
@@ -370,15 +383,17 @@ async function callModel(env, prompt, maxTokens = 5000, userId = null, fallbackM
   }
   for (let index = 0; index < credentials.length; index++) {
     try {
-      return await callProviderModel(credentials[index], prompt, maxTokens, env);
+      return fallbackModel
+        ? await callProviderModelWith503Retry(credentials[index], prompt, maxTokens, env)
+        : await callProviderModel(credentials[index], prompt, maxTokens, env);
     } catch (error) {
       let providerError = error;
       const code = String(error?.message || "");
       // YouTube generation may use one alternate free-tier Gemini model when
-      // the primary Flash-Lite endpoint is temporarily unavailable.
+      // the primary Flash-Lite endpoint remains unavailable after one retry.
       if (fallbackModel && code === "PROVIDER_REQUEST_FAILED_503" && fallbackModel !== "gemini-3.5-flash-lite") {
         try {
-          return await callProviderModel(credentials[index], prompt, maxTokens, env, fallbackModel);
+          return await callProviderModelWith503Retry(credentials[index], prompt, maxTokens, env, fallbackModel);
         } catch (fallbackError) {
           providerError = fallbackError;
         }
