@@ -407,7 +407,6 @@ fun ApprovalCenterScreen(openStudio: (String) -> Unit) {
                     Text(job.title.ifBlank { "Untitled generated draft" }, fontWeight = FontWeight.Bold)
                     Text(if (isLongVideo) "YOUTUBE LONG VIDEO" else job.studio.replace('_', ' ').uppercase(), color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelSmall)
                     if (job.summary.isNotBlank()) Text(job.summary, style = MaterialTheme.typography.bodySmall)
-                    if (job.studio == "shorts") ShortApprovalPreview(job, api)
                     Text("Status: Waiting for content review", fontWeight = FontWeight.SemiBold)
                     if (job.artifact == null) {
                         if (job.id in detailLoadingIds) {
@@ -461,11 +460,8 @@ fun ApprovalCenterScreen(openStudio: (String) -> Unit) {
                         }
                         ArtifactPreview(job.studio, artifact)
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = { previewServerJob(job) }, enabled = reviewingId == null, modifier = Modifier.weight(1f)) {
-                            Icon(Icons.Default.Visibility, null); Spacer(Modifier.width(5.dp)); Text("Preview")
-                        }
-                        OutlinedButton(onClick = { selectedDeleteJob = job }, enabled = reviewingId == null && job.id !in preparingShorts && job.id !in preparingLongVideos, modifier = Modifier.weight(1f)) {
+                    Row {
+                        OutlinedButton(onClick = { selectedDeleteJob = job }, enabled = reviewingId == null && job.id !in preparingShorts && job.id !in preparingLongVideos, modifier = Modifier.fillMaxWidth()) {
                             Icon(Icons.Default.DeleteOutline, null); Spacer(Modifier.width(5.dp)); Text("Delete", color = MaterialTheme.colorScheme.error)
                         }
                     }
@@ -500,7 +496,6 @@ fun ApprovalCenterScreen(openStudio: (String) -> Unit) {
                     Text(job.title.ifBlank { "Untitled generated draft" }, fontWeight = FontWeight.Bold)
                     Text(if (isLongVideo) "YOUTUBE LONG VIDEO" else job.studio.replace('_', ' ').uppercase(), color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelSmall)
                     if (job.summary.isNotBlank()) Text(job.summary, style = MaterialTheme.typography.bodySmall)
-                    if (job.studio == "shorts") ShortApprovalPreview(job, api)
                     Text("✓ Approved • Publishing not yet authorized", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
                     job.artifact?.let { ArtifactPreview(job.studio, it) }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
