@@ -291,7 +291,7 @@ test("model failover is opt-in and does not change non-YouTube provider calls", 
       /PROVIDER_REQUEST_FAILED_503/
     );
     assert.equal(requestedUrls.length, 1);
-    assert.match(requestedUrls[0], /models\\/gemini-3\\.5-flash-lite:generateContent/);
+    assert.ok(requestedUrls[0].includes("/models/gemini-3.5-flash-lite:generateContent"));
   } finally {
     globalThis.fetch = originalFetch;
   }
