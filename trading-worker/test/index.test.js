@@ -298,3 +298,45 @@ test("heartbeat rejects missing, stale and invalid device signatures before chan
  assert.equal(invalid.status,401);
  assert.equal(db.calls.some(call=>call.sql.includes("SET last_sequence")),false);
 });
+
+test("risk profile update is owner-scoped, bounded and always keeps execution disabled",async()=>{
+ const calls=[];
+ const db={prepare(sql){return {bind(...args){return {
+  run:async()=>{calls.push({kind:"run",sql,args});return {success:true,meta:{changes:1}}},
+  first:async()=>{calls.push({kind:"first",sql,args});return {risk_percent:0.75,daily_loss_limit_percent:2.5,max_open_positions:2,enabled:0,updated_at:"2026-12-22T00:00:00.000Z"}}
+ };}}}};
+ const response=await handleTradingRequest(new Request("https://trading.test/v1/accounts/acct-1/risk-profile",{
+  method:"PUT",headers:{authorization:"Bearer "+sessionToken,"content-type":"application/json"},
+  body:JSON.stringify({riskPercent:0.75,dailyLossLimitPercent:2.5,maxOpenPositions:2,enabled:true})
+ }),{...env,TRADING_DB:db});
+ assert.equal(response.status,200);
+ const body=await response.json();
+ assert.equal(body.riskProfile.riskPercent,0.75);
+ assert.equal(body.riskProfile.enabled,false);
+ assert.equal(body.tradingExecutionEnabled,false);
+ const update=calls.find(call=>call.kind==="run");
+ assert.match(update.sql,/owner_user_id = \?/);
+ assert.match(update.sql,/enabled = 0/);
+ assert.equal(update.args.at(-1),"user-account-1");
+});
+test("risk profile update rejects unsafe values without touching the database",async()=>{
+ let touched=false;
+ const db={prepare(){touched=true;throw new Error("must not query");}};
+ for(const body of [
+  {riskPercent:0,dailyLossLimitPercent:2,maxOpenPositions:1},
+  {riskPercent:2.01,dailyLossLimitPercent:2,maxOpenPositions:1},
+  {riskPercent:0.5,dailyLossLimitPercent:6,maxOpenPositions:1},
+  {riskPercent:0.5,dailyLossLimitPercent:2,maxOpenPositions:4}
+ ]){
+  const response=await handleTradingRequest(new Request("https://trading.test/v1/accounts/acct-1/risk-profile",{
+   method:"PUT",headers:{authorization:"Bearer "+sessionToken,"content-type":"application/json"},body:JSON.stringify(body)
+  }),{...env,TRADING_DB:db});
+  assert.equal(response.status,400);
+  assert.equal((await response.json()).error,"RISK_PROFILE_INVALID");
+ }
+ assert.equal(touched,false);
+});
+test("risk profile endpoint rejects unauthenticated access",async()=>{
+ const response=await handleTradingRequest(new Request("https://trading.test/v1/accounts/acct-1/risk-profile"),{...env,TRADING_DB:mockDb()});
+ assert.equal(response.status,401);
+});
