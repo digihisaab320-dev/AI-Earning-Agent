@@ -1991,14 +1991,21 @@ async function handleUserApi(request, env, url, user) {
   // This route is reached only after the existing app-session authentication gate.
   // It mints a short-lived assertion for the isolated Trading Worker; it does not
   // expose credentials or change any existing studio route or queue behavior.
-  if (url.pathname === "/v2/trading/identity-token") {
+  const tradingIdentityStaging = url.pathname === "/v2/trading/staging/identity-token";
+  if (url.pathname === "/v2/trading/identity-token" || tradingIdentityStaging) {
     if (request.method !== "POST") return json({ error: "METHOD_NOT_ALLOWED" }, 405);
-    if (String(env.TRADING_IDENTITY_HMAC_SECRET || "").length < 32) {
+    const signingSecret = tradingIdentityStaging
+      ? env.TRADING_STAGING_IDENTITY_HMAC_SECRET
+      : env.TRADING_IDENTITY_HMAC_SECRET;
+    if (String(signingSecret || "").length < 32) {
       return json({ error: "TRADING_IDENTITY_NOT_CONFIGURED" }, 503);
     }
     try {
-      const issued = await createTradingIdentityToken(user, env);
-      return json({ ...issued, tokenType: "Bearer", audience: env.TRADING_TOKEN_AUDIENCE || "xau-trading" });
+      const issued = await createTradingIdentityToken(
+        user, env, undefined, tradingIdentityStaging ? { environment: "staging" } : {}
+      );
+      const audience = tradingIdentityStaging ? "xau-trading-staging" : (env.TRADING_TOKEN_AUDIENCE || "xau-trading");
+      return json({ ...issued, tokenType: "Bearer", audience });
     } catch (error) {
       const code = safeText(error?.message || "TRADING_IDENTITY_ISSUE_FAILED", 100);
       return json({ error: code }, code === "TRADING_IDENTITY_SECRET_NOT_CONFIGURED" ? 503 : 500);
