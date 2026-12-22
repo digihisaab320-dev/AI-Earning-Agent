@@ -28,8 +28,12 @@ test("MT5 monitor implements the signed heartbeat protocol", () => {
 
 test("MT5 monitor never contains broker password or order-entry inputs", () => {
   assert.doesNotMatch(ea, /InpBrokerPassword|InpTradingPassword|ACCOUNT_PASSWORD/i);
-  assert.match(ea, /TradingDevice\.dat/);
   assert.match(ea, /InpOneTimePairingCode/);
+  assert.match(ea, /Credentials remain memory-only/);
+  assert.match(ea, /Each MT5 process start must claim a fresh, one-time pairing code/);
+  assert.doesNotMatch(ea, /FileOpen\s*\(/);
+  assert.doesNotMatch(ea, /GlobalVariable( set|get|del)/i);
+  assert.doesNotMatch(ea, /SaveDevice|LoadDevice|TradingDevice\.dat/);
 });
 
 test("MT5 UTF-8 conversion uses MQL5 uchar arrays at conversion API boundaries", () => {
