@@ -10,6 +10,16 @@ test("Android sends Trading identity assertions only to the pinned Trading Worke
   assert.doesNotMatch(screen, /fun setWorkerUrl|OutlinedTextField\(workerUrl/);
 });
 
+test("Trading UI state and async responses are isolated across MyEarning account switches", () => {
+  assert.match(screen, /val executor = remember\(currentOwnerId\) \{ Executors\.newSingleThreadExecutor\(\) \}/);
+  assert.match(screen, /DisposableEffect\(executor\) \{ onDispose \{ executor\.shutdownNow\(\) \} \}/);
+  assert.equal((screen.match(/remember\(currentOwnerId\) \{ mutableStateOf/g) || []).length, 12);
+  assert.match(screen, /fun postForCurrentOwner\(action: \(\) -> Unit\)/);
+  assert.match(screen, /if \(AgentConnectionStore\(context\)\.userId\(\) == currentOwnerId\) action\(\)/);
+  assert.equal((screen.match(/main\.post \{/g) || []).length, 1);
+  assert.doesNotMatch(screen, /main\.post \{(?![\s\S]{0,160}AgentConnectionStore)/);
+});
+
 test("Android Trading API refuses redirect-following for bearer credentials", () => {
   assert.equal((screen.match(/instanceFollowRedirects = false/g) || []).length, 2);
 });
