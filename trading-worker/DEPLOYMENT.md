@@ -2,6 +2,8 @@
 
 > **Release gate:** this runbook is preparation only. Do not execute deployment, create Cloudflare resources, merge the phase PR, or build/deliver an APK until the complete validation plan is finished and the owner explicitly approves one coordinated release.
 
+> **Risk-profile note:** the schema's initial `risk_percent=0.5` and `daily_loss_limit_percent=2` values are unapproved placeholders for development/testing only. `enabled` defaults to `0`; these values are not a live-trading recommendation or authorization. Any future risk configuration must be explicitly reviewed and approved before any execution capability is even considered.
+
 ## Isolation requirements
 
 - Create a **new** Cloudflare D1 database for this Worker. Bind it only as `TRADING_DB`.
