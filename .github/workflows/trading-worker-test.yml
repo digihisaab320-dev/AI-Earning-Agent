@@ -1,0 +1,24 @@
+name: Trading Worker Tests
+on:
+  push:
+    branches: ["feature/**"]
+    paths: ["trading-worker/**", ".github/workflows/trading-worker-test.yml"]
+  pull_request:
+    branches: [main]
+    paths: ["trading-worker/**", ".github/workflows/trading-worker-test.yml"]
+permissions:
+  contents: read
+jobs:
+  trading-worker-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Syntax check
+        run: npm --prefix trading-worker run check
+      - name: Security tests
+        run: npm --prefix trading-worker test
+      - name: Validate isolated D1 schema
+        run: python3 trading-worker/test/schema_test.py
