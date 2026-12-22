@@ -1,21 +1,26 @@
-# MyEarning Trading Worker — Phase 1 foundation
+# MyEarning Trading Worker — isolated prototype
 
-This directory is an isolated prototype. It is not wired into the existing Worker or Android app.
+This directory is an isolated prototype. It is not wired into the existing Worker or Android app and is not deployed.
 
 ## Current scope
 - Independent Worker entry point and Wrangler configuration.
 - Short-lived HS256 identity-token verification for a future server-to-server handoff.
-- GET /health and authenticated GET /v1/me only.
-- Separate initial D1 schema for three-owner trading isolation.
-- No broker credentials, order execution, MT5 commands, or live trading.
+- GET /health and authenticated GET /v1/me.
+- Authenticated GET /v1/accounts lists only the signed-in user's trading accounts.
+- Authenticated POST /v1/accounts creates an Exness Standard Cent account profile using the signed-in token subject; client-supplied owner or broker fields are ignored.
+- Account creation requires an idempotency key and creates an initial risk-profile row.
+- Separate D1 schema for three-owner trading isolation.
+- No broker credentials, broker connection, MT5 commands, order execution, or live trading.
 
-## Security boundary
+## Identity and ownership boundary
 - Identity tokens must be signed by a trusted MyEarning backend using a secret of at least 32 characters.
 - Issuer and audience are checked.
 - Token lifetime is capped at five minutes; expired and future-issued tokens are rejected.
 - The token subject is the authenticated MyEarning user ID. Clients cannot select another owner ID through request parameters.
+- Every account list/create query is scoped by the verified token subject.
+- Account creation uses a per-owner unique idempotency key to prevent duplicate records on client retries.
 - The Worker never accepts or stores Exness passwords.
-- No trading command endpoint exists in this phase. Health explicitly reports execution disabled.
+- No trading command endpoint exists. Health explicitly reports execution disabled.
 
 ## Deployment intentionally blocked
 Before any deployment:
@@ -27,5 +32,5 @@ Before any deployment:
 
 Never bind the existing myearning-agent D1 database or existing scene-visuals R2 bucket.
 
-## Schema notes
-The schema stores owner-scoped trading metadata, snapshots and audit records only. Broker passwords and broker API secrets are intentionally absent. Risk defaults are placeholders for test design, not validated live-trading settings.
+## Schema and risk notes
+The schema stores owner-scoped trading metadata, snapshots and audit records only. Broker passwords and broker API secrets are intentionally absent. Risk defaults (0.5% trade risk, 2% daily loss and one open position) remain placeholders for prototype schema checks, not validated or approved live-trading settings. No live risk setting or order execution is enabled.
