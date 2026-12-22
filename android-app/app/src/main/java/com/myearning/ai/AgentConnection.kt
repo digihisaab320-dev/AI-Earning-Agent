@@ -75,6 +75,7 @@ class AgentConnectionStore(private val context: Context) {
         val previousAccountId = prefs.getString("user_id", null)
         if (!previousAccountId.isNullOrBlank() && previousAccountId != accountId) {
             prefs.edit().remove("trusted_user_id").apply()
+            clearTradingSession()
         }
         require(endpoint.startsWith("https://")) { "Worker URL must use HTTPS." }
         require(token.length >= 32) { "Session token appears too short." }
@@ -121,7 +122,23 @@ class AgentConnectionStore(private val context: Context) {
     private fun contextPrefs(): SharedPreferences =
         context.getSharedPreferences("myearning", Context.MODE_PRIVATE)
 
-    fun clear() { prefs.edit().clear().apply() }
+    fun clear() {
+        clearTradingSession()
+        prefs.edit().clear().apply()
+    }
+
+    // Trading sessions belong to the authenticated MyEarning owner.
+    // Remove the encrypted token and its Keystore key on logout/account switch.
+    private fun clearTradingSession() {
+        context.getSharedPreferences("exness_trading_session_v1", Context.MODE_PRIVATE)
+            .edit().clear().apply()
+        try {
+            KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+                .deleteEntry("myearning_exness_trading_session_v1")
+        } catch (_: Exception) {
+            // Local token removal remains effective if Keystore cleanup is unavailable.
+        }
+    }
 
     fun token(): String {
         val encoded = prefs.getString("token_enc", null) ?: error("Agent connection is not configured.")
