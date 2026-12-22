@@ -204,6 +204,13 @@ export async function handleTradingRequest(request, env) {
 
   if (url.pathname === "/v1/device/pair" && request.method === "POST") return claimDevicePairing(request, env);
   if (url.pathname === "/v1/device/heartbeat" && request.method === "POST") return deviceHeartbeat(request, env);
+  const revokeMatch = /^\\/v1\\/accounts\\/([A-Za-z0-9-]{1,64})\\/devices\\/([A-Za-z0-9-]{1,64})\\/revoke$/.exec(url.pathname);
+  if (revokeMatch && request.method === "POST") {
+    const identity = await requestIdentity(request, env);
+    if (!identity) return json({ error: "UNAUTHORIZED" }, 401);
+    if (!env.TRADING_DB) return json({ error: "TRADING_DATABASE_UNAVAILABLE" }, 503);
+    return revokeDevice(request, env, revokeMatch[1], revokeMatch[2], identity);
+  }
   const pairingMatch = /^\/v1\/accounts\/([A-Za-z0-9-]{1,64})\/device-pairings$/.exec(url.pathname);
   if (pairingMatch && request.method === "POST") {
     const identity = await requestIdentity(request, env);
