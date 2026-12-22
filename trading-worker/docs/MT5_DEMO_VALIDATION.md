@@ -62,12 +62,13 @@ Do not move to live-account support after this checklist. Demo validation only p
 
 ## F. Daily-loss monitoring validation
 
-- [ ] Confirm the first positive-equity signed heartbeat for each UTC date establishes that account's starting-equity baseline on the Trading Worker.
-- [ ] Confirm subsequent signed heartbeats update current equity and the maximum observed drawdown for that UTC date.
-- [ ] Confirm the maximum drawdown remains latched for the rest of the UTC date even if equity later recovers.
-- [ ] Confirm the next UTC date starts a fresh baseline and resets the daily drawdown percentage.
-- [ ] Confirm the owner-scoped GET /v1/accounts/{id}/daily-risk endpoint uses the saved account-specific daily-loss limit and returns NO_TRADE when the limit is reached or exceeded.
-- [ ] Confirm missing baseline, non-positive starting equity, stale/missing snapshot, or invalid risk configuration fails closed as NO_TRADE.
+- [ ] Confirm the first positive-equity signed heartbeat for a UTC date is labelled `first_heartbeat_unverified`; it is only an observed reference point, not verified day-start equity.
+- [ ] Confirm the API reports the observed drawdown check separately from the primary daily-risk gate.
+- [ ] Confirm the primary daily-risk decision remains `NO_TRADE` with reason `DAILY_RISK_BASELINE_UNVERIFIED`, even when the observed drawdown is below the configured limit.
+- [ ] Confirm an observed drawdown at or above the configured limit is reported as `DAILY_LOSS_LIMIT_REACHED` in the separate observed-drawdown result, while the primary gate remains `NO_TRADE`.
+- [ ] Confirm a missing baseline returns `NO_TRADE` / `DAILY_RISK_BASELINE_UNAVAILABLE`.
+- [ ] Confirm a stale heartbeat returns `NO_TRADE` / `DAILY_RISK_DATA_STALE`.
 - [ ] Confirm changing one account's daily-loss limit does not alter another owner's or another account's limit.
+- [ ] Confirm no endpoint or EA command can use this unverified baseline to authorize an order.
 
-Daily loss is currently measured as the maximum observed equity drawdown from the first positive-equity heartbeat recorded after UTC midnight. It includes floating P/L as reflected in equity. Deposits/withdrawals and gaps in terminal connectivity can distort the baseline; this is a monitoring/risk-gate prototype, not yet a broker-certified daily-loss ledger. No order route consumes this gate because order execution remains absent and disabled.
+**Release limitation:** this DEMO checklist can validate fail-closed reporting and account-specific configuration only. It cannot validate a trustworthy day-start loss limit using the current first-heartbeat baseline. Daily-loss authorization remains unavailable until a broker-trustworthy UTC opening-equity source or independently validated day-start snapshot is implemented and tested, including missed snapshots, terminal outages, deposits/withdrawals, commissions, and swaps. The first heartbeat must never be treated as a verified day-start baseline. Order execution remains absent and disabled.
