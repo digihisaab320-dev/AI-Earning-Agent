@@ -33,7 +33,7 @@ CREATE TABLE IF NOT EXISTS trading_account_snapshots (
  balance REAL NOT NULL, equity REAL NOT NULL, margin REAL NOT NULL, free_margin REAL NOT NULL,
  currency TEXT NOT NULL, observed_at TEXT NOT NULL
 );
-CREATE INDEX IF NOT EXISTS idx_trading_snapshots_account_time ON trading_account_snapshots(account_id,observed_at DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_trading_snapshots_one_per_account ON trading_account_snapshots(account_id);
 CREATE TABLE IF NOT EXISTS trading_commands (
  id TEXT PRIMARY KEY, account_id TEXT NOT NULL REFERENCES trading_accounts(id) ON DELETE CASCADE,
  command_type TEXT NOT NULL CHECK (command_type IN ('set_enabled','emergency_stop','demo_order_request')),
