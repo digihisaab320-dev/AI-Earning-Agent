@@ -26,7 +26,7 @@ async function signedHeartbeatRequest(body, secretHex=deviceSigningSecret, times
  const raw=JSON.stringify(body);
  const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(raw));
  const digestHex=Buffer.from(digest).toString("hex");
- const canonical="POST\\n/v1/device/heartbeat\\n"+timestamp+"\\n"+body.sequence+"\\n"+digestHex;
+ const canonical="POST\n/v1/device/heartbeat\n"+timestamp+"\n"+body.sequence+"\n"+digestHex;
  const key=await crypto.subtle.importKey("raw",Buffer.from(secretHex,"hex"),{name:"HMAC",hash:"SHA-256"},false,["sign"]);
  const signature=Buffer.from(await crypto.subtle.sign("HMAC",key,new TextEncoder().encode(canonical))).toString("hex");
  return new Request("https://trading.test/v1/device/heartbeat",{method:"POST",headers:{authorization:"Bearer "+"d".repeat(64),"content-type":"application/json","x-device-timestamp":String(timestamp),"x-device-signature":signatureOverride||signature},body:raw});
