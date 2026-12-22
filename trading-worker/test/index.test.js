@@ -83,8 +83,9 @@ test("account listing is always scoped to the signed-in owner",async()=>{
  const db=mockDb({rows:[{id:"acct-1",display_label:"Account 1"}]});
  const response=await handleTradingRequest(new Request("https://trading.test/v1/accounts",{headers:{authorization:"Bearer "+sessionToken}}),{...env,TRADING_DB:db});
  assert.equal(response.status,200);
- assert.equal(db.calls[0].args[0],"user-account-1");
- assert.match(db.calls[0].sql,/WHERE owner_user_id = \?/);
+ const ownerQuery=db.calls.find(call=>call.kind==="all");
+ assert.equal(ownerQuery.args[0],"user-account-1");
+ assert.match(ownerQuery.sql,/WHERE owner_user_id = \?/);
  assert.deepEqual(await response.json(),{accounts:[{id:"acct-1",display_label:"Account 1"}]});
 });
 test("account creation ignores client owner and broker fields and uses signed identity",async()=>{
