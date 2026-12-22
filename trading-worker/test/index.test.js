@@ -142,6 +142,16 @@ test("rejects tampered payload and token signed with another secret",async()=>{
  assert.equal(await verifyIdentityToken(tampered,env),null);
  assert.equal(await verifyIdentityToken(await tokenFor({},"different-secret-with-at-least-32-bytes"),env),null);
 });
+test("staging identity assertions cannot be exchanged by production and vice versa",async()=>{
+ const stagingSecret="staging-only-secret-with-at-least-32-bytes";
+ const stagingEnv={...env,TRADING_IDENTITY_HMAC_SECRET:stagingSecret,TRADING_TOKEN_AUDIENCE:"xau-trading-staging"};
+ const stagingToken=await tokenFor({aud:"xau-trading-staging"},stagingSecret);
+ const productionToken=await tokenFor({aud:"xau-trading"});
+ assert.equal(await verifyIdentityToken(stagingToken,env),null);
+ assert.equal(await verifyIdentityToken(productionToken,stagingEnv),null);
+ assert.ok(await verifyIdentityToken(stagingToken,stagingEnv));
+ assert.ok(await verifyIdentityToken(productionToken,env));
+});
 test("rejects future-issued, malformed-jti, and non-string-subject identity assertions",async()=>{
  const now=Math.floor(Date.now()/1000);
  for(const claims of [
