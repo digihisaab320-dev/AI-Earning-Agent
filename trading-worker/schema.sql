@@ -34,6 +34,20 @@ CREATE TABLE IF NOT EXISTS trading_account_snapshots (
  currency TEXT NOT NULL, observed_at TEXT NOT NULL
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_trading_snapshots_one_per_account ON trading_account_snapshots(account_id);
+
+-- Server-derived daily equity drawdown baseline. The maximum loss observed
+-- during a UTC day is latched until the next UTC day, even if equity recovers.
+CREATE TABLE IF NOT EXISTS trading_daily_risk_state (
+ account_id TEXT NOT NULL REFERENCES trading_accounts(id) ON DELETE CASCADE,
+ trading_day_utc TEXT NOT NULL,
+ starting_equity REAL NOT NULL CHECK (starting_equity>0),
+ current_equity REAL NOT NULL,
+ max_daily_loss_percent REAL NOT NULL DEFAULT 0 CHECK (max_daily_loss_percent>=0),
+ observed_at TEXT NOT NULL,
+ PRIMARY KEY(account_id,trading_day_utc)
+);
+CREATE INDEX IF NOT EXISTS idx_trading_daily_risk_day ON trading_daily_risk_state(trading_day_utc);
+
 CREATE TABLE IF NOT EXISTS trading_commands (
  id TEXT PRIMARY KEY, account_id TEXT NOT NULL REFERENCES trading_accounts(id) ON DELETE CASCADE,
  command_type TEXT NOT NULL CHECK (command_type IN ('set_enabled','emergency_stop','demo_order_request')),
