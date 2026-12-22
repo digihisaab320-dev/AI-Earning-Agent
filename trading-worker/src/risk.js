@@ -77,3 +77,24 @@ export function calculatePositionSize(input = {}) {
     aggregateRiskCapMoney
   });
 }
+
+/**
+ * Daily-loss gate for any future trade-decision path. dailyLossPercent must be
+ * calculated server-side from the account's daily starting equity/balance and
+ * realized plus floating loss; caller-supplied client values are not trusted.
+ * Equality with the configured limit blocks additional trades.
+ */
+export function evaluateDailyLossLimit(input = {}) {
+  const { dailyLossPercent, dailyLossLimitPercent } = input;
+  if (typeof dailyLossLimitPercent !== "number" || !Number.isFinite(dailyLossLimitPercent) ||
+      dailyLossLimitPercent < 0.01 || dailyLossLimitPercent > 100) {
+    return NO_TRADE("INVALID_DAILY_LOSS_LIMIT");
+  }
+  if (typeof dailyLossPercent !== "number" || !Number.isFinite(dailyLossPercent) || dailyLossPercent < 0) {
+    return NO_TRADE("INVALID_DAILY_LOSS");
+  }
+  if (dailyLossPercent >= dailyLossLimitPercent) {
+    return NO_TRADE("DAILY_LOSS_LIMIT_REACHED", { dailyLossPercent, dailyLossLimitPercent });
+  }
+  return { decision: "ALLOW_NEW_TRADES", reason: "DAILY_LOSS_WITHIN_LIMITS", dailyLossPercent, dailyLossLimitPercent };
+}
