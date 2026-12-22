@@ -128,20 +128,27 @@ fun ExnessTradingStudioScreen(back: () -> Unit, agentApi: AgentApiClient, agentC
     val context = LocalContext.current
     val currentOwnerId = AgentConnectionStore(context).userId()
     val store = remember(context, currentOwnerId) { TradingSessionStore(context, currentOwnerId) }
-    val executor = remember { Executors.newSingleThreadExecutor() }
+    val executor = remember(currentOwnerId) { Executors.newSingleThreadExecutor() }
     val main = remember { Handler(Looper.getMainLooper()) }
-    var connected by remember { mutableStateOf(false) }
-    var loading by remember { mutableStateOf(false) }
-    var message by remember { mutableStateOf("Separate Trading Worker is not configured yet.") }
-    var accounts by remember { mutableStateOf(listOf<JSONObject>()) }
-    var selectedId by remember { mutableStateOf("") }
-    var label by remember { mutableStateOf("My Exness Cent") }
-    var riskPercent by remember { mutableStateOf("0.5") }
-    var dailyLimit by remember { mutableStateOf("2") }
-    var maxPositions by remember { mutableStateOf("1") }
-    var pairingCode by remember { mutableStateOf("") }
-    var devices by remember { mutableStateOf(listOf<JSONObject>()) }
-    var accountSnapshot by remember { mutableStateOf<JSONObject?>(null) }
+    var connected by remember(currentOwnerId) { mutableStateOf(false) }
+    var loading by remember(currentOwnerId) { mutableStateOf(false) }
+    var message by remember(currentOwnerId) { mutableStateOf("Separate Trading Worker is not configured yet.") }
+    var accounts by remember(currentOwnerId) { mutableStateOf(listOf<JSONObject>()) }
+    var selectedId by remember(currentOwnerId) { mutableStateOf("") }
+    var label by remember(currentOwnerId) { mutableStateOf("My Exness Cent") }
+    var riskPercent by remember(currentOwnerId) { mutableStateOf("0.5") }
+    var dailyLimit by remember(currentOwnerId) { mutableStateOf("2") }
+    var maxPositions by remember(currentOwnerId) { mutableStateOf("1") }
+    var pairingCode by remember(currentOwnerId) { mutableStateOf("") }
+    var devices by remember(currentOwnerId) { mutableStateOf(listOf<JSONObject>()) }
+    var accountSnapshot by remember(currentOwnerId) { mutableStateOf<JSONObject?>(null) }
+
+    // Ignore queued responses from a previous MyEarning account after an account switch.
+    fun postForCurrentOwner(action: () -> Unit) {
+        main.post {
+            if (AgentConnectionStore(context).userId() == currentOwnerId) action()
+        }
+    }
 
     fun runTask(action: (ExnessTradingApi) -> Unit) {
         if (loading) return
@@ -152,7 +159,7 @@ fun ExnessTradingStudioScreen(back: () -> Unit, agentApi: AgentApiClient, agentC
                 val api = ExnessTradingApi(store)
                 action(api)
             } catch (e: Exception) {
-                main.post { loading = false; message = e.message ?: "Trading request failed." }
+                postForCurrentOwner { loading = false; message = e.message ?: "Trading request failed." }
             }
         }
     }
@@ -163,7 +170,7 @@ fun ExnessTradingStudioScreen(back: () -> Unit, agentApi: AgentApiClient, agentC
         val risk = chosen?.let { api.risk(it.optString("id")) }
         val dev = chosen?.let { api.devices(it.optString("id")) } ?: JSONArray()
         val snap = chosen?.let { api.snapshot(it.optString("id")) }
-        main.post {
+        postForCurrentOwner {
             accounts = list
             selectedId = chosen?.optString("id").orEmpty()
             risk?.let {
@@ -185,13 +192,13 @@ fun ExnessTradingStudioScreen(back: () -> Unit, agentApi: AgentApiClient, agentC
                 val identity = agentApi.tradingIdentityToken().getString("token")
                 val session = ExnessTradingApi(store).exchange(identity)
                 store.saveSession(session.getString("accessToken"), session.getString("expiresAt"))
-                main.post { connected = true; loading = false; message = "Secure Trading session connected."; loadAccounts() }
+                postForCurrentOwner { connected = true; loading = false; message = "Secure Trading session connected."; loadAccounts() }
             } catch (e: Exception) {
-                main.post { loading = false; connected = false; message = e.message ?: "Trading connection failed." }
+                postForCurrentOwner { loading = false; connected = false; message = e.message ?: "Trading connection failed." }
             }
         }
     }
-    DisposableEffect(Unit) { onDispose { executor.shutdownNow() } }
+    DisposableEffect(executor) { onDispose { executor.shutdownNow() } }
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
@@ -224,7 +231,7 @@ fun ExnessTradingStudioScreen(back: () -> Unit, agentApi: AgentApiClient, agentC
                                 val id = account.optString("id")
                                 val arr = api.accounts()
                                 val list = (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }
-                                main.post {
+                                postForCurrentOwner {
                                     accounts = list; selectedId = id
                                     accountSnapshot = null; devices = emptyList(); pairingCode = ""
                                     riskPercent = "0.5"; dailyLimit = "2"; maxPositions = "1"
@@ -249,7 +256,7 @@ fun ExnessTradingStudioScreen(back: () -> Unit, agentApi: AgentApiClient, agentC
                             riskPercent = "0.5"; dailyLimit = "2"; maxPositions = "1"
                             runTask { api ->
                                 val risk = api.risk(id); val dev = api.devices(id); val snap = api.snapshot(id)
-                                main.post {
+                                postForCurrentOwner {
                                     selectedId = id; riskPercent = risk.optString("riskPercent", "0.5")
                                     dailyLimit = risk.optString("dailyLossLimitPercent", "2")
                                     maxPositions = risk.optString("maxOpenPositions", "1")
@@ -286,7 +293,7 @@ fun ExnessTradingStudioScreen(back: () -> Unit, agentApi: AgentApiClient, agentC
                             OutlinedButton(onClick = {
                                 runTask { api ->
                                     val latest = api.snapshot(selectedId)
-                                    main.post { accountSnapshot = latest; loading = false; message = "Latest MT5 snapshot refreshed." }
+                                    postForCurrentOwner { accountSnapshot = latest; loading = false; message = "Latest MT5 snapshot refreshed." }
                                 }
                             }, enabled = !loading) { Text("Refresh account snapshot") }
                         }
@@ -304,7 +311,7 @@ fun ExnessTradingStudioScreen(back: () -> Unit, agentApi: AgentApiClient, agentC
                                 if (risk == null || daily == null || max == null) { message = "Valid numeric risk settings enter karo."; return@Button }
                                 runTask { api ->
                                     api.saveRisk(selectedId, risk, daily, max)
-                                    main.post { loading = false; message = "Risk profile saved. Trading execution is still disabled." }
+                                    postForCurrentOwner { loading = false; message = "Risk profile saved. Trading execution is still disabled." }
                                 }
                             }, enabled = !loading) { Text("Save risk profile") }
                             Text("Risk settings abhi configuration only hain. Ye EA ko live orders place karne ki permission nahi deti.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
@@ -318,7 +325,7 @@ fun ExnessTradingStudioScreen(back: () -> Unit, agentApi: AgentApiClient, agentC
                             Button(onClick = {
                                 runTask { api ->
                                     val result = api.pair(selectedId, "Exness MT5 terminal")
-                                    main.post { pairingCode = result.optString("pairingCode"); loading = false; message = "Pairing code created. Expires in 5 minutes." }
+                                    postForCurrentOwner { pairingCode = result.optString("pairingCode"); loading = false; message = "Pairing code created. Expires in 5 minutes." }
                                 }
                             }, enabled = !loading) { Text("Generate one-time pairing code") }
                             if (pairingCode.isNotBlank()) Text("Pairing code: $pairingCode", style = MaterialTheme.typography.titleLarge)
@@ -331,7 +338,7 @@ fun ExnessTradingStudioScreen(back: () -> Unit, agentApi: AgentApiClient, agentC
                                         runTask { api ->
                                             api.revokeDevice(selectedId, deviceId)
                                             val refreshed = api.devices(selectedId)
-                                            main.post {
+                                            postForCurrentOwner {
                                                 devices = (0 until refreshed.length()).mapNotNull { refreshed.optJSONObject(it) }
                                                 loading = false
                                                 message = "MT5 device revoked. Its heartbeat token is now invalid."
