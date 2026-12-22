@@ -203,16 +203,26 @@ async function deviceHeartbeat(request, env) {
     const signingSecret = await decryptDeviceSecret(device.signing_secret_ciphertext, device.signing_secret_iv, env);
     const expected = await hmacSha256Hex(signingSecret, canonical);
     if (!constantTimeStringEqual(expected, signature)) return json({ error: "DEVICE_SIGNATURE_INVALID" }, 401);
-    const update = await env.TRADING_DB.prepare(
-      "UPDATE trading_ea_devices SET last_sequence = ?, last_heartbeat_at = ? WHERE id = ? AND token_hash = ? AND status = 'active' AND last_sequence < ? AND (last_heartbeat_at IS NULL OR last_heartbeat_at < ?)"
-    ).bind(body.sequence, now, device.id, tokenHash, body.sequence, new Date(Date.now() - 30000).toISOString()).run();
-    if (update?.meta?.changes !== 1) return json({ error: "HEARTBEAT_REPLAY_OR_TOO_FREQUENT" }, 409);
-    await env.TRADING_DB.prepare(
-      "INSERT INTO trading_account_snapshots (id, account_id, balance, equity, margin, free_margin, currency, observed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
-    ).bind(crypto.randomUUID(), device.account_id, body.balance, body.equity, body.margin, body.freeMargin, body.currency.toUpperCase(), now).run();
-    await env.TRADING_DB.prepare(
-      "UPDATE trading_accounts SET trading_symbol = ?, status = CASE WHEN ? = 'demo' AND status = 'pending' THEN 'demo_connected' WHEN ? = 'real' AND status = 'pending' THEN 'real_locked' ELSE status END, updated_at = ? WHERE id = ? AND owner_user_id = ?"
-    ).bind(body.symbol, body.accountMode, body.accountMode, now, device.account_id, device.owner_user_id).run();
+    // D1 batch is transactional. changes() gates the snapshot on the conditional
+    // sequence update, and gates the account update on the snapshot insert.
+    const results = await env.TRADING_DB.batch([
+      env.TRADING_DB.prepare(
+        "UPDATE trading_ea_devices SET last_sequence = ?, last_heartbeat_at = ? WHERE id = ? AND token_hash = ? AND status = 'active' AND last_sequence < ? AND (last_heartbeat_at IS NULL OR last_heartbeat_at < ?)"
+      ).bind(body.sequence, now, device.id, tokenHash, body.sequence, new Date(Date.now() - 30000).toISOString()),
+      env.TRADING_DB.prepare(
+        "INSERT INTO trading_account_snapshots (id, account_id, balance, equity, margin, free_margin, currency, observed_at) SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE changes() = 1"
+      ).bind(crypto.randomUUID(), device.account_id, body.balance, body.equity, body.margin, body.freeMargin, body.currency.toUpperCase(), now),
+      env.TRADING_DB.prepare(
+        "UPDATE trading_accounts SET trading_symbol = ?, status = CASE WHEN ? = 'demo' AND status = 'pending' THEN 'demo_connected' WHEN ? = 'real' AND status = 'pending' THEN 'real_locked' ELSE status END, updated_at = ? WHERE id = ? AND owner_user_id = ? AND changes() = 1"
+      ).bind(body.symbol, body.accountMode, body.accountMode, now, device.account_id, device.owner_user_id)
+    ]);
+    if (!results || results.length !== 3 || results.some(result => result?.success === false)) {
+      return json({ error: "HEARTBEAT_PROCESSING_FAILED" }, 503);
+    }
+    if (results[0]?.meta?.changes !== 1) return json({ error: "HEARTBEAT_REPLAY_OR_TOO_FREQUENT" }, 409);
+    if (results[1]?.meta?.changes !== 1 || results[2]?.meta?.changes !== 1) {
+      return json({ error: "HEARTBEAT_PROCESSING_FAILED" }, 503);
+    }
     return json({ accepted: true, deviceId: device.id, observedAt: now, tradingExecutionEnabled: false });
   } catch { return json({ error: "HEARTBEAT_PROCESSING_FAILED" }, 503); }
 }
