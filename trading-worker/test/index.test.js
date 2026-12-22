@@ -164,7 +164,7 @@ test("account and risk profile creation fail together when the D1 transaction fa
  assert.equal(response.status,503);
  assert.equal(db.calls.filter(call=>call.kind==="batch").length,1);
  assert.equal(db.calls.some(call=>call.kind==="run"),false);
- assert.equal(db.calls.some(call=>call.kind==="first" && call.sql.includes("request_key")),false);
+ assert.equal(db.calls.filter(call=>call.kind==="first" && call.sql.includes("request_key")).length,1);
 });
 test("account creation requires an idempotency key",async()=>{
  const db=mockDb();
