@@ -186,7 +186,12 @@ async function claimDevicePairing(request, env) {
   if (!/^[a-f0-9]{64}$/i.test(String(env.TRADING_DEVICE_ENCRYPTION_KEY || ""))) {
     return json({ error: "DEVICE_ENCRYPTION_NOT_CONFIGURED" }, 503);
   }
-  const clientIp = request.cf?.connectingIp || "cloudflare-ip-unavailable";
+  // Cloudflare supplies the visitor IP in this header. Do not fall back to a
+  // shared bucket: that would let one client throttle every pairing attempt.
+  const clientIp = (request.headers.get("CF-Connecting-IP") || "").trim();
+  if (!clientIp || clientIp.length > 64 || /[\\s,]/.test(clientIp)) {
+    return json({ error: "CLIENT_IP_UNAVAILABLE" }, 503);
+  }
   if (!await consumeRateLimit(env, "device-pair-claim", clientIp, 20, 600)) {
     return json({ error: "PAIRING_RATE_LIMITED" }, 429);
   }
