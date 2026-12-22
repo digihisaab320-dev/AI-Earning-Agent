@@ -10,6 +10,13 @@ input int    InpWebRequestTimeoutMs = 10000;
 #define HEARTBEAT_PATH "/v1/device/heartbeat"
 #define PAIR_PATH "/v1/device/pair"
 
+bool IsXauUsdSymbol(const string symbol)
+{
+   string normalized = symbol;
+   StringToUpper(normalized);
+   return (StringFind(normalized, "XAUUSD") == 0);
+}
+
 string g_device_token = "";
 string g_signing_secret = "";
 string g_worker_base_url = "";
@@ -205,6 +212,11 @@ bool PairTerminal()
 
 bool SendHeartbeat()
 {
+   if(!IsXauUsdSymbol(Symbol()))
+   {
+      Print("Safety stop: attach this monitor to the broker's XAUUSD chart symbol only.");
+      return false;
+   }
    if(AccountInfoInteger(ACCOUNT_TRADE_MODE) != ACCOUNT_TRADE_MODE_DEMO)
    {
       Print("Safety stop: this EA supports DEMO accounts only. No heartbeat sent.");
@@ -259,6 +271,11 @@ int OnInit()
    {
       Print("Safety stop: attach this monitor only to a broker DEMO account. No pairing or network request was made.");
       return INIT_FAILED;
+   }
+   if(!IsXauUsdSymbol(Symbol()))
+   {
+      Print("Safety stop: attach this monitor to the broker's XAUUSD chart symbol only.");
+      return INIT_PARAMETERS_INCORRECT;
    }
    if(StringFind(g_worker_base_url, "https://") != 0 ||
       StringFind(g_worker_base_url, "YOUR-TRADING-WORKER") >= 0)
