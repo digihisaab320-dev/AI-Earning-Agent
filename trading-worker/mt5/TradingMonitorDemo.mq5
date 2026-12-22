@@ -2,14 +2,21 @@
 #property version   "0.10"
 #property description "Demo-only Exness MT5 account monitor. No order execution."
 
-input string InpTradingWorkerUrl = "https://YOUR-TRADING-WORKER.workers.dev";
+input string InpTradingWorkerUrl = "https://myearning-trading-staging.digitalhisaab-app.workers.dev";
 input string InpOneTimePairingCode = "";
 input int    InpHeartbeatSeconds = 30;
 input int    InpWebRequestTimeoutMs = 10000;
 
-#define TRUSTED_WORKER_BASE_URL "https://myearning-trading-backend.digitalhisaab-app.workers.dev"
+#define TRUSTED_STAGING_WORKER_BASE_URL "https://myearning-trading-staging.digitalhisaab-app.workers.dev"
+#define TRUSTED_PRODUCTION_WORKER_BASE_URL "https://myearning-trading-backend.digitalhisaab-app.workers.dev"
 #define HEARTBEAT_PATH "/v1/device/heartbeat"
 #define PAIR_PATH "/v1/device/pair"
+
+bool IsTrustedWorkerUrl(const string url)
+{
+   // Exact host allowlist only. No wildcard, custom host, HTTP, or URL path is accepted.
+   return (url == TRUSTED_STAGING_WORKER_BASE_URL || url == TRUSTED_PRODUCTION_WORKER_BASE_URL);
+}
 
 bool IsXauUsdSymbol(const string symbol)
 {
@@ -278,9 +285,9 @@ int OnInit()
       Print("Safety stop: attach this monitor to the broker's XAUUSD chart symbol only.");
       return INIT_PARAMETERS_INCORRECT;
    }
-   if(g_worker_base_url != TRUSTED_WORKER_BASE_URL)
+   if(!IsTrustedWorkerUrl(g_worker_base_url))
    {
-      Print("Safety stop: use only the approved isolated Trading Worker HTTPS host.");
+      Print("Safety stop: use only an exact allowlisted isolated Trading Worker HTTPS host.");
       return INIT_PARAMETERS_INCORRECT;
    }
    // The HMAC known-answer test is mandatory and cannot be disabled.
