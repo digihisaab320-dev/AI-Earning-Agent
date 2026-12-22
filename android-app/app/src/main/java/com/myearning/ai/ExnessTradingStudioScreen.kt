@@ -27,16 +27,13 @@ import javax.crypto.spec.GCMParameterSpec
 import java.util.UUID
 import java.util.concurrent.Executors
 
+private const val TRUSTED_TRADING_WORKER_URL = "https://myearning-trading-backend.digitalhisaab-app.workers.dev"
+
 private class TradingSessionStore(context: Context, private val ownerUserId: String) {
     private val prefs = context.getSharedPreferences("exness_trading_session_v1", Context.MODE_PRIVATE)
     private val alias = "myearning_exness_trading_session_v1"
 
-    fun workerUrl(): String = prefs.getString("worker_url", "") ?: ""
-    fun setWorkerUrl(value: String) {
-        val url = value.trim().trimEnd('/')
-        require(url.startsWith("https://") && URL(url).host.isNotBlank()) { "Trading Worker URL must use HTTPS." }
-        prefs.edit().putString("worker_url", url).apply()
-    }
+    fun workerUrl(): String = TRUSTED_TRADING_WORKER_URL
     fun saveSession(token: String, expiresAt: String) {
         require(token.length >= 32) { "Trading session token is invalid." }
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
@@ -73,6 +70,7 @@ private class ExnessTradingApi(private val store: TradingSessionStore) {
         val base = store.workerUrl()
         require(base.startsWith("https://")) { "Set the separate Trading Worker HTTPS URL first." }
         val connection = (URL(base + path).openConnection() as HttpURLConnection).apply {
+            instanceFollowRedirects = false
             requestMethod = method
             connectTimeout = 15000
             readTimeout = 20000
@@ -95,6 +93,7 @@ private class ExnessTradingApi(private val store: TradingSessionStore) {
         val base = store.workerUrl()
         require(base.startsWith("https://")) { "Set the separate Trading Worker HTTPS URL first." }
         val connection = (URL(base + "/v1/session/exchange").openConnection() as HttpURLConnection).apply {
+            instanceFollowRedirects = false
             requestMethod = "POST"; connectTimeout = 15000; readTimeout = 20000
             setRequestProperty("Accept", "application/json")
             setRequestProperty("Authorization", "Bearer $identityToken")
@@ -126,7 +125,6 @@ fun ExnessTradingStudioScreen(back: () -> Unit, agentApi: AgentApiClient, agentC
     val store = remember(context, currentOwnerId) { TradingSessionStore(context, currentOwnerId) }
     val executor = remember { Executors.newSingleThreadExecutor() }
     val main = remember { Handler(Looper.getMainLooper()) }
-    var workerUrl by remember { mutableStateOf(store.workerUrl()) }
     var connected by remember { mutableStateOf(false) }
     var loading by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("Separate Trading Worker is not configured yet.") }
@@ -176,7 +174,6 @@ fun ExnessTradingStudioScreen(back: () -> Unit, agentApi: AgentApiClient, agentC
         loading = true
         executor.execute {
             try {
-                store.setWorkerUrl(workerUrl)
                 val identity = agentApi.tradingIdentityToken().getString("token")
                 val session = ExnessTradingApi(store).exchange(identity)
                 store.saveSession(session.getString("accessToken"), session.getString("expiresAt"))
@@ -198,7 +195,7 @@ fun ExnessTradingStudioScreen(back: () -> Unit, agentApi: AgentApiClient, agentC
             Card {
                 Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Separate Trading backend", fontWeight = FontWeight.Bold)
-                    OutlinedTextField(workerUrl, { workerUrl = it }, label = { Text("Trading Worker HTTPS URL") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    Text("Trusted Trading API: $TRUSTED_TRADING_WORKER_URL", style = MaterialTheme.typography.bodySmall)
                     Button(onClick = { connectTrading() }, enabled = !loading && agentConnected, modifier = Modifier.fillMaxWidth()) {
                         Text(if (loading) "Connecting…" else "Connect securely")
                     }
