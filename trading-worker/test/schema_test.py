@@ -21,4 +21,17 @@ try:
  db.execute("INSERT INTO trading_risk_profiles(account_id,risk_percent,updated_at) VALUES('a1',3,'now')")
  raise AssertionError("Risk percentage above schema cap should be rejected")
 except sqlite3.IntegrityError: pass
+
+# A terminal fingerprint is unique while active, but becomes reusable after revocation.
+db.execute("""INSERT INTO trading_ea_devices(id,account_id,device_fingerprint_hash,status,created_at)
+ VALUES('device-old','a1','fingerprint-1','active','now')""")
+try:
+ db.execute("""INSERT INTO trading_ea_devices(id,account_id,device_fingerprint_hash,status,created_at)
+  VALUES('device-duplicate','a2','fingerprint-1','active','now')""")
+ raise AssertionError("An active terminal fingerprint must not be paired twice")
+except sqlite3.IntegrityError: pass
+db.execute("UPDATE trading_ea_devices SET status='revoked', revoked_at='now', token_hash=NULL WHERE id='device-old'")
+db.execute("""INSERT INTO trading_ea_devices(id,account_id,device_fingerprint_hash,status,created_at)
+ VALUES('device-new','a1','fingerprint-1','active','later')""")
+assert db.execute("SELECT COUNT(*) FROM trading_ea_devices WHERE device_fingerprint_hash='fingerprint-1' AND status='active'").fetchone()==(1,)
 print("Trading schema checks passed")
