@@ -109,6 +109,7 @@ private class ExnessTradingApi(private val store: TradingSessionStore) {
     fun createAccount(label: String): JSONObject = request("/v1/accounts", "POST", JSONObject().put("displayLabel", label),
         mapOf("idempotency-key" to UUID.randomUUID().toString().replace("-", ""))).optJSONObject("account") ?: JSONObject()
     fun risk(accountId: String) = request("/v1/accounts/$accountId/risk-profile", "GET").optJSONObject("riskProfile") ?: JSONObject()
+    fun dailyRisk(accountId: String) = request("/v1/accounts/$accountId/daily-risk", "GET").optJSONObject("dailyRisk") ?: JSONObject()
     fun saveRisk(accountId: String, risk: Double, daily: Double, maxPositions: Int) =
         request("/v1/accounts/$accountId/risk-profile", "PUT", JSONObject().put("riskPercent", risk)
             .put("dailyLossLimitPercent", daily).put("maxOpenPositions", maxPositions))
@@ -141,6 +142,7 @@ fun ExnessTradingStudioScreen(back: () -> Unit, agentApi: AgentApiClient, agentC
     var pairingCode by remember(currentOwnerId) { mutableStateOf("") }
     var devices by remember(currentOwnerId) { mutableStateOf(listOf<JSONObject>()) }
     var accountSnapshot by remember(currentOwnerId) { mutableStateOf<JSONObject?>(null) }
+    var dailyRiskSnapshot by remember(currentOwnerId) { mutableStateOf<JSONObject?>(null) }
 
     // Ignore queued responses from a previous MyEarning account after an account switch.
     fun postForCurrentOwner(action: () -> Unit) {
@@ -169,6 +171,7 @@ fun ExnessTradingStudioScreen(back: () -> Unit, agentApi: AgentApiClient, agentC
         val risk = chosen?.let { api.risk(it.optString("id")) }
         val dev = chosen?.let { api.devices(it.optString("id")) } ?: JSONArray()
         val snap = chosen?.let { api.snapshot(it.optString("id")) }
+        val daily = chosen?.let { api.dailyRisk(it.optString("id")) }
         postForCurrentOwner {
             accounts = list
             selectedId = chosen?.optString("id").orEmpty()
@@ -179,6 +182,7 @@ fun ExnessTradingStudioScreen(back: () -> Unit, agentApi: AgentApiClient, agentC
             }
             devices = (0 until dev.length()).mapNotNull { dev.optJSONObject(it) }
             accountSnapshot = snap
+            dailyRiskSnapshot = daily
             connected = true; loading = false; message = "Trading account data refreshed. Execution remains disabled."
         }
     }
@@ -232,7 +236,7 @@ fun ExnessTradingStudioScreen(back: () -> Unit, agentApi: AgentApiClient, agentC
                                 val list = (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }
                                 postForCurrentOwner {
                                     accounts = list; selectedId = id
-                                    accountSnapshot = null; devices = emptyList(); pairingCode = ""
+                                    accountSnapshot = null; dailyRiskSnapshot = null; devices = emptyList(); pairingCode = ""
                                     riskPercent = "0.5"; dailyLimit = "2"; maxPositions = "1"
                                     loading = false; message = "Private account created. Waiting for its own MT5 heartbeat."
                                 }
@@ -254,13 +258,14 @@ fun ExnessTradingStudioScreen(back: () -> Unit, agentApi: AgentApiClient, agentC
                             accountSnapshot = null; devices = emptyList(); pairingCode = ""
                             riskPercent = "0.5"; dailyLimit = "2"; maxPositions = "1"
                             runTask { api ->
-                                val risk = api.risk(id); val dev = api.devices(id); val snap = api.snapshot(id)
+                                val risk = api.risk(id); val dev = api.devices(id); val snap = api.snapshot(id); val daily = api.dailyRisk(id)
                                 postForCurrentOwner {
                                     selectedId = id; riskPercent = risk.optString("riskPercent", "0.5")
                                     dailyLimit = risk.optString("dailyLossLimitPercent", "2")
                                     maxPositions = risk.optString("maxOpenPositions", "1")
                                     devices = (0 until dev.length()).mapNotNull { dev.optJSONObject(it) }
                                     accountSnapshot = snap
+                                    dailyRiskSnapshot = daily
                                     loading = false; message = "Selected account loaded."
                                 }
                             }
@@ -292,9 +297,28 @@ fun ExnessTradingStudioScreen(back: () -> Unit, agentApi: AgentApiClient, agentC
                             OutlinedButton(onClick = {
                                 runTask { api ->
                                     val latest = api.snapshot(selectedId)
-                                    postForCurrentOwner { accountSnapshot = latest; loading = false; message = "Latest MT5 snapshot refreshed." }
+                                    val daily = api.dailyRisk(selectedId)
+                                    postForCurrentOwner { accountSnapshot = latest; dailyRiskSnapshot = daily; loading = false; message = "Latest MT5 snapshot and daily risk refreshed." }
                                 }
                             }, enabled = !loading) { Text("Refresh account snapshot") }
+                        }
+                    }
+                }
+                item {
+                    Card {
+                        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("Server-calculated daily loss monitor", fontWeight = FontWeight.Bold)
+                            val daily = dailyRiskSnapshot
+                            if (daily == null || daily.isEmpty) {
+                                Text("Daily loss baseline abhi available nahi hai. Risk gate NO_TRADE rahega.")
+                            } else {
+                                Text("Maximum daily equity loss: " + (daily.opt("maxDailyLossPercent") ?: "Unavailable") + "%")
+                                Text("Configured daily loss limit: " + daily.opt("dailyLossLimitPercent") + "%")
+                                Text("Gate: " + daily.optString("decision") + " • " + daily.optString("reason"),
+                                    color = if (daily.optString("decision") == "NO_TRADE") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
+                                Text("UTC day: " + daily.optString("tradingDayUtc", "Waiting for first baseline"), style = MaterialTheme.typography.bodySmall)
+                                Text("Equity-drawdown monitor only; no order control. Execution remains disabled.", style = MaterialTheme.typography.bodySmall)
+                            }
                         }
                     }
                 }
