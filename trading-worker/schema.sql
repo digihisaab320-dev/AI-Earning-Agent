@@ -74,3 +74,8 @@ CREATE TABLE IF NOT EXISTS trading_sessions (
 CREATE INDEX IF NOT EXISTS idx_trading_sessions_owner_expiry ON trading_sessions(owner_user_id,expires_at);
 
 CREATE INDEX IF NOT EXISTS idx_trading_ea_pairing_expiry ON trading_ea_devices(pairing_expires_at,status);
+
+-- Rate limits for pairing-code issuance and device claim attempts.
+CREATE TABLE IF NOT EXISTS trading_rate_limits (
+ rate_key TEXT PRIMARY KEY, window_started_at INTEGER NOT NULL, attempts INTEGER NOT NULL CHECK (attempts>=1)
+);
