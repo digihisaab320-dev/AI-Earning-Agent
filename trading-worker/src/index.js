@@ -249,7 +249,10 @@ async function deviceHeartbeat(request, env) {
         "UPDATE trading_ea_devices SET last_sequence = ?, last_heartbeat_at = ? WHERE id = ? AND token_hash = ? AND status = 'active' AND last_sequence < ? AND (last_heartbeat_at IS NULL OR last_heartbeat_at < ?)"
       ).bind(body.sequence, now, device.id, tokenHash, body.sequence, new Date(Date.now() - 30000).toISOString()),
       env.TRADING_DB.prepare(
-        "INSERT INTO trading_account_snapshots (id, account_id, balance, equity, margin, free_margin, currency, observed_at) SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE changes() = 1"
+        "INSERT INTO trading_account_snapshots (id, account_id, balance, equity, margin, free_margin, currency, observed_at) " +
+        "SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE changes() = 1 " +
+        "ON CONFLICT(account_id) DO UPDATE SET balance = excluded.balance, equity = excluded.equity, " +
+        "margin = excluded.margin, free_margin = excluded.free_margin, currency = excluded.currency, observed_at = excluded.observed_at"
       ).bind(crypto.randomUUID(), device.account_id, body.balance, body.equity, body.margin, body.freeMargin, body.currency.toUpperCase(), now),
       env.TRADING_DB.prepare(
         "UPDATE trading_accounts SET trading_symbol = ?, status = CASE WHEN ? = 'demo' AND status = 'pending' THEN 'demo_connected' WHEN ? = 'real' AND status = 'pending' THEN 'real_locked' ELSE status END, updated_at = ? WHERE id = ? AND owner_user_id = ? AND changes() = 1"
