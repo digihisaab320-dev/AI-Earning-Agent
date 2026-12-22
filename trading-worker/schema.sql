@@ -4,7 +4,8 @@ CREATE TABLE IF NOT EXISTS trading_accounts (
  account_type TEXT NOT NULL CHECK (account_type='standard_cent'), display_label TEXT NOT NULL DEFAULT 'My Exness Cent',
  trading_symbol TEXT NOT NULL DEFAULT 'XAUUSDc',
  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','demo_connected','real_locked','disabled')),
- created_at TEXT NOT NULL, updated_at TEXT NOT NULL, UNIQUE(owner_user_id,id)
+ request_key TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+ UNIQUE(owner_user_id,id), UNIQUE(owner_user_id,request_key)
 );
 CREATE INDEX IF NOT EXISTS idx_trading_accounts_owner ON trading_accounts(owner_user_id,created_at);
 CREATE TABLE IF NOT EXISTS trading_risk_profiles (
