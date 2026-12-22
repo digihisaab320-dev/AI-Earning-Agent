@@ -228,6 +228,12 @@ test("heartbeat accepts increasing sequence and persists only account snapshot",
  assert.ok(db.calls.some(call=>call.kind==="batch" && call.statementCount===3));
  assert.equal(db.calls.some(call=>call.kind==="run" && call.sql.includes("INSERT INTO trading_account_snapshots")),false);
 });
+test("heartbeat accepts margin-call snapshots where margin exceeds equity",async()=>{
+ const db=mockDb({device:await encryptedDeviceFixture()});
+ const response=await handleTradingRequest(await signedHeartbeatRequest({sequence:1,accountMode:"demo",symbol:"XAUUSDc",currency:"USC",balance:500,equity:40,margin:50,freeMargin:-10}),{...env,TRADING_DB:db});
+ assert.equal(response.status,200,JSON.stringify(await response.clone().json()));
+ assert.equal((await response.json()).accepted,true);
+});
 test("heartbeat rejects replayed or too-frequent sequence",async()=>{
  const db=mockDb({device:await encryptedDeviceFixture(),changes:0});
  const response=await handleTradingRequest(await signedHeartbeatRequest({sequence:1,accountMode:"real",symbol:"XAUUSD",currency:"USD",balance:20,equity:20,margin:0,freeMargin:20}),{...env,TRADING_DB:db});
