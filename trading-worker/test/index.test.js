@@ -303,7 +303,7 @@ test("risk profile update is owner-scoped, bounded and always keeps execution di
  const calls=[];
  const db={prepare(sql){return {bind(...args){return {
   run:async()=>{calls.push({kind:"run",sql,args});return {success:true,meta:{changes:1}}},
-  first:async()=>{calls.push({kind:"first",sql,args});return {risk_percent:0.75,daily_loss_limit_percent:2.5,max_open_positions:2,enabled:0,updated_at:"2026-12-22T00:00:00.000Z"}}
+  first:async()=>{calls.push({kind:"first",sql,args});if(sql.includes("trading_sessions"))return {owner_user_id:"user-account-1"};return {risk_percent:0.75,daily_loss_limit_percent:2.5,max_open_positions:2,enabled:0,updated_at:"2026-12-22T00:00:00.000Z"}}
  };}}}};
  const response=await handleTradingRequest(new Request("https://trading.test/v1/accounts/acct-1/risk-profile",{
   method:"PUT",headers:{authorization:"Bearer "+sessionToken,"content-type":"application/json"},
@@ -321,7 +321,7 @@ test("risk profile update is owner-scoped, bounded and always keeps execution di
 });
 test("risk profile update rejects unsafe values without touching the database",async()=>{
  let touched=false;
- const db={prepare(){touched=true;throw new Error("must not query");}};
+ const db={prepare(sql){if(sql.includes("trading_sessions"))return {bind(){return {first:async()=>({owner_user_id:"user-account-1"})}}};touched=true;throw new Error("risk profile query must not run for invalid values");}};
  for(const body of [
   {riskPercent:0,dailyLossLimitPercent:2,maxOpenPositions:1},
   {riskPercent:2.01,dailyLossLimitPercent:2,maxOpenPositions:1},
