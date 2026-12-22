@@ -27,13 +27,12 @@ import javax.crypto.spec.GCMParameterSpec
 import java.util.UUID
 import java.util.concurrent.Executors
 
-private const val TRUSTED_TRADING_WORKER_URL = "https://myearning-trading-backend.digitalhisaab-app.workers.dev"
 
 private class TradingSessionStore(context: Context, private val ownerUserId: String) {
     private val prefs = context.getSharedPreferences("exness_trading_session_v1", Context.MODE_PRIVATE)
     private val alias = "myearning_exness_trading_session_v1"
 
-    fun workerUrl(): String = TRUSTED_TRADING_WORKER_URL
+    fun workerUrl(): String = BuildConfig.TRADING_WORKER_URL
     fun saveSession(token: String, expiresAt: String) {
         require(token.length >= 32) { "Trading session token is invalid." }
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
@@ -210,7 +209,7 @@ fun ExnessTradingStudioScreen(back: () -> Unit, agentApi: AgentApiClient, agentC
             Card {
                 Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Separate Trading backend", fontWeight = FontWeight.Bold)
-                    Text("Trusted Trading API: $TRUSTED_TRADING_WORKER_URL", style = MaterialTheme.typography.bodySmall)
+                    Text("Trusted Trading API: ${BuildConfig.TRADING_WORKER_URL}", style = MaterialTheme.typography.bodySmall)
                     Button(onClick = { connectTrading() }, enabled = !loading && agentConnected, modifier = Modifier.fillMaxWidth()) {
                         Text(if (loading) "Connecting…" else "Connect securely")
                     }
