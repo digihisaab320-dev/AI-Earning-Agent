@@ -195,6 +195,17 @@ test("owner can create a short-lived one-time device pairing code",async()=>{
  assert.ok(insert);
  assert.equal(insert.args[2],"My MT5");
 });
+test("pairing-code creation prunes expired rate-limit buckets",async()=>{
+ const db=mockDb({rateAttempts:1});
+ const response=await handleTradingRequest(new Request("https://trading.test/v1/accounts/acct-1/device-pairings",{
+  method:"POST",headers:{authorization:"Bearer "+sessionToken,"content-type":"application/json"},
+  body:JSON.stringify({label:"My MT5"})
+ }),{...env,TRADING_DB:db});
+ assert.equal(response.status,201);
+ const cleanup=db.calls.find(call=>call.kind==="run" && call.sql.includes("DELETE FROM trading_rate_limits"));
+ assert.ok(cleanup);
+ assert.equal(cleanup.args[0] < Math.floor(Date.now()/1000),true);
+});
 test("pairing-code creation is rate limited per owner account",async()=>{
  const db=mockDb({rateAttempts:6});
  const response=await handleTradingRequest(new Request("https://trading.test/v1/accounts/acct-1/device-pairings",{
