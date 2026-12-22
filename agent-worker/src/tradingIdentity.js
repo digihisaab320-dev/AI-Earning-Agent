@@ -12,9 +12,10 @@ function encodeJson(value) { return base64Url(encoder.encode(JSON.stringify(valu
  * Trading Worker. Call only after authenticateUser() succeeds; never expose
  * the HMAC secret or mint tokens from client-supplied user IDs.
  */
-export async function createTradingIdentityToken(authenticatedUser, env, nowSeconds = Math.floor(Date.now() / 1000)) {
+export async function createTradingIdentityToken(authenticatedUser, env, nowSeconds = Math.floor(Date.now() / 1000), options = {}) {
   const userId = authenticatedUser?.id;
-  const secret = String(env.TRADING_IDENTITY_HMAC_SECRET || "");
+  const isStaging = options.environment === "staging";
+  const secret = String(isStaging ? env.TRADING_STAGING_IDENTITY_HMAC_SECRET || "" : env.TRADING_IDENTITY_HMAC_SECRET || "");
   if (typeof userId !== "string" || userId.length < 1 || userId.length > 128) {
     throw new Error("AUTHENTICATED_USER_REQUIRED");
   }
@@ -26,7 +27,7 @@ export async function createTradingIdentityToken(authenticatedUser, env, nowSeco
   const header = encodeJson({ alg: "HS256", typ: "JWT" });
   const payload = encodeJson({
     iss: env.TRADING_TOKEN_ISSUER || "myearning-ai",
-    aud: env.TRADING_TOKEN_AUDIENCE || "xau-trading",
+    aud: isStaging ? "xau-trading-staging" : (env.TRADING_TOKEN_AUDIENCE || "xau-trading"),
     sub: userId,
     iat: nowSeconds,
     exp: nowSeconds + ttl,
