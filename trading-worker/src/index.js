@@ -342,16 +342,21 @@ export async function handleTradingRequest(request, env) {
       if (existing) return json({ account: existing, created: false });
       const id = crypto.randomUUID();
       const now = new Date().toISOString();
-      await env.TRADING_DB.prepare(
-        "INSERT OR IGNORE INTO trading_accounts (id, owner_user_id, broker, account_type, display_label, trading_symbol, status, request_key, created_at, updated_at) VALUES (?, ?, 'exness', 'standard_cent', ?, NULL, 'pending', ?, ?, ?)"
-      ).bind(id, identity.userId, displayLabel, requestKey, now, now).run();
+      const created = await env.TRADING_DB.batch([
+        env.TRADING_DB.prepare(
+          "INSERT OR IGNORE INTO trading_accounts (id, owner_user_id, broker, account_type, display_label, trading_symbol, status, request_key, created_at, updated_at) VALUES (?, ?, 'exness', 'standard_cent', ?, NULL, 'pending', ?, ?, ?)"
+        ).bind(id, identity.userId, displayLabel, requestKey, now, now),
+        env.TRADING_DB.prepare(
+          "INSERT OR IGNORE INTO trading_risk_profiles (account_id, updated_at) SELECT id, ? FROM trading_accounts WHERE owner_user_id = ? AND request_key = ?"
+        ).bind(now, identity.userId, requestKey)
+      ]);
+      if (!created || created.length !== 2 || created.some(result => result?.success === false)) {
+        return json({ error: "ACCOUNT_CREATE_FAILED" }, 503);
+      }
       const account = await env.TRADING_DB.prepare(
         "SELECT id, broker, account_type, display_label, trading_symbol, status, created_at, updated_at FROM trading_accounts WHERE owner_user_id = ? AND request_key = ? LIMIT 1"
       ).bind(identity.userId, requestKey).first();
       if (!account) return json({ error: "ACCOUNT_CREATE_FAILED" }, 503);
-      await env.TRADING_DB.prepare(
-        "INSERT OR IGNORE INTO trading_risk_profiles (account_id, updated_at) VALUES (?, ?)"
-      ).bind(account.id, now).run();
       return json({ account, created: account.id === id }, account.id === id ? 201 : 200);
     } catch {
       return json({ error: "TRADING_DATABASE_ERROR" }, 503);
