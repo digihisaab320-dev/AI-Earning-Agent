@@ -97,6 +97,9 @@ test("identity exchange creates an opaque 15-minute session in the same D1 batch
  assert.equal(Date.parse(body.expiresAt)-Date.now() <= 15*60*1000,true);
  assert.equal(db.calls.filter(call=>call.kind==="batch").length,1);
  assert.equal(db.calls.find(call=>call.kind==="batch").statementCount,2);
+ const cleanup=db.calls.filter(call=>call.kind==="run").map(call=>call.sql);
+ assert.ok(cleanup.some(sql=>sql.includes("DELETE FROM trading_consumed_identity_tokens")));
+ assert.ok(cleanup.some(sql=>sql.includes("DELETE FROM trading_sessions")));
 });
 test("identity exchange fails closed when atomic jti/session batch fails",async()=>{
  const db=mockDb({batchError:true});
