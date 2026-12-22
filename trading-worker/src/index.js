@@ -118,6 +118,18 @@ async function requestIdentity(request, env) {
 function randomHex(bytes = 32) {
   return Array.from(crypto.getRandomValues(new Uint8Array(bytes)), byte => byte.toString(16).padStart(2, "0")).join("");
 }
+async function consumeRateLimit(env, action, subject, maxAttempts, windowSeconds) {
+  const rateKey = await sha256Hex(action + "\n" + subject);
+  const windowStart = Math.floor(Date.now() / 1000 / windowSeconds) * windowSeconds;
+  const row = await env.TRADING_DB.prepare(
+    "INSERT INTO trading_rate_limits (rate_key, window_started_at, attempts) VALUES (?, ?, 1) " +
+    "ON CONFLICT(rate_key) DO UPDATE SET " +
+    "attempts = CASE WHEN trading_rate_limits.window_started_at < excluded.window_started_at THEN 1 ELSE trading_rate_limits.attempts + 1 END, " +
+    "window_started_at = CASE WHEN trading_rate_limits.window_started_at < excluded.window_started_at THEN excluded.window_started_at ELSE trading_rate_limits.window_started_at END " +
+    "RETURNING attempts"
+  ).bind(rateKey, windowStart).first();
+  return Number.isInteger(row?.attempts) && row.attempts <= maxAttempts;
+}
 async function readJson(request, maxBytes = 8192) {
   const raw = await request.text();
   if (raw.length > maxBytes) return null;
@@ -136,6 +148,9 @@ async function createDevicePairing(request, env, accountId, identity) {
     "SELECT id FROM trading_accounts WHERE id = ? AND owner_user_id = ? LIMIT 1"
   ).bind(accountId, identity.userId).first();
   if (!account) return json({ error: "ACCOUNT_NOT_FOUND" }, 404);
+  if (!await consumeRateLimit(env, "pairing-code-create", identity.userId + ":" + accountId, 5, 3600)) {
+    return json({ error: "PAIRING_RATE_LIMITED" }, 429);
+  }
   const code = randomHex(16);
   const codeHash = await sha256Hex(code);
   const id = crypto.randomUUID();
@@ -153,6 +168,10 @@ async function claimDevicePairing(request, env) {
   const body = await readJson(request, 2048);
   if (!body || !boundedText(body.pairingCode, /^[a-f0-9]{32}$/, 32) ||
       !boundedText(body.fingerprint, /^[A-Fa-f0-9]{64}$/, 64)) return json({ error: "PAIRING_DATA_INVALID" }, 400);
+  const clientIp = request.cf?.connectingIp || "cloudflare-ip-unavailable";
+  if (!await consumeRateLimit(env, "device-pair-claim", clientIp, 20, 600)) {
+    return json({ error: "PAIRING_RATE_LIMITED" }, 429);
+  }
   const codeHash = await sha256Hex(body.pairingCode);
   const fingerprintHash = await sha256Hex(body.fingerprint.toLowerCase());
   const now = new Date().toISOString();
