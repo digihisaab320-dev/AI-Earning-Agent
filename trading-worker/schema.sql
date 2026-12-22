@@ -17,6 +17,7 @@ CREATE TABLE IF NOT EXISTS trading_risk_profiles (
 );
 CREATE TABLE IF NOT EXISTS trading_ea_devices (
  id TEXT PRIMARY KEY, account_id TEXT NOT NULL REFERENCES trading_accounts(id) ON DELETE CASCADE,
+ device_label TEXT NOT NULL DEFAULT 'MT5 terminal',
  device_fingerprint_hash TEXT UNIQUE, public_key TEXT,
  pairing_code_hash TEXT UNIQUE, pairing_expires_at TEXT, token_hash TEXT UNIQUE,
  last_sequence INTEGER NOT NULL DEFAULT 0 CHECK (last_sequence>=0),
