@@ -171,9 +171,29 @@ test("heartbeat rejects replayed or too-frequent sequence",async()=>{
 test("heartbeat rejects inconsistent account snapshot and missing device token",async()=>{
  const invalid=await handleTradingRequest(new Request("https://trading.test/v1/device/heartbeat",{
   method:"POST",headers:{authorization:"Bearer "+"d".repeat(64),"content-type":"application/json"},
-  body:JSON.stringify({sequence:1,accountMode:"demo",symbol:"XAUUSDc",currency:"USC",balance:10,equity:10,margin:11,freeMargin:0})
+  body:JSON.stringify({sequence:1,accountMode:"demo",symbol:"XAUUSDc",currency:"USC",balance:10,equity:10,margin:-1,freeMargin:0})
  }),{...env,TRADING_DB:mockDb({device:{id:"device-1",account_id:"acct-1",owner_user_id:"user-account-1"}})});
  assert.equal(invalid.status,400);
  const unauthorized=await handleTradingRequest(new Request("https://trading.test/v1/device/heartbeat",{method:"POST"}),{...env,TRADING_DB:mockDb()});
  assert.equal(unauthorized.status,401);
+});
+
+test("account owner can revoke an EA device and its token",async()=>{
+ const db=mockDb();
+ const response=await handleTradingRequest(new Request("https://trading.test/v1/accounts/acct-1/devices/device-1/revoke",{
+  method:"POST",headers:{authorization:"Bearer "+sessionToken}
+ }),{...env,TRADING_DB:db});
+ assert.equal(response.status,200);
+ assert.deepEqual(await response.json(),{revoked:true,deviceId:"device-1"});
+ const revoke=db.calls.find(call=>call.kind==="run" && call.sql.includes("SET status = 'revoked'"));
+ assert.ok(revoke);
+ assert.equal(revoke.args[1],"device-1");
+ assert.equal(revoke.args[3],"user-account-1");
+});
+test("device revocation cannot affect another owner's account",async()=>{
+ const db=mockDb({changes:0});
+ const response=await handleTradingRequest(new Request("https://trading.test/v1/accounts/acct-other/devices/device-1/revoke",{
+  method:"POST",headers:{authorization:"Bearer "+sessionToken}
+ }),{...env,TRADING_DB:db});
+ assert.equal(response.status,404);
 });
