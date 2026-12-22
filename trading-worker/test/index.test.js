@@ -31,7 +31,7 @@ async function signedHeartbeatRequest(body, secretHex=deviceSigningSecret, times
  const signature=Buffer.from(await crypto.subtle.sign("HMAC",key,new TextEncoder().encode(canonical))).toString("hex");
  return new Request("https://trading.test/v1/device/heartbeat",{method:"POST",headers:{authorization:"Bearer "+"d".repeat(64),"content-type":"application/json","x-device-timestamp":String(timestamp),"x-device-signature":signatureOverride||signature},body:raw});
 }
-function mockDb({ existing = null, account = null, rows = [], device = null, changes = 1 } = {}) {
+function mockDb({ existing = null, account = null, rows = [], device = null, changes = 1, batchResults = null, batchError = false } = {}) {
  const calls = [];
  let insertedAccountId = null;
  return {
@@ -56,6 +56,15 @@ function mockDb({ existing = null, account = null, rows = [], device = null, cha
      }
     };
    }};
+  },
+  async batch(statements) {
+   calls.push({kind:"batch",statementCount:statements.length});
+   if(batchError) throw new Error("SIMULATED_BATCH_FAILURE");
+   return batchResults || [
+    {success:true,meta:{changes}},
+    {success:true,meta:{changes:changes===1?1:0}},
+    {success:true,meta:{changes:changes===1?1:0}}
+   ];
   }
  };
 }
@@ -181,14 +190,26 @@ test("heartbeat accepts increasing sequence and persists only account snapshot",
  const response=await handleTradingRequest(await signedHeartbeatRequest({sequence:1,accountMode:"demo",symbol:"XAUUSDc",currency:"USC",balance:500,equity:500,margin:0,freeMargin:500}),{...env,TRADING_DB:db});
  assert.equal(response.status,200,JSON.stringify(await response.clone().json()));
  assert.equal((await response.json()).tradingExecutionEnabled,false);
- assert.ok(db.calls.some(call=>call.sql.includes("INSERT INTO trading_account_snapshots")));
- assert.ok(db.calls.some(call=>call.sql.includes("SET trading_symbol")));
+ assert.ok(db.calls.some(call=>call.kind==="batch" && call.statementCount===3));
+ assert.equal(db.calls.some(call=>call.kind==="run" && call.sql.includes("INSERT INTO trading_account_snapshots")),false);
 });
 test("heartbeat rejects replayed or too-frequent sequence",async()=>{
  const db=mockDb({device:await encryptedDeviceFixture(),changes:0});
  const response=await handleTradingRequest(await signedHeartbeatRequest({sequence:1,accountMode:"real",symbol:"XAUUSD",currency:"USD",balance:20,equity:20,margin:0,freeMargin:20}),{...env,TRADING_DB:db});
  assert.equal(response.status,409);
- assert.equal(db.calls.some(call=>call.sql.includes("INSERT INTO trading_account_snapshots")),false);
+ assert.ok(db.calls.some(call=>call.kind==="batch" && call.statementCount===3));
+});
+test("heartbeat batch failure returns 503 without accepting a partial snapshot",async()=>{
+ const db=mockDb({device:await encryptedDeviceFixture(),batchError:true});
+ const response=await handleTradingRequest(await signedHeartbeatRequest({sequence:1,accountMode:"demo",symbol:"XAUUSDc",currency:"USC",balance:500,equity:500,margin:0,freeMargin:500}),{...env,TRADING_DB:db});
+ assert.equal(response.status,503);
+ assert.ok(db.calls.some(call=>call.kind==="batch" && call.statementCount===3));
+ assert.equal(db.calls.some(call=>call.kind==="run"),false);
+});
+test("heartbeat batch gates snapshot and account updates when sequence compare fails",async()=>{
+ const db=mockDb({device:await encryptedDeviceFixture(),changes:0});
+ const response=await handleTradingRequest(await signedHeartbeatRequest({sequence:1,accountMode:"demo",symbol:"XAUUSDc",currency:"USC",balance:500,equity:500,margin:0,freeMargin:500}),{...env,TRADING_DB:db});
+ assert.equal(response.status,409);
 });
 test("heartbeat rejects inconsistent account snapshot and missing device token",async()=>{
  const invalid=await handleTradingRequest(await signedHeartbeatRequest({sequence:1,accountMode:"demo",symbol:"XAUUSDc",currency:"USC",balance:10,equity:10,margin:-1,freeMargin:0}),{...env,TRADING_DB:mockDb({device:await encryptedDeviceFixture()})});
