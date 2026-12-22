@@ -40,6 +40,12 @@ The Agent Worker requires a separate TRADING_STAGING_IDENTITY_HMAC_SECRET secret
 
 Creating or deploying the staging Worker/D1 is a separate non-production setup action and is not authorized by this runbook. Obtain explicit owner approval before creating any Cloudflare resource, even for staging.
 
+## Daily-loss monitor limitation
+
+The current MT5 heartbeat does **not** provide a broker-certified UTC-day opening-equity value. The Worker currently records the first positive-equity heartbeat received during each UTC date as its baseline. That can miss losses incurred before the first heartbeat of the day, so it must never be represented as a verified day-start baseline or used to authorize trading.
+
+The API labels this state `first_heartbeat_unverified`, reports the observed drawdown separately, and keeps the daily-risk decision at `NO_TRADE` with reason `DAILY_RISK_BASELINE_UNVERIFIED` while the baseline is unverified. A future implementation must obtain a trustworthy broker-side day-opening equity value or an independently validated day-start snapshot before this gate can be considered complete. Deposits, withdrawals, fees, and terminal outages also need explicit treatment.
+
 ## Database preparation
 
 After approval and creation of the separate D1 database for the selected environment, apply only trading-worker/schema.sql to that database. Verify the schema and indexes with trading-worker/test/schema_test.py before binding it to the Worker. Never share a D1 database between staging and production, and do not run the existing Agent Worker migration/deploy workflow for either Trading database.
