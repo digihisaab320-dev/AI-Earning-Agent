@@ -30,8 +30,9 @@ export async function verifyIdentityToken(token, env, nowSeconds = Math.floor(Da
     if (!constantTimeStringEqual(claims.iss, env.TRADING_TOKEN_ISSUER || "myearning-ai")) return null;
     if (!constantTimeStringEqual(claims.aud, env.TRADING_TOKEN_AUDIENCE || "xau-trading")) return null;
     if (typeof claims.sub !== "string" || claims.sub.length < 1 || claims.sub.length > 128) return null;
-    const issuedAt = Number(claims.iat); const expiresAt = Number(claims.exp);
-    if (!Number.isInteger(issuedAt) || !Number.isInteger(expiresAt)) return null;
+    if (typeof claims.iat !== "number" || typeof claims.exp !== "number") return null;
+    const issuedAt = claims.iat; const expiresAt = claims.exp;
+    if (!Number.isSafeInteger(issuedAt) || !Number.isSafeInteger(expiresAt)) return null;
     if (issuedAt > nowSeconds + CLOCK_SKEW_SECONDS) return null;
     if (expiresAt <= nowSeconds || expiresAt <= issuedAt) return null;
     if (expiresAt - issuedAt > MAX_TOKEN_LIFETIME_SECONDS) return null;
