@@ -83,6 +83,31 @@ test("raw identity assertion is not accepted as a reusable session",async()=>{
  const response=await handleTradingRequest(new Request("https://trading.test/v1/me",{headers:{authorization:"Bearer "+await tokenFor()}}),env);
  assert.equal(response.status,401);
 });
+test("identity exchange creates an opaque 15-minute session in the same D1 batch as jti consumption",async()=>{
+ const db=mockDb({batchResults:[{success:true,meta:{changes:1}},{success:true,meta:{changes:1}}]});
+ const identityToken=await tokenFor({jti:"exchange-jti-unique-0001"});
+ const response=await handleTradingRequest(new Request("https://trading.test/v1/session/exchange",{
+  method:"POST",headers:{authorization:"Bearer "+identityToken}
+ }),{...env,TRADING_DB:db});
+ assert.equal(response.status,200);
+ const body=await response.json();
+ assert.match(body.accessToken,/^[a-f0-9]{64}$/);
+ assert.notEqual(body.accessToken,identityToken);
+ assert.equal(body.tokenType,"Bearer");
+ assert.equal(Date.parse(body.expiresAt)-Date.now() > 14*60*1000,true);
+ assert.equal(Date.parse(body.expiresAt)-Date.now() <= 15*60*1000,true);
+ assert.equal(db.calls.filter(call=>call.kind==="batch").length,1);
+ assert.equal(db.calls.find(call=>call.kind==="batch").statementCount,2);
+});
+test("identity exchange fails closed when atomic jti/session batch fails",async()=>{
+ const db=mockDb({batchError:true});
+ const identityToken=await tokenFor({jti:"exchange-jti-failure-0001"});
+ const response=await handleTradingRequest(new Request("https://trading.test/v1/session/exchange",{
+  method:"POST",headers:{authorization:"Bearer "+identityToken}
+ }),{...env,TRADING_DB:db});
+ assert.equal(response.status,401);
+ assert.deepEqual(await response.json(),{error:"IDENTITY_TOKEN_ALREADY_USED_OR_INVALID"});
+});
 test("opaque session resolves its owner identity",async()=>{
  const response=await handleTradingRequest(new Request("https://trading.test/v1/me",{headers:{authorization:"Bearer "+sessionToken}}),{...env,TRADING_DB:mockDb()});
  assert.equal(response.status,200);
