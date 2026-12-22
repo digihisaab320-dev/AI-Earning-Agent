@@ -2,7 +2,7 @@ import pathlib, sqlite3
 schema=pathlib.Path(__file__).resolve().parents[1]/"schema.sql"
 db=sqlite3.connect(":memory:")
 db.executescript(schema.read_text(encoding="utf-8"))
-expected={"trading_accounts","trading_risk_profiles","trading_ea_devices","trading_account_snapshots","trading_commands","trading_positions","trading_trade_history","trading_audit_log","trading_rate_limits"}
+expected={"trading_accounts","trading_risk_profiles","trading_ea_devices","trading_account_snapshots","trading_daily_risk_state","trading_commands","trading_positions","trading_trade_history","trading_audit_log","trading_rate_limits"}
 found={r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
 assert expected<=found, f"Missing tables: {expected-found}"
 columns={r[1] for r in db.execute("PRAGMA table_info(trading_accounts)")}
@@ -50,3 +50,20 @@ db.execute("""INSERT INTO trading_account_snapshots(id,account_id,balance,equity
  margin=excluded.margin,free_margin=excluded.free_margin,currency=excluded.currency,observed_at=excluded.observed_at""")
 assert db.execute("SELECT COUNT(*) FROM trading_account_snapshots WHERE account_id='a1'").fetchone()==(1,)
 assert db.execute("SELECT balance FROM trading_account_snapshots WHERE account_id='a1'").fetchone()==(510.0,)
+
+# Daily drawdown is derived from server-recorded equity; max loss stays latched until the UTC day changes.
+db.execute("""INSERT INTO trading_daily_risk_state(account_id,trading_day_utc,starting_equity,current_equity,max_daily_loss_percent,observed_at)
+ VALUES('a1','2026-12-22',500,500,0,'2026-12-22T00:00:00Z')""")
+def update_daily_equity(day,equity,observed):
+ db.execute("""INSERT INTO trading_daily_risk_state(account_id,trading_day_utc,starting_equity,current_equity,max_daily_loss_percent,observed_at)
+ VALUES('a1',?, ?, ?, 0, ?)
+ ON CONFLICT(account_id,trading_day_utc) DO UPDATE SET current_equity=excluded.current_equity,
+ max_daily_loss_percent=MAX(trading_daily_risk_state.max_daily_loss_percent,
+ MAX(0,(trading_daily_risk_state.starting_equity-excluded.current_equity)*100.0/trading_daily_risk_state.starting_equity)),
+ observed_at=excluded.observed_at""",(day,equity,equity,observed))
+update_daily_equity('2026-12-22',480,'2026-12-22T01:00:00Z')
+assert db.execute("SELECT max_daily_loss_percent FROM trading_daily_risk_state WHERE account_id='a1' AND trading_day_utc='2026-12-22'").fetchone()[0]==4
+update_daily_equity('2026-12-22',510,'2026-12-22T02:00:00Z')
+assert db.execute("SELECT max_daily_loss_percent FROM trading_daily_risk_state WHERE account_id='a1' AND trading_day_utc='2026-12-22'").fetchone()[0]==4
+update_daily_equity('2026-12-23',490,'2026-12-23T00:00:00Z')
+assert db.execute("SELECT starting_equity,max_daily_loss_percent FROM trading_daily_risk_state WHERE account_id='a1' AND trading_day_utc='2026-12-23'").fetchone()==(490.0,0.0)
