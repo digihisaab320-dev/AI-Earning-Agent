@@ -436,3 +436,14 @@ test("risk profile endpoint rejects unauthenticated access",async()=>{
  const response=await handleTradingRequest(new Request("https://trading.test/v1/accounts/acct-1/risk-profile"),{...env,TRADING_DB:mockDb()});
  assert.equal(response.status,401);
 });
+
+test("account creation enforces a UTF-8 byte limit before database writes",async()=>{
+ const db=mockDb();
+ const response=await handleTradingRequest(new Request("https://trading.test/v1/accounts",{
+  method:"POST",headers:{authorization:"Bearer "+sessionToken,"content-type":"application/json","idempotency-key":"request-key-oversized"},
+  body:JSON.stringify({displayLabel:"Safe label",padding:"x".repeat(3000)})
+ }),{...env,TRADING_DB:db});
+ assert.equal(response.status,400);
+ assert.equal((await response.json()).error,"INVALID_JSON");
+ assert.equal(db.calls.some(call=>call.kind==="batch" || call.kind==="run" || call.kind==="all"),false);
+});
