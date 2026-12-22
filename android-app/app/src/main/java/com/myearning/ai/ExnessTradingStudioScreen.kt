@@ -335,7 +335,12 @@ fun ExnessTradingStudioScreen(back: () -> Unit, agentApi: AgentApiClient, agentC
                                 if (risk == null || daily == null || max == null) { message = "Valid numeric risk settings enter karo."; return@Button }
                                 runTask { api ->
                                     api.saveRisk(selectedId, risk, daily, max)
-                                    postForCurrentOwner { loading = false; message = "Risk profile saved. Trading execution is still disabled." }
+                                    val updatedDailyRisk = api.dailyRisk(selectedId)
+                                    postForCurrentOwner {
+                                        dailyRiskSnapshot = updatedDailyRisk
+                                        loading = false
+                                        message = "Risk profile saved. Trading execution is still disabled."
+                                    }
                                 }
                             }, enabled = !loading) { Text("Save risk profile") }
                             Text("Risk settings abhi configuration only hain. Ye EA ko live orders place karne ki permission nahi deti.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
