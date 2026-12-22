@@ -553,6 +553,9 @@ test("risk profile update is owner-scoped, bounded and always keeps execution di
   body:JSON.stringify({riskPercent:100,dailyLossLimitPercent:0.01,maxOpenPositions:1})
  }),{...env,TRADING_DB:db});
  assert.equal(boundaryResponse.status,200);
+ const boundaryUpdate=calls.filter(call=>call.kind==="run").at(-1);
+ assert.equal(boundaryUpdate.args[0],100);
+ assert.equal(boundaryUpdate.args[1],0.01);
 });
 test("risk profile update rejects unsafe values without touching the database",async()=>{
  let touched=false;
