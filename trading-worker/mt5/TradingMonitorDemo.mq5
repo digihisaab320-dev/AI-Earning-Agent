@@ -293,7 +293,8 @@ int OnInit()
    // Each MT5 process start must claim a fresh, one-time pairing code.
    if(!PairTerminal()) return INIT_FAILED;
    g_timer_seconds = InpHeartbeatSeconds;
-   if(g_timer_seconds < 30) g_timer_seconds = 30;
+   // The server enforces a 30-second minimum; use a 5-second margin for network and scheduling jitter.
+   if(g_timer_seconds < 35) g_timer_seconds = 35;
    EventSetTimer(g_timer_seconds);
    g_ready = true;
    Print("Demo-only Trading monitor started. It cannot place, modify, or close trades.");
