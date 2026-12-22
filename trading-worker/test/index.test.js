@@ -520,7 +520,13 @@ test("daily risk endpoint fails closed before a positive day-start equity baseli
  assert.equal(response.status,200);
  const body=await response.json();
  assert.equal(body.dailyRisk.decision,"NO_TRADE");
- assert.equal(body.dailyRisk.reason,"INVALID_DAILY_LOSS");
+ assert.equal(body.dailyRisk.reason,"DAILY_RISK_BASELINE_UNAVAILABLE");
+});
+test("daily risk endpoint fails closed when the last signed heartbeat is stale",async()=>{
+ const db={prepare(sql){return {bind(){return {first:async()=>sql.includes("trading_sessions")?{owner_user_id:"user-account-1"}:{daily_loss_limit_percent:2,trading_day_utc:"2026-12-23",starting_equity:500,current_equity:500,max_daily_loss_percent:0,observed_at:new Date(Date.now()-120000).toISOString()}};}}}};
+ const response=await handleTradingRequest(new Request("https://trading.test/v1/accounts/acct-1/daily-risk",{headers:{authorization:"Bearer "+sessionToken}}),{...env,TRADING_DB:db});
+ assert.equal(response.status,200);
+ assert.equal((await response.json()).dailyRisk.reason,"DAILY_RISK_DATA_STALE");
 });
 test("risk profile update is owner-scoped, bounded and always keeps execution disabled",async()=>{
  const calls=[];
