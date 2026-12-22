@@ -116,6 +116,7 @@ private class ExnessTradingApi(private val store: TradingSessionStore) {
     fun pair(accountId: String, label: String) =
         request("/v1/accounts/$accountId/device-pairings", "POST", JSONObject().put("label", label))
     fun devices(accountId: String) = request("/v1/accounts/$accountId/devices", "GET").optJSONArray("devices") ?: JSONArray()
+    fun revokeDevice(accountId: String, deviceId: String) = request("/v1/accounts/$accountId/devices/$deviceId/revoke", "POST")
     fun snapshot(accountId: String) = request("/v1/accounts/$accountId/snapshot", "GET").optJSONObject("snapshot")
 }
 
@@ -308,7 +309,21 @@ fun ExnessTradingStudioScreen(back: () -> Unit, agentApi: AgentApiClient, agentC
                             if (pairingCode.isNotBlank()) Text("Pairing code: $pairingCode", style = MaterialTheme.typography.titleLarge)
                             Text("Code 5 minutes mein expire hoga. MT5 demo monitor mein hi use karein.", style = MaterialTheme.typography.bodySmall)
                             devices.forEach { device ->
+                                val deviceId = device.optString("id")
                                 Text(device.optString("device_label") + " • " + device.optString("status") + " • " + device.optString("last_heartbeat_at", "No heartbeat"), style = MaterialTheme.typography.bodySmall)
+                                if (device.optString("status") != "revoked") {
+                                    OutlinedButton(onClick = {
+                                        runTask { api ->
+                                            api.revokeDevice(selectedId, deviceId)
+                                            val refreshed = api.devices(selectedId)
+                                            main.post {
+                                                devices = (0 until refreshed.length()).mapNotNull { refreshed.optJSONObject(it) }
+                                                loading = false
+                                                message = "MT5 device revoked. Its heartbeat token is now invalid."
+                                            }
+                                        }
+                                    }, enabled = !loading) { Text("Revoke this MT5 device") }
+                                }
                             }
                         }
                     }
