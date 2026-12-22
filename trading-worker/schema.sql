@@ -19,13 +19,15 @@ CREATE TABLE IF NOT EXISTS trading_ea_devices (
  id TEXT PRIMARY KEY, account_id TEXT NOT NULL REFERENCES trading_accounts(id) ON DELETE CASCADE,
  device_label TEXT NOT NULL DEFAULT 'MT5 terminal',
  signing_secret_ciphertext TEXT, signing_secret_iv TEXT,
- device_fingerprint_hash TEXT UNIQUE, public_key TEXT,
+ device_fingerprint_hash TEXT, public_key TEXT,
  pairing_code_hash TEXT UNIQUE, pairing_expires_at TEXT, token_hash TEXT UNIQUE,
  last_sequence INTEGER NOT NULL DEFAULT 0 CHECK (last_sequence>=0),
  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','active','revoked')),
  last_heartbeat_at TEXT, created_at TEXT NOT NULL, revoked_at TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_trading_ea_devices_account ON trading_ea_devices(account_id,status);
+-- A terminal may be paired again after its prior device is revoked.
+CREATE UNIQUE INDEX IF NOT EXISTS idx_trading_ea_active_fingerprint ON trading_ea_devices(device_fingerprint_hash) WHERE status = 'active' AND device_fingerprint_hash IS NOT NULL;
 CREATE TABLE IF NOT EXISTS trading_account_snapshots (
  id TEXT PRIMARY KEY, account_id TEXT NOT NULL REFERENCES trading_accounts(id) ON DELETE CASCADE,
  balance REAL NOT NULL, equity REAL NOT NULL, margin REAL NOT NULL, free_margin REAL NOT NULL,
