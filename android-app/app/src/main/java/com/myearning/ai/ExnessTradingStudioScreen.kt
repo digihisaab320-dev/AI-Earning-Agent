@@ -302,8 +302,8 @@ fun ExnessTradingStudioScreen(back: () -> Unit, agentApi: AgentApiClient, agentC
                     Card {
                         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("Risk profile • Saved per account", fontWeight = FontWeight.Bold)
-                            OutlinedTextField(riskPercent, { riskPercent = it }, label = { Text("Risk per trade (%) • max 2") }, singleLine = true)
-                            OutlinedTextField(dailyLimit, { dailyLimit = it }, label = { Text("Daily loss limit (%) • max 5") }, singleLine = true)
+                            OutlinedTextField(riskPercent, { riskPercent = it }, label = { Text("Risk per trade (%) • 0.01–100") }, singleLine = true)
+                            OutlinedTextField(dailyLimit, { dailyLimit = it }, label = { Text("Daily loss limit (%) • 0.01–100") }, singleLine = true)
                             OutlinedTextField(maxPositions, { maxPositions = it }, label = { Text("Maximum open positions • 1–3") }, singleLine = true)
                             Button(onClick = {
                                 val risk = riskPercent.toDoubleOrNull(); val daily = dailyLimit.toDoubleOrNull(); val max = maxPositions.toIntOrNull()
