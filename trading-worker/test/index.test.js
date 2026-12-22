@@ -243,6 +243,22 @@ test("heartbeat enforces its byte limit for multibyte UTF-8",async()=>{
  assert.equal(response.status,413);
  assert.equal((await response.json()).error,"REQUEST_TOO_LARGE");
 });
+test("device pairing fails safely before rate limiting when encryption key is missing or malformed",async()=>{
+ const db=mockDb();
+ for (const key of [undefined,"not-a-32-byte-hex-key"]) {
+  const configured={...env,TRADING_DB:db};
+  if (key === undefined) delete configured.TRADING_DEVICE_ENCRYPTION_KEY;
+  else configured.TRADING_DEVICE_ENCRYPTION_KEY=key;
+  const response=await handleTradingRequest(new Request("https://trading.test/v1/device/pair",{
+   method:"POST",headers:{"content-type":"application/json"},
+   body:JSON.stringify({pairingCode:"a".repeat(32),fingerprint:"b".repeat(64)})
+  }),configured);
+  assert.equal(response.status,503);
+  assert.equal((await response.json()).error,"DEVICE_ENCRYPTION_NOT_CONFIGURED");
+ }
+ assert.equal(db.calls.length,0);
+});
+
 test("device pairing claim is one-time and returns a device token",async()=>{
  const db=mockDb({device:{id:"device-1",account_id:"acct-1"}});
  const response=await handleTradingRequest(new Request("https://trading.test/v1/device/pair",{
