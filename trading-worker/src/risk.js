@@ -20,7 +20,7 @@ export function calculatePositionSize(input = {}) {
   const {
     equity, riskPercent, entryPrice, stopLossPrice, side, tickSize, tickValuePerLot,
     minVolume, volumeStep, maxVolume, existingOpenRiskMoney,
-    maxAggregateRiskPercent = riskPercent, currentSpreadTicks, maxSpreadTicks
+    maxAggregateRiskPercent = Math.min(riskPercent || 0, 5), currentSpreadTicks, maxSpreadTicks
   } = input;
 
   const positiveFields = { equity, riskPercent, entryPrice, stopLossPrice, tickSize, tickValuePerLot, minVolume, volumeStep, maxVolume };
