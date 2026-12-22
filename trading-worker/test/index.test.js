@@ -15,14 +15,22 @@ async function tokenFor(overrides = {}, signingSecret = secret) {
 }
 function mockDb({ existing = null, account = null, rows = [] } = {}) {
  const calls = [];
+ let insertedAccountId = null;
  return {
   calls,
   prepare(sql) {
    return { bind(...args) {
     return {
      all: async () => { calls.push({kind:"all",sql,args}); return {results:rows}; },
-     first: async () => { calls.push({kind:"first",sql,args}); return calls.filter(c=>c.kind==="first").length === 1 ? existing : account; },
-     run: async () => { calls.push({kind:"run",sql,args}); return {success:true}; }
+     first: async () => {
+      calls.push({kind:"first",sql,args});
+      return calls.filter(c=>c.kind==="first").length === 1 ? existing : (account ? {...account,id:insertedAccountId || account.id} : null);
+     },
+     run: async () => {
+      calls.push({kind:"run",sql,args});
+      if (sql.includes("INSERT OR IGNORE INTO trading_accounts")) insertedAccountId=args[0];
+      return {success:true};
+     }
     };
    }};
   }
