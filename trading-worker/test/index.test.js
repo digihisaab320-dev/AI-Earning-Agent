@@ -309,6 +309,20 @@ test("heartbeat rejects missing, stale and invalid device signatures before chan
  assert.equal(db.calls.some(call=>call.sql.includes("SET last_sequence")),false);
 });
 
+test("latest account snapshot is owner-scoped and never enables execution",async()=>{
+ const calls=[];
+ const snapshot={balance:500,equity:501.25,margin:12.5,free_margin:488.75,currency:"USC",observed_at:"2026-12-22T00:00:00.000Z"};
+ const db={prepare(sql){return {bind(...args){return {first:async()=>{calls.push({sql,args});return snapshot;}};}};}};
+ const response=await handleTradingRequest(new Request("https://trading.test/v1/accounts/acct-1/snapshot",{headers:{authorization:"Bearer "+sessionToken}}),{...env,TRADING_DB:db});
+ assert.equal(response.status,200);
+ assert.deepEqual(await response.json(),{snapshot,tradingExecutionEnabled:false});
+ assert.deepEqual(calls[0].args,["acct-1","user-account-1"]);
+ assert.match(calls[0].sql,/a\.owner_user_id = \?/);
+});
+test("latest account snapshot rejects unauthenticated requests",async()=>{
+ const response=await handleTradingRequest(new Request("https://trading.test/v1/accounts/acct-1/snapshot"),{...env,TRADING_DB:mockDb()});
+ assert.equal(response.status,401);
+});
 test("risk profile update is owner-scoped, bounded and always keeps execution disabled",async()=>{
  const calls=[];
  const db={prepare(sql){return {bind(...args){return {
