@@ -2,7 +2,7 @@ import pathlib, sqlite3
 schema=pathlib.Path(__file__).resolve().parents[1]/"schema.sql"
 db=sqlite3.connect(":memory:")
 db.executescript(schema.read_text(encoding="utf-8"))
-expected={"trading_accounts","trading_risk_profiles","trading_ea_devices","trading_account_snapshots","trading_commands","trading_positions","trading_trade_history","trading_audit_log"}
+expected={"trading_accounts","trading_risk_profiles","trading_ea_devices","trading_account_snapshots","trading_commands","trading_positions","trading_trade_history","trading_audit_log","trading_rate_limits"}
 found={r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
 assert expected<=found, f"Missing tables: {expected-found}"
 columns={r[1] for r in db.execute("PRAGMA table_info(trading_accounts)")}
