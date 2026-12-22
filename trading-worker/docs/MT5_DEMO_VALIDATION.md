@@ -1,0 +1,59 @@
+# MT5 DEMO validation checklist
+
+This checklist is for a future controlled test only. It does not authorize deployment or live trading. Use a disposable Exness MT5 **DEMO** account and a non-production Trading Worker/D1 environment. Never enter broker credentials into ChatGPT, Android, or the Worker.
+
+## A. MetaEditor source validation
+
+- [ ] Open `trading-worker/mt5/TradingMonitorDemo.mq5` in MetaEditor.
+- [ ] Confirm the configured Worker URL exactly matches the pinned trusted URL in the source.
+- [ ] Compile with the current MT5 MetaEditor build.
+- [ ] Record compiler build, compile date, error count, and warning count.
+- [ ] Require zero compiler errors. Investigate every warning; do not waive warnings involving cryptography, arrays, HTTP, string encoding, or trade APIs.
+- [ ] Run the EA's built-in HMAC known-answer self-test; require PASS.
+- [ ] Inspect compiled source/API usage: monitoring and signed heartbeat only. There must be no `OrderSend`, `CTrade`, `MqlTradeRequest`, `PositionOpen`, close/modify order calls, or order-command polling.
+
+## B. DEMO terminal setup
+
+- [ ] Sign in to a dedicated Exness DEMO account in MT5 desktop.
+- [ ] Confirm account mode is DEMO in the terminal before attaching the EA.
+- [ ] Open the broker's actual gold symbol chart. Do not assume the suffix; verify the terminal symbol starts with `XAUUSD`.
+- [ ] In MT5 Expert Advisors settings, allow WebRequest only to the exact trusted HTTPS Worker host.
+- [ ] Do not enable broad URL wildcards or unrelated hosts.
+- [ ] Attach the EA to the XAUUSD chart and confirm initialization succeeds.
+- [ ] Attach the EA to a non-XAUUSD chart in a separate test; initialization must fail closed.
+
+## C. Pairing and heartbeat
+
+- [ ] Create an account in the Android Exness Trading Studio using the correct MyEarning user account.
+- [ ] Generate a one-time pairing code. Confirm the displayed expiry is approximately five minutes.
+- [ ] Pair the DEMO terminal once. Confirm the code is rejected on a second attempt.
+- [ ] Confirm device token and signing secret are not printed in MT5 Experts/Journal logs or saved to plaintext files/terminal global variables.
+- [ ] Confirm a signed heartbeat is accepted and Android shows the expected DEMO balance, equity, margin, free margin, currency, and fresh timestamp.
+- [ ] Confirm a stale timestamp is rejected.
+- [ ] Confirm a replayed or non-increasing sequence is rejected.
+- [ ] Confirm a heartbeat sent less than the server minimum interval is rejected.
+- [ ] Confirm a modified payload with the old signature is rejected.
+- [ ] Confirm a missing/malformed device encryption key causes a safe server error and never accepts pairing.
+- [ ] Revoke the device from Android. Confirm the next heartbeat is rejected.
+- [ ] Restart MT5. Confirm the EA requires a fresh one-time pairing because device credentials are memory-only.
+
+## D. Account and privacy isolation
+
+- [ ] Sign in as each of the three separate MyEarning users, one at a time.
+- [ ] Verify each user sees only their own account, risk profile, devices, and snapshot.
+- [ ] Verify changing accounts clears the previous account's displayed snapshot and devices.
+- [ ] Verify signing out and switching MyEarning user accounts clears the locally stored Trading session.
+- [ ] Attempt to request another user's account ID from the API; require a not-found/unauthorized response with no private data.
+
+## E. Hard stop criteria
+
+Stop the test immediately if any of the following occurs:
+- Any real-account heartbeat is accepted.
+- Any non-XAUUSD chart initializes successfully.
+- Any order/trade action is exposed or sent.
+- Any secret appears in logs, plaintext files, app backup, or an untrusted endpoint request.
+- Any user can view another user's account data.
+- A replayed heartbeat or reused pairing code is accepted.
+- Existing MyEarning studios, login, saved settings, or publishing behavior regress.
+
+Do not move to live-account support after this checklist. Demo validation only proves the monitoring path; it does not validate profitability, execution quality, or live trading safety.
