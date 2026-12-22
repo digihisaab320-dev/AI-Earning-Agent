@@ -189,7 +189,7 @@ async function claimDevicePairing(request, env) {
   // Cloudflare supplies the visitor IP in this header. Do not fall back to a
   // shared bucket: that would let one client throttle every pairing attempt.
   const clientIp = (request.headers.get("CF-Connecting-IP") || "").trim();
-  if (!clientIp || clientIp.length > 64 || /[\\s,]/.test(clientIp)) {
+  if (!clientIp || clientIp.length > 64 || /[\s,]/.test(clientIp)) {
     return json({ error: "CLIENT_IP_UNAVAILABLE" }, 503);
   }
   if (!await consumeRateLimit(env, "device-pair-claim", clientIp, 20, 600)) {
