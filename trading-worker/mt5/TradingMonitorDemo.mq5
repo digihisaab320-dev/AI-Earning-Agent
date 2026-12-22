@@ -123,7 +123,7 @@ bool HmacSelfTest()
    string vector_body = "{\\"sequence\\":7,\\"accountMode\\":\\"demo\\",\\"symbol\\":\\"XAUUSDc\\",\\"currency\\":\\"USC\\",\\"balance\\":500.00,\\"equity\\":501.25,\\"margin\\":12.50,\\"freeMargin\\":488.75}";
    uchar body_bytes[], body_hash[];
    if(!Utf8Bytes(vector_body, body_bytes) || !Sha256(body_bytes, body_hash)) return false;
-   string canonical = "POST\\n" + HEARTBEAT_PATH + "1797960000\\n7\\n" + BytesToHex(body_hash);
+   string canonical = "POST\\n" + HEARTBEAT_PATH + "\\n1797960000\\n7\\n" + BytesToHex(body_hash);
    string vector_expected = "dab34b9374698c4315413462f20a822f00e1c082e0cd46faa0e4223dfa4b0c12";
    return (HmacSha256(vector_key, canonical, actual) && actual == vector_expected);
 }
