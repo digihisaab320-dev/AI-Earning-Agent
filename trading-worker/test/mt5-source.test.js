@@ -17,8 +17,8 @@ test("MT5 monitor is demo-only and contains no trade execution APIs", () => {
 });
 
 test("MT5 monitor accepts only the exact staging or production Worker host", () => {
-  assert.match(ea, /TRUSTED_STAGING_WORKER_BASE_URL = "https:\/\/myearning-trading-staging\.digitalhisaab-app\.workers\.dev"/);
-  assert.match(ea, /TRUSTED_PRODUCTION_WORKER_BASE_URL = "https:\/\/myearning-trading-backend\.digitalhisaab-app\.workers\.dev"/);
+  assert.match(ea, /#define\s+TRUSTED_STAGING_WORKER_BASE_URL "https:\/\/myearning-trading-staging\.digitalhisaab-app\.workers\.dev"/);
+  assert.match(ea, /#define\s+TRUSTED_PRODUCTION_WORKER_BASE_URL "https:\/\/myearning-trading-backend\.digitalhisaab-app\.workers\.dev"/);
   assert.match(ea, /input string InpTradingWorkerUrl = "https:\/\/myearning-trading-staging\.digitalhisaab-app\.workers\.dev"/);
   assert.match(ea, /bool IsTrustedWorkerUrl\(const string url\)/);
   assert.match(ea, /url == TRUSTED_STAGING_WORKER_BASE_URL \|\| url == TRUSTED_PRODUCTION_WORKER_BASE_URL/);
