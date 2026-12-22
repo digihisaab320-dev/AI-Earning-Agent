@@ -160,7 +160,7 @@ async function deviceHeartbeat(request, env) {
       !boundedText(body.symbol, /^[A-Za-z0-9._-]+$/, 32) ||
       !boundedText(body.currency, /^[A-Za-z]{3,8}$/, 8)) return json({ error: "HEARTBEAT_DATA_INVALID" }, 400);
   const amounts = ["balance", "equity", "margin", "freeMargin"];
-  if (amounts.some(key => typeof body[key] !== "number" || !Number.isFinite(body[key]) || body[key] < 0 || body[key] > 1e12)) {
+  if (amounts.some(key => typeof body[key] !== "number" || !Number.isFinite(body[key]) || Math.abs(body[key]) > 1e12) || body.margin < 0) {
     return json({ error: "ACCOUNT_SNAPSHOT_INVALID" }, 400);
   }
   if (body.margin > body.equity + 1e-8) return json({ error: "ACCOUNT_SNAPSHOT_INCONSISTENT" }, 400);
@@ -172,7 +172,7 @@ async function deviceHeartbeat(request, env) {
     if (!device) return json({ error: "DEVICE_UNAUTHORIZED" }, 401);
     const update = await env.TRADING_DB.prepare(
       "UPDATE trading_ea_devices SET last_sequence = ?, last_heartbeat_at = ? WHERE id = ? AND token_hash = ? AND status = 'active' AND last_sequence < ? AND (last_heartbeat_at IS NULL OR last_heartbeat_at < ?)"
-    ).bind(body.sequence, now, device.id, tokenHash, body.sequence, new Date(Date.now() - 5000).toISOString()).run();
+    ).bind(body.sequence, now, device.id, tokenHash, body.sequence, new Date(Date.now() - 30000).toISOString()).run();
     if (update?.meta?.changes !== 1) return json({ error: "HEARTBEAT_REPLAY_OR_TOO_FREQUENT" }, 409);
     await env.TRADING_DB.prepare(
       "INSERT INTO trading_account_snapshots (id, account_id, balance, equity, margin, free_margin, currency, observed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
@@ -182,6 +182,17 @@ async function deviceHeartbeat(request, env) {
     ).bind(body.symbol, body.accountMode, body.accountMode, now, device.account_id, device.owner_user_id).run();
     return json({ accepted: true, deviceId: device.id, observedAt: now, tradingExecutionEnabled: false });
   } catch { return json({ error: "HEARTBEAT_PROCESSING_FAILED" }, 503); }
+}
+
+async function revokeDevice(request, env, accountId, deviceId, identity) {
+  const now = new Date().toISOString();
+  try {
+    const result = await env.TRADING_DB.prepare(
+      "UPDATE trading_ea_devices SET status = 'revoked', token_hash = NULL, pairing_code_hash = NULL, pairing_expires_at = NULL, revoked_at = ? WHERE id = ? AND account_id IN (SELECT id FROM trading_accounts WHERE id = ? AND owner_user_id = ?) AND status IN ('pending','active')"
+    ).bind(now, deviceId, accountId, identity.userId).run();
+    if (result?.meta?.changes !== 1) return json({ error: "DEVICE_NOT_FOUND" }, 404);
+    return json({ revoked: true, deviceId });
+  } catch { return json({ error: "DEVICE_REVOKE_FAILED" }, 503); }
 }
 function validRequestKey(value) { return typeof value === "string" && /^[A-Za-z0-9_-]{16,100}$/.test(value); }
 export async function handleTradingRequest(request, env) {
