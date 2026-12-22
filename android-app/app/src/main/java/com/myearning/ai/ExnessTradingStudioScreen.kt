@@ -1,0 +1,299 @@
+package com.myearning.ai
+
+import android.content.Context
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import android.os.Handler
+import android.os.Looper
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+import java.util.UUID
+import java.util.concurrent.Executors
+
+private class TradingSessionStore(context: Context) {
+    private val prefs = context.getSharedPreferences("exness_trading_session_v1", Context.MODE_PRIVATE)
+    private val alias = "myearning_exness_trading_session_v1"
+
+    fun workerUrl(): String = prefs.getString("worker_url", "") ?: ""
+    fun setWorkerUrl(value: String) {
+        val url = value.trim().trimEnd('/')
+        require(url.startsWith("https://") && URL(url).host.isNotBlank()) { "Trading Worker URL must use HTTPS." }
+        prefs.edit().putString("worker_url", url).apply()
+    }
+    fun saveSession(token: String, expiresAt: String) {
+        require(token.length >= 32) { "Trading session token is invalid." }
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, secretKey())
+        val combined = cipher.iv + cipher.doFinal(token.toByteArray(Charsets.UTF_8))
+        prefs.edit().putString("token_enc", Base64.encodeToString(combined, Base64.NO_WRAP))
+            .putString("expires_at", expiresAt).apply()
+    }
+    fun sessionToken(): String {
+        val expiry = prefs.getString("expires_at", "") ?: ""
+        val expires = try { java.time.Instant.parse(expiry).toEpochMilli() } catch (_: Exception) { 0L }
+        check(expires > System.currentTimeMillis() + 30_000L) { "TRADING_SESSION_EXPIRED" }
+        val encoded = prefs.getString("token_enc", null) ?: error("TRADING_SESSION_REQUIRED")
+        val bytes = Base64.decode(encoded, Base64.NO_WRAP)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, secretKey(), GCMParameterSpec(128, bytes.copyOfRange(0, 12)))
+        return String(cipher.doFinal(bytes.copyOfRange(12, bytes.size)), Charsets.UTF_8)
+    }
+    fun clear() { prefs.edit().remove("token_enc").remove("expires_at").apply() }
+    private fun secretKey(): SecretKey {
+        val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        (store.getKey(alias, null) as? SecretKey)?.let { return it }
+        val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+        generator.init(KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+            .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+            .setRandomizedEncryptionRequired(true).build())
+        return generator.generateKey()
+    }
+}
+
+private class ExnessTradingApi(private val store: TradingSessionStore) {
+    private fun request(path: String, method: String, body: JSONObject? = null, headers: Map<String, String> = emptyMap()): JSONObject {
+        val base = store.workerUrl()
+        require(base.startsWith("https://")) { "Set the separate Trading Worker HTTPS URL first." }
+        val connection = (URL(base + path).openConnection() as HttpURLConnection).apply {
+            requestMethod = method
+            connectTimeout = 15000
+            readTimeout = 20000
+            setRequestProperty("Accept", "application/json")
+            setRequestProperty("Authorization", "Bearer ${store.sessionToken()}")
+            headers.forEach { (key, value) -> setRequestProperty(key, value) }
+            if (body != null) { doOutput = true; setRequestProperty("Content-Type", "application/json") }
+        }
+        try {
+            if (body != null) connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+            val code = connection.responseCode
+            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+            val raw = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            val result = try { JSONObject(raw) } catch (_: Exception) { JSONObject() }
+            if (code !in 200..299) error(result.optString("error", "Trading API HTTP $code"))
+            return result
+        } finally { connection.disconnect() }
+    }
+    fun exchange(identityToken: String): JSONObject {
+        val base = store.workerUrl()
+        require(base.startsWith("https://")) { "Set the separate Trading Worker HTTPS URL first." }
+        val connection = (URL(base + "/v1/session/exchange").openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"; connectTimeout = 15000; readTimeout = 20000
+            setRequestProperty("Accept", "application/json")
+            setRequestProperty("Authorization", "Bearer $identityToken")
+        }
+        try {
+            val code = connection.responseCode
+            val raw = (if (code in 200..299) connection.inputStream else connection.errorStream)?.bufferedReader()?.use { it.readText() }.orEmpty()
+            val result = try { JSONObject(raw) } catch (_: Exception) { JSONObject() }
+            if (code !in 200..299) error(result.optString("error", "Trading session exchange failed (HTTP $code)"))
+            return result
+        } finally { connection.disconnect() }
+    }
+    fun accounts() = request("/v1/accounts", "GET").optJSONArray("accounts") ?: JSONArray()
+    fun createAccount(label: String): JSONObject = request("/v1/accounts", "POST", JSONObject().put("displayLabel", label),
+        mapOf("idempotency-key" to UUID.randomUUID().toString().replace("-", ""))).optJSONObject("account") ?: JSONObject()
+    fun risk(accountId: String) = request("/v1/accounts/$accountId/risk-profile", "GET").optJSONObject("riskProfile") ?: JSONObject()
+    fun saveRisk(accountId: String, risk: Double, daily: Double, maxPositions: Int) =
+        request("/v1/accounts/$accountId/risk-profile", "PUT", JSONObject().put("riskPercent", risk)
+            .put("dailyLossLimitPercent", daily).put("maxOpenPositions", maxPositions))
+    fun pair(accountId: String, label: String) =
+        request("/v1/accounts/$accountId/device-pairings", "POST", JSONObject().put("label", label))
+    fun devices(accountId: String) = request("/v1/accounts/$accountId/devices", "GET").optJSONArray("devices") ?: JSONArray()
+}
+
+@Composable
+fun ExnessTradingStudioScreen(back: () -> Unit, agentApi: AgentApiClient, agentConnected: Boolean) {
+    val context = LocalContext.current
+    val store = remember { TradingSessionStore(context) }
+    val executor = remember { Executors.newSingleThreadExecutor() }
+    val main = remember { Handler(Looper.getMainLooper()) }
+    var workerUrl by remember { mutableStateOf(store.workerUrl()) }
+    var connected by remember { mutableStateOf(false) }
+    var loading by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf("Separate Trading Worker is not configured yet.") }
+    var accounts by remember { mutableStateOf(listOf<JSONObject>()) }
+    var selectedId by remember { mutableStateOf("") }
+    var label by remember { mutableStateOf("My Exness Cent") }
+    var riskPercent by remember { mutableStateOf("0.5") }
+    var dailyLimit by remember { mutableStateOf("2") }
+    var maxPositions by remember { mutableStateOf("1") }
+    var pairingCode by remember { mutableStateOf("") }
+    var devices by remember { mutableStateOf(listOf<JSONObject>()) }
+
+    fun runTask(action: (ExnessTradingApi) -> Unit) {
+        if (loading) return
+        loading = true
+        message = "Please wait…"
+        executor.execute {
+            try {
+                val api = ExnessTradingApi(store)
+                action(api)
+            } catch (e: Exception) {
+                main.post { loading = false; message = e.message ?: "Trading request failed." }
+            }
+        }
+    }
+    fun loadAccounts() = runTask { api ->
+        val array = api.accounts()
+        val list = (0 until array.length()).mapNotNull { array.optJSONObject(it) }
+        val chosen = list.firstOrNull { it.optString("id") == selectedId } ?: list.firstOrNull()
+        val risk = chosen?.let { api.risk(it.optString("id")) }
+        val dev = chosen?.let { api.devices(it.optString("id")) } ?: JSONArray()
+        main.post {
+            accounts = list
+            selectedId = chosen?.optString("id").orEmpty()
+            risk?.let {
+                riskPercent = it.optString("riskPercent", "0.5")
+                dailyLimit = it.optString("dailyLossLimitPercent", "2")
+                maxPositions = it.optString("maxOpenPositions", "1")
+            }
+            devices = (0 until dev.length()).mapNotNull { dev.optJSONObject(it) }
+            connected = true; loading = false; message = "Trading account data refreshed. Execution remains disabled."
+        }
+    }
+    fun connectTrading() {
+        if (!agentConnected) { message = "Pehle MyEarning account connect karo."; return }
+        if (loading) return
+        loading = true
+        executor.execute {
+            try {
+                store.setWorkerUrl(workerUrl)
+                val identity = agentApi.tradingIdentityToken().getString("token")
+                val session = ExnessTradingApi(store).exchange(identity)
+                store.saveSession(session.getString("accessToken"), session.getString("expiresAt"))
+                main.post { connected = true; loading = false; message = "Secure Trading session connected."; loadAccounts() }
+            } catch (e: Exception) {
+                main.post { loading = false; connected = false; message = e.message ?: "Trading connection failed." }
+            }
+        }
+    }
+    DisposableEffect(Unit) { onDispose { executor.shutdownNow() } }
+
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item {
+            TextButton(onClick = back) { Text("← Back to studios") }
+            Text("Exness Trading Studio", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+            Text("MT5 account monitoring • Risk profile • Demo pairing", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        item {
+            Card {
+                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Separate Trading backend", fontWeight = FontWeight.Bold)
+                    OutlinedTextField(workerUrl, { workerUrl = it }, label = { Text("Trading Worker HTTPS URL") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    Button(onClick = { connectTrading() }, enabled = !loading && agentConnected, modifier = Modifier.fillMaxWidth()) {
+                        Text(if (loading) "Connecting…" else "Connect securely")
+                    }
+                    Text(message, style = MaterialTheme.typography.bodySmall)
+                    Text("Broker password app ya backend mein nahi rakha jata. MT5 terminal mein hi rahega.", style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+        if (connected) {
+            item {
+                Card {
+                    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Your Exness Standard Cent accounts", fontWeight = FontWeight.Bold)
+                        OutlinedTextField(label, { label = it }, label = { Text("New account label") }, modifier = Modifier.fillMaxWidth())
+                        Button(onClick = {
+                            runTask { api ->
+                                val account = api.createAccount(label.trim())
+                                val id = account.optString("id")
+                                val arr = api.accounts()
+                                val list = (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }
+                                main.post { accounts = list; selectedId = id; loading = false; message = "Private account created." }
+                            }
+                        }, enabled = !loading && label.isNotBlank()) { Text("Add my Exness account") }
+                        if (accounts.isEmpty()) Text("No Exness account added yet.")
+                    }
+                }
+            }
+            items(accounts, key = { it.optString("id") }) { account ->
+                val id = account.optString("id")
+                Card {
+                    Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Text(account.optString("display_label", "Exness Cent"), fontWeight = FontWeight.Bold)
+                        Text("Status: " + account.optString("status") + " • Symbol: " + account.optString("trading_symbol", "Waiting for MT5 terminal"))
+                        Text("Broker: Exness • Standard Cent")
+                        OutlinedButton(onClick = {
+                            selectedId = id
+                            runTask { api ->
+                                val risk = api.risk(id); val dev = api.devices(id)
+                                main.post {
+                                    selectedId = id; riskPercent = risk.optString("riskPercent", "0.5")
+                                    dailyLimit = risk.optString("dailyLossLimitPercent", "2")
+                                    maxPositions = risk.optString("maxOpenPositions", "1")
+                                    devices = (0 until dev.length()).mapNotNull { dev.optJSONObject(it) }
+                                    loading = false; message = "Selected account loaded."
+                                }
+                            }
+                        }, enabled = !loading) { Text(if (selectedId == id) "Selected account" else "Select account") }
+                    }
+                }
+            }
+            if (selectedId.isNotBlank()) {
+                item {
+                    Card {
+                        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Risk profile • Saved per account", fontWeight = FontWeight.Bold)
+                            OutlinedTextField(riskPercent, { riskPercent = it }, label = { Text("Risk per trade (%) • max 2") }, singleLine = true)
+                            OutlinedTextField(dailyLimit, { dailyLimit = it }, label = { Text("Daily loss limit (%) • max 5") }, singleLine = true)
+                            OutlinedTextField(maxPositions, { maxPositions = it }, label = { Text("Maximum open positions • 1–3") }, singleLine = true)
+                            Button(onClick = {
+                                val risk = riskPercent.toDoubleOrNull(); val daily = dailyLimit.toDoubleOrNull(); val max = maxPositions.toIntOrNull()
+                                if (risk == null || daily == null || max == null) { message = "Valid numeric risk settings enter karo."; return@Button }
+                                runTask { api ->
+                                    api.saveRisk(selectedId, risk, daily, max)
+                                    main.post { loading = false; message = "Risk profile saved. Trading execution is still disabled." }
+                                }
+                            }, enabled = !loading) { Text("Save risk profile") }
+                            Text("Risk settings abhi configuration only hain. Ye EA ko live orders place karne ki permission nahi deti.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+                item {
+                    Card {
+                        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("MT5 device pairing", fontWeight = FontWeight.Bold)
+                            Button(onClick = {
+                                runTask { api ->
+                                    val result = api.pair(selectedId, "Exness MT5 terminal")
+                                    main.post { pairingCode = result.optString("pairingCode"); loading = false; message = "Pairing code created. Expires in 5 minutes." }
+                                }
+                            }, enabled = !loading) { Text("Generate one-time pairing code") }
+                            if (pairingCode.isNotBlank()) Text("Pairing code: $pairingCode", style = MaterialTheme.typography.titleLarge)
+                            Text("Code 5 minutes mein expire hoga. MT5 demo monitor mein hi use karein.", style = MaterialTheme.typography.bodySmall)
+                            devices.forEach { device ->
+                                Text(device.optString("device_label") + " • " + device.optString("status") + " • " + device.optString("last_heartbeat_at", "No heartbeat"), style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
+                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Text("Safety status: MONITORING ONLY", fontWeight = FontWeight.Bold)
+                    Text("No BUY/SELL, no order placement, no auto-trading, no ON/OFF execution switch. Real-account activation and execution remain locked.", color = MaterialTheme.colorScheme.onErrorContainer)
+                }
+            }
+        }
+    }
+}
