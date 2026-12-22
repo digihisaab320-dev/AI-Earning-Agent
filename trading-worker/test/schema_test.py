@@ -17,9 +17,14 @@ try:
  db.execute("INSERT INTO trading_accounts(id,owner_user_id,broker,account_type,request_key,created_at,updated_at) VALUES('a3','u1','exness','standard_cent','request-u1-00000001','now','now')")
  raise AssertionError("Duplicate request key for same owner should be rejected")
 except sqlite3.IntegrityError: pass
+db.execute("UPDATE trading_risk_profiles SET risk_percent=100,daily_loss_limit_percent=100 WHERE account_id='a1'")
 try:
- db.execute("INSERT INTO trading_risk_profiles(account_id,risk_percent,updated_at) VALUES('a1',3,'now')")
- raise AssertionError("Risk percentage above schema cap should be rejected")
+ db.execute("UPDATE trading_risk_profiles SET risk_percent=100.01 WHERE account_id='a1'")
+ raise AssertionError("Risk percentage above 100 should be rejected")
+except sqlite3.IntegrityError: pass
+try:
+ db.execute("UPDATE trading_risk_profiles SET daily_loss_limit_percent=0.009 WHERE account_id='a1'")
+ raise AssertionError("Daily loss limit below 0.01 should be rejected")
 except sqlite3.IntegrityError: pass
 
 # A terminal fingerprint is unique while active, but becomes reusable after revocation.
