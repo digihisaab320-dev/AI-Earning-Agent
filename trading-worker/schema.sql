@@ -79,3 +79,4 @@ CREATE INDEX IF NOT EXISTS idx_trading_ea_pairing_expiry ON trading_ea_devices(p
 CREATE TABLE IF NOT EXISTS trading_rate_limits (
  rate_key TEXT PRIMARY KEY, window_started_at INTEGER NOT NULL, attempts INTEGER NOT NULL CHECK (attempts>=1)
 );
+CREATE INDEX IF NOT EXISTS idx_trading_rate_limits_window ON trading_rate_limits(window_started_at);
