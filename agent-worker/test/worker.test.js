@@ -115,6 +115,34 @@ test("Trading identity endpoint requires an authenticated app session and config
   assert.equal("secret" in body, false);
 });
 
+test("staging Trading identity endpoint requires its independent secret and staging audience", async () => {
+  const request = () => new Request("https://agent.example/v2/trading/staging/identity-token", {
+    method: "POST", headers: { authorization: "Bearer valid-session-token" }
+  });
+  const baseEnv = {
+    DB: { prepare(sql) {
+      assert.ok(sql.includes("user_sessions"));
+      return { bind() { return { first: async () => ({ id: "owner-42", email: "owner@example.com" }) }; } };
+    } },
+    TRADING_IDENTITY_HMAC_SECRET: "production-only-secret-with-more-than-32-bytes",
+    TRADING_TOKEN_ISSUER: "myearning-ai",
+    TRADING_TOKEN_AUDIENCE: "xau-trading"
+  };
+  const missingSecret = await worker.fetch(request(), baseEnv);
+  assert.equal(missingSecret.status, 503);
+
+  const response = await worker.fetch(request(), {
+    ...baseEnv,
+    TRADING_STAGING_IDENTITY_HMAC_SECRET: "staging-only-secret-with-more-than-32-bytes"
+  });
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.equal(body.audience, "xau-trading-staging");
+  const claims = JSON.parse(Buffer.from(body.token.split(".")[1], "base64url").toString("utf8"));
+  assert.equal(claims.sub, "owner-42");
+  assert.equal(claims.aud, "xau-trading-staging");
+  assert.equal(claims.iss, "myearning-ai");
+});
 test("Trading identity endpoint fails closed when issuer secret is not configured", async () => {
   const response = await worker.fetch(new Request("https://agent.example/v2/trading/identity-token", {
     method: "POST", headers: { authorization: "Bearer valid-session-token" }
