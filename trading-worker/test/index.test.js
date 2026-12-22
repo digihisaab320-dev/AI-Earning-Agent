@@ -31,7 +31,7 @@ async function signedHeartbeatRequest(body, secretHex=deviceSigningSecret, times
  const signature=Buffer.from(await crypto.subtle.sign("HMAC",key,new TextEncoder().encode(canonical))).toString("hex");
  return new Request("https://trading.test/v1/device/heartbeat",{method:"POST",headers:{authorization:"Bearer "+"d".repeat(64),"content-type":"application/json","x-device-timestamp":String(timestamp),"x-device-signature":signatureOverride||signature},body:raw});
 }
-function mockDb({ existing = null, account = null, rows = [], device = null, changes = 1, batchResults = null, batchError = false } = {}) {
+function mockDb({ existing = null, account = null, rows = [], device = null, changes = 1, batchResults = null, batchError = false, rateAttempts = 1 } = {}) {
  const calls = [];
  let insertedAccountId = null;
  return {
@@ -44,6 +44,7 @@ function mockDb({ existing = null, account = null, rows = [], device = null, cha
      first: async () => {
       calls.push({kind:"first",sql,args});
       if (sql.includes("trading_sessions")) return {owner_user_id:"user-account-1"};
+      if (sql.includes("trading_rate_limits")) return {attempts:rateAttempts};
       if (sql.includes("JOIN trading_accounts")) return device;
       if (sql.includes("pairing_code_hash")) return device;
       if (sql.includes("FROM trading_accounts WHERE id")) return {id:"acct-1"};
@@ -193,6 +194,26 @@ test("owner can create a short-lived one-time device pairing code",async()=>{
  const insert=db.calls.find(call=>call.sql.includes("INSERT INTO trading_ea_devices"));
  assert.ok(insert);
  assert.equal(insert.args[2],"My MT5");
+});
+test("pairing-code creation is rate limited per owner account",async()=>{
+ const db=mockDb({rateAttempts:6});
+ const response=await handleTradingRequest(new Request("https://trading.test/v1/accounts/acct-1/device-pairings",{
+  method:"POST",headers:{authorization:"Bearer "+sessionToken,"content-type":"application/json"},body:JSON.stringify({label:"My MT5"})
+ }),{...env,TRADING_DB:db});
+ assert.equal(response.status,429);
+ assert.equal((await response.json()).error,"PAIRING_RATE_LIMITED");
+ assert.equal(db.calls.some(call=>call.sql.includes("INSERT INTO trading_ea_devices")),false);
+ assert.ok(db.calls.some(call=>call.sql.includes("trading_rate_limits")));
+});
+test("device pairing claims are rate limited by client IP before code lookup",async()=>{
+ const db=mockDb({rateAttempts:21});
+ const response=await handleTradingRequest(new Request("https://trading.test/v1/device/pair",{
+  method:"POST",headers:{"content-type":"application/json"},
+  body:JSON.stringify({pairingCode:"a".repeat(32),fingerprint:"b".repeat(64)})
+ }),{...env,TRADING_DB:db});
+ assert.equal(response.status,429);
+ assert.equal((await response.json()).error,"PAIRING_RATE_LIMITED");
+ assert.equal(db.calls.some(call=>call.sql.includes("pairing_code_hash = ?")),false);
 });
 test("device pairing claim is one-time and returns a device token",async()=>{
  const db=mockDb({device:{id:"device-1",account_id:"acct-1"}});
