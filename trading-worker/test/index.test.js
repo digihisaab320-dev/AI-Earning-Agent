@@ -226,6 +226,20 @@ test("device pairing claims are rate limited by client IP before code lookup",as
  assert.equal((await response.json()).error,"PAIRING_RATE_LIMITED");
  assert.equal(db.calls.some(call=>call.sql.includes("pairing_code_hash = ?")),false);
 });
+test("pairing JSON enforces the byte limit for multibyte UTF-8",async()=>{
+ const response=await handleTradingRequest(new Request("https://trading.test/v1/device/pair",{
+  method:"POST",headers:{"content-type":"application/json"},
+  body:JSON.stringify({pairingCode:"a".repeat(32),fingerprint:"b".repeat(64),padding:"😀".repeat(600)})
+ }),{...env,TRADING_DB:mockDb()});
+ assert.equal(response.status,400);
+ assert.equal((await response.json()).error,"PAIRING_DATA_INVALID");
+});
+test("heartbeat enforces its byte limit for multibyte UTF-8",async()=>{
+ const body={sequence:1,accountMode:"demo",symbol:"XAUUSDc",currency:"USC",balance:500,equity:500,margin:0,freeMargin:500,padding:"😀".repeat(1100)};
+ const response=await handleTradingRequest(await signedHeartbeatRequest(body),{...env,TRADING_DB:mockDb({device:await encryptedDeviceFixture()})});
+ assert.equal(response.status,413);
+ assert.equal((await response.json()).error,"REQUEST_TOO_LARGE");
+});
 test("device pairing claim is one-time and returns a device token",async()=>{
  const db=mockDb({device:{id:"device-1",account_id:"acct-1"}});
  const response=await handleTradingRequest(new Request("https://trading.test/v1/device/pair",{
