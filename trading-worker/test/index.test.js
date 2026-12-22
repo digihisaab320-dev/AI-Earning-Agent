@@ -50,8 +50,12 @@ test("private identity endpoint rejects missing and malformed bearer tokens",asy
   assert.equal(response.status,401);
  }
 });
-test("valid signed token resolves only its subject identity",async()=>{
- const response=await handleTradingRequest(new Request("https://trading.test/v1/me",{headers:{authorization:"Bearer "+sessionToken}}),env);
+test("raw identity assertion is not accepted as a reusable session",async()=>{
+ const response=await handleTradingRequest(new Request("https://trading.test/v1/me",{headers:{authorization:"Bearer "+await tokenFor()}}),env);
+ assert.equal(response.status,401);
+});
+test("opaque session resolves its owner identity",async()=>{
+ const response=await handleTradingRequest(new Request("https://trading.test/v1/me",{headers:{authorization:"Bearer "+sessionToken}}),{...env,TRADING_DB:mockDb()});
  assert.equal(response.status,200);
  assert.deepEqual(await response.json(),{userId:"user-account-1",tradingExecutionEnabled:false});
 });
