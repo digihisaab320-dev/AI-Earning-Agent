@@ -224,7 +224,12 @@ fun ExnessTradingStudioScreen(back: () -> Unit, agentApi: AgentApiClient, agentC
                                 val id = account.optString("id")
                                 val arr = api.accounts()
                                 val list = (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }
-                                main.post { accounts = list; selectedId = id; loading = false; message = "Private account created." }
+                                main.post {
+                                    accounts = list; selectedId = id
+                                    accountSnapshot = null; devices = emptyList(); pairingCode = ""
+                                    riskPercent = "0.5"; dailyLimit = "2"; maxPositions = "1"
+                                    loading = false; message = "Private account created. Waiting for its own MT5 heartbeat."
+                                }
                             }
                         }, enabled = !loading && label.isNotBlank()) { Text("Add my Exness account") }
                         if (accounts.isEmpty()) Text("No Exness account added yet.")
@@ -240,6 +245,8 @@ fun ExnessTradingStudioScreen(back: () -> Unit, agentApi: AgentApiClient, agentC
                         Text("Broker: Exness • Standard Cent")
                         OutlinedButton(onClick = {
                             selectedId = id
+                            accountSnapshot = null; devices = emptyList(); pairingCode = ""
+                            riskPercent = "0.5"; dailyLimit = "2"; maxPositions = "1"
                             runTask { api ->
                                 val risk = api.risk(id); val dev = api.devices(id); val snap = api.snapshot(id)
                                 main.post {
