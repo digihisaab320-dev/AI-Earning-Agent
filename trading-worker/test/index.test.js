@@ -14,7 +14,7 @@ async function tokenFor(overrides = {}, signingSecret = secret) {
  const signature = await crypto.subtle.sign("HMAC",key,new TextEncoder().encode(input));
  return input+"."+Buffer.from(signature).toString("base64url");
 }
-function mockDb({ existing = null, account = null, rows = [] } = {}) {
+function mockDb({ existing = null, account = null, rows = [], device = null, changes = 1 } = {}) {
  const calls = [];
  let insertedAccountId = null;
  return {
@@ -25,14 +25,14 @@ function mockDb({ existing = null, account = null, rows = [] } = {}) {
      all: async () => { calls.push({kind:"all",sql,args}); return {results:rows}; },
      first: async () => {
       calls.push({kind:"first",sql,args});
-      if (sql.includes("trading_sessions")) return {owner_user_id:"user-account-1"};
+      if (sql.includes("trading_sessions")) return {owner_user_id:"user-account-1"};\n      if (sql.includes("JOIN trading_accounts")) return device;\n      if (sql.includes("pairing_code_hash")) return device;\n      if (sql.includes("FROM trading_accounts WHERE id")) return {id:"acct-1"};
       if (sql.includes("request_key")) { const n=calls.filter(c=>c.kind==="first" && c.sql.includes("request_key")).length; return n===1 ? existing : (account ? {...account,id:insertedAccountId || account.id} : null); }
       return null;
      },
      run: async () => {
       calls.push({kind:"run",sql,args});
       if (sql.includes("INSERT OR IGNORE INTO trading_accounts")) insertedAccountId=args[0];
-      return {success:true};
+      return {success:true,meta:{changes}};
      }
     };
    }};
@@ -115,4 +115,65 @@ test("account APIs reject unauthenticated requests and missing database",async()
  assert.equal(unauthorized.status,401);
  const unavailable=await handleTradingRequest(new Request("https://trading.test/v1/accounts",{headers:{authorization:"Bearer "+sessionToken}}),env);
  assert.equal(unavailable.status,401);
+});
+\n
+test("owner can create a short-lived one-time device pairing code",async()=>{
+ const db=mockDb();
+ const response=await handleTradingRequest(new Request("https://trading.test/v1/accounts/acct-1/device-pairings",{
+  method:"POST",headers:{authorization:"Bearer "+sessionToken,"content-type":"application/json"},body:JSON.stringify({label:"My MT5"})
+ }),{...env,TRADING_DB:db});
+ assert.equal(response.status,201);
+ const body=await response.json();
+ assert.match(body.pairingCode,/^[a-f0-9]{32}$/);
+ assert.ok(Date.parse(body.expiresAt)>Date.now());
+ assert.ok(db.calls.some(call=>call.sql.includes("INSERT INTO trading_ea_devices")));
+});
+test("device pairing claim is one-time and returns a device token",async()=>{
+ const db=mockDb({device:{id:"device-1",account_id:"acct-1"}});
+ const response=await handleTradingRequest(new Request("https://trading.test/v1/device/pair",{
+  method:"POST",headers:{"content-type":"application/json"},
+  body:JSON.stringify({pairingCode:"a".repeat(32),fingerprint:"b".repeat(64)})
+ }),{...env,TRADING_DB:db});
+ assert.equal(response.status,201);
+ const body=await response.json();
+ assert.equal(body.deviceId,"device-1");
+ assert.match(body.deviceToken,/^[a-f0-9]{64}$/);
+ assert.ok(db.calls.some(call=>call.sql.includes("pairing_code_hash = NULL")));
+});
+test("device pairing rejects an already claimed code",async()=>{
+ const db=mockDb({device:{id:"device-1",account_id:"acct-1"},changes:0});
+ const response=await handleTradingRequest(new Request("https://trading.test/v1/device/pair",{
+  method:"POST",headers:{"content-type":"application/json"},
+  body:JSON.stringify({pairingCode:"a".repeat(32),fingerprint:"b".repeat(64)})
+ }),{...env,TRADING_DB:db});
+ assert.equal(response.status,409);
+});
+test("heartbeat accepts increasing sequence and persists only account snapshot",async()=>{
+ const db=mockDb({device:{id:"device-1",account_id:"acct-1",owner_user_id:"user-account-1"}});
+ const response=await handleTradingRequest(new Request("https://trading.test/v1/device/heartbeat",{
+  method:"POST",headers:{authorization:"Bearer "+"d".repeat(64),"content-type":"application/json"},
+  body:JSON.stringify({sequence:1,accountMode:"demo",symbol:"XAUUSDc",currency:"USC",balance:500,equity:500,margin:0,freeMargin:500})
+ }),{...env,TRADING_DB:db});
+ assert.equal(response.status,200);
+ assert.equal((await response.json()).tradingExecutionEnabled,false);
+ assert.ok(db.calls.some(call=>call.sql.includes("INSERT INTO trading_account_snapshots")));
+ assert.ok(db.calls.some(call=>call.sql.includes("SET trading_symbol")));
+});
+test("heartbeat rejects replayed or too-frequent sequence",async()=>{
+ const db=mockDb({device:{id:"device-1",account_id:"acct-1",owner_user_id:"user-account-1"},changes:0});
+ const response=await handleTradingRequest(new Request("https://trading.test/v1/device/heartbeat",{
+  method:"POST",headers:{authorization:"Bearer "+"d".repeat(64),"content-type":"application/json"},
+  body:JSON.stringify({sequence:1,accountMode:"real",symbol:"XAUUSD",currency:"USD",balance:20,equity:20,margin:0,freeMargin:20})
+ }),{...env,TRADING_DB:db});
+ assert.equal(response.status,409);
+ assert.equal(db.calls.some(call=>call.sql.includes("INSERT INTO trading_account_snapshots")),false);
+});
+test("heartbeat rejects inconsistent account snapshot and missing device token",async()=>{
+ const invalid=await handleTradingRequest(new Request("https://trading.test/v1/device/heartbeat",{
+  method:"POST",headers:{authorization:"Bearer "+"d".repeat(64),"content-type":"application/json"},
+  body:JSON.stringify({sequence:1,accountMode:"demo",symbol:"XAUUSDc",currency:"USC",balance:10,equity:10,margin:11,freeMargin:0})
+ }),{...env,TRADING_DB:mockDb({device:{id:"device-1",account_id:"acct-1",owner_user_id:"user-account-1"}})});
+ assert.equal(invalid.status,400);
+ const unauthorized=await handleTradingRequest(new Request("https://trading.test/v1/device/heartbeat",{method:"POST"}),{...env,TRADING_DB:mockDb()});
+ assert.equal(unauthorized.status,401);
 });
