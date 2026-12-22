@@ -1,11 +1,12 @@
 # MT5 DEMO validation checklist
 
-This checklist is for a future controlled test only. It does not authorize deployment or live trading. Use a disposable Exness MT5 **DEMO** account and a non-production Trading Worker/D1 environment. Never enter broker credentials into ChatGPT, Android, or the Worker.
+This checklist is for a future controlled test only. It does not authorize deployment or live trading. Staging Cloudflare Worker/D1 creation requires separate explicit owner approval. Use a disposable Exness MT5 **DEMO** account and a non-production Trading Worker/D1 environment. Never enter broker credentials into ChatGPT, Android, or the Worker.
 
 ## A. MetaEditor source validation
 
 - [ ] Open `trading-worker/mt5/TradingMonitorDemo.mq5` in MetaEditor.
-- [ ] Confirm the configured Worker URL exactly matches the pinned trusted URL in the source.
+- [ ] Confirm the EA input uses the exact staging host by default: https://myearning-trading-staging.digitalhisaab-app.workers.dev. The EA permits only this exact staging host or the exact production host; do not edit the source allowlist.
+- [ ] Confirm staging identity assertions use the separate staging-only HMAC secret and audience xau-trading-staging. Production identity assertions must use a different secret and audience.
 - [ ] Compile with the current MT5 MetaEditor build.
 - [ ] Record compiler build, compile date, error count, and warning count.
 - [ ] Require zero compiler errors. Investigate every warning; do not waive warnings involving cryptography, arrays, HTTP, string encoding, or trade APIs.
@@ -17,7 +18,7 @@ This checklist is for a future controlled test only. It does not authorize deplo
 - [ ] Sign in to a dedicated Exness DEMO account in MT5 desktop.
 - [ ] Confirm account mode is DEMO in the terminal before attaching the EA.
 - [ ] Open the broker's actual gold symbol chart. Do not assume the suffix; verify the terminal symbol starts with `XAUUSD`.
-- [ ] In MT5 Expert Advisors settings, allow WebRequest only to the exact trusted HTTPS Worker host.
+- [ ] In MT5 Expert Advisors settings, allow WebRequest only to the exact staging HTTPS Worker host for this DEMO test.
 - [ ] Do not enable broad URL wildcards or unrelated hosts.
 - [ ] Attach the EA to the XAUUSD chart and confirm initialization succeeds.
 - [ ] Attach the EA to a non-XAUUSD chart in a separate test; initialization must fail closed.
