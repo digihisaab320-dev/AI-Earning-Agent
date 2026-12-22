@@ -20,7 +20,8 @@ export function calculatePositionSize(input = {}) {
   const {
     equity, riskPercent, entryPrice, stopLossPrice, side, tickSize, tickValuePerLot,
     minVolume, volumeStep, maxVolume, existingOpenRiskMoney,
-    maxAggregateRiskPercent = Math.min(riskPercent || 0, 5), currentSpreadTicks, maxSpreadTicks
+    maxAggregateRiskPercent = Math.min(riskPercent || 0, 5), currentSpreadTicks, maxSpreadTicks,
+    openPositionCount = 0, maxOpenPositions = 1
   } = input;
 
   const positiveFields = { equity, riskPercent, entryPrice, stopLossPrice, tickSize, tickValuePerLot, minVolume, volumeStep, maxVolume };
@@ -33,6 +34,13 @@ export function calculatePositionSize(input = {}) {
   }
   if (riskPercent < 0.01 || riskPercent > 100 || !finitePositive(maxAggregateRiskPercent) || maxAggregateRiskPercent > 5) {
     return NO_TRADE("RISK_LIMIT_OUT_OF_RANGE");
+  }
+  if (!Number.isSafeInteger(openPositionCount) || openPositionCount < 0 ||
+      !Number.isSafeInteger(maxOpenPositions) || maxOpenPositions < 1 || maxOpenPositions > 3) {
+    return NO_TRADE("INVALID_POSITION_COUNT_LIMIT");
+  }
+  if (openPositionCount >= maxOpenPositions) {
+    return NO_TRADE("MAX_OPEN_POSITIONS_REACHED", { openPositionCount, maxOpenPositions });
   }
   if (!Number.isFinite(existingOpenRiskMoney) || existingOpenRiskMoney < 0) return NO_TRADE("INVALID_EXISTING_RISK");
   if (!Number.isFinite(currentSpreadTicks) || currentSpreadTicks < 0 || !finitePositive(maxSpreadTicks)) {
@@ -74,7 +82,9 @@ export function calculatePositionSize(input = {}) {
     estimatedRiskMoney,
     existingOpenRiskMoney,
     aggregateRiskAfterTradeMoney: existingOpenRiskMoney + estimatedRiskMoney,
-    aggregateRiskCapMoney
+    aggregateRiskCapMoney,
+    openPositionCount,
+    maxOpenPositions
   });
 }
 
