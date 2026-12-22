@@ -35,3 +35,13 @@ db.execute("""INSERT INTO trading_ea_devices(id,account_id,device_fingerprint_ha
  VALUES('device-new','a1','fingerprint-1','active','later')""")
 assert db.execute("SELECT COUNT(*) FROM trading_ea_devices WHERE device_fingerprint_hash='fingerprint-1' AND status='active'").fetchone()==(1,)
 print("Trading schema checks passed")
+
+# Each account retains only its latest heartbeat snapshot, preventing unbounded row growth.
+db.execute("""INSERT INTO trading_account_snapshots(id,account_id,balance,equity,margin,free_margin,currency,observed_at)
+ VALUES('snap-1','a1',500,500,0,500,'USC','2026-12-22T00:00:00Z')""")
+db.execute("""INSERT INTO trading_account_snapshots(id,account_id,balance,equity,margin,free_margin,currency,observed_at)
+ VALUES('snap-2','a1',510,512,2,510,'USC','2026-12-22T00:00:35Z')
+ ON CONFLICT(account_id) DO UPDATE SET balance=excluded.balance,equity=excluded.equity,
+ margin=excluded.margin,free_margin=excluded.free_margin,currency=excluded.currency,observed_at=excluded.observed_at""")
+assert db.execute("SELECT COUNT(*) FROM trading_account_snapshots WHERE account_id='a1'").fetchone()==(1,)
+assert db.execute("SELECT balance FROM trading_account_snapshots WHERE account_id='a1'").fetchone()==(510.0,)
