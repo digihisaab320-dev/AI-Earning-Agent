@@ -69,3 +69,16 @@ After approval and creation of the separate D1 database for the selected environ
 - Pair a demo terminal, confirm heartbeat freshness, then revoke it and verify subsequent heartbeat rejection.
 - Confirm the existing four studios, app login, saved settings, publishing, and queue behavior are unchanged.
 - Do not enable real-account execution as part of this release.
+
+## Day-start equity baseline: current research and release decision
+
+The current first-heartbeat baseline is not acceptable as a daily-loss authorization source. Research of the available official documentation found:
+
+- MQL5 `TimeGMT()` is calculated from the local computer clock and its timezone/DST configuration, so it is not by itself a trusted broker clock: https://www.mql5.com/en/docs/dateandtime/timegmt
+- MQL5 `OnTimer` is a periodic terminal event and may be delayed/coalesced while an event is queued or the terminal/program is stopped; it cannot guarantee a sample at the exact UTC-day boundary: https://www.mql5.com/en/docs/event_handlers/ontimer and https://www.mql5.com/en/docs/eventfunctions/eventsettimer
+- Exness documents that its API is not available to Standard MetaTrader accounts. The current account target is an Exness Standard Cent MT5 account, so an Exness API lookup must not be assumed available: https://get.exness.help/hc/en-us/articles/27866287512476-Exness-API
+- Exness defines equity as balance plus/minus floating P/L and swap charges; balance includes completed transactions such as deposits and withdrawals. Therefore, a simple equity delta can be affected by external cash movements and charges, not just trading loss: https://get.exness.help/hc/en-us/articles/360014740179-Common-trading-terms
+
+**Decision:** do not replace the current fail-closed gate with a guessed midnight value, the first reconnect heartbeat, a local-PC timestamp alone, or a presumed Exness API. A future DEMO-only candidate may capture a terminal equity sample in a narrow UTC-boundary window and label it explicitly as a terminal-observed snapshot, but it must also use a server-validated timestamp, prove the terminal clock is acceptably synchronized, reject missed-boundary days, and define how deposits/withdrawals, commissions, swaps, and terminal outages are handled. It must remain informational / NO_TRADE until those properties are tested against the exact Exness Standard Cent account and terminal. It is not a broker-certified daily-loss ledger.
+
+No implementation change in this phase authorizes trading. `tradingExecutionEnabled` remains `false`, and the daily-risk gate remains `NO_TRADE` while the day-start baseline is unverified.
