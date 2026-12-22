@@ -6,6 +6,9 @@ const ea = readFileSync(new URL("../mt5/TradingMonitorDemo.mq5", import.meta.url
 
 test("MT5 monitor is demo-only and contains no trade execution APIs", () => {
   assert.match(ea, /ACCOUNT_TRADE_MODE_DEMO/);
+  assert.match(ea, /if\(!HmacSelfTest\(\)\)/);
+  assert.doesNotMatch(ea, /InpRunHmacSelfTest/);
+  assert.match(ea, /Safety stop: attach this monitor only to a broker DEMO account/);
   for (const forbidden of [
     "OrderSend(", "OrderSendAsync(", "CTrade", "MqlTradeRequest",
     "PositionOpen(", "PositionClose(", "OrderModify(", "OrderDelete("
