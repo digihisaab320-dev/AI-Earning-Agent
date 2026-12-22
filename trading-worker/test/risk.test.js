@@ -5,7 +5,8 @@ import { calculatePositionSize } from "../src/risk.js";
 const base = {
   equity: 1000, riskPercent: 0.5, entryPrice: 2500, stopLossPrice: 2499, side: "buy",
   tickSize: 0.01, tickValuePerLot: 1, minVolume: 0.01, volumeStep: 0.01,
-  maxVolume: 100, maxAggregateRiskPercent: 2
+  maxVolume: 100, maxAggregateRiskPercent: 2, existingOpenRiskMoney: 0,
+  currentSpreadTicks: 1, maxSpreadTicks: 30
 };
 
 test("sizes volume from current equity and percentage risk", () => {
@@ -75,4 +76,19 @@ test("zero stop distance and malformed spread fail closed", () => {
 
 test("no-trade result is returned when a zero risk budget is configured", () => {
   assert.equal(calculatePositionSize({ ...base, riskPercent: 0 }).reason, "INVALID_RISK_PERCENT");
+});
+
+
+test("missing aggregate exposure or spread limits fail closed", () => {
+  assert.equal(calculatePositionSize({ ...base, existingOpenRiskMoney: undefined }).reason, "INVALID_EXISTING_RISK");
+  assert.equal(calculatePositionSize({ ...base, currentSpreadTicks: undefined }).reason, "INVALID_SPREAD_INPUT");
+  assert.equal(calculatePositionSize({ ...base, maxSpreadTicks: undefined }).reason, "INVALID_SPREAD_INPUT");
+  assert.equal(calculatePositionSize({ ...base, maxSpreadTicks: Number.POSITIVE_INFINITY }).reason, "INVALID_SPREAD_INPUT");
+});
+
+test("off-grid stop distances round up conservatively before sizing", () => {
+  const result = calculatePositionSize({ ...base, stopLossPrice: 2498.999 });
+  assert.equal(result.decision, "TRADE");
+  assert.equal(result.stopTicks, 101);
+  assert.ok(result.estimatedRiskMoney <= result.riskBudgetMoney);
 });
