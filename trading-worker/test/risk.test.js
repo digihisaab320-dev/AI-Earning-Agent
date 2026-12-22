@@ -44,8 +44,12 @@ test("invalid or missing broker contract values fail closed", () => {
   }
 });
 
-test("risk percentage above hard ceiling is rejected", () => {
-  assert.equal(calculatePositionSize({ ...base, riskPercent: 2.01 }).reason, "RISK_LIMIT_OUT_OF_RANGE");
+test("risk percentages accept the configured 0.01 to 100 percent range and reject outside it", () => {
+  assert.equal(calculatePositionSize({ ...base, equity: 100000, riskPercent: 0.01, maxAggregateRiskPercent: 100 }).decision, "TRADE");
+  assert.equal(calculatePositionSize({ ...base, equity: 100000, riskPercent: 100, maxAggregateRiskPercent: 100 }).decision, "TRADE");
+  assert.equal(calculatePositionSize({ ...base, riskPercent: 0.009 }).reason, "RISK_LIMIT_OUT_OF_RANGE");
+  assert.equal(calculatePositionSize({ ...base, riskPercent: 100.01, maxAggregateRiskPercent: 100 }).reason, "RISK_LIMIT_OUT_OF_RANGE");
+  assert.equal(calculatePositionSize({ ...base, riskPercent: 1, maxAggregateRiskPercent: 100.01 }).reason, "RISK_LIMIT_OUT_OF_RANGE");
 });
 
 test("aggregate open risk constrains a new position", () => {
