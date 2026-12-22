@@ -39,6 +39,7 @@ function mockDb({ existing = null, account = null, rows = [], device = null, cha
   prepare(sql) {
    return { bind(...args) {
     return {
+     sql, args,
      all: async () => { calls.push({kind:"all",sql,args}); return {results:rows}; },
      first: async () => {
       calls.push({kind:"first",sql,args});
@@ -58,13 +59,10 @@ function mockDb({ existing = null, account = null, rows = [], device = null, cha
    }};
   },
   async batch(statements) {
-   calls.push({kind:"batch",statementCount:statements.length});
+   calls.push({kind:"batch",statementCount:statements.length,statements:statements.map(statement=>({sql:statement.sql,args:statement.args}))});
    if(batchError) throw new Error("SIMULATED_BATCH_FAILURE");
-   return batchResults || [
-    {success:true,meta:{changes}},
-    {success:true,meta:{changes:changes===1?1:0}},
-    {success:true,meta:{changes:changes===1?1:0}}
-   ];
+   if(statements[0]?.sql?.includes("INSERT OR IGNORE INTO trading_accounts")) insertedAccountId=statements[0].args[0];
+   return batchResults || statements.map((_,index)=>({success:true,meta:{changes:index===0?changes:1}}));
   }
  };
 }
@@ -150,11 +148,12 @@ test("account creation ignores client owner and broker fields and uses signed id
   body:JSON.stringify({owner_user_id:"victim-user",broker:"other",displayLabel:"Friend account"})
  }),{...env,TRADING_DB:db});
  assert.equal(response.status,201);
- const insert=db.calls.find(c=>c.kind==="run" && c.sql.includes("INSERT OR IGNORE INTO trading_accounts"));
- assert.equal(insert.args[1],"user-account-1");
- assert.equal(insert.args[2],"Friend account");
- assert.equal(insert.args.includes("victim-user"),false);
- assert.equal(db.calls.some(c=>c.sql.includes("INSERT OR IGNORE INTO trading_risk_profiles")),true);
+ const batch=db.calls.find(c=>c.kind==="batch" && c.statementCount===2);
+ assert.ok(batch,"account and default risk profile must be created in one D1 transaction");
+ assert.equal(batch.statements[0].args[1],"user-account-1");
+ assert.equal(batch.statements[0].args[2],"Friend account");
+ assert.equal(batch.statements[0].args.includes("victim-user"),false);
+ assert.match(batch.statements[1].sql,/INSERT OR IGNORE INTO trading_risk_profiles.*SELECT id/);
 });
 test("account creation requires an idempotency key",async()=>{
  const db=mockDb();
