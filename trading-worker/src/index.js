@@ -120,7 +120,12 @@ function randomHex(bytes = 32) {
 }
 async function consumeRateLimit(env, action, subject, maxAttempts, windowSeconds) {
   const rateKey = await sha256Hex(action + "\n" + subject);
-  const windowStart = Math.floor(Date.now() / 1000 / windowSeconds) * windowSeconds;
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  const windowStart = Math.floor(nowSeconds / windowSeconds) * windowSeconds;
+  // Keep the hashed-key table bounded: retain at most one day of inactive buckets.
+  await env.TRADING_DB.prepare(
+    "DELETE FROM trading_rate_limits WHERE window_started_at < ?"
+  ).bind(nowSeconds - 86400).run();
   const row = await env.TRADING_DB.prepare(
     "INSERT INTO trading_rate_limits (rate_key, window_started_at, attempts) VALUES (?, ?, 1) " +
     "ON CONFLICT(rate_key) DO UPDATE SET " +
