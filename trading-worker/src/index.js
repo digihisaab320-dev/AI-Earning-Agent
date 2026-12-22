@@ -373,9 +373,9 @@ export async function handleTradingRequest(request, env) {
       }
       const requestKey = request.headers.get("idempotency-key") || "";
       if (!validRequestKey(requestKey)) return json({ error: "IDEMPOTENCY_KEY_REQUIRED" }, 400);
-      let body;
-      try { body = await request.json(); } catch { return json({ error: "INVALID_JSON" }, 400); }
-      const displayLabel = typeof body?.displayLabel === "string" ? body.displayLabel.trim() : "My Exness Cent";
+      const body = await readJson(request, 2048);
+      if (!body) return json({ error: "INVALID_JSON" }, 400);
+      const displayLabel = typeof body.displayLabel === "string" ? body.displayLabel.trim() : "My Exness Cent";
       if (!displayLabel || displayLabel.length > 64) return json({ error: "DISPLAY_LABEL_INVALID" }, 400);
       const existing = await env.TRADING_DB.prepare(
         "SELECT id, broker, account_type, display_label, trading_symbol, status, created_at, updated_at FROM trading_accounts WHERE owner_user_id = ? AND request_key = ? LIMIT 1"
