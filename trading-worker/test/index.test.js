@@ -222,12 +222,33 @@ test("pairing-code creation is rate limited per owner account",async()=>{
 test("device pairing claims are rate limited by client IP before code lookup",async()=>{
  const db=mockDb({rateAttempts:21});
  const response=await handleTradingRequest(new Request("https://trading.test/v1/device/pair",{
-  method:"POST",headers:{"content-type":"application/json"},
+  method:"POST",headers:{"content-type":"application/json","CF-Connecting-IP":"203.0.113.9"},
   body:JSON.stringify({pairingCode:"a".repeat(32),fingerprint:"b".repeat(64)})
  }),{...env,TRADING_DB:db});
  assert.equal(response.status,429);
  assert.equal((await response.json()).error,"PAIRING_RATE_LIMITED");
  assert.equal(db.calls.some(call=>call.sql.includes("pairing_code_hash = ?")),false);
+});
+test("device pairing fails closed when Cloudflare client IP is unavailable",async()=>{
+ const db=mockDb();
+ const response=await handleTradingRequest(new Request("https://trading.test/v1/device/pair",{
+  method:"POST",headers:{"content-type":"application/json"},
+  body:JSON.stringify({pairingCode:"a".repeat(32),fingerprint:"b".repeat(64)})
+ }),{...env,TRADING_DB:db});
+ assert.equal(response.status,503);
+ assert.equal((await response.json()).error,"CLIENT_IP_UNAVAILABLE");
+ assert.equal(db.calls.length,0);
+});
+test("device pairing rate limit hashes the Cloudflare connecting IP header",async()=>{
+ const db=mockDb({rateAttempts:21});
+ const response=await handleTradingRequest(new Request("https://trading.test/v1/device/pair",{
+  method:"POST",headers:{"content-type":"application/json","CF-Connecting-IP":"203.0.113.12"},
+  body:JSON.stringify({pairingCode:"a".repeat(32),fingerprint:"b".repeat(64)})
+ }),{...env,TRADING_DB:db});
+ assert.equal(response.status,429);
+ const rateCall=db.calls.find(call=>call.kind==="first" && call.sql.includes("trading_rate_limits"));
+ const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode("device-pair-claim\\n203.0.113.12"));
+ assert.equal(rateCall.args[0],Buffer.from(digest).toString("hex"));
 });
 test("pairing JSON enforces the byte limit for multibyte UTF-8",async()=>{
  const response=await handleTradingRequest(new Request("https://trading.test/v1/device/pair",{
@@ -262,7 +283,7 @@ test("device pairing fails safely before rate limiting when encryption key is mi
 test("device pairing claim is one-time and returns a device token",async()=>{
  const db=mockDb({device:{id:"device-1",account_id:"acct-1"}});
  const response=await handleTradingRequest(new Request("https://trading.test/v1/device/pair",{
-  method:"POST",headers:{"content-type":"application/json"},
+  method:"POST",headers:{"content-type":"application/json","CF-Connecting-IP":"203.0.113.10"},
   body:JSON.stringify({pairingCode:"a".repeat(32),fingerprint:"b".repeat(64)})
  }),{...env,TRADING_DB:db});
  assert.equal(response.status,201);
@@ -280,7 +301,7 @@ test("device pairing claim is one-time and returns a device token",async()=>{
 test("device pairing rejects an already claimed code",async()=>{
  const db=mockDb({device:{id:"device-1",account_id:"acct-1"},changes:0});
  const response=await handleTradingRequest(new Request("https://trading.test/v1/device/pair",{
-  method:"POST",headers:{"content-type":"application/json"},
+  method:"POST",headers:{"content-type":"application/json","CF-Connecting-IP":"203.0.113.11"},
   body:JSON.stringify({pairingCode:"a".repeat(32),fingerprint:"b".repeat(64)})
  }),{...env,TRADING_DB:db});
  assert.equal(response.status,409);
