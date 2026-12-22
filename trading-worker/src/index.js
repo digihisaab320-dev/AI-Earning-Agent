@@ -354,10 +354,14 @@ async function getDailyRisk(env, accountId, identity) {
       "WHERE a.id = ? AND a.owner_user_id = ? LIMIT 1"
     ).bind(accountId, identity.userId).first();
     if (!row) return json({ error: "ACCOUNT_NOT_FOUND" }, 404);
-    const gate = evaluateDailyLossLimit({
-      dailyLossPercent: typeof row.max_daily_loss_percent === "number" ? row.max_daily_loss_percent : undefined,
-      dailyLossLimitPercent: row.daily_loss_limit_percent
-    });
+    const observedMs = row.observed_at ? Date.parse(row.observed_at) : NaN;
+    const stateFresh = Number.isFinite(observedMs) && observedMs <= Date.now() + 60000 && Date.now() - observedMs <= 90000;
+    const gate = !stateFresh
+      ? { decision: "NO_TRADE", reason: "DAILY_RISK_DATA_STALE" }
+      : evaluateDailyLossLimit({
+          dailyLossPercent: typeof row.max_daily_loss_percent === "number" ? row.max_daily_loss_percent : undefined,
+          dailyLossLimitPercent: row.daily_loss_limit_percent
+        });
     return json({
       dailyRisk: {
         tradingDayUtc: row.trading_day_utc || null,
