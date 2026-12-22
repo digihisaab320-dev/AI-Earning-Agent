@@ -121,6 +121,34 @@ test("floating-point epsilon cannot round volume up to the broker step", () => {
   assert.equal(result.reason, "MIN_VOLUME_EXCEEDS_RISK");
 });
 
+test("per-account maximum open positions blocks another position at the configured count", () => {
+  const allowed = calculatePositionSize({ ...base, openPositionCount: 0, maxOpenPositions: 1 });
+  assert.equal(allowed.decision, "TRADE");
+  assert.equal(allowed.openPositionCount, 0);
+  assert.equal(allowed.maxOpenPositions, 1);
+
+  const blocked = calculatePositionSize({ ...base, openPositionCount: 1, maxOpenPositions: 1 });
+  assert.equal(blocked.decision, "NO_TRADE");
+  assert.equal(blocked.reason, "MAX_OPEN_POSITIONS_REACHED");
+
+  const secondAllowed = calculatePositionSize({ ...base, openPositionCount: 1, maxOpenPositions: 2 });
+  assert.equal(secondAllowed.decision, "TRADE");
+  const thirdBlocked = calculatePositionSize({ ...base, openPositionCount: 3, maxOpenPositions: 3 });
+  assert.equal(thirdBlocked.reason, "MAX_OPEN_POSITIONS_REACHED");
+});
+
+test("invalid open-position counts or configured limits fail closed", () => {
+  for (const patch of [
+    { openPositionCount: -1, maxOpenPositions: 1 },
+    { openPositionCount: 1.5, maxOpenPositions: 2 },
+    { openPositionCount: 0, maxOpenPositions: 0 },
+    { openPositionCount: 0, maxOpenPositions: 4 },
+    { openPositionCount: Number.NaN, maxOpenPositions: 1 }
+  ]) {
+    assert.equal(calculatePositionSize({ ...base, ...patch }).reason, "INVALID_POSITION_COUNT_LIMIT");
+  }
+});
+
 test("daily loss gate blocks at or beyond the owner-configured limit", () => {
   assert.equal(evaluateDailyLossLimit({ dailyLossPercent: 1.99, dailyLossLimitPercent: 2 }).decision, "RISK_WITHIN_LIMITS");
   assert.equal(evaluateDailyLossLimit({ dailyLossPercent: 2, dailyLossLimitPercent: 2 }).reason, "DAILY_LOSS_LIMIT_REACHED");
