@@ -352,10 +352,10 @@ async function updateRiskProfile(request, env, accountId, identity) {
   const body = await readJson(request, 2048);
   if (!body) return json({ error: "INVALID_JSON" }, 400);
   const { riskPercent, dailyLossLimitPercent, maxOpenPositions } = body;
-  if (typeof riskPercent !== "number" || !Number.isFinite(riskPercent) || riskPercent <= 0 || riskPercent > 2 ||
-      typeof dailyLossLimitPercent !== "number" || !Number.isFinite(dailyLossLimitPercent) || dailyLossLimitPercent <= 0 || dailyLossLimitPercent > 5 ||
+  if (typeof riskPercent !== "number" || !Number.isFinite(riskPercent) || riskPercent < 0.01 || riskPercent > 100 ||
+      typeof dailyLossLimitPercent !== "number" || !Number.isFinite(dailyLossLimitPercent) || dailyLossLimitPercent < 0.01 || dailyLossLimitPercent > 100 ||
       !Number.isSafeInteger(maxOpenPositions) || maxOpenPositions < 1 || maxOpenPositions > 3) {
-    return json({ error: "RISK_PROFILE_INVALID", limits: { riskPercent: "0-2", dailyLossLimitPercent: "0-5", maxOpenPositions: "1-3" } }, 400);
+    return json({ error: "RISK_PROFILE_INVALID", limits: { riskPercent: "0.01-100", dailyLossLimitPercent: "0.01-100", maxOpenPositions: "1-3" } }, 400);
   }
   try {
     const result = await env.TRADING_DB.prepare(
