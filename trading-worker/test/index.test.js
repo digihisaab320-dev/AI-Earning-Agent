@@ -81,7 +81,7 @@ test("unknown routes do not expose trading operations",async()=>{
 });
 test("account listing is always scoped to the signed-in owner",async()=>{
  const db=mockDb({rows:[{id:"acct-1",display_label:"Account 1"}]});
- const response=await handleTradingRequest(new Request("https://trading.test/v1/accounts",{headers:{authorization:"Bearer "+await tokenFor()}}),{...env,TRADING_DB:db});
+ const response=await handleTradingRequest(new Request("https://trading.test/v1/accounts",{headers:{authorization:"Bearer "+sessionToken}}),{...env,TRADING_DB:db});
  assert.equal(response.status,200);
  assert.equal(db.calls[0].args[0],"user-account-1");
  assert.match(db.calls[0].sql,/WHERE owner_user_id = \?/);
@@ -91,7 +91,7 @@ test("account creation ignores client owner and broker fields and uses signed id
  const created={id:"server-account-id",broker:"exness",account_type:"standard_cent",display_label:"Friend account",trading_symbol:null,status:"pending"};
  const db=mockDb({existing:null,account:created});
  const response=await handleTradingRequest(new Request("https://trading.test/v1/accounts",{
-  method:"POST",headers:{authorization:"Bearer "+await tokenFor(),"content-type":"application/json","idempotency-key":"request-key-00000001"},
+  method:"POST",headers:{authorization:"Bearer "+sessionToken,"content-type":"application/json","idempotency-key":"request-key-00000001"},
   body:JSON.stringify({owner_user_id:"victim-user",broker:"other",displayLabel:"Friend account"})
  }),{...env,TRADING_DB:db});
  assert.equal(response.status,201);
@@ -104,7 +104,7 @@ test("account creation ignores client owner and broker fields and uses signed id
 test("account creation requires an idempotency key",async()=>{
  const db=mockDb();
  const response=await handleTradingRequest(new Request("https://trading.test/v1/accounts",{
-  method:"POST",headers:{authorization:"Bearer "+await tokenFor(),"content-type":"application/json"},body:"{}"
+  method:"POST",headers:{authorization:"Bearer "+sessionToken,"content-type":"application/json"},body:"{}"
  }),{...env,TRADING_DB:db});
  assert.equal(response.status,400);
  assert.equal(db.calls.filter(c=>c.kind==="run" || c.kind==="all").length,0);
@@ -112,6 +112,6 @@ test("account creation requires an idempotency key",async()=>{
 test("account APIs reject unauthenticated requests and missing database",async()=>{
  const unauthorized=await handleTradingRequest(new Request("https://trading.test/v1/accounts"),{...env,TRADING_DB:mockDb()});
  assert.equal(unauthorized.status,401);
- const unavailable=await handleTradingRequest(new Request("https://trading.test/v1/accounts",{headers:{authorization:"Bearer "+await tokenFor()}}),env);
+ const unavailable=await handleTradingRequest(new Request("https://trading.test/v1/accounts",{headers:{authorization:"Bearer "+sessionToken}}),env);
  assert.equal(unavailable.status,401);
 });
