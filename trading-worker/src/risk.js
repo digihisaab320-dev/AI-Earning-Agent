@@ -26,7 +26,7 @@ export function calculatePositionSize(input = {}) {
 
   const positiveFields = { equity, riskPercent, entryPrice, stopLossPrice, tickSize, tickValuePerLot, minVolume, volumeStep, maxVolume };
   for (const [field, value] of Object.entries(positiveFields)) {
-    if (!finitePositive(value)) return NO_TRADE("INVALID_" + field.toUpperCase());
+    if (!finitePositive(value)) return NO_TRADE("INVALID_" + field.replace(/[A-Z]/g, letter => "_" + letter).toUpperCase());
   }
   if (riskPercent > 2 || !finitePositive(maxAggregateRiskPercent) || maxAggregateRiskPercent > 5) {
     return NO_TRADE("RISK_LIMIT_OUT_OF_RANGE");
