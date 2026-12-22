@@ -244,6 +244,36 @@ async function revokeDevice(request, env, accountId, deviceId, identity) {
     return json({ revoked: true, deviceId });
   } catch { return json({ error: "DEVICE_REVOKE_FAILED" }, 503); }
 }
+async function getRiskProfile(env, accountId, identity) {
+  try {
+    const profile = await env.TRADING_DB.prepare(
+      "SELECT p.risk_percent, p.daily_loss_limit_percent, p.max_open_positions, p.enabled, p.updated_at FROM trading_risk_profiles p JOIN trading_accounts a ON a.id = p.account_id WHERE p.account_id = ? AND a.owner_user_id = ? LIMIT 1"
+    ).bind(accountId, identity.userId).first();
+    if (!profile) return json({ error: "ACCOUNT_NOT_FOUND" }, 404);
+    return json({
+      riskProfile: { riskPercent: profile.risk_percent, dailyLossLimitPercent: profile.daily_loss_limit_percent,
+        maxOpenPositions: profile.max_open_positions, enabled: false, updatedAt: profile.updated_at },
+      tradingExecutionEnabled: false
+    });
+  } catch { return json({ error: "RISK_PROFILE_READ_FAILED" }, 503); }
+}
+async function updateRiskProfile(request, env, accountId, identity) {
+  const body = await readJson(request, 2048);
+  if (!body) return json({ error: "INVALID_JSON" }, 400);
+  const { riskPercent, dailyLossLimitPercent, maxOpenPositions } = body;
+  if (typeof riskPercent !== "number" || !Number.isFinite(riskPercent) || riskPercent <= 0 || riskPercent > 2 ||
+      typeof dailyLossLimitPercent !== "number" || !Number.isFinite(dailyLossLimitPercent) || dailyLossLimitPercent <= 0 || dailyLossLimitPercent > 5 ||
+      !Number.isSafeInteger(maxOpenPositions) || maxOpenPositions < 1 || maxOpenPositions > 3) {
+    return json({ error: "RISK_PROFILE_INVALID", limits: { riskPercent: "0-2", dailyLossLimitPercent: "0-5", maxOpenPositions: "1-3" } }, 400);
+  }
+  try {
+    const result = await env.TRADING_DB.prepare(
+      "UPDATE trading_risk_profiles SET risk_percent = ?, daily_loss_limit_percent = ?, max_open_positions = ?, enabled = 0, updated_at = ? WHERE account_id = ? AND account_id IN (SELECT id FROM trading_accounts WHERE id = ? AND owner_user_id = ?)"
+    ).bind(riskPercent, dailyLossLimitPercent, maxOpenPositions, new Date().toISOString(), accountId, accountId, identity.userId).run();
+    if (result?.meta?.changes !== 1) return json({ error: "ACCOUNT_NOT_FOUND" }, 404);
+    return getRiskProfile(env, accountId, identity);
+  } catch { return json({ error: "RISK_PROFILE_UPDATE_FAILED" }, 503); }
+}
 function validRequestKey(value) { return typeof value === "string" && /^[A-Za-z0-9_-]{16,100}$/.test(value); }
 export async function handleTradingRequest(request, env) {
   const url = new URL(request.url);
@@ -254,6 +284,15 @@ export async function handleTradingRequest(request, env) {
 
   if (url.pathname === "/v1/device/pair" && request.method === "POST") return claimDevicePairing(request, env);
   if (url.pathname === "/v1/device/heartbeat" && request.method === "POST") return deviceHeartbeat(request, env);
+  const riskProfileMatch = /^\/v1\/accounts\/([A-Za-z0-9-]{1,64})\/risk-profile$/.exec(url.pathname);
+  if (riskProfileMatch && (request.method === "GET" || request.method === "PUT")) {
+    const identity = await requestIdentity(request, env);
+    if (!identity) return json({ error: "UNAUTHORIZED" }, 401);
+    if (!env.TRADING_DB) return json({ error: "TRADING_DATABASE_UNAVAILABLE" }, 503);
+    return request.method === "GET"
+      ? getRiskProfile(env, riskProfileMatch[1], identity)
+      : updateRiskProfile(request, env, riskProfileMatch[1], identity);
+  }
   const revokeMatch = /^\/v1\/accounts\/([A-Za-z0-9-]{1,64})\/devices\/([A-Za-z0-9-]{1,64})\/revoke$/.exec(url.pathname);
   if (revokeMatch && request.method === "POST") {
     const identity = await requestIdentity(request, env);
