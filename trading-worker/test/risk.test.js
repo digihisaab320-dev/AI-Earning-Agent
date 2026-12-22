@@ -86,6 +86,14 @@ test("missing aggregate exposure or spread limits fail closed", () => {
   assert.equal(calculatePositionSize({ ...base, maxSpreadTicks: Number.POSITIVE_INFINITY }).reason, "INVALID_SPREAD_INPUT");
 });
 
+
+test("a stop distance microscopically above a whole tick still rounds upward", () => {
+  const result = calculatePositionSize({ ...base, stopLossPrice: 2498.999999999995 });
+  assert.equal(result.decision, "TRADE");
+  assert.equal(result.stopTicks, 101);
+  assert.ok(result.estimatedRiskMoney <= result.riskBudgetMoney);
+});
+
 test("off-grid stop distances round up conservatively before sizing", () => {
   const result = calculatePositionSize({ ...base, stopLossPrice: 2498.999 });
   assert.equal(result.decision, "TRADE");
