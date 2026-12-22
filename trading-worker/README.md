@@ -9,7 +9,7 @@ This directory contains a separate Trading Worker prototype. The Android app has
 - Existing authenticated Agent Worker route `POST /v2/trading/identity-token` issues a maximum 60-second identity assertion; the Trading Worker exchanges it once at `POST /v1/session/exchange` for a 15-minute opaque API session.
 - Owner-scoped account listing and idempotent account creation. Account row and default risk profile are inserted in one D1 transaction.
 - Owner-scoped risk-profile read/update. Server hard bounds are 0–2% trade risk, 0–5% daily loss and 1–3 max positions; values are configuration only and the API forces `enabled=0`.
-- Five-minute one-time MT5 device pairing, token revocation, encrypted device signing-secret storage, and signed demo-only account heartbeat.
+- Five-minute one-time MT5 device pairing, owner-scoped device revocation and safe re-pairing after revocation, encrypted device signing-secret storage, and signed demo-only account heartbeat.
 - Android screen for secure connection, account profiles, risk configuration, one-time pairing code and device heartbeat status.
 - Deterministic risk calculator with broker-spec inputs and fail-closed `NO_TRADE` behavior when volume or risk constraints cannot be met.
 - No command polling, BUY/SELL, order placement, modification, close, or automatic execution endpoint. Every health/session/account response explicitly reports execution disabled.
@@ -23,7 +23,7 @@ This directory contains a separate Trading Worker prototype. The Android app has
 - Every account, risk-profile, pairing, device-list and revoke query is scoped to the authenticated owner.
 - The Worker never accepts or stores Exness passwords.
 - MT5 device tokens are stored as hashes; device signing secrets are encrypted with a separate AES-256-GCM key.
-- MT5 credentials remain memory-only in the demo EA. A terminal restart requires revoking the old device and creating a new pairing.
+- MT5 credentials remain memory-only in the demo EA. A terminal restart requires revoking the old device and creating a new pairing. A terminal fingerprint is unique only while active, so the same terminal can be safely paired again after revocation.
 
 ## Deployment intentionally blocked
 
