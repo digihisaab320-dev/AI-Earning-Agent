@@ -14,6 +14,7 @@ input bool   InpRunHmacSelfTest = true;
 
 string g_device_token = "";
 string g_signing_secret = "";
+string g_worker_base_url = "";
 long   g_sequence = 0;
 int    g_timer_seconds = 30;
 bool   g_ready = false;
@@ -142,7 +143,7 @@ bool PostJson(const string path, const string json, const string extra_headers,
    string response_headers = "";
    string headers = "Content-Type: application/json\r\n" + extra_headers;
    ResetLastError();
-   http_status = WebRequest("POST", InpTradingWorkerUrl + path, headers,
+   http_status = WebRequest("POST", g_worker_base_url + path, headers,
                             InpWebRequestTimeoutMs, request_data, response_data, response_headers);
    if(http_status == -1)
    {
@@ -277,8 +278,12 @@ bool SendHeartbeat()
 
 int OnInit()
 {
-   if(StringFind(InpTradingWorkerUrl, "https://") != 0 ||
-      StringFind(InpTradingWorkerUrl, "YOUR-TRADING-WORKER") >= 0)
+   g_worker_base_url = InpTradingWorkerUrl;
+   while(StringLen(g_worker_base_url) > 0 &&
+         StringSubstr(g_worker_base_url, StringLen(g_worker_base_url) - 1, 1) == "/")
+      g_worker_base_url = StringSubstr(g_worker_base_url, 0, StringLen(g_worker_base_url) - 1);
+   if(StringFind(g_worker_base_url, "https://") != 0 ||
+      StringFind(g_worker_base_url, "YOUR-TRADING-WORKER") >= 0)
    {
       Print("Set the isolated Trading Worker HTTPS base URL in EA inputs.");
       return INIT_PARAMETERS_INCORRECT;
