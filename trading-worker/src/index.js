@@ -359,14 +359,22 @@ async function getDailyRisk(env, accountId, identity) {
     if (!row) return json({ error: "ACCOUNT_NOT_FOUND" }, 404);
     const observedMs = row.observed_at ? Date.parse(row.observed_at) : NaN;
     const stateFresh = Number.isFinite(observedMs) && observedMs <= Date.now() + 60000 && Date.now() - observedMs <= 90000;
-    const gate = typeof row.max_daily_loss_percent !== "number"
+    const baselineAvailable = typeof row.max_daily_loss_percent === "number";
+    const observedDrawdown = baselineAvailable && stateFresh
+      ? evaluateDailyLossLimit({
+          dailyLossPercent: row.max_daily_loss_percent,
+          dailyLossLimitPercent: row.daily_loss_limit_percent
+        })
+      : { decision: "NO_TRADE", reason: baselineAvailable ? "DAILY_RISK_DATA_STALE" : "DAILY_RISK_BASELINE_UNAVAILABLE" };
+    // The current baseline is created by the first heartbeat received during a UTC
+    // day, not by a broker-certified day-opening equity snapshot. Show the measured
+    // drawdown for information, but never treat this baseline as a valid daily-loss
+    // gate: losses before the first heartbeat could be missing.
+    const gate = !baselineAvailable
       ? { decision: "NO_TRADE", reason: "DAILY_RISK_BASELINE_UNAVAILABLE" }
       : !stateFresh
         ? { decision: "NO_TRADE", reason: "DAILY_RISK_DATA_STALE" }
-        : evaluateDailyLossLimit({
-            dailyLossPercent: row.max_daily_loss_percent,
-            dailyLossLimitPercent: row.daily_loss_limit_percent
-          });
+        : { decision: "NO_TRADE", reason: "DAILY_RISK_BASELINE_UNVERIFIED" };
     return json({
       dailyRisk: {
         tradingDayUtc: row.trading_day_utc || null,
@@ -374,6 +382,9 @@ async function getDailyRisk(env, accountId, identity) {
         currentEquity: row.current_equity ?? null,
         maxDailyLossPercent: row.max_daily_loss_percent ?? null,
         dailyLossLimitPercent: row.daily_loss_limit_percent,
+        baselineStatus: baselineAvailable ? "first_heartbeat_unverified" : "unavailable",
+        observedDrawdownDecision: observedDrawdown.decision,
+        observedDrawdownReason: observedDrawdown.reason,
         observedAt: row.observed_at || null,
         decision: gate.decision,
         reason: gate.reason,
