@@ -59,3 +59,15 @@ Stop the test immediately if any of the following occurs:
 - Existing MyEarning studios, login, saved settings, or publishing behavior regress.
 
 Do not move to live-account support after this checklist. Demo validation only proves the monitoring path; it does not validate profitability, execution quality, or live trading safety.
+
+## F. Daily-loss monitoring validation
+
+- [ ] Confirm the first positive-equity signed heartbeat for each UTC date establishes that account's starting-equity baseline on the Trading Worker.
+- [ ] Confirm subsequent signed heartbeats update current equity and the maximum observed drawdown for that UTC date.
+- [ ] Confirm the maximum drawdown remains latched for the rest of the UTC date even if equity later recovers.
+- [ ] Confirm the next UTC date starts a fresh baseline and resets the daily drawdown percentage.
+- [ ] Confirm the owner-scoped GET /v1/accounts/{id}/daily-risk endpoint uses the saved account-specific daily-loss limit and returns NO_TRADE when the limit is reached or exceeded.
+- [ ] Confirm missing baseline, non-positive starting equity, stale/missing snapshot, or invalid risk configuration fails closed as NO_TRADE.
+- [ ] Confirm changing one account's daily-loss limit does not alter another owner's or another account's limit.
+
+Daily loss is currently measured as the maximum observed equity drawdown from the first positive-equity heartbeat recorded after UTC midnight. It includes floating P/L as reflected in equity. Deposits/withdrawals and gaps in terminal connectivity can distort the baseline; this is a monitoring/risk-gate prototype, not yet a broker-certified daily-loss ledger. No order route consumes this gate because order execution remains absent and disabled.
