@@ -16,6 +16,11 @@ test("MT5 monitor is demo-only and contains no trade execution APIs", () => {
   ]) assert.equal(ea.includes(forbidden), false, "forbidden execution API found: " + forbidden);
 });
 
+test("MT5 monitor sends credentials only to the pinned Trading Worker host", () => {
+  assert.match(ea, /TRUSTED_WORKER_BASE_URL/);
+  assert.match(ea, /if\(g_worker_base_url != TRUSTED_WORKER_BASE_URL\)/);
+  assert.match(ea, /Safety stop: use only the approved isolated Trading Worker HTTPS host/);
+});
 test("MT5 monitor only reports an XAUUSD chart symbol", () => {
   assert.match(ea, /bool IsXauUsdSymbol\(const string symbol\)/);
   assert.match(ea, /StringToUpper\(normalized\)/);
