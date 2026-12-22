@@ -7,7 +7,6 @@ input string InpOneTimePairingCode = "";
 input int    InpHeartbeatSeconds = 30;
 input int    InpWebRequestTimeoutMs = 10000;
 
-#define DEVICE_FILE "TradingDevice.dat"
 #define HEARTBEAT_PATH "/v1/device/heartbeat"
 #define PAIR_PATH "/v1/device/pair"
 
@@ -176,34 +175,6 @@ string TerminalFingerprint()
    return BytesToHex(digest);
 }
 
-bool SaveDevice()
-{
-   int handle = FileOpen(DEVICE_FILE, FILE_WRITE | FILE_TXT | FILE_ANSI);
-   if(handle == INVALID_HANDLE) return false;
-   FileWriteString(handle, g_device_token + "\r\n");
-   FileWriteString(handle, g_signing_secret + "\r\n");
-   FileWriteString(handle, IntegerToString(g_sequence) + "\r\n");
-   FileFlush(handle);
-   FileClose(handle);
-   return true;
-}
-
-bool LoadDevice()
-{
-   int handle = FileOpen(DEVICE_FILE, FILE_READ | FILE_TXT | FILE_ANSI);
-   if(handle == INVALID_HANDLE) return false;
-   g_device_token = FileReadString(handle);
-   g_signing_secret = FileReadString(handle);
-   string seq = FileReadString(handle);
-   FileClose(handle);
-   if(StringLen(g_device_token) != 64 || StringLen(g_signing_secret) != 64) return false;
-   uchar token_bytes[], secret_bytes[];
-   if(!HexToBytes(g_device_token, token_bytes) || !HexToBytes(g_signing_secret, secret_bytes)) return false;
-   g_sequence = (long)StringToInteger(seq);
-   if(g_sequence < 0) g_sequence = 0;
-   return true;
-}
-
 bool PairTerminal()
 {
    if(StringLen(InpOneTimePairingCode) != 32)
@@ -227,14 +198,8 @@ bool PairTerminal()
    g_signing_secret = JsonStringField(response, "signingSecret");
    if(StringLen(g_device_token) != 64 || StringLen(g_signing_secret) != 64) return false;
    g_sequence = 0;
-   if(!SaveDevice())
-   {
-      Print("Could not save device credentials in this terminal's private Files folder. Revoke this device pairing in the app.");
-      g_device_token = "";
-      g_signing_secret = "";
-      return false;
-   }
-   Print("MT5 demo monitor paired. Device secrets were not printed.");
+   // Credentials remain memory-only. A terminal restart requires a fresh pairing code.
+   Print("MT5 demo monitor paired for this terminal session. Secrets remain memory-only and were not printed.");
    return true;
 }
 
@@ -246,12 +211,8 @@ bool SendHeartbeat()
       return false;
    }
 
+   // Sequence is session-local because device credentials are never written to disk.
    g_sequence++;
-   if(!SaveDevice())
-   {
-      Print("Could not persist heartbeat sequence. Heartbeat skipped.");
-      return false;
-   }
 
    string symbol = Symbol();
    string currency = AccountInfoString(ACCOUNT_CURRENCY);
@@ -311,7 +272,9 @@ int OnInit()
       Print("HMAC-SHA256 self-test failed. EA stopped.");
       return INIT_FAILED;
    }
-   if(!LoadDevice() && !PairTerminal()) return INIT_FAILED;
+   // Never persist the bearer token or HMAC secret in terminal Files/Global Variables.
+   // Each MT5 process start must claim a fresh, one-time pairing code.
+   if(!PairTerminal()) return INIT_FAILED;
    g_timer_seconds = InpHeartbeatSeconds;
    if(g_timer_seconds < 30) g_timer_seconds = 30;
    EventSetTimer(g_timer_seconds);
