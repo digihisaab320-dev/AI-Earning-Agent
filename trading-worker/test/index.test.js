@@ -25,7 +25,10 @@ function mockDb({ existing = null, account = null, rows = [], device = null, cha
      all: async () => { calls.push({kind:"all",sql,args}); return {results:rows}; },
      first: async () => {
       calls.push({kind:"first",sql,args});
-      if (sql.includes("trading_sessions")) return {owner_user_id:"user-account-1"};\n      if (sql.includes("JOIN trading_accounts")) return device;\n      if (sql.includes("pairing_code_hash")) return device;\n      if (sql.includes("FROM trading_accounts WHERE id")) return {id:"acct-1"};
+      if (sql.includes("trading_sessions")) return {owner_user_id:"user-account-1"};
+      if (sql.includes("JOIN trading_accounts")) return device;
+      if (sql.includes("pairing_code_hash")) return device;
+      if (sql.includes("FROM trading_accounts WHERE id")) return {id:"acct-1"};
       if (sql.includes("request_key")) { const n=calls.filter(c=>c.kind==="first" && c.sql.includes("request_key")).length; return n===1 ? existing : (account ? {...account,id:insertedAccountId || account.id} : null); }
       return null;
      },
