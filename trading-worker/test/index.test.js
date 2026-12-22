@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { handleTradingRequest, verifyIdentityToken } from "../src/index.js";
 const secret = "phase-one-test-secret-with-at-least-32-bytes";
-const env = { TRADING_IDENTITY_HMAC_SECRET: secret, TRADING_TOKEN_ISSUER: "myearning-ai", TRADING_TOKEN_AUDIENCE: "xau-trading" };
+const env = { TRADING_IDENTITY_HMAC_SECRET: secret, TRADING_TOKEN_ISSUER: "myearning-ai", TRADING_TOKEN_AUDIENCE: "xau-trading", TRADING_DEVICE_ENCRYPTION_KEY: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" };
 const sessionToken = "a".repeat(64);
 function b64url(value) { return Buffer.from(typeof value === "string" ? value : JSON.stringify(value)).toString("base64url"); }
 async function tokenFor(overrides = {}, signingSecret = secret) {
@@ -14,7 +14,24 @@ async function tokenFor(overrides = {}, signingSecret = secret) {
  const signature = await crypto.subtle.sign("HMAC",key,new TextEncoder().encode(input));
  return input+"."+Buffer.from(signature).toString("base64url");
 }
-function mockDb({ existing = null, account = null, rows = [], device = null, changes = 1 } = {}) {
+
+const deviceSigningSecret = "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789";
+async function encryptedDeviceFixture() {
+ const key=await crypto.subtle.importKey("raw",Buffer.from(env.TRADING_DEVICE_ENCRYPTION_KEY,"hex"),"AES-GCM",false,["encrypt"]);
+ const iv=crypto.getRandomValues(new Uint8Array(12));
+ const ciphertext=await crypto.subtle.encrypt({name:"AES-GCM",iv},key,Buffer.from(deviceSigningSecret,"hex"));
+ return {id:"device-1",account_id:"acct-1",owner_user_id:"user-account-1",signing_secret_ciphertext:Buffer.from(ciphertext).toString("hex"),signing_secret_iv:Buffer.from(iv).toString("hex")};
+}
+async function signedHeartbeatRequest(body, secretHex=deviceSigningSecret, timestamp=Math.floor(Date.now()/1000), signatureOverride=null) {
+ const raw=JSON.stringify(body);
+ const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(raw));
+ const digestHex=Buffer.from(digest).toString("hex");
+ const canonical="POST\\n/v1/device/heartbeat\\n"+timestamp+"\\n"+body.sequence+"\\n"+digestHex;
+ const key=await crypto.subtle.importKey("raw",Buffer.from(secretHex,"hex"),{name:"HMAC",hash:"SHA-256"},false,["sign"]);
+ const signature=Buffer.from(await crypto.subtle.sign("HMAC",key,new TextEncoder().encode(canonical))).toString("hex");
+ return new Request("https://trading.test/v1/device/heartbeat",{method:"POST",headers:{authorization:"Bearer "+"d".repeat(64),"content-type":"application/json","x-device-timestamp":String(timestamp),"x-device-signature":signatureOverride||signature},body:raw});
+}
+\nfunction mockDb({ existing = null, account = null, rows = [], device = null, changes = 1 } = {}) {
  const calls = [];
  let insertedAccountId = null;
  return {
@@ -154,22 +171,16 @@ test("device pairing rejects an already claimed code",async()=>{
  assert.equal(response.status,409);
 });
 test("heartbeat accepts increasing sequence and persists only account snapshot",async()=>{
- const db=mockDb({device:{id:"device-1",account_id:"acct-1",owner_user_id:"user-account-1"}});
- const response=await handleTradingRequest(new Request("https://trading.test/v1/device/heartbeat",{
-  method:"POST",headers:{authorization:"Bearer "+"d".repeat(64),"content-type":"application/json"},
-  body:JSON.stringify({sequence:1,accountMode:"demo",symbol:"XAUUSDc",currency:"USC",balance:500,equity:500,margin:0,freeMargin:500})
- }),{...env,TRADING_DB:db});
+ const db=mockDb({device:await encryptedDeviceFixture()});
+ const response=await handleTradingRequest(await signedHeartbeatRequest({sequence:1,accountMode:"demo",symbol:"XAUUSDc",currency:"USC",balance:500,equity:500,margin:0,freeMargin:500}),{...env,TRADING_DB:db});
  assert.equal(response.status,200);
  assert.equal((await response.json()).tradingExecutionEnabled,false);
  assert.ok(db.calls.some(call=>call.sql.includes("INSERT INTO trading_account_snapshots")));
  assert.ok(db.calls.some(call=>call.sql.includes("SET trading_symbol")));
 });
 test("heartbeat rejects replayed or too-frequent sequence",async()=>{
- const db=mockDb({device:{id:"device-1",account_id:"acct-1",owner_user_id:"user-account-1"},changes:0});
- const response=await handleTradingRequest(new Request("https://trading.test/v1/device/heartbeat",{
-  method:"POST",headers:{authorization:"Bearer "+"d".repeat(64),"content-type":"application/json"},
-  body:JSON.stringify({sequence:1,accountMode:"real",symbol:"XAUUSD",currency:"USD",balance:20,equity:20,margin:0,freeMargin:20})
- }),{...env,TRADING_DB:db});
+ const db=mockDb({device:await encryptedDeviceFixture(),changes:0});
+ const response=await handleTradingRequest(await signedHeartbeatRequest({sequence:1,accountMode:"real",symbol:"XAUUSD",currency:"USD",balance:20,equity:20,margin:0,freeMargin:20}),{...env,TRADING_DB:db});
  assert.equal(response.status,409);
  assert.equal(db.calls.some(call=>call.sql.includes("INSERT INTO trading_account_snapshots")),false);
 });
@@ -177,7 +188,7 @@ test("heartbeat rejects inconsistent account snapshot and missing device token",
  const invalid=await handleTradingRequest(new Request("https://trading.test/v1/device/heartbeat",{
   method:"POST",headers:{authorization:"Bearer "+"d".repeat(64),"content-type":"application/json"},
   body:JSON.stringify({sequence:1,accountMode:"demo",symbol:"XAUUSDc",currency:"USC",balance:10,equity:10,margin:-1,freeMargin:0})
- }),{...env,TRADING_DB:mockDb({device:{id:"device-1",account_id:"acct-1",owner_user_id:"user-account-1"}})});
+ }),{...env,TRADING_DB:mockDb({device:await encryptedDeviceFixture()})});
  assert.equal(invalid.status,400);
  const unauthorized=await handleTradingRequest(new Request("https://trading.test/v1/device/heartbeat",{method:"POST"}),{...env,TRADING_DB:mockDb()});
  assert.equal(unauthorized.status,401);
@@ -225,4 +236,16 @@ test("device list rejects unauthenticated and cross-owner account requests",asyn
  assert.equal(missing.status,200);
  assert.deepEqual(await missing.json(),{devices:[]});
  assert.equal(db.calls.find(call=>call.kind==="all").args[1],"user-account-1");
+});
+
+test("heartbeat rejects missing, stale and invalid device signatures before changing state",async()=>{
+ const body={sequence:1,accountMode:"demo",symbol:"XAUUSDc",currency:"USC",balance:500,equity:500,margin:0,freeMargin:500};
+ const db=mockDb({device:await encryptedDeviceFixture()});
+ const missing=await handleTradingRequest(new Request("https://trading.test/v1/device/heartbeat",{method:"POST",headers:{authorization:"Bearer "+"d".repeat(64)},body:JSON.stringify(body)}),{...env,TRADING_DB:db});
+ assert.equal(missing.status,401);
+ const stale=await handleTradingRequest(await signedHeartbeatRequest(body,deviceSigningSecret,Math.floor(Date.now()/1000)-120),{...env,TRADING_DB:db});
+ assert.equal(stale.status,401);
+ const invalid=await handleTradingRequest(await signedHeartbeatRequest(body,deviceSigningSecret,Math.floor(Date.now()/1000),"0".repeat(64)),{...env,TRADING_DB:db});
+ assert.equal(invalid.status,401);
+ assert.equal(db.calls.some(call=>call.sql.includes("SET last_sequence")),false);
 });
