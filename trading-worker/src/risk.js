@@ -31,7 +31,7 @@ export function calculatePositionSize(input = {}) {
   for (const [field, value] of Object.entries(positiveFields)) {
     if (!finitePositive(value)) return NO_TRADE("INVALID_" + field.replace(/[A-Z]/g, letter => "_" + letter).toUpperCase());
   }
-  if (riskPercent > 2 || !finitePositive(maxAggregateRiskPercent) || maxAggregateRiskPercent > 5) {
+  if (riskPercent < 0.01 || riskPercent > 100 || !finitePositive(maxAggregateRiskPercent) || maxAggregateRiskPercent < 0.01 || maxAggregateRiskPercent > 100) {
     return NO_TRADE("RISK_LIMIT_OUT_OF_RANGE");
   }
   if (!Number.isFinite(existingOpenRiskMoney) || existingOpenRiskMoney < 0) return NO_TRADE("INVALID_EXISTING_RISK");
