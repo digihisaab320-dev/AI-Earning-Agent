@@ -309,7 +309,7 @@ fun ExnessTradingStudioScreen(back: () -> Unit, agentApi: AgentApiClient, agentC
                         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text("Server-calculated daily loss monitor", fontWeight = FontWeight.Bold)
                             val daily = dailyRiskSnapshot
-                            if (daily == null || daily.isEmpty) {
+                            if (daily == null || daily.length() == 0) {
                                 Text("Daily loss baseline abhi available nahi hai. Risk gate NO_TRADE rahega.")
                             } else {
                                 Text("Maximum daily equity loss: " + (daily.opt("maxDailyLossPercent") ?: "Unavailable") + "%")
