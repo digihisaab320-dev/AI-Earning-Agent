@@ -18,3 +18,12 @@ test("switching or creating an Exness account clears prior account snapshots and
   assert.equal((screen.match(/accountSnapshot = null; devices = emptyList\(\); pairingCode = ""/g) || []).length, 2);
   assert.match(screen, /Waiting for its own MT5 heartbeat/);
 });
+
+const connection = readFileSync(new URL("../../android-app/app/src/main/java/com/myearning/ai/AgentConnection.kt", import.meta.url), "utf8");
+
+test("Android clears owner-bound Trading session on logout and account switch", () => {
+  assert.match(connection, /if \(!previousAccountId\.isNullOrBlank\(\) && previousAccountId != accountId\) \{[\s\S]*?clearTradingSession\(\)/);
+  assert.match(connection, /fun clear\(\) \{\s*clearTradingSession\(\)/);
+  assert.match(connection, /getSharedPreferences\("exness_trading_session_v1", Context\.MODE_PRIVATE\)[\s\S]*?edit\(\)\.clear\(\)\.apply\(\)/);
+  assert.match(connection, /deleteEntry\("myearning_exness_trading_session_v1"\)/);
+});
