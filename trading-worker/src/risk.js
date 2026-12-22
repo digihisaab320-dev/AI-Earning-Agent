@@ -26,8 +26,9 @@ export function calculatePositionSize(input = {}) {
 
   const positiveFields = { equity, riskPercent, entryPrice, stopLossPrice, tickSize, tickValuePerLot, minVolume, volumeStep, maxVolume };
   if (!["buy", "sell"].includes(side)) return NO_TRADE("INVALID_SIDE");
-  if ((side === "buy" && stopLossPrice >= entryPrice) ||
-      (side === "sell" && stopLossPrice <= entryPrice)) return NO_TRADE("INVALID_STOP_DIRECTION");
+  if (stopLossPrice === entryPrice) return NO_TRADE("INVALID_STOP_DISTANCE");
+  if ((side === "buy" && stopLossPrice > entryPrice) ||
+      (side === "sell" && stopLossPrice < entryPrice)) return NO_TRADE("INVALID_STOP_DIRECTION");
   for (const [field, value] of Object.entries(positiveFields)) {
     if (!finitePositive(value)) return NO_TRADE("INVALID_" + field.replace(/[A-Z]/g, letter => "_" + letter).toUpperCase());
   }
