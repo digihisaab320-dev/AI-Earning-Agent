@@ -155,6 +155,17 @@ test("account creation ignores client owner and broker fields and uses signed id
  assert.equal(batch.statements[0].args.includes("victim-user"),false);
  assert.match(batch.statements[1].sql,/INSERT OR IGNORE INTO trading_risk_profiles.*SELECT id/);
 });
+test("account and risk profile creation fail together when the D1 transaction fails",async()=>{
+ const db=mockDb({batchError:true});
+ const response=await handleTradingRequest(new Request("https://trading.test/v1/accounts",{
+  method:"POST",headers:{authorization:"Bearer "+sessionToken,"content-type":"application/json","idempotency-key":"request-key-00000002"},
+  body:JSON.stringify({displayLabel:"Atomic test"})
+ }),{...env,TRADING_DB:db});
+ assert.equal(response.status,503);
+ assert.equal(db.calls.filter(call=>call.kind==="batch").length,1);
+ assert.equal(db.calls.some(call=>call.kind==="run"),false);
+ assert.equal(db.calls.some(call=>call.kind==="first" && call.sql.includes("request_key")),false);
+});
 test("account creation requires an idempotency key",async()=>{
  const db=mockDb();
  const response=await handleTradingRequest(new Request("https://trading.test/v1/accounts",{
