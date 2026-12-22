@@ -1,5 +1,5 @@
 #property strict
-#property version   "0.100"
+#property version   "001.000"
 #property description "Demo-only Exness MT5 account monitor. No order execution."
 
 input string InpTradingWorkerUrl = "https://myearning-trading-staging.digitalhisaab-app.workers.dev";
@@ -134,21 +134,21 @@ bool HmacSelfTest()
 
    // Cross-language signed-heartbeat vector: exact UTF-8 body bytes and canonical LF separators.
    string vector_key = "1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f";
-   string vector_body = "{\"sequence\":7,\"accountMode\":\"demo\",\"symbol\":\"XAUUSDc\",\"currency\":\"USC\",\"balance\":500.00,\"equity\":501.25,\"margin\":12.50,\"freeMargin\":488.75}";
+   string vector_body = "{\\"sequence\\":7,\\"accountMode\\":\\"demo\\",\\"symbol\\":\\"XAUUSDc\\",\\"currency\\":\\"USC\\",\\"balance\\":500.00,\\"equity\\":501.25,\\"margin\\":12.50,\\"freeMargin\\":488.75}";
    uchar body_bytes[], body_hash[];
    if(!Utf8Bytes(vector_body, body_bytes) || !Sha256(body_bytes, body_hash)) return false;
-   string canonical = "POST\n" + HEARTBEAT_PATH + "\n1797960000\n7\n" + BytesToHex(body_hash);
+   string canonical = "POST\\n" + HEARTBEAT_PATH + "\\n1797960000\\n7\\n" + BytesToHex(body_hash);
    string vector_expected = "dab34b9374698c4315413462f20a822f00e1c082e0cd46faa0e4223dfa4b0c12";
    return (HmacSha256(vector_key, canonical, actual) && actual == vector_expected);
 }
 
 string JsonStringField(const string json, const string field)
 {
-   string needle = "\"" + field + "\":\"";
+   string needle = "\\"" + field + "\\":\\"";
    int start = StringFind(json, needle);
    if(start < 0) return "";
    start += StringLen(needle);
-   int finish = StringFind(json, "\"", start);
+   int finish = StringFind(json, "\\"", start);
    if(finish < 0) return "";
    return StringSubstr(json, start, finish - start);
 }
@@ -164,7 +164,7 @@ bool PostJson(const string path, const string json, const string extra_headers,
 
    char response_data[];
    string response_headers = "";
-   string headers = "Content-Type: application/json\r\n" + extra_headers;
+   string headers = "Content-Type: application/json\\r\\n" + extra_headers;
    ResetLastError();
    http_status = WebRequest("POST", g_worker_base_url + path, headers,
                             InpWebRequestTimeoutMs, request_data, response_data, response_headers);
@@ -199,8 +199,8 @@ bool PairTerminal()
    }
    string fingerprint = TerminalFingerprint();
    if(StringLen(fingerprint) != 64) return false;
-   string body = "{\"pairingCode\":\"" + InpOneTimePairingCode +
-                 "\",\"fingerprint\":\"" + fingerprint + "\"}";
+   string body = "{\\"pairingCode\\":\\"" + InpOneTimePairingCode +
+                 "\\",\\"fingerprint\\":\\"" + fingerprint + "\\"}";
    string response = "";
    int status = 0;
    if(!PostJson(PAIR_PATH, body, "", response, status)) return false;
@@ -237,7 +237,7 @@ bool SendHeartbeat()
    string symbol = Symbol();
    string currency = AccountInfoString(ACCOUNT_CURRENCY);
    string body = StringFormat(
-      "{\"sequence\":%I64d,\"accountMode\":\"demo\",\"symbol\":\"%s\",\"currency\":\"%s\",\"balance\":%.2f,\"equity\":%.2f,\"margin\":%.2f,\"freeMargin\":%.2f}",
+      "{\\"sequence\\":%I64d,\\"accountMode\\":\\"demo\\",\\"symbol\\":\\"%s\\",\\"currency\\":\\"%s\\",\\"balance\\":%.2f,\\"equity\\":%.2f,\\"margin\\":%.2f,\\"freeMargin\\":%.2f}",
       g_sequence, symbol, currency,
       AccountInfoDouble(ACCOUNT_BALANCE),
       AccountInfoDouble(ACCOUNT_EQUITY),
@@ -249,14 +249,14 @@ bool SendHeartbeat()
    string timestamp = IntegerToString((long)now);
    uchar body_bytes[], body_hash[];
    if(!Utf8Bytes(body, body_bytes) || !Sha256(body_bytes, body_hash)) return false;
-   string canonical = "POST\n" + HEARTBEAT_PATH + "\n" + timestamp + "\n" +
-                      IntegerToString(g_sequence) + "\n" + BytesToHex(body_hash);
+   string canonical = "POST\\n" + HEARTBEAT_PATH + "\\n" + timestamp + "\\n" +
+                      IntegerToString(g_sequence) + "\\n" + BytesToHex(body_hash);
    string signature = "";
    if(!HmacSha256(g_signing_secret, canonical, signature)) return false;
 
-   string headers = "Authorization: Bearer " + g_device_token + "\r\n" +
-                    "x-device-timestamp: " + timestamp + "\r\n" +
-                    "x-device-signature: " + signature + "\r\n";
+   string headers = "Authorization: Bearer " + g_device_token + "\\r\\n" +
+                    "x-device-timestamp: " + timestamp + "\\r\\n" +
+                    "x-device-signature: " + signature + "\\r\\n";
    string response = "";
    int status = 0;
    if(!PostJson(HEARTBEAT_PATH, body, headers, response, status)) return false;
