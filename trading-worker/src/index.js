@@ -47,6 +47,27 @@ async function bearerValue(request) {
   const match = /^Bearer ([A-Za-z0-9._-]{20,512})$/.exec(authorization);
   return match ? match[1] : null;
 }
+function hexToBytes(value) {
+  if (typeof value !== "string" || !/^[a-f0-9]{64}$/i.test(value)) throw new Error("KEY_INVALID");
+  return Uint8Array.from(value.match(/.{2}/g), byte => parseInt(byte, 16));
+}
+function bytesToHex(value) { return Array.from(new Uint8Array(value), byte => byte.toString(16).padStart(2, "0")).join(""); }
+async function encryptDeviceSecret(secretHex, env) {
+  const key = await crypto.subtle.importKey("raw", hexToBytes(String(env.TRADING_DEVICE_ENCRYPTION_KEY || "")), "AES-GCM", false, ["encrypt"]);
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ciphertext = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, hexToBytes(secretHex));
+  return { iv: bytesToHex(iv), ciphertext: bytesToHex(ciphertext) };
+}
+async function decryptDeviceSecret(ciphertextHex, ivHex, env) {
+  const key = await crypto.subtle.importKey("raw", hexToBytes(String(env.TRADING_DEVICE_ENCRYPTION_KEY || "")), "AES-GCM", false, ["decrypt"]);
+  const iv = Uint8Array.from(ivHex.match(/.{2}/g), x => parseInt(x, 16));
+  const ciphertext = Uint8Array.from(ciphertextHex.match(/.{2}/g), x => parseInt(x, 16));
+  return bytesToHex(await crypto.subtle.decrypt({ name: "AES-GCM", iv }, key, ciphertext));
+}
+async function hmacSha256Hex(secretHex, message) {
+  const key = await crypto.subtle.importKey("raw", hexToBytes(secretHex), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  return bytesToHex(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(message)));
+}
 async function sha256Hex(value) {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
   return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
@@ -136,6 +157,8 @@ async function claimDevicePairing(request, env) {
   const fingerprintHash = await sha256Hex(body.fingerprint.toLowerCase());
   const now = new Date().toISOString();
   const deviceToken = randomHex(32);
+  const signingSecret = randomHex(32);
+  const encryptedSecret = await encryptDeviceSecret(signingSecret, env);
   const tokenHash = await sha256Hex(deviceToken);
   try {
     const device = await env.TRADING_DB.prepare(
@@ -143,10 +166,10 @@ async function claimDevicePairing(request, env) {
     ).bind(codeHash, now).first();
     if (!device) return json({ error: "PAIRING_CODE_INVALID_OR_EXPIRED" }, 401);
     const result = await env.TRADING_DB.prepare(
-      "UPDATE trading_ea_devices SET pairing_code_hash = NULL, pairing_expires_at = NULL, device_fingerprint_hash = ?, token_hash = ?, status = 'active' WHERE id = ? AND pairing_code_hash = ? AND status = 'pending' AND pairing_expires_at > ?"
-    ).bind(fingerprintHash, tokenHash, device.id, codeHash, now).run();
+      "UPDATE trading_ea_devices SET pairing_code_hash = NULL, pairing_expires_at = NULL, device_fingerprint_hash = ?, token_hash = ?, signing_secret_ciphertext = ?, signing_secret_iv = ?, status = 'active' WHERE id = ? AND pairing_code_hash = ? AND status = 'pending' AND pairing_expires_at > ?"
+    ).bind(fingerprintHash, tokenHash, encryptedSecret.ciphertext, encryptedSecret.iv, device.id, codeHash, now).run();
     if (result?.meta?.changes !== 1) return json({ error: "PAIRING_CODE_ALREADY_USED" }, 409);
-    return json({ deviceId: device.id, deviceToken, tokenType: "Bearer" }, 201);
+    return json({ deviceId: device.id, deviceToken, signingSecret, tokenType: "Bearer" }, 201);
   } catch { return json({ error: "DEVICE_PAIRING_FAILED" }, 503); }
 }
 async function deviceHeartbeat(request, env) {
@@ -154,22 +177,32 @@ async function deviceHeartbeat(request, env) {
   const bearer = await bearerValue(request);
   if (!bearer) return json({ error: "UNAUTHORIZED" }, 401);
   const tokenHash = await sha256Hex(bearer);
-  const body = await readJson(request, 4096);
-  if (!body || !Number.isSafeInteger(body.sequence) || body.sequence < 1 ||
+  const timestampHeader = request.headers.get("x-device-timestamp") || "";
+  const signature = request.headers.get("x-device-signature") || "";
+  if (!/^\\d{10}$/.test(timestampHeader) || !/^[a-f0-9]{64}$/.test(signature)) return json({ error: "DEVICE_SIGNATURE_REQUIRED" }, 401);
+  const timestamp = Number(timestampHeader);
+  if (Math.abs(Math.floor(Date.now() / 1000) - timestamp) > 60) return json({ error: "DEVICE_TIMESTAMP_STALE" }, 401);
+  const raw = await request.text();
+  if (raw.length > 4096) return json({ error: "REQUEST_TOO_LARGE" }, 413);
+  let body;
+  try { body = JSON.parse(raw); } catch { return json({ error: "INVALID_JSON" }, 400); }
+  if (!body || typeof body !== "object" || Array.isArray(body) || !Number.isSafeInteger(body.sequence) || body.sequence < 1 ||
       !["demo", "real"].includes(body.accountMode) ||
       !boundedText(body.symbol, /^[A-Za-z0-9._-]+$/, 32) ||
       !boundedText(body.currency, /^[A-Za-z]{3,8}$/, 8)) return json({ error: "HEARTBEAT_DATA_INVALID" }, 400);
   const amounts = ["balance", "equity", "margin", "freeMargin"];
-  if (amounts.some(key => typeof body[key] !== "number" || !Number.isFinite(body[key]) || Math.abs(body[key]) > 1e12) || body.margin < 0) {
-    return json({ error: "ACCOUNT_SNAPSHOT_INVALID" }, 400);
-  }
+  if (amounts.some(key => typeof body[key] !== "number" || !Number.isFinite(body[key]) || Math.abs(body[key]) > 1e12) || body.margin < 0) return json({ error: "ACCOUNT_SNAPSHOT_INVALID" }, 400);
   if (body.margin > body.equity + 1e-8) return json({ error: "ACCOUNT_SNAPSHOT_INCONSISTENT" }, 400);
+  const canonical = "POST\\n/v1/device/heartbeat\\n" + timestampHeader + "\\n" + body.sequence + "\\n" + await sha256Hex(raw);
   const now = new Date().toISOString();
   try {
     const device = await env.TRADING_DB.prepare(
-      "SELECT d.id, d.account_id, a.owner_user_id FROM trading_ea_devices d JOIN trading_accounts a ON a.id = d.account_id WHERE d.token_hash = ? AND d.status = 'active' LIMIT 1"
+      "SELECT d.id, d.account_id, d.signing_secret_ciphertext, d.signing_secret_iv, a.owner_user_id FROM trading_ea_devices d JOIN trading_accounts a ON a.id = d.account_id WHERE d.token_hash = ? AND d.status = 'active' LIMIT 1"
     ).bind(tokenHash).first();
-    if (!device) return json({ error: "DEVICE_UNAUTHORIZED" }, 401);
+    if (!device?.signing_secret_ciphertext || !device?.signing_secret_iv) return json({ error: "DEVICE_UNAUTHORIZED" }, 401);
+    const signingSecret = await decryptDeviceSecret(device.signing_secret_ciphertext, device.signing_secret_iv, env);
+    const expected = await hmacSha256Hex(signingSecret, canonical);
+    if (!constantTimeStringEqual(expected, signature)) return json({ error: "DEVICE_SIGNATURE_INVALID" }, 401);
     const update = await env.TRADING_DB.prepare(
       "UPDATE trading_ea_devices SET last_sequence = ?, last_heartbeat_at = ? WHERE id = ? AND token_hash = ? AND status = 'active' AND last_sequence < ? AND (last_heartbeat_at IS NULL OR last_heartbeat_at < ?)"
     ).bind(body.sequence, now, device.id, tokenHash, body.sequence, new Date(Date.now() - 30000).toISOString()).run();
@@ -183,7 +216,6 @@ async function deviceHeartbeat(request, env) {
     return json({ accepted: true, deviceId: device.id, observedAt: now, tradingExecutionEnabled: false });
   } catch { return json({ error: "HEARTBEAT_PROCESSING_FAILED" }, 503); }
 }
-
 async function listAccountDevices(env, accountId, identity) {
   try {
     const result = await env.TRADING_DB.prepare(
