@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { calculatePositionSize } from "../src/risk.js";
 
 const base = {
-  equity: 1000, riskPercent: 0.5, entryPrice: 2500, stopLossPrice: 2499,
+  equity: 1000, riskPercent: 0.5, entryPrice: 2500, stopLossPrice: 2499, side: "buy",
   tickSize: 0.01, tickValuePerLot: 1, minVolume: 0.01, volumeStep: 0.01,
   maxVolume: 100, maxAggregateRiskPercent: 2
 };
@@ -28,6 +28,13 @@ test("minimum broker volume is never forced when it breaches risk", () => {
   const result = calculatePositionSize({ ...base, equity: 10, minVolume: 0.01 });
   assert.equal(result.decision, "NO_TRADE");
   assert.equal(result.reason, "MIN_VOLUME_EXCEEDS_RISK");
+});
+
+test("stop-loss must be on the protective side of the entry", () => {
+  assert.equal(calculatePositionSize({ ...base, side: "buy", stopLossPrice: 2501 }).reason, "INVALID_STOP_DIRECTION");
+  assert.equal(calculatePositionSize({ ...base, side: "sell", stopLossPrice: 2501 }).decision, "TRADE");
+  assert.equal(calculatePositionSize({ ...base, side: "sell", stopLossPrice: 2499 }).reason, "INVALID_STOP_DIRECTION");
+  assert.equal(calculatePositionSize({ ...base, side: "unknown" }).reason, "INVALID_SIDE");
 });
 
 test("invalid or missing broker contract values fail closed", () => {
