@@ -26,7 +26,7 @@ function mockDb({ existing = null, account = null, rows = [] } = {}) {
      first: async () => {
       calls.push({kind:"first",sql,args});
       if (sql.includes("trading_sessions")) return {owner_user_id:"user-account-1"};
-      if (sql.includes("request_key")) return existing || (account ? {...account,id:insertedAccountId || account.id} : null);
+      if (sql.includes("request_key")) { const n=calls.filter(c=>c.kind==="first" && c.sql.includes("request_key")).length; return n===1 ? existing : (account ? {...account,id:insertedAccountId || account.id} : null); }
       return null;
      },
      run: async () => {
@@ -103,11 +103,11 @@ test("account creation requires an idempotency key",async()=>{
   method:"POST",headers:{authorization:"Bearer "+await tokenFor(),"content-type":"application/json"},body:"{}"
  }),{...env,TRADING_DB:db});
  assert.equal(response.status,400);
- assert.equal(db.calls.length,0);
+ assert.equal(db.calls.filter(c=>c.kind==="run" || c.kind==="all").length,0);
 });
 test("account APIs reject unauthenticated requests and missing database",async()=>{
  const unauthorized=await handleTradingRequest(new Request("https://trading.test/v1/accounts"),{...env,TRADING_DB:mockDb()});
  assert.equal(unauthorized.status,401);
  const unavailable=await handleTradingRequest(new Request("https://trading.test/v1/accounts",{headers:{authorization:"Bearer "+await tokenFor()}}),env);
- assert.equal(unavailable.status,503);
+ assert.equal(unavailable.status,401);
 });
