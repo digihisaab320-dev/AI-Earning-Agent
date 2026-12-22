@@ -516,7 +516,17 @@ test("daily risk endpoint exposes first-heartbeat drawdown but keeps the unverif
  assert.deepEqual(query.args,["acct-1","user-account-1"]);
 });
 test("daily risk endpoint does not treat a small first-heartbeat drawdown as a verified day loss",async()=>{
- const db={prepare(sql){return {bind(){return {first:async()=>sql.includes("trading_sessions")?{owner_user_id:"user-account-1"}:{daily_loss_limit_percent:2,trading_day_utc:"2026-12-23",starting_equity:500,current_equity:499,max_daily_loss_percent:0.2,observed_at:new Date().toISOString()}};}}}}};
+ const db = {
+  prepare(sql) {
+   return { bind() {
+    return { first: async () => {
+     if (sql.includes("trading_sessions")) return { owner_user_id: "user-account-1" };
+     return { daily_loss_limit_percent: 2, trading_day_utc: "2026-12-23", starting_equity: 500,
+      current_equity: 499, max_daily_loss_percent: 0.2, observed_at: new Date().toISOString() };
+    }};
+   }};
+  }
+ };
  const response=await handleTradingRequest(new Request("https://trading.test/v1/accounts/acct-1/daily-risk",{headers:{authorization:"Bearer "+sessionToken}}),{...env,TRADING_DB:db});
  const risk=(await response.json()).dailyRisk;
  assert.equal(risk.decision,"NO_TRADE");
