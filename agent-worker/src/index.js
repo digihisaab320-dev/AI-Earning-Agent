@@ -12,6 +12,7 @@ import { oauthConnectPage } from "./oauthConnectPage.js";
 import { passphraseSetupPage } from "./passphraseSetupPage.js";
 import { getXauMarketSnapshot } from "./xauMarket.js";
 import { getPersonalTwelveDataSnapshot } from "./xauTwelveData.js";
+import { createTradingIdentityToken } from "./tradingIdentity.js";
 const JSON_HEADERS = { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" };
 const MAX_BODY_BYTES = 4096;
 const ALLOWED_STUDIOS = new Set(["shorts", "book", "product"]);
@@ -1987,6 +1988,22 @@ async function handleDraftCleanup(request, env) {
 }
 
 async function handleUserApi(request, env, url, user) {
+  // This route is reached only after the existing app-session authentication gate.
+  // It mints a short-lived assertion for the isolated Trading Worker; it does not
+  // expose credentials or change any existing studio route or queue behavior.
+  if (url.pathname === "/v2/trading/identity-token") {
+    if (request.method !== "POST") return json({ error: "METHOD_NOT_ALLOWED" }, 405);
+    if (String(env.TRADING_IDENTITY_HMAC_SECRET || "").length < 32) {
+      return json({ error: "TRADING_IDENTITY_NOT_CONFIGURED" }, 503);
+    }
+    try {
+      const issued = await createTradingIdentityToken(user, env);
+      return json({ ...issued, tokenType: "Bearer", audience: env.TRADING_TOKEN_AUDIENCE || "xau-trading" });
+    } catch (error) {
+      const code = safeText(error?.message || "TRADING_IDENTITY_ISSUE_FAILED", 100);
+      return json({ error: code }, code === "TRADING_IDENTITY_SECRET_NOT_CONFIGURED" ? 503 : 500);
+    }
+  }
   const productOptimizerAnalyze = url.pathname.match(/^\/v2\/product-optimizer\/products\/([^/]+)\/analyze$/);
   if (productOptimizerAnalyze && request.method === "POST") {
     let productId;
