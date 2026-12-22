@@ -31,7 +31,7 @@ async function signedHeartbeatRequest(body, secretHex=deviceSigningSecret, times
  const signature=Buffer.from(await crypto.subtle.sign("HMAC",key,new TextEncoder().encode(canonical))).toString("hex");
  return new Request("https://trading.test/v1/device/heartbeat",{method:"POST",headers:{authorization:"Bearer "+"d".repeat(64),"content-type":"application/json","x-device-timestamp":String(timestamp),"x-device-signature":signatureOverride||signature},body:raw});
 }
-\nfunction mockDb({ existing = null, account = null, rows = [], device = null, changes = 1 } = {}) {
+function mockDb({ existing = null, account = null, rows = [], device = null, changes = 1 } = {}) {
  const calls = [];
  let insertedAccountId = null;
  return {
