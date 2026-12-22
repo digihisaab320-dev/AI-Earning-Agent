@@ -45,11 +45,11 @@ test("invalid or missing broker contract values fail closed", () => {
 });
 
 test("risk percentages accept the configured 0.01 to 100 percent range and reject outside it", () => {
-  assert.equal(calculatePositionSize({ ...base, equity: 1000, minVolume: 0.0001, volumeStep: 0.0001, riskPercent: 0.01, maxAggregateRiskPercent: 100 }).decision, "TRADE");
-  assert.equal(calculatePositionSize({ ...base, equity: 1000, minVolume: 0.0001, volumeStep: 0.0001, riskPercent: 100, maxAggregateRiskPercent: 100 }).decision, "TRADE");
+  assert.equal(calculatePositionSize({ ...base, equity: 1000, minVolume: 0.0001, volumeStep: 0.0001, riskPercent: 0.01, maxAggregateRiskPercent: 5 }).decision, "TRADE");
+  assert.equal(calculatePositionSize({ ...base, equity: 1000, minVolume: 0.0001, volumeStep: 0.0001, riskPercent: 100, maxAggregateRiskPercent: 5 }).decision, "TRADE");
   assert.equal(calculatePositionSize({ ...base, riskPercent: 0.009 }).reason, "RISK_LIMIT_OUT_OF_RANGE");
   assert.equal(calculatePositionSize({ ...base, riskPercent: 100.01, maxAggregateRiskPercent: 100 }).reason, "RISK_LIMIT_OUT_OF_RANGE");
-  assert.equal(calculatePositionSize({ ...base, riskPercent: 1, maxAggregateRiskPercent: 100.01 }).reason, "RISK_LIMIT_OUT_OF_RANGE");
+  assert.equal(calculatePositionSize({ ...base, riskPercent: 1, maxAggregateRiskPercent: 5.01 }).reason, "RISK_LIMIT_OUT_OF_RANGE");
 });
 
 test("aggregate open risk constrains a new position", () => {
