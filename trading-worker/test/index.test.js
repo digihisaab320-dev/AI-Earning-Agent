@@ -519,8 +519,10 @@ test("risk profile update rejects unsafe values without touching the database",a
  const db={prepare(sql){if(sql.includes("trading_sessions"))return {bind(){return {first:async()=>({owner_user_id:"user-account-1"})}}};touched=true;throw new Error("risk profile query must not run for invalid values");}};
  for(const body of [
   {riskPercent:0,dailyLossLimitPercent:2,maxOpenPositions:1},
-  {riskPercent:2.01,dailyLossLimitPercent:2,maxOpenPositions:1},
-  {riskPercent:0.5,dailyLossLimitPercent:6,maxOpenPositions:1},
+  {riskPercent:0.009,dailyLossLimitPercent:2,maxOpenPositions:1},
+  {riskPercent:100.01,dailyLossLimitPercent:2,maxOpenPositions:1},
+  {riskPercent:0.5,dailyLossLimitPercent:0.009,maxOpenPositions:1},
+  {riskPercent:0.5,dailyLossLimitPercent:100.01,maxOpenPositions:1},
   {riskPercent:0.5,dailyLossLimitPercent:2,maxOpenPositions:4}
  ]){
   const response=await handleTradingRequest(new Request("https://trading.test/v1/accounts/acct-1/risk-profile",{
