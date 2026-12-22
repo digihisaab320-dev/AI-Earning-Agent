@@ -15,6 +15,7 @@ input bool   InpRunHmacSelfTest = true;
 string g_device_token = "";
 string g_signing_secret = "";
 long   g_sequence = 0;
+int    g_timer_seconds = 30;
 bool   g_ready = false;
 
 int HexNibble(const ushort c)
@@ -288,8 +289,9 @@ int OnInit()
       return INIT_FAILED;
    }
    if(!LoadDevice() && !PairTerminal()) return INIT_FAILED;
-   if(InpHeartbeatSeconds < 30) InpHeartbeatSeconds = 30;
-   EventSetTimer(InpHeartbeatSeconds);
+   g_timer_seconds = InpHeartbeatSeconds;
+   if(g_timer_seconds < 30) g_timer_seconds = 30;
+   EventSetTimer(g_timer_seconds);
    g_ready = true;
    Print("Demo-only Trading monitor started. It cannot place, modify, or close trades.");
    SendHeartbeat();
