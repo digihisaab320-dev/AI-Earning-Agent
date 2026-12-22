@@ -316,8 +316,9 @@ test("latest account snapshot is owner-scoped and never enables execution",async
  const response=await handleTradingRequest(new Request("https://trading.test/v1/accounts/acct-1/snapshot",{headers:{authorization:"Bearer "+sessionToken}}),{...env,TRADING_DB:db});
  assert.equal(response.status,200);
  assert.deepEqual(await response.json(),{snapshot,tradingExecutionEnabled:false});
- assert.deepEqual(calls[0].args,["acct-1","user-account-1"]);
- assert.match(calls[0].sql,/a\.owner_user_id = \?/);
+ const ownerScopedRead=calls.find(call=>call.sql.includes("trading_account_snapshots"));
+ assert.deepEqual(ownerScopedRead.args,["acct-1","user-account-1"]);
+ assert.match(ownerScopedRead.sql,/a\.owner_user_id = \?/);
 });
 test("latest account snapshot rejects unauthenticated requests",async()=>{
  const response=await handleTradingRequest(new Request("https://trading.test/v1/accounts/acct-1/snapshot"),{...env,TRADING_DB:mockDb()});
