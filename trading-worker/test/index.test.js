@@ -392,7 +392,7 @@ test("heartbeat batch failure returns 503 without accepting a partial snapshot",
  const db=mockDb({device:await encryptedDeviceFixture(),batchError:true});
  const response=await handleTradingRequest(await signedHeartbeatRequest({sequence:1,accountMode:"demo",symbol:"XAUUSDc",currency:"USC",balance:500,equity:500,margin:0,freeMargin:500}),{...env,TRADING_DB:db});
  assert.equal(response.status,503);
- assert.ok(db.calls.some(call=>call.kind==="batch" && call.statementCount===4));
+ assert.ok(db.calls.some(call=>call.kind==="batch" && call.statementCount===5));
  assert.equal(db.calls.some(call=>call.kind==="run"),false);
 });
 test("heartbeat batch gates snapshot and account updates when sequence compare fails",async()=>{
