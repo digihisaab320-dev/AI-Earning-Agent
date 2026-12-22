@@ -59,9 +59,11 @@ MQL5 must produce the same HMAC-SHA256 test vectors as the Worker before the EA 
 
 The companion source is `mt5/TradingMonitorDemo.mq5`.
 
-- It accepts only MT5 demo accounts and sends account snapshots over outbound HTTPS.
+- It checks the account is DEMO in `OnInit` before pairing or making any network request, and checks again before each heartbeat.
+- Attach the EA to the broker's actual XAUUSD gold chart: the heartbeat reports the chart symbol (`Symbol()`), not a guessed suffix. Verify the exact symbol in Market Watch first.
+- It sends account snapshots over outbound HTTPS.
 - It contains no order placement, modification, or close operations.
-- It performs an HMAC-SHA256 known-answer self-test on initialization.
+- It performs a mandatory HMAC-SHA256 known-answer self-test on initialization; there is no input to disable it.
 - Set the isolated Trading Worker base URL and one-time pairing code in the EA inputs.
 - In MT5, add the isolated Worker HTTPS origin to **Tools → Options → Expert Advisors → Allow WebRequest for listed URL**.
 - Pairing credentials are written to the terminal-local `MQL5/Files/TradingDevice.dat` file so they survive restarts. This file is currently plaintext inside the local terminal data folder; protect the Windows user profile/device and revoke the device from the app if the file may have been exposed. Do not copy or share this file.
