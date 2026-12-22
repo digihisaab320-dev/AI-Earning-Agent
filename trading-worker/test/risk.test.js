@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { calculatePositionSize } from "../src/risk.js";
+import { calculatePositionSize, evaluateDailyLossLimit } from "../src/risk.js";
 
 const base = {
   equity: 1000, riskPercent: 0.5, entryPrice: 2500, stopLossPrice: 2499, side: "buy",
@@ -116,4 +116,15 @@ test("floating-point epsilon cannot round volume up to the broker step", () => {
   });
   assert.equal(result.decision, "NO_TRADE");
   assert.equal(result.reason, "MIN_VOLUME_EXCEEDS_RISK");
+});
+
+test("daily loss gate blocks at or beyond the owner-configured limit", () => {
+  assert.equal(evaluateDailyLossLimit({ dailyLossPercent: 1.99, dailyLossLimitPercent: 2 }).decision, "ALLOW_NEW_TRADES");
+  assert.equal(evaluateDailyLossLimit({ dailyLossPercent: 2, dailyLossLimitPercent: 2 }).reason, "DAILY_LOSS_LIMIT_REACHED");
+  assert.equal(evaluateDailyLossLimit({ dailyLossPercent: 4, dailyLossLimitPercent: 2 }).reason, "DAILY_LOSS_LIMIT_REACHED");
+  assert.equal(evaluateDailyLossLimit({ dailyLossPercent: 0, dailyLossLimitPercent: 0.01 }).decision, "ALLOW_NEW_TRADES");
+  assert.equal(evaluateDailyLossLimit({ dailyLossPercent: 1, dailyLossLimitPercent: 100 }).decision, "ALLOW_NEW_TRADES");
+  assert.equal(evaluateDailyLossLimit({ dailyLossPercent: 1, dailyLossLimitPercent: 100.01 }).reason, "INVALID_DAILY_LOSS_LIMIT");
+  assert.equal(evaluateDailyLossLimit({ dailyLossPercent: -1, dailyLossLimitPercent: 2 }).reason, "INVALID_DAILY_LOSS");
+  assert.equal(evaluateDailyLossLimit({ dailyLossPercent: Number.NaN, dailyLossLimitPercent: 2 }).reason, "INVALID_DAILY_LOSS");
 });
