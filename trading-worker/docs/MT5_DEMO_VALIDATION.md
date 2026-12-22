@@ -35,6 +35,7 @@ This checklist is for a future controlled test only. It does not authorize deplo
 - [ ] Confirm a modified payload with the old signature is rejected.
 - [ ] Confirm a missing/malformed device encryption key causes a safe server error and never accepts pairing.
 - [ ] Revoke the device from Android. Confirm the next heartbeat is rejected.
+- [ ] Before restarting MT5, revoke its previous active device in Android, then generate a fresh pairing code. The terminal fingerprint is unique while active; attempting to pair the same terminal again without revoking the old device is expected to be rejected by the database uniqueness guard.
 - [ ] Restart MT5. Confirm the EA requires a fresh one-time pairing because device credentials are memory-only.
 
 ## D. Account and privacy isolation
