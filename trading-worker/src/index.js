@@ -193,7 +193,7 @@ async function deviceHeartbeat(request, env) {
   const amounts = ["balance", "equity", "margin", "freeMargin"];
   if (amounts.some(key => typeof body[key] !== "number" || !Number.isFinite(body[key]) || Math.abs(body[key]) > 1e12) || body.margin < 0) return json({ error: "ACCOUNT_SNAPSHOT_INVALID" }, 400);
   if (body.margin > body.equity + 1e-8) return json({ error: "ACCOUNT_SNAPSHOT_INCONSISTENT" }, 400);
-  const canonical = "POST\\n/v1/device/heartbeat\\n" + timestampHeader + "\\n" + body.sequence + "\\n" + await sha256Hex(raw);
+  const canonical = "POST\n/v1/device/heartbeat\n" + timestampHeader + "\n" + body.sequence + "\n" + await sha256Hex(raw);
   const now = new Date().toISOString();
   try {
     const device = await env.TRADING_DB.prepare(
