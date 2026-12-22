@@ -129,7 +129,9 @@ test("owner can create a short-lived one-time device pairing code",async()=>{
  const body=await response.json();
  assert.match(body.pairingCode,/^[a-f0-9]{32}$/);
  assert.ok(Date.parse(body.expiresAt)>Date.now());
- assert.ok(db.calls.some(call=>call.sql.includes("INSERT INTO trading_ea_devices")));
+ const insert=db.calls.find(call=>call.sql.includes("INSERT INTO trading_ea_devices"));
+ assert.ok(insert);
+ assert.equal(insert.args[2],"My MT5");
 });
 test("device pairing claim is one-time and returns a device token",async()=>{
  const db=mockDb({device:{id:"device-1",account_id:"acct-1"}});
@@ -199,4 +201,28 @@ test("device revocation cannot affect another owner's account",async()=>{
   method:"POST",headers:{authorization:"Bearer "+sessionToken}
  }),{...env,TRADING_DB:db});
  assert.equal(response.status,404);
+});
+ 
+test("device list returns only devices belonging to the requested owner account",async()=>{
+ const db=mockDb({rows:[{id:"device-1",device_label:"My MT5",status:"active",account_id:"acct-1"}]});
+ const response=await handleTradingRequest(new Request("https://trading.test/v1/accounts/acct-1/devices",{
+  headers:{authorization:"Bearer "+sessionToken}
+ }),{...env,TRADING_DB:db});
+ assert.equal(response.status,200);
+ assert.deepEqual(await response.json(),{devices:[{id:"device-1",device_label:"My MT5",status:"active",account_id:"acct-1"}]});
+ const query=db.calls.find(call=>call.kind==="all");
+ assert.match(query.sql,/a\.owner_user_id = \?/);
+ assert.equal(query.args[0],"acct-1");
+ assert.equal(query.args[1],"user-account-1");
+});
+test("device list rejects unauthenticated and cross-owner account requests",async()=>{
+ const unauthorized=await handleTradingRequest(new Request("https://trading.test/v1/accounts/acct-1/devices"),{...env,TRADING_DB:mockDb()});
+ assert.equal(unauthorized.status,401);
+ const db=mockDb({rows:[],changes:0});
+ const missing=await handleTradingRequest(new Request("https://trading.test/v1/accounts/acct-other/devices",{
+  headers:{authorization:"Bearer "+sessionToken}
+ }),{...env,TRADING_DB:db});
+ assert.equal(missing.status,200);
+ assert.deepEqual(await missing.json(),{devices:[]});
+ assert.equal(db.calls.find(call=>call.kind==="all").args[1],"user-account-1");
 });
