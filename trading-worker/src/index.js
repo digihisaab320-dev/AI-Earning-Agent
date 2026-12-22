@@ -87,6 +87,14 @@ async function exchangeIdentityToken(request, env) {
   const sessionToken = randomSessionToken();
   const tokenHash = await sha256Hex(sessionToken);
   try {
+    // Expired replay markers and opaque sessions are no longer needed.
+    // Cleanup is best-effort so a maintenance hiccup never blocks sign-in.
+    await env.TRADING_DB.prepare(
+      "DELETE FROM trading_consumed_identity_tokens WHERE expires_at <= ?"
+    ).bind(nowIso).run().catch(() => undefined);
+    await env.TRADING_DB.prepare(
+      "DELETE FROM trading_sessions WHERE expires_at <= ? OR revoked_at IS NOT NULL"
+    ).bind(nowIso).run().catch(() => undefined);
     // D1 batch is transactional: the unique jti insert and session creation
     // either both commit or neither commits. Replayed identity assertions fail.
     const results = await env.TRADING_DB.batch([
