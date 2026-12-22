@@ -6,6 +6,7 @@ const base = {
   equity: 1000, riskPercent: 0.5, entryPrice: 2500, stopLossPrice: 2499, side: "buy",
   tickSize: 0.01, tickValuePerLot: 1, minVolume: 0.01, volumeStep: 0.01,
   maxVolume: 100, maxAggregateRiskPercent: 2, existingOpenRiskMoney: 0,
+  openPositionCount: 0, maxOpenPositions: 1,
   currentSpreadTicks: 1, maxSpreadTicks: 30
 };
 
@@ -139,6 +140,8 @@ test("per-account maximum open positions blocks another position at the configur
 
 test("invalid open-position counts or configured limits fail closed", () => {
   for (const patch of [
+    { openPositionCount: undefined, maxOpenPositions: 1 },
+    { openPositionCount: 0, maxOpenPositions: undefined },
     { openPositionCount: -1, maxOpenPositions: 1 },
     { openPositionCount: 1.5, maxOpenPositions: 2 },
     { openPositionCount: 0, maxOpenPositions: 0 },
