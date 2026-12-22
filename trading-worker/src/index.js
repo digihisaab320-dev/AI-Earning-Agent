@@ -41,17 +41,59 @@ export async function verifyIdentityToken(token, env, nowSeconds = Math.floor(Da
     return Object.freeze({ userId: claims.sub });
   } catch { return null; }
 }
+async function requestIdentity(request, env) {
+  const authorization = request.headers.get("authorization") || "";
+  const match = /^Bearer ([A-Za-z0-9._-]+)$/.exec(authorization);
+  return match ? verifyIdentityToken(match[1], env) : null;
+}
+function validRequestKey(value) { return typeof value === "string" && /^[A-Za-z0-9_-]{16,100}$/.test(value); }
 export async function handleTradingRequest(request, env) {
   const url = new URL(request.url);
   if (request.method === "GET" && url.pathname === "/health") {
     return json({ ok: true, service: "myearning-trading-worker", tradingExecutionEnabled: false });
   }
-  if (request.method === "GET" && url.pathname === "/v1/me") {
-    const authorization = request.headers.get("authorization") || "";
-    const match = /^Bearer ([A-Za-z0-9._-]+)$/.exec(authorization);
-    const identity = match ? await verifyIdentityToken(match[1], env) : null;
+  if (url.pathname === "/v1/me" && request.method === "GET") {
+    const identity = await requestIdentity(request, env);
     if (!identity) return json({ error: "UNAUTHORIZED" }, 401);
     return json({ userId: identity.userId, tradingExecutionEnabled: false });
+  }
+  if (url.pathname === "/v1/accounts" && (request.method === "GET" || request.method === "POST")) {
+    const identity = await requestIdentity(request, env);
+    if (!identity) return json({ error: "UNAUTHORIZED" }, 401);
+    if (!env.TRADING_DB) return json({ error: "TRADING_DATABASE_UNAVAILABLE" }, 503);
+    try {
+      if (request.method === "GET") {
+        const result = await env.TRADING_DB.prepare(
+          "SELECT id, broker, account_type, display_label, trading_symbol, status, created_at, updated_at FROM trading_accounts WHERE owner_user_id = ? ORDER BY created_at ASC"
+        ).bind(identity.userId).all();
+        return json({ accounts: result.results || [] });
+      }
+      const requestKey = request.headers.get("idempotency-key") || "";
+      if (!validRequestKey(requestKey)) return json({ error: "IDEMPOTENCY_KEY_REQUIRED" }, 400);
+      let body;
+      try { body = await request.json(); } catch { return json({ error: "INVALID_JSON" }, 400); }
+      const displayLabel = typeof body?.displayLabel === "string" ? body.displayLabel.trim() : "My Exness Cent";
+      if (!displayLabel || displayLabel.length > 64) return json({ error: "DISPLAY_LABEL_INVALID" }, 400);
+      const existing = await env.TRADING_DB.prepare(
+        "SELECT id, broker, account_type, display_label, trading_symbol, status, created_at, updated_at FROM trading_accounts WHERE owner_user_id = ? AND request_key = ? LIMIT 1"
+      ).bind(identity.userId, requestKey).first();
+      if (existing) return json({ account: existing, created: false });
+      const id = crypto.randomUUID();
+      const now = new Date().toISOString();
+      await env.TRADING_DB.prepare(
+        "INSERT OR IGNORE INTO trading_accounts (id, owner_user_id, broker, account_type, display_label, trading_symbol, status, request_key, created_at, updated_at) VALUES (?, ?, 'exness', 'standard_cent', ?, 'XAUUSDc', 'pending', ?, ?, ?)"
+      ).bind(id, identity.userId, displayLabel, requestKey, now, now).run();
+      const account = await env.TRADING_DB.prepare(
+        "SELECT id, broker, account_type, display_label, trading_symbol, status, created_at, updated_at FROM trading_accounts WHERE owner_user_id = ? AND request_key = ? LIMIT 1"
+      ).bind(identity.userId, requestKey).first();
+      if (!account) return json({ error: "ACCOUNT_CREATE_FAILED" }, 503);
+      await env.TRADING_DB.prepare(
+        "INSERT OR IGNORE INTO trading_risk_profiles (account_id, updated_at) VALUES (?, ?)"
+      ).bind(account.id, now).run();
+      return json({ account, created: account.id === id }, account.id === id ? 201 : 200);
+    } catch {
+      return json({ error: "TRADING_DATABASE_ERROR" }, 503);
+    }
   }
   return json({ error: "NOT_FOUND" }, 404);
 }
