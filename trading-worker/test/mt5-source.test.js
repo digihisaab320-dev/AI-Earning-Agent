@@ -16,6 +16,13 @@ test("MT5 monitor is demo-only and contains no trade execution APIs", () => {
   ]) assert.equal(ea.includes(forbidden), false, "forbidden execution API found: " + forbidden);
 });
 
+test("MT5 monitor only reports an XAUUSD chart symbol", () => {
+  assert.match(ea, /bool IsXauUsdSymbol\(const string symbol\)/);
+  assert.match(ea, /StringToUpper\(normalized\)/);
+  assert.match(ea, /StringFind\(normalized, "XAUUSD"\) == 0/);
+  assert.match(ea, /if\(!IsXauUsdSymbol\(Symbol\(\)\)\)/);
+});
+
 test("MT5 monitor implements the signed heartbeat protocol", () => {
   assert.match(ea, /\/v1\/device\/heartbeat/);
   assert.match(ea, /x-device-timestamp/);
