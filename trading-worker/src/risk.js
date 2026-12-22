@@ -56,7 +56,7 @@ export function calculatePositionSize(input = {}) {
   const remainingAggregateRisk = aggregateRiskCapMoney - existingOpenRiskMoney;
   const allowedRiskMoney = Math.min(riskBudgetMoney, remainingAggregateRisk);
   const rawVolume = allowedRiskMoney / riskPerLot;
-  const stepCount = Math.floor((rawVolume + volumeStep * 1e-10) / volumeStep);
+  const stepCount = Math.floor(rawVolume / volumeStep);
   const volume = Number((stepCount * volumeStep).toFixed(Math.min(10, decimalPlaces(volumeStep) + 2)));
 
   if (volume < minVolume) {
@@ -65,7 +65,7 @@ export function calculatePositionSize(input = {}) {
   if (volume > maxVolume) return NO_TRADE("VOLUME_ABOVE_BROKER_MAXIMUM");
 
   const estimatedRiskMoney = volume * riskPerLot;
-  if (estimatedRiskMoney > allowedRiskMoney + 1e-9) return NO_TRADE("ROUNDING_WOULD_EXCEED_RISK");
+  if (estimatedRiskMoney > allowedRiskMoney) return NO_TRADE("ROUNDING_WOULD_EXCEED_RISK");
 
   return TRADE({
     volume,
