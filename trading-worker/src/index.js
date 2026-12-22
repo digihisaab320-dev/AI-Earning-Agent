@@ -181,6 +181,11 @@ async function claimDevicePairing(request, env) {
   const body = await readJson(request, 2048);
   if (!body || !boundedText(body.pairingCode, /^[a-f0-9]{32}$/, 32) ||
       !boundedText(body.fingerprint, /^[A-Fa-f0-9]{64}$/, 64)) return json({ error: "PAIRING_DATA_INVALID" }, 400);
+  // Validate encryption configuration before consuming a rate-limit slot or
+  // attempting WebCrypto. A missing/malformed key must fail with a safe 503.
+  if (!/^[a-f0-9]{64}$/i.test(String(env.TRADING_DEVICE_ENCRYPTION_KEY || ""))) {
+    return json({ error: "DEVICE_ENCRYPTION_NOT_CONFIGURED" }, 503);
+  }
   const clientIp = request.cf?.connectingIp || "cloudflare-ip-unavailable";
   if (!await consumeRateLimit(env, "device-pair-claim", clientIp, 20, 600)) {
     return json({ error: "PAIRING_RATE_LIMITED" }, 429);
@@ -190,7 +195,9 @@ async function claimDevicePairing(request, env) {
   const now = new Date().toISOString();
   const deviceToken = randomHex(32);
   const signingSecret = randomHex(32);
-  const encryptedSecret = await encryptDeviceSecret(signingSecret, env);
+  let encryptedSecret;
+  try { encryptedSecret = await encryptDeviceSecret(signingSecret, env); }
+  catch { return json({ error: "DEVICE_ENCRYPTION_FAILED" }, 503); }
   const tokenHash = await sha256Hex(deviceToken);
   try {
     const device = await env.TRADING_DB.prepare(
