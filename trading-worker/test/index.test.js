@@ -13,6 +13,21 @@ async function tokenFor(overrides = {}, signingSecret = secret) {
  const signature = await crypto.subtle.sign("HMAC",key,new TextEncoder().encode(input));
  return input+"."+Buffer.from(signature).toString("base64url");
 }
+function mockDb({ existing = null, account = null, rows = [] } = {}) {
+ const calls = [];
+ return {
+  calls,
+  prepare(sql) {
+   return { bind(...args) {
+    return {
+     all: async () => { calls.push({kind:"all",sql,args}); return {results:rows}; },
+     first: async () => { calls.push({kind:"first",sql,args}); return calls.filter(c=>c.kind==="first").length === 1 ? existing : account; },
+     run: async () => { calls.push({kind:"run",sql,args}); return {success:true}; }
+    };
+   }};
+  }
+ };
+}
 test("health endpoint reports execution disabled",async()=>{
  const response=await handleTradingRequest(new Request("https://trading.test/health"),{});
  assert.equal(response.status,200);
@@ -48,4 +63,40 @@ test("rejects weak or missing signing secret",async()=>{
 test("unknown routes do not expose trading operations",async()=>{
  const response=await handleTradingRequest(new Request("https://trading.test/v1/orders",{method:"POST"}),env);
  assert.equal(response.status,404);
+});
+test("account listing is always scoped to the signed-in owner",async()=>{
+ const db=mockDb({rows:[{id:"acct-1",display_label:"Account 1"}]});
+ const response=await handleTradingRequest(new Request("https://trading.test/v1/accounts",{headers:{authorization:"Bearer "+await tokenFor()}}),{...env,TRADING_DB:db});
+ assert.equal(response.status,200);
+ assert.equal(db.calls[0].args[0],"user-account-1");
+ assert.match(db.calls[0].sql,/WHERE owner_user_id = \?/);
+ assert.deepEqual(await response.json(),{accounts:[{id:"acct-1",display_label:"Account 1"}]});
+});
+test("account creation ignores client owner and broker fields and uses signed identity",async()=>{
+ const created={id:"server-account-id",broker:"exness",account_type:"standard_cent",display_label:"Friend account",trading_symbol:"XAUUSDc",status:"pending"};
+ const db=mockDb({existing:null,account:created});
+ const response=await handleTradingRequest(new Request("https://trading.test/v1/accounts",{
+  method:"POST",headers:{authorization:"Bearer "+await tokenFor(),"content-type":"application/json","idempotency-key":"request-key-00000001"},
+  body:JSON.stringify({owner_user_id:"victim-user",broker:"other",displayLabel:"Friend account"})
+ }),{...env,TRADING_DB:db});
+ assert.equal(response.status,201);
+ const insert=db.calls.find(c=>c.kind==="run" && c.sql.includes("INSERT OR IGNORE INTO trading_accounts"));
+ assert.equal(insert.args[1],"user-account-1");
+ assert.equal(insert.args[2],"Friend account");
+ assert.equal(insert.args.includes("victim-user"),false);
+ assert.equal(db.calls.some(c=>c.sql.includes("INSERT OR IGNORE INTO trading_risk_profiles")),true);
+});
+test("account creation requires an idempotency key",async()=>{
+ const db=mockDb();
+ const response=await handleTradingRequest(new Request("https://trading.test/v1/accounts",{
+  method:"POST",headers:{authorization:"Bearer "+await tokenFor(),"content-type":"application/json"},body:"{}"
+ }),{...env,TRADING_DB:db});
+ assert.equal(response.status,400);
+ assert.equal(db.calls.length,0);
+});
+test("account APIs reject unauthenticated requests and missing database",async()=>{
+ const unauthorized=await handleTradingRequest(new Request("https://trading.test/v1/accounts"),{...env,TRADING_DB:mockDb()});
+ assert.equal(unauthorized.status,401);
+ const unavailable=await handleTradingRequest(new Request("https://trading.test/v1/accounts",{headers:{authorization:"Bearer "+await tokenFor()}}),env);
+ assert.equal(unavailable.status,503);
 });
