@@ -27,3 +27,12 @@ test("Android clears owner-bound Trading session on logout and account switch", 
   assert.match(connection, /getSharedPreferences\("exness_trading_session_v1", Context\.MODE_PRIVATE\)[\s\S]*?edit\(\)\.clear\(\)\.apply\(\)/);
   assert.match(connection, /deleteEntry\("myearning_exness_trading_session_v1"\)/);
 });
+
+const backupRules = readFileSync(new URL("../../android-app/app/src/main/res/xml/backup_rules.xml", import.meta.url), "utf8");
+const extractionRules = readFileSync(new URL("../../android-app/app/src/main/res/xml/data_extraction_rules.xml", import.meta.url), "utf8");
+
+test("encrypted Trading session preferences are excluded from Android backup and device transfer", () => {
+  assert.match(backupRules, /exclude domain="sharedpref" path="exness_trading_session_v1"/);
+  assert.match(extractionRules, /<cloud-backup>[\s\S]*?exclude domain="sharedpref" path="exness_trading_session_v1"/);
+  assert.match(extractionRules, /<device-transfer>[\s\S]*?exclude domain="sharedpref" path="exness_trading_session_v1"/);
+});
