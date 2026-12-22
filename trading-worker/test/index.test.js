@@ -185,10 +185,7 @@ test("heartbeat rejects replayed or too-frequent sequence",async()=>{
  assert.equal(db.calls.some(call=>call.sql.includes("INSERT INTO trading_account_snapshots")),false);
 });
 test("heartbeat rejects inconsistent account snapshot and missing device token",async()=>{
- const invalid=await handleTradingRequest(new Request("https://trading.test/v1/device/heartbeat",{
-  method:"POST",headers:{authorization:"Bearer "+"d".repeat(64),"content-type":"application/json"},
-  body:JSON.stringify({sequence:1,accountMode:"demo",symbol:"XAUUSDc",currency:"USC",balance:10,equity:10,margin:-1,freeMargin:0})
- }),{...env,TRADING_DB:mockDb({device:await encryptedDeviceFixture()})});
+ const invalid=await handleTradingRequest(await signedHeartbeatRequest({sequence:1,accountMode:"demo",symbol:"XAUUSDc",currency:"USC",balance:10,equity:10,margin:-1,freeMargin:0}),{...env,TRADING_DB:mockDb({device:await encryptedDeviceFixture()})});
  assert.equal(invalid.status,400);
  const unauthorized=await handleTradingRequest(new Request("https://trading.test/v1/device/heartbeat",{method:"POST"}),{...env,TRADING_DB:mockDb()});
  assert.equal(unauthorized.status,401);
