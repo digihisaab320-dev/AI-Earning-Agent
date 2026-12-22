@@ -247,7 +247,7 @@ test("device pairing rate limit hashes the Cloudflare connecting IP header",asyn
  }),{...env,TRADING_DB:db});
  assert.equal(response.status,429);
  const rateCall=db.calls.find(call=>call.kind==="first" && call.sql.includes("trading_rate_limits"));
- const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode("device-pair-claim\\n203.0.113.12"));
+ const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode("device-pair-claim\n203.0.113.12"));
  assert.equal(rateCall.args[0],Buffer.from(digest).toString("hex"));
 });
 test("pairing JSON enforces the byte limit for multibyte UTF-8",async()=>{
