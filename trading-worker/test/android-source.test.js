@@ -13,3 +13,8 @@ test("Android sends Trading identity assertions only to the pinned Trading Worke
 test("Android Trading API refuses redirect-following for bearer credentials", () => {
   assert.equal((screen.match(/instanceFollowRedirects = false/g) || []).length, 2);
 });
+
+test("switching or creating an Exness account clears prior account snapshots and devices", () => {
+  assert.equal((screen.match(/accountSnapshot = null; devices = emptyList\(\); pairingCode = ""/g) || []).length, 2);
+  assert.match(screen, /Waiting for its own MT5 heartbeat/);
+});
