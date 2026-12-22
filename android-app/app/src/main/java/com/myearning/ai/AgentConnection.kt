@@ -481,6 +481,7 @@ class AgentApiClient(private val store: AgentConnectionStore) {
     fun setAutomationPaused(paused: Boolean): JSONObject = request("/v2/control", "POST", JSONObject().put("paused", paused), true)
     fun emergencyStop(): JSONObject = request("/v2/control", "POST", JSONObject().put("paused", true).put("emergencyStop", true), true)
     fun clearEmergencyStop(): JSONObject = request("/v2/control", "POST", JSONObject().put("paused", true).put("emergencyStop", false).put("clearEmergencyStop", true), true)
+    fun tradingIdentityToken(): JSONObject = request("/v2/trading/identity-token", "POST", JSONObject(), true)
     fun tradingMarket(): JSONObject = request("/v2/trading/market", "GET", null, true)
     fun personalTradingMarket(): JSONObject = request("/v2/trading/personal-market", "GET", null, true)
     fun salesLedger(): JSONObject = request("/v2/sales", "GET", null, true)
