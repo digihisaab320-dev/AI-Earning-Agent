@@ -100,3 +100,16 @@ test("off-grid stop distances round up conservatively before sizing", () => {
   assert.equal(result.stopTicks, 101);
   assert.ok(result.estimatedRiskMoney <= result.riskBudgetMoney);
 });
+
+
+test("floating-point epsilon cannot round volume up to the broker step", () => {
+  const riskPerLot = 5 / (0.01 * 100 * (1 - 5e-11));
+  const result = calculatePositionSize({
+    ...base,
+    tickValuePerLot: riskPerLot,
+    minVolume: 0.01,
+    volumeStep: 0.01
+  });
+  assert.equal(result.decision, "NO_TRADE");
+  assert.equal(result.reason, "MIN_VOLUME_EXCEEDS_RISK");
+});
