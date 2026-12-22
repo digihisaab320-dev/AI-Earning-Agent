@@ -508,7 +508,10 @@ test("daily risk endpoint exposes first-heartbeat drawdown but keeps the unverif
  assert.equal(response.status,200);
  const body=await response.json();
  assert.equal(body.dailyRisk.decision,"NO_TRADE");
- assert.equal(body.dailyRisk.reason,"DAILY_LOSS_LIMIT_REACHED");
+ assert.equal(body.dailyRisk.reason,"DAILY_RISK_BASELINE_UNVERIFIED");
+ assert.equal(body.dailyRisk.baselineStatus,"first_heartbeat_unverified");
+ assert.equal(body.dailyRisk.observedDrawdownDecision,"NO_TRADE");
+ assert.equal(body.dailyRisk.observedDrawdownReason,"DAILY_LOSS_LIMIT_REACHED");
  assert.equal(body.dailyRisk.maxDailyLossPercent,2.2);
  const query=calls.find(call=>call.sql.includes("trading_daily_risk_state"));
  assert.ok(query);
