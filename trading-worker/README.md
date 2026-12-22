@@ -4,7 +4,8 @@ This directory is an isolated prototype. It is not wired into the existing Worke
 
 ## Current scope
 - Independent Worker entry point and Wrangler configuration.
-- Short-lived HS256 identity-token verification for a future server-to-server handoff.
+- Short-lived HS256 identity-token verification for the server-to-server handoff.
+- Existing authenticated Agent Worker route `POST /v2/trading/identity-token` issues a 60-second maximum identity assertion; the Trading Worker exchanges it once at `POST /v1/session/exchange` for a 15-minute opaque API session.
 - GET /health and authenticated GET /v1/me.
 - Authenticated GET /v1/accounts lists only the signed-in user's trading accounts.
 - Authenticated POST /v1/accounts creates an Exness Standard Cent account profile using the signed-in token subject; client-supplied owner or broker fields are ignored.
@@ -26,8 +27,8 @@ This directory is an isolated prototype. It is not wired into the existing Worke
 Before any deployment:
 1. Create a NEW Cloudflare Worker named myearning-trading-backend.
 2. Create a NEW D1 database dedicated to Trading and bind it as TRADING_DB.
-3. Configure TRADING_IDENTITY_HMAC_SECRET as a Worker secret; never commit it.
-4. Complete a reviewed identity-token issuer design and security review.
+3. Configure the exact same random `TRADING_IDENTITY_HMAC_SECRET` as a secret on both isolated Workers; never commit it or reuse any other application secret.
+4. Complete an independent security review and verify one-time exchange/replay rejection against a real isolated D1 instance.
 5. Deploy only to a non-production test environment.
 
 Never bind the existing myearning-agent D1 database or existing scene-visuals R2 bucket.
