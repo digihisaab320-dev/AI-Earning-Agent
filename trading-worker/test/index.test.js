@@ -236,7 +236,7 @@ test("heartbeat accepts margin-call snapshots where margin exceeds equity",async
 });
 test("heartbeat rejects replayed or too-frequent sequence",async()=>{
  const db=mockDb({device:await encryptedDeviceFixture(),changes:0});
- const response=await handleTradingRequest(await signedHeartbeatRequest({sequence:1,accountMode:"real",symbol:"XAUUSD",currency:"USD",balance:20,equity:20,margin:0,freeMargin:20}),{...env,TRADING_DB:db});
+ const response=await handleTradingRequest(await signedHeartbeatRequest({sequence:1,accountMode:"demo",symbol:"XAUUSD",currency:"USD",balance:20,equity:20,margin:0,freeMargin:20}),{...env,TRADING_DB:db});
  assert.equal(response.status,409);
  assert.ok(db.calls.some(call=>call.kind==="batch" && call.statementCount===3));
 });
