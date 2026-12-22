@@ -96,5 +96,5 @@ export function evaluateDailyLossLimit(input = {}) {
   if (dailyLossPercent >= dailyLossLimitPercent) {
     return NO_TRADE("DAILY_LOSS_LIMIT_REACHED", { dailyLossPercent, dailyLossLimitPercent });
   }
-  return { decision: "ALLOW_NEW_TRADES", reason: "DAILY_LOSS_WITHIN_LIMITS", dailyLossPercent, dailyLossLimitPercent };
+  return { decision: "RISK_WITHIN_LIMITS", reason: "DAILY_LOSS_WITHIN_LIMITS", dailyLossPercent, dailyLossLimitPercent };
 }
