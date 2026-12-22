@@ -27,7 +27,7 @@ import javax.crypto.spec.GCMParameterSpec
 import java.util.UUID
 import java.util.concurrent.Executors
 
-private class TradingSessionStore(context: Context) {
+private class TradingSessionStore(context: Context, private val ownerUserId: String) {
     private val prefs = context.getSharedPreferences("exness_trading_session_v1", Context.MODE_PRIVATE)
     private val alias = "myearning_exness_trading_session_v1"
 
@@ -43,9 +43,10 @@ private class TradingSessionStore(context: Context) {
         cipher.init(Cipher.ENCRYPT_MODE, secretKey())
         val combined = cipher.iv + cipher.doFinal(token.toByteArray(Charsets.UTF_8))
         prefs.edit().putString("token_enc", Base64.encodeToString(combined, Base64.NO_WRAP))
-            .putString("expires_at", expiresAt).apply()
+            .putString("expires_at", expiresAt).putString("owner_user_id", ownerUserId).apply()
     }
     fun sessionToken(): String {
+        check(ownerUserId.isNotBlank() && prefs.getString("owner_user_id", "") == ownerUserId) { "TRADING_SESSION_ACCOUNT_MISMATCH" }
         val expiry = prefs.getString("expires_at", "") ?: ""
         val expires = try { java.time.Instant.parse(expiry).toEpochMilli() } catch (_: Exception) { 0L }
         check(expires > System.currentTimeMillis() + 30_000L) { "TRADING_SESSION_EXPIRED" }
@@ -121,7 +122,8 @@ private class ExnessTradingApi(private val store: TradingSessionStore) {
 @Composable
 fun ExnessTradingStudioScreen(back: () -> Unit, agentApi: AgentApiClient, agentConnected: Boolean) {
     val context = LocalContext.current
-    val store = remember { TradingSessionStore(context) }
+    val currentOwnerId = remember { AgentConnectionStore(context).userId() }
+    val store = remember(context, currentOwnerId) { TradingSessionStore(context, currentOwnerId) }
     val executor = remember { Executors.newSingleThreadExecutor() }
     val main = remember { Handler(Looper.getMainLooper()) }
     var workerUrl by remember { mutableStateOf(store.workerUrl()) }
