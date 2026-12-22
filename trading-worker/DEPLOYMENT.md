@@ -27,16 +27,29 @@ The issuer and audience must match on both sides:
 - `TRADING_TOKEN_ISSUER=myearning-ai`
 - `TRADING_TOKEN_AUDIENCE=xau-trading`
 
+## Environment separation
+
+The repository contains two explicit Worker configurations:
+
+- Production: wrangler.toml, Worker myearning-trading-backend, audience xau-trading.
+- Non-production DEMO validation: wrangler.staging.toml, Worker myearning-trading-staging, audience xau-trading-staging.
+
+Android debug builds point only to the staging host and request an identity assertion from /v2/trading/staging/identity-token. Android release builds point only to production and use /v2/trading/identity-token. The MT5 EA defaults to staging and accepts only these two exact HTTPS hosts; no wildcard or user-defined URL is accepted.
+
+The Agent Worker requires a separate TRADING_STAGING_IDENTITY_HMAC_SECRET secret for the staging route. Set it to the same random 32-byte value as TRADING_IDENTITY_HMAC_SECRET on the staging Trading Worker. Production continues to use TRADING_IDENTITY_HMAC_SECRET on both production Workers. Staging and production therefore use different signing secrets and audiences; a staging assertion cannot be exchanged by production. The staging Worker also requires its own independent TRADING_DEVICE_ENCRYPTION_KEY.
+
+Creating or deploying the staging Worker/D1 is a separate non-production setup action and is not authorized by this runbook. Obtain explicit owner approval before creating any Cloudflare resource, even for staging.
+
 ## Database preparation
 
-After creating the separate D1 database, apply only `trading-worker/schema.sql` to that database. Verify the schema and indexes with `trading-worker/test/schema_test.py` before binding it to the Worker. Do not run the existing Agent Worker migration/deploy workflow for this database.
+After approval and creation of the separate D1 database for the selected environment, apply only trading-worker/schema.sql to that database. Verify the schema and indexes with trading-worker/test/schema_test.py before binding it to the Worker. Never share a D1 database between staging and production, and do not run the existing Agent Worker migration/deploy workflow for either Trading database.
 
 ## Pre-deployment gates
 
 1. All Trading Worker tests and isolated schema tests pass on the exact release commit.
 2. Android Kotlin compile and existing studio regression tests pass on the exact release commit.
 3. Actual MetaEditor compile succeeds; the EA HMAC self-test passes inside MT5.
-4. Exness **DEMO** terminal pairing and signed heartbeat work against a non-production test Worker/D1.
+4. Exness **DEMO** terminal pairing and signed heartbeat work against the non-production staging Worker/D1 using the staging-only identity secret and audience.
 5. Owner-isolation, device revocation, expired pairing, replay, stale heartbeat, and key-misconfiguration cases are verified.
 6. No order execution functions or endpoints are introduced; `tradingExecutionEnabled` remains `false`.
 7. Existing four-studio regression suite passes.
