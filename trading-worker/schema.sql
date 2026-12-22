@@ -1,0 +1,56 @@
+PRAGMA foreign_keys = ON;
+CREATE TABLE IF NOT EXISTS trading_accounts (
+ id TEXT PRIMARY KEY, owner_user_id TEXT NOT NULL, broker TEXT NOT NULL CHECK (broker='exness'),
+ account_type TEXT NOT NULL CHECK (account_type='standard_cent'), display_label TEXT NOT NULL DEFAULT 'My Exness Cent',
+ trading_symbol TEXT NOT NULL DEFAULT 'XAUUSDc',
+ status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','demo_connected','real_locked','disabled')),
+ created_at TEXT NOT NULL, updated_at TEXT NOT NULL, UNIQUE(owner_user_id,id)
+);
+CREATE INDEX IF NOT EXISTS idx_trading_accounts_owner ON trading_accounts(owner_user_id,created_at);
+CREATE TABLE IF NOT EXISTS trading_risk_profiles (
+ account_id TEXT PRIMARY KEY REFERENCES trading_accounts(id) ON DELETE CASCADE,
+ risk_percent REAL NOT NULL DEFAULT 0.5 CHECK (risk_percent>0 AND risk_percent<=2),
+ daily_loss_limit_percent REAL NOT NULL DEFAULT 2 CHECK (daily_loss_limit_percent>0 AND daily_loss_limit_percent<=5),
+ max_open_positions INTEGER NOT NULL DEFAULT 1 CHECK (max_open_positions BETWEEN 1 AND 3),
+ enabled INTEGER NOT NULL DEFAULT 0 CHECK (enabled IN (0,1)), updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS trading_ea_devices (
+ id TEXT PRIMARY KEY, account_id TEXT NOT NULL REFERENCES trading_accounts(id) ON DELETE CASCADE,
+ device_fingerprint_hash TEXT NOT NULL UNIQUE, public_key TEXT,
+ status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','active','revoked')),
+ last_heartbeat_at TEXT, created_at TEXT NOT NULL, revoked_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_trading_ea_devices_account ON trading_ea_devices(account_id,status);
+CREATE TABLE IF NOT EXISTS trading_account_snapshots (
+ id TEXT PRIMARY KEY, account_id TEXT NOT NULL REFERENCES trading_accounts(id) ON DELETE CASCADE,
+ balance REAL NOT NULL, equity REAL NOT NULL, margin REAL NOT NULL, free_margin REAL NOT NULL,
+ currency TEXT NOT NULL, observed_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_trading_snapshots_account_time ON trading_account_snapshots(account_id,observed_at DESC);
+CREATE TABLE IF NOT EXISTS trading_commands (
+ id TEXT PRIMARY KEY, account_id TEXT NOT NULL REFERENCES trading_accounts(id) ON DELETE CASCADE,
+ command_type TEXT NOT NULL CHECK (command_type IN ('set_enabled','emergency_stop','demo_order_request')),
+ payload_json TEXT NOT NULL DEFAULT '{}',
+ status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','claimed','completed','rejected','expired')),
+ expires_at TEXT NOT NULL, created_at TEXT NOT NULL, completed_at TEXT, UNIQUE(account_id,id)
+);
+CREATE INDEX IF NOT EXISTS idx_trading_commands_pending ON trading_commands(account_id,status,expires_at);
+CREATE TABLE IF NOT EXISTS trading_positions (
+ id TEXT PRIMARY KEY, account_id TEXT NOT NULL REFERENCES trading_accounts(id) ON DELETE CASCADE,
+ broker_position_id TEXT NOT NULL, symbol TEXT NOT NULL, side TEXT NOT NULL CHECK (side IN ('buy','sell')),
+ volume REAL NOT NULL CHECK (volume>0), stop_loss REAL, take_profit REAL,
+ opened_at TEXT NOT NULL, closed_at TEXT, UNIQUE(account_id,broker_position_id)
+);
+CREATE TABLE IF NOT EXISTS trading_trade_history (
+ id TEXT PRIMARY KEY, account_id TEXT NOT NULL REFERENCES trading_accounts(id) ON DELETE CASCADE,
+ broker_deal_id TEXT NOT NULL, symbol TEXT NOT NULL, side TEXT NOT NULL CHECK (side IN ('buy','sell')),
+ volume REAL NOT NULL CHECK (volume>0), realized_pnl REAL NOT NULL,
+ commission REAL NOT NULL DEFAULT 0, swap REAL NOT NULL DEFAULT 0, closed_at TEXT NOT NULL,
+ UNIQUE(account_id,broker_deal_id)
+);
+CREATE INDEX IF NOT EXISTS idx_trading_history_account_time ON trading_trade_history(account_id,closed_at DESC);
+CREATE TABLE IF NOT EXISTS trading_audit_log (
+ id TEXT PRIMARY KEY, owner_user_id TEXT NOT NULL, account_id TEXT,
+ event_type TEXT NOT NULL, details_json TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_trading_audit_owner_time ON trading_audit_log(owner_user_id,created_at DESC);
