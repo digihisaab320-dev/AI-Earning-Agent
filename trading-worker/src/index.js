@@ -187,8 +187,8 @@ async function deviceHeartbeat(request, env) {
   let body;
   try { body = JSON.parse(raw); } catch { return json({ error: "INVALID_JSON" }, 400); }
   if (!body || typeof body !== "object" || Array.isArray(body) || !Number.isSafeInteger(body.sequence) || body.sequence < 1 ||
-      !["demo", "real"].includes(body.accountMode) ||
-      !boundedText(body.symbol, /^[A-Za-z0-9._-]+$/, 32) ||
+      body.accountMode !== "demo" ||
+      !boundedText(body.symbol, /^XAUUSD[A-Za-z0-9._-]*$/i, 32) ||
       !boundedText(body.currency, /^[A-Za-z]{3,8}$/, 8)) return json({ error: "HEARTBEAT_DATA_INVALID" }, 400);
   const amounts = ["balance", "equity", "margin", "freeMargin"];
   if (amounts.some(key => typeof body[key] !== "number" || !Number.isFinite(body[key]) || Math.abs(body[key]) > 1e12) || body.margin < 0) return json({ error: "ACCOUNT_SNAPSHOT_INVALID" }, 400);
