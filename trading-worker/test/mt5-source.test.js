@@ -30,3 +30,8 @@ test("MT5 monitor never contains broker password or order-entry inputs", () => {
   assert.match(ea, /TradingDevice\.dat/);
   assert.match(ea, /InpOneTimePairingCode/);
 });
+
+test("MT5 UTF-8 conversion uses MQL5 uchar arrays at conversion API boundaries", () => {
+  assert.match(ea, /uchar temp\[\];\s*int copied = StringToCharArray\(value, temp/);
+  assert.match(ea, /uchar response_bytes\[\];[\s\S]*CharArrayToString\(response_bytes, 0, -1, CP_UTF8\)/);
+});
