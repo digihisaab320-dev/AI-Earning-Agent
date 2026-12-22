@@ -16,10 +16,15 @@ test("MT5 monitor is demo-only and contains no trade execution APIs", () => {
   ]) assert.equal(ea.includes(forbidden), false, "forbidden execution API found: " + forbidden);
 });
 
-test("MT5 monitor sends credentials only to the pinned Trading Worker host", () => {
-  assert.match(ea, /TRUSTED_WORKER_BASE_URL/);
-  assert.match(ea, /if\(g_worker_base_url != TRUSTED_WORKER_BASE_URL\)/);
-  assert.match(ea, /Safety stop: use only the approved isolated Trading Worker HTTPS host/);
+test("MT5 monitor accepts only the exact staging or production Worker host", () => {
+  assert.match(ea, /TRUSTED_STAGING_WORKER_BASE_URL = "https:\/\/myearning-trading-staging\.digitalhisaab-app\.workers\.dev"/);
+  assert.match(ea, /TRUSTED_PRODUCTION_WORKER_BASE_URL = "https:\/\/myearning-trading-backend\.digitalhisaab-app\.workers\.dev"/);
+  assert.match(ea, /input string InpTradingWorkerUrl = "https:\/\/myearning-trading-staging\.digitalhisaab-app\.workers\.dev"/);
+  assert.match(ea, /bool IsTrustedWorkerUrl\(const string url\)/);
+  assert.match(ea, /url == TRUSTED_STAGING_WORKER_BASE_URL \|\| url == TRUSTED_PRODUCTION_WORKER_BASE_URL/);
+  assert.match(ea, /if\(!IsTrustedWorkerUrl\(g_worker_base_url\)\)/);
+  assert.doesNotMatch(ea, /StringFind\(g_worker_base_url|workers\.dev\*|http:\/\//);
+  assert.match(ea, /exact allowlisted isolated Trading Worker HTTPS host/);
 });
 test("MT5 monitor only reports an XAUUSD chart symbol", () => {
   assert.match(ea, /bool IsXauUsdSymbol\(const string symbol\)/);
