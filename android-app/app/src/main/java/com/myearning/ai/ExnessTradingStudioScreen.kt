@@ -255,7 +255,7 @@ fun ExnessTradingStudioScreen(back: () -> Unit, agentApi: AgentApiClient, agentC
                         Text("Broker: Exness • Standard Cent")
                         OutlinedButton(onClick = {
                             selectedId = id
-                            accountSnapshot = null; devices = emptyList(); pairingCode = ""
+                            accountSnapshot = null; dailyRiskSnapshot = null; devices = emptyList(); pairingCode = ""
                             riskPercent = "0.5"; dailyLimit = "2"; maxPositions = "1"
                             runTask { api ->
                                 val risk = api.risk(id); val dev = api.devices(id); val snap = api.snapshot(id); val daily = api.dailyRisk(id)
