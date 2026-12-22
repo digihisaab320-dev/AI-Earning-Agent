@@ -143,11 +143,42 @@ async function consumeRateLimit(env, action, subject, maxAttempts, windowSeconds
   ).bind(rateKey, windowStart).first();
   return Number.isInteger(row?.attempts) && row.attempts <= maxAttempts;
 }
+export async function readBoundedRequestText(request, maxBytes) {
+  if (!Number.isSafeInteger(maxBytes) || maxBytes < 0) throw new Error("REQUEST_LIMIT_INVALID");
+  if (!request.body) return "";
+  const reader = request.body.getReader();
+  const chunks = [];
+  let totalBytes = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      totalBytes += value.byteLength;
+      if (totalBytes > maxBytes) {
+        await reader.cancel().catch(() => undefined);
+        return null;
+      }
+      chunks.push(value);
+    }
+  } catch (error) {
+    await reader.cancel().catch(() => undefined);
+    throw error;
+  }
+  const bytes = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+}
 async function readJson(request, maxBytes = 8192) {
-  const raw = await request.text();
-  if (new TextEncoder().encode(raw).byteLength > maxBytes) return null;
-  try { const value = JSON.parse(raw); return value && typeof value === "object" && !Array.isArray(value) ? value : null; }
-  catch { return null; }
+  try {
+    const raw = await readBoundedRequestText(request, maxBytes);
+    if (raw === null) return null;
+    const value = JSON.parse(raw);
+    return value && typeof value === "object" && !Array.isArray(value) ? value : null;
+  } catch { return null; }
 }
 function boundedText(value, pattern, max) {
   return typeof value === "string" && value.length > 0 && value.length <= max && pattern.test(value);
@@ -226,8 +257,10 @@ async function deviceHeartbeat(request, env) {
   if (!/^\d{10}$/.test(timestampHeader) || !/^[a-f0-9]{64}$/.test(signature)) return json({ error: "DEVICE_SIGNATURE_REQUIRED" }, 401);
   const timestamp = Number(timestampHeader);
   if (Math.abs(Math.floor(Date.now() / 1000) - timestamp) > 60) return json({ error: "DEVICE_TIMESTAMP_STALE" }, 401);
-  const raw = await request.text();
-  if (new TextEncoder().encode(raw).byteLength > 4096) return json({ error: "REQUEST_TOO_LARGE" }, 413);
+  let raw;
+  try { raw = await readBoundedRequestText(request, 4096); }
+  catch { return json({ error: "INVALID_JSON" }, 400); }
+  if (raw === null) return json({ error: "REQUEST_TOO_LARGE" }, 413);
   let body;
   try { body = JSON.parse(raw); } catch { return json({ error: "INVALID_JSON" }, 400); }
   if (!body || typeof body !== "object" || Array.isArray(body) || !Number.isSafeInteger(body.sequence) || body.sequence < 1 ||
