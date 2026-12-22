@@ -54,3 +54,17 @@ The server rejects missing/invalid signatures, timestamps more than 60 seconds f
 ## MT5 implementation gate
 
 MQL5 must produce the same HMAC-SHA256 test vectors as the Worker before the EA is accepted. MQL5's built-in hash API does not by itself establish HMAC compatibility; the EA must implement and verify the standard HMAC construction using a trusted SHA-256 primitive. Do not treat source-level review as a successful MetaEditor compile or terminal test.
+
+## Demo monitor EA source
+
+The companion source is `mt5/TradingMonitorDemo.mq5`.
+
+- It accepts only MT5 demo accounts and sends account snapshots over outbound HTTPS.
+- It contains no order placement, modification, or close operations.
+- It performs an HMAC-SHA256 known-answer self-test on initialization.
+- Set the isolated Trading Worker base URL and one-time pairing code in the EA inputs.
+- In MT5, add the isolated Worker HTTPS origin to **Tools → Options → Expert Advisors → Allow WebRequest for listed URL**.
+- Pairing credentials are written to the terminal-local `MQL5/Files/TradingDevice.dat` file so they survive restarts. This file is currently plaintext inside the local terminal data folder; protect the Windows user profile/device and revoke the device from the app if the file may have been exposed. Do not copy or share this file.
+- Do not attach this prototype to a real-money account.
+
+**Validation status:** source-level static safety checks are included in CI. This environment does not have MetaEditor or a live MT5 terminal, so this EA is **not MetaEditor-compile-verified and not terminal-tested**. A successful Worker CI run does not replace those manual validation gates.
