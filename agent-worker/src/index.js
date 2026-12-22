@@ -1470,8 +1470,8 @@ async function runSharedSequence(env, dependencies = {}) {
 
     const errorCode = safeText(job?.errorCode || "GENERATION_DID_NOT_COMPLETE", 220);
     if (errorCode === "PROVIDER_QUOTA_EXCEEDED" || errorCode === "WAITING_FOR_FREE_QUOTA") {
-      await env.DB.prepare("UPDATE user_scheduled_tasks SET status='queued',job_id=?,error_code='WAITING_FOR_FREE_QUOTA',started_at=NULL,finished_at=NULL WHERE id=? AND user_id=?")
-        .bind(job?.id || task.job_id || null, task.id, userId).run();
+      await env.DB.prepare("UPDATE user_scheduled_tasks SET status='queued',job_id=?,error_code='WAITING_FOR_FREE_QUOTA',local_date=?,started_at=NULL,finished_at=NULL WHERE id=? AND user_id=?")
+        .bind(job?.id || task.job_id || null, clock.date, task.id, userId).run();
       await env.DB.prepare("UPDATE shared_automation_state SET last_user_id=?,batch_user_id=NULL,batch_completed_count=0,active_task_id=NULL,active_user_id=NULL,active_studio=NULL,active_topic=NULL,updated_at=? WHERE id=1 AND active_task_id=?")
         .bind(userId, now(), task.id).run();
       return { status: "deferred", studio, taskId: task.id, reason: "WAITING_FOR_FREE_QUOTA" };
