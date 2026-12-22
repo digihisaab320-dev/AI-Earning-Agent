@@ -142,6 +142,27 @@ test("rejects tampered payload and token signed with another secret",async()=>{
  assert.equal(await verifyIdentityToken(tampered,env),null);
  assert.equal(await verifyIdentityToken(await tokenFor({},"different-secret-with-at-least-32-bytes"),env),null);
 });
+test("rejects future-issued, malformed-jti, and non-string-subject identity assertions",async()=>{
+ const now=Math.floor(Date.now()/1000);
+ for(const claims of [
+  {iat:now+31,exp:now+60},
+  {jti:"short"},
+  {jti:"contains spaces and is invalid"},
+  {sub:42},
+  {sub:""}
+ ]) assert.equal(await verifyIdentityToken(await tokenFor(claims),env),null);
+});
+test("rejects unsupported JWT headers and malformed token segment counts",async()=>{
+ const valid=await tokenFor();
+ const [header,payload,signature]=valid.split(".");
+ const noneHeader=b64url({alg:"none",typ:"JWT"});
+ const wrongTypeHeader=b64url({alg:"HS256",typ:"JWE"});
+ assert.equal(await verifyIdentityToken(noneHeader+"."+payload+"."+signature,env),null);
+ assert.equal(await verifyIdentityToken(wrongTypeHeader+"."+payload+"."+signature,env),null);
+ assert.equal(await verifyIdentityToken(valid+".extra",env),null);
+ assert.equal(await verifyIdentityToken(header+"."+payload+".AA",env),null);
+});
+
 test("rejects weak or missing signing secret",async()=>{
  const token=await tokenFor();
  assert.equal(await verifyIdentityToken(token,{...env,TRADING_IDENTITY_HMAC_SECRET:"short"}),null);
