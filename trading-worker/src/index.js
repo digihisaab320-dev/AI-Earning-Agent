@@ -137,7 +137,7 @@ async function consumeRateLimit(env, action, subject, maxAttempts, windowSeconds
 }
 async function readJson(request, maxBytes = 8192) {
   const raw = await request.text();
-  if (raw.length > maxBytes) return null;
+  if (new TextEncoder().encode(raw).byteLength > maxBytes) return null;
   try { const value = JSON.parse(raw); return value && typeof value === "object" && !Array.isArray(value) ? value : null; }
   catch { return null; }
 }
@@ -207,7 +207,7 @@ async function deviceHeartbeat(request, env) {
   const timestamp = Number(timestampHeader);
   if (Math.abs(Math.floor(Date.now() / 1000) - timestamp) > 60) return json({ error: "DEVICE_TIMESTAMP_STALE" }, 401);
   const raw = await request.text();
-  if (raw.length > 4096) return json({ error: "REQUEST_TOO_LARGE" }, 413);
+  if (new TextEncoder().encode(raw).byteLength > 4096) return json({ error: "REQUEST_TOO_LARGE" }, 413);
   let body;
   try { body = JSON.parse(raw); } catch { return json({ error: "INVALID_JSON" }, 400); }
   if (!body || typeof body !== "object" || Array.isArray(body) || !Number.isSafeInteger(body.sequence) || body.sequence < 1 ||
