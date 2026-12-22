@@ -312,7 +312,7 @@ test("heartbeat rejects missing, stale and invalid device signatures before chan
 test("latest account snapshot is owner-scoped and never enables execution",async()=>{
  const calls=[];
  const snapshot={balance:500,equity:501.25,margin:12.5,free_margin:488.75,currency:"USC",observed_at:"2026-12-22T00:00:00.000Z"};
- const db={prepare(sql){return {bind(...args){return {first:async()=>{calls.push({sql,args});return snapshot;}};}};}};
+ const db={prepare(sql){return {bind(...args){return {first:async()=>{calls.push({sql,args});return sql.includes("trading_sessions")?{owner_user_id:"user-account-1"}:snapshot;}};}};}};
  const response=await handleTradingRequest(new Request("https://trading.test/v1/accounts/acct-1/snapshot",{headers:{authorization:"Bearer "+sessionToken}}),{...env,TRADING_DB:db});
  assert.equal(response.status,200);
  assert.deepEqual(await response.json(),{snapshot,tradingExecutionEnabled:false});
