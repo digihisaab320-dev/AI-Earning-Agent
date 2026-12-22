@@ -1,0 +1,29 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+
+const ea = readFileSync(new URL("../mt5/TradingMonitorDemo.mq5", import.meta.url), "utf8");
+
+test("MT5 monitor is demo-only and contains no trade execution APIs", () => {
+  assert.match(ea, /ACCOUNT_TRADE_MODE_DEMO/);
+  for (const forbidden of [
+    "OrderSend(", "OrderSendAsync(", "CTrade", "MqlTradeRequest",
+    "PositionOpen(", "PositionClose(", "OrderModify(", "OrderDelete("
+  ]) assert.equal(ea.includes(forbidden), false, "forbidden execution API found: " + forbidden);
+});
+
+test("MT5 monitor implements the signed heartbeat protocol", () => {
+  assert.match(ea, /\/v1\/device\/heartbeat/);
+  assert.match(ea, /x-device-timestamp/);
+  assert.match(ea, /x-device-signature/);
+  assert.match(ea, /CRYPT_HASH_SHA256/);
+  assert.match(ea, /b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7/);
+  assert.match(ea, /EventSetTimer\(g_timer_seconds\)/);
+  assert.match(ea, /if\(g_timer_seconds < 30\)/);
+});
+
+test("MT5 monitor never contains broker password or order-entry inputs", () => {
+  assert.doesNotMatch(ea, /InpBrokerPassword|InpTradingPassword|ACCOUNT_PASSWORD/i);
+  assert.match(ea, /TradingDevice\.dat/);
+  assert.match(ea, /InpOneTimePairingCode/);
+});
