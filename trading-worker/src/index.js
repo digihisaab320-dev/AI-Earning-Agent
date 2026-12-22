@@ -93,6 +93,96 @@ async function requestIdentity(request, env) {
     return session?.owner_user_id ? Object.freeze({ userId: session.owner_user_id }) : null;
   } catch { return null; }
 }
+
+function randomHex(bytes = 32) {
+  return Array.from(crypto.getRandomValues(new Uint8Array(bytes)), byte => byte.toString(16).padStart(2, "0")).join("");
+}
+async function readJson(request, maxBytes = 8192) {
+  const raw = await request.text();
+  if (raw.length > maxBytes) return null;
+  try { const value = JSON.parse(raw); return value && typeof value === "object" && !Array.isArray(value) ? value : null; }
+  catch { return null; }
+}
+function boundedText(value, pattern, max) {
+  return typeof value === "string" && value.length > 0 && value.length <= max && pattern.test(value);
+}
+async function createDevicePairing(request, env, accountId, identity) {
+  const body = await readJson(request, 2048);
+  if (!body) return json({ error: "INVALID_JSON" }, 400);
+  const label = typeof body.label === "string" ? body.label.trim() : "MT5 terminal";
+  if (!label || label.length > 48) return json({ error: "DEVICE_LABEL_INVALID" }, 400);
+  const account = await env.TRADING_DB.prepare(
+    "SELECT id FROM trading_accounts WHERE id = ? AND owner_user_id = ? LIMIT 1"
+  ).bind(accountId, identity.userId).first();
+  if (!account) return json({ error: "ACCOUNT_NOT_FOUND" }, 404);
+  const code = randomHex(16);
+  const codeHash = await sha256Hex(code);
+  const id = crypto.randomUUID();
+  const now = new Date();
+  const expiresAt = new Date(now.getTime() + 5 * 60 * 1000).toISOString();
+  try {
+    await env.TRADING_DB.prepare(
+      "INSERT INTO trading_ea_devices (id, account_id, pairing_code_hash, pairing_expires_at, status, created_at) VALUES (?, ?, ?, ?, 'pending', ?)"
+    ).bind(id, accountId, codeHash, expiresAt, now.toISOString()).run();
+    return json({ pairingCode: code, deviceId: id, expiresAt }, 201);
+  } catch { return json({ error: "PAIRING_CREATE_FAILED" }, 503); }
+}
+async function claimDevicePairing(request, env) {
+  if (!env.TRADING_DB) return json({ error: "TRADING_DATABASE_UNAVAILABLE" }, 503);
+  const body = await readJson(request, 2048);
+  if (!body || !boundedText(body.pairingCode, /^[a-f0-9]{32}$/, 32) ||
+      !boundedText(body.fingerprint, /^[A-Fa-f0-9]{64}$/, 64)) return json({ error: "PAIRING_DATA_INVALID" }, 400);
+  const codeHash = await sha256Hex(body.pairingCode);
+  const fingerprintHash = await sha256Hex(body.fingerprint.toLowerCase());
+  const now = new Date().toISOString();
+  const deviceToken = randomHex(32);
+  const tokenHash = await sha256Hex(deviceToken);
+  try {
+    const device = await env.TRADING_DB.prepare(
+      "SELECT id, account_id FROM trading_ea_devices WHERE pairing_code_hash = ? AND status = 'pending' AND pairing_expires_at > ? LIMIT 1"
+    ).bind(codeHash, now).first();
+    if (!device) return json({ error: "PAIRING_CODE_INVALID_OR_EXPIRED" }, 401);
+    const result = await env.TRADING_DB.prepare(
+      "UPDATE trading_ea_devices SET pairing_code_hash = NULL, pairing_expires_at = NULL, device_fingerprint_hash = ?, token_hash = ?, status = 'active' WHERE id = ? AND pairing_code_hash = ? AND status = 'pending' AND pairing_expires_at > ?"
+    ).bind(fingerprintHash, tokenHash, device.id, codeHash, now).run();
+    if (result?.meta?.changes !== 1) return json({ error: "PAIRING_CODE_ALREADY_USED" }, 409);
+    return json({ deviceId: device.id, deviceToken, tokenType: "Bearer" }, 201);
+  } catch { return json({ error: "DEVICE_PAIRING_FAILED" }, 503); }
+}
+async function deviceHeartbeat(request, env) {
+  if (!env.TRADING_DB) return json({ error: "TRADING_DATABASE_UNAVAILABLE" }, 503);
+  const bearer = await bearerValue(request);
+  if (!bearer) return json({ error: "UNAUTHORIZED" }, 401);
+  const tokenHash = await sha256Hex(bearer);
+  const body = await readJson(request, 4096);
+  if (!body || !Number.isSafeInteger(body.sequence) || body.sequence < 1 ||
+      !["demo", "real"].includes(body.accountMode) ||
+      !boundedText(body.symbol, /^[A-Za-z0-9._-]+$/, 32) ||
+      !boundedText(body.currency, /^[A-Za-z]{3,8}$/, 8)) return json({ error: "HEARTBEAT_DATA_INVALID" }, 400);
+  const amounts = ["balance", "equity", "margin", "freeMargin"];
+  if (amounts.some(key => typeof body[key] !== "number" || !Number.isFinite(body[key]) || body[key] < 0 || body[key] > 1e12)) {
+    return json({ error: "ACCOUNT_SNAPSHOT_INVALID" }, 400);
+  }
+  if (body.margin > body.equity + 1e-8) return json({ error: "ACCOUNT_SNAPSHOT_INCONSISTENT" }, 400);
+  const now = new Date().toISOString();
+  try {
+    const device = await env.TRADING_DB.prepare(
+      "SELECT d.id, d.account_id, a.owner_user_id FROM trading_ea_devices d JOIN trading_accounts a ON a.id = d.account_id WHERE d.token_hash = ? AND d.status = 'active' LIMIT 1"
+    ).bind(tokenHash).first();
+    if (!device) return json({ error: "DEVICE_UNAUTHORIZED" }, 401);
+    const update = await env.TRADING_DB.prepare(
+      "UPDATE trading_ea_devices SET last_sequence = ?, last_heartbeat_at = ? WHERE id = ? AND token_hash = ? AND status = 'active' AND last_sequence < ? AND (last_heartbeat_at IS NULL OR last_heartbeat_at < ?)"
+    ).bind(body.sequence, now, device.id, tokenHash, body.sequence, new Date(Date.now() - 5000).toISOString()).run();
+    if (update?.meta?.changes !== 1) return json({ error: "HEARTBEAT_REPLAY_OR_TOO_FREQUENT" }, 409);
+    await env.TRADING_DB.prepare(
+      "INSERT INTO trading_account_snapshots (id, account_id, balance, equity, margin, free_margin, currency, observed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+    ).bind(crypto.randomUUID(), device.account_id, body.balance, body.equity, body.margin, body.freeMargin, body.currency.toUpperCase(), now).run();
+    await env.TRADING_DB.prepare(
+      "UPDATE trading_accounts SET trading_symbol = ?, status = CASE WHEN ? = 'demo' AND status = 'pending' THEN 'demo_connected' WHEN ? = 'real' AND status = 'pending' THEN 'real_locked' ELSE status END, updated_at = ? WHERE id = ? AND owner_user_id = ?"
+    ).bind(body.symbol, body.accountMode, body.accountMode, now, device.account_id, device.owner_user_id).run();
+    return json({ accepted: true, deviceId: device.id, observedAt: now, tradingExecutionEnabled: false });
+  } catch { return json({ error: "HEARTBEAT_PROCESSING_FAILED" }, 503); }
+}
 function validRequestKey(value) { return typeof value === "string" && /^[A-Za-z0-9_-]{16,100}$/.test(value); }
 export async function handleTradingRequest(request, env) {
   const url = new URL(request.url);
@@ -100,6 +190,16 @@ export async function handleTradingRequest(request, env) {
     return json({ ok: true, service: "myearning-trading-worker", tradingExecutionEnabled: false });
   }
   if (url.pathname === "/v1/session/exchange" && request.method === "POST") return exchangeIdentityToken(request, env);
+
+  if (url.pathname === "/v1/device/pair" && request.method === "POST") return claimDevicePairing(request, env);
+  if (url.pathname === "/v1/device/heartbeat" && request.method === "POST") return deviceHeartbeat(request, env);
+  const pairingMatch = /^\\/v1\\/accounts\\/([A-Za-z0-9-]{1,64})\\/device-pairings$/.exec(url.pathname);
+  if (pairingMatch && request.method === "POST") {
+    const identity = await requestIdentity(request, env);
+    if (!identity) return json({ error: "UNAUTHORIZED" }, 401);
+    if (!env.TRADING_DB) return json({ error: "TRADING_DATABASE_UNAVAILABLE" }, 503);
+    return createDevicePairing(request, env, pairingMatch[1], identity);
+  }
   if (url.pathname === "/v1/me" && request.method === "GET") {
     const identity = await requestIdentity(request, env);
     if (!identity) return json({ error: "UNAUTHORIZED" }, 401);
