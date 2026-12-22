@@ -129,7 +129,7 @@ export async function handleTradingRequest(request, env) {
       const id = crypto.randomUUID();
       const now = new Date().toISOString();
       await env.TRADING_DB.prepare(
-        "INSERT OR IGNORE INTO trading_accounts (id, owner_user_id, broker, account_type, display_label, trading_symbol, status, request_key, created_at, updated_at) VALUES (?, ?, 'exness', 'standard_cent', ?, 'XAUUSDc', 'pending', ?, ?, ?)"
+        "INSERT OR IGNORE INTO trading_accounts (id, owner_user_id, broker, account_type, display_label, trading_symbol, status, request_key, created_at, updated_at) VALUES (?, ?, 'exness', 'standard_cent', ?, NULL, 'pending', ?, ?, ?)"
       ).bind(id, identity.userId, displayLabel, requestKey, now, now).run();
       const account = await env.TRADING_DB.prepare(
         "SELECT id, broker, account_type, display_label, trading_symbol, status, created_at, updated_at FROM trading_accounts WHERE owner_user_id = ? AND request_key = ? LIMIT 1"
