@@ -1,0 +1,74 @@
+const NO_TRADE = (reason, details = {}) => ({ decision: "NO_TRADE", reason, ...details });
+const TRADE = (details) => ({ decision: "TRADE", reason: "RISK_WITHIN_LIMITS", ...details });
+
+function finitePositive(value) {
+  return typeof value === "number" && Number.isFinite(value) && value > 0;
+}
+
+function decimalPlaces(value) {
+  const text = String(value);
+  if (text.includes("e-")) return Number(text.split("e-")[1]);
+  return (text.split(".")[1] || "").length;
+}
+
+/**
+ * Deterministic position sizing. tickValuePerLot must be supplied by the
+ * connected broker/terminal in the account's deposit currency, per 1.0 lot.
+ * This function never guesses contract specifications or forces min volume.
+ */
+export function calculatePositionSize(input = {}) {
+  const {
+    equity, riskPercent, entryPrice, stopLossPrice, tickSize, tickValuePerLot,
+    minVolume, volumeStep, maxVolume, existingOpenRiskMoney = 0,
+    maxAggregateRiskPercent = riskPercent, currentSpreadTicks = 0,
+    maxSpreadTicks = Number.POSITIVE_INFINITY
+  } = input;
+
+  const positiveFields = { equity, riskPercent, entryPrice, stopLossPrice, tickSize, tickValuePerLot, minVolume, volumeStep, maxVolume };
+  for (const [field, value] of Object.entries(positiveFields)) {
+    if (!finitePositive(value)) return NO_TRADE("INVALID_" + field.toUpperCase());
+  }
+  if (riskPercent > 2 || !finitePositive(maxAggregateRiskPercent) || maxAggregateRiskPercent > 5) {
+    return NO_TRADE("RISK_LIMIT_OUT_OF_RANGE");
+  }
+  if (!Number.isFinite(existingOpenRiskMoney) || existingOpenRiskMoney < 0) return NO_TRADE("INVALID_EXISTING_RISK");
+  if (!Number.isFinite(currentSpreadTicks) || currentSpreadTicks < 0 ||
+      !(maxSpreadTicks === Number.POSITIVE_INFINITY || finitePositive(maxSpreadTicks))) {
+    return NO_TRADE("INVALID_SPREAD_INPUT");
+  }
+  if (currentSpreadTicks > maxSpreadTicks) return NO_TRADE("SPREAD_LIMIT_EXCEEDED");
+
+  const stopTicks = Math.abs(entryPrice - stopLossPrice) / tickSize;
+  if (!Number.isFinite(stopTicks) || stopTicks <= 0) return NO_TRADE("INVALID_STOP_DISTANCE");
+
+  const riskBudgetMoney = equity * riskPercent / 100;
+  const aggregateRiskCapMoney = equity * maxAggregateRiskPercent / 100;
+  if (existingOpenRiskMoney >= aggregateRiskCapMoney) return NO_TRADE("AGGREGATE_RISK_CAP_REACHED");
+
+  const riskPerLot = stopTicks * tickValuePerLot;
+  if (!finitePositive(riskPerLot)) return NO_TRADE("INVALID_RISK_PER_LOT");
+
+  const remainingAggregateRisk = aggregateRiskCapMoney - existingOpenRiskMoney;
+  const allowedRiskMoney = Math.min(riskBudgetMoney, remainingAggregateRisk);
+  const rawVolume = allowedRiskMoney / riskPerLot;
+  const stepCount = Math.floor((rawVolume + volumeStep * 1e-10) / volumeStep);
+  const volume = Number((stepCount * volumeStep).toFixed(Math.min(10, decimalPlaces(volumeStep) + 2)));
+
+  if (volume < minVolume) {
+    return NO_TRADE("MIN_VOLUME_EXCEEDS_RISK", { riskBudgetMoney, minimumVolumeRiskMoney: minVolume * riskPerLot });
+  }
+  if (volume > maxVolume) return NO_TRADE("VOLUME_ABOVE_BROKER_MAXIMUM");
+
+  const estimatedRiskMoney = volume * riskPerLot;
+  if (estimatedRiskMoney > allowedRiskMoney + 1e-9) return NO_TRADE("ROUNDING_WOULD_EXCEED_RISK");
+
+  return TRADE({
+    volume,
+    stopTicks,
+    riskBudgetMoney,
+    estimatedRiskMoney,
+    existingOpenRiskMoney,
+    aggregateRiskAfterTradeMoney: existingOpenRiskMoney + estimatedRiskMoney,
+    aggregateRiskCapMoney
+  });
+}
