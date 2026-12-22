@@ -117,7 +117,10 @@ private class ExnessTradingApi(private val store: TradingSessionStore) {
         request("/v1/accounts/$accountId/device-pairings", "POST", JSONObject().put("label", label))
     fun devices(accountId: String) = request("/v1/accounts/$accountId/devices", "GET").optJSONArray("devices") ?: JSONArray()
     fun revokeDevice(accountId: String, deviceId: String) = request("/v1/accounts/$accountId/devices/$deviceId/revoke", "POST")
-    fun snapshot(accountId: String) = request("/v1/accounts/$accountId/snapshot", "GET").optJSONObject("snapshot")
+    fun snapshot(accountId: String): JSONObject? {
+        val response = request("/v1/accounts/$accountId/snapshot", "GET")
+        return response.optJSONObject("snapshot")?.apply { put("_snapshot_stale", response.optBoolean("snapshotStale", true)) }
+    }
 }
 
 @Composable
@@ -262,6 +265,11 @@ fun ExnessTradingStudioScreen(back: () -> Unit, agentApi: AgentApiClient, agentC
                                 Text("First signed MT5 demo heartbeat ka wait ho raha hai.")
                             } else {
                                 val currency = snap.optString("currency", "")
+                                if (snap.optBoolean("_snapshot_stale", true)) {
+                                    Text("STALE SNAPSHOT — MT5 heartbeat 90 seconds se purana hai. Is data ko current mat samajhna.", color = MaterialTheme.colorScheme.error)
+                                } else {
+                                    Text("Recent MT5 heartbeat received.", color = MaterialTheme.colorScheme.primary)
+                                }
                                 Text("Balance: ${snap.opt("balance")} $currency")
                                 Text("Equity: ${snap.opt("equity")} $currency")
                                 Text("Margin: ${snap.opt("margin")} $currency")
