@@ -17,7 +17,9 @@ CREATE TABLE IF NOT EXISTS trading_risk_profiles (
 );
 CREATE TABLE IF NOT EXISTS trading_ea_devices (
  id TEXT PRIMARY KEY, account_id TEXT NOT NULL REFERENCES trading_accounts(id) ON DELETE CASCADE,
- device_fingerprint_hash TEXT NOT NULL UNIQUE, public_key TEXT,
+ device_fingerprint_hash TEXT UNIQUE, public_key TEXT,
+ pairing_code_hash TEXT UNIQUE, pairing_expires_at TEXT, token_hash TEXT UNIQUE,
+ last_sequence INTEGER NOT NULL DEFAULT 0 CHECK (last_sequence>=0),
  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','active','revoked')),
  last_heartbeat_at TEXT, created_at TEXT NOT NULL, revoked_at TEXT
 );
@@ -66,3 +68,5 @@ CREATE TABLE IF NOT EXISTS trading_sessions (
  expires_at TEXT NOT NULL, revoked_at TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_trading_sessions_owner_expiry ON trading_sessions(owner_user_id,expires_at);
+
+CREATE INDEX IF NOT EXISTS idx_trading_ea_pairing_expiry ON trading_ea_devices(pairing_expires_at,status);
