@@ -122,8 +122,8 @@ async function createDevicePairing(request, env, accountId, identity) {
   const expiresAt = new Date(now.getTime() + 5 * 60 * 1000).toISOString();
   try {
     await env.TRADING_DB.prepare(
-      "INSERT INTO trading_ea_devices (id, account_id, pairing_code_hash, pairing_expires_at, status, created_at) VALUES (?, ?, ?, ?, 'pending', ?)"
-    ).bind(id, accountId, codeHash, expiresAt, now.toISOString()).run();
+      "INSERT INTO trading_ea_devices (id, account_id, device_label, pairing_code_hash, pairing_expires_at, status, created_at) VALUES (?, ?, ?, ?, ?, 'pending', ?)"
+    ).bind(id, accountId, label, codeHash, expiresAt, now.toISOString()).run();
     return json({ pairingCode: code, deviceId: id, expiresAt }, 201);
   } catch { return json({ error: "PAIRING_CREATE_FAILED" }, 503); }
 }
@@ -184,6 +184,14 @@ async function deviceHeartbeat(request, env) {
   } catch { return json({ error: "HEARTBEAT_PROCESSING_FAILED" }, 503); }
 }
 
+async function listAccountDevices(env, accountId, identity) {
+  try {
+    const result = await env.TRADING_DB.prepare(
+      "SELECT d.id, d.device_label, d.status, d.created_at, d.last_heartbeat_at, d.last_sequence, a.id AS account_id FROM trading_ea_devices d JOIN trading_accounts a ON a.id = d.account_id WHERE a.id = ? AND a.owner_user_id = ? ORDER BY d.created_at DESC"
+    ).bind(accountId, identity.userId).all();
+    return json({ devices: result.results || [] });
+  } catch { return json({ error: "DEVICE_LIST_FAILED" }, 503); }
+}
 async function revokeDevice(request, env, accountId, deviceId, identity) {
   const now = new Date().toISOString();
   try {
@@ -210,6 +218,13 @@ export async function handleTradingRequest(request, env) {
     if (!identity) return json({ error: "UNAUTHORIZED" }, 401);
     if (!env.TRADING_DB) return json({ error: "TRADING_DATABASE_UNAVAILABLE" }, 503);
     return revokeDevice(request, env, revokeMatch[1], revokeMatch[2], identity);
+  }
+  const devicesMatch = /^\/v1\/accounts\/([A-Za-z0-9-]{1,64})\/devices$/.exec(url.pathname);
+  if (devicesMatch && request.method === "GET") {
+    const identity = await requestIdentity(request, env);
+    if (!identity) return json({ error: "UNAUTHORIZED" }, 401);
+    if (!env.TRADING_DB) return json({ error: "TRADING_DATABASE_UNAVAILABLE" }, 503);
+    return listAccountDevices(env, devicesMatch[1], identity);
   }
   const pairingMatch = /^\/v1\/accounts\/([A-Za-z0-9-]{1,64})\/device-pairings$/.exec(url.pathname);
   if (pairingMatch && request.method === "POST") {
