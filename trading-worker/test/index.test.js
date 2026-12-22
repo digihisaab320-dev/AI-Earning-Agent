@@ -3,11 +3,12 @@ import assert from "node:assert/strict";
 import { handleTradingRequest, verifyIdentityToken } from "../src/index.js";
 const secret = "phase-one-test-secret-with-at-least-32-bytes";
 const env = { TRADING_IDENTITY_HMAC_SECRET: secret, TRADING_TOKEN_ISSUER: "myearning-ai", TRADING_TOKEN_AUDIENCE: "xau-trading" };
+const sessionToken = "a".repeat(64);
 function b64url(value) { return Buffer.from(typeof value === "string" ? value : JSON.stringify(value)).toString("base64url"); }
 async function tokenFor(overrides = {}, signingSecret = secret) {
  const now = Math.floor(Date.now()/1000);
  const header = b64url({alg:"HS256",typ:"JWT"});
- const payload = b64url({iss:"myearning-ai",aud:"xau-trading",sub:"user-account-1",iat:now,exp:now+120,...overrides});
+ const payload = b64url({iss:"myearning-ai",aud:"xau-trading",sub:"user-account-1",iat:now,exp:now+120,jti:"test-jti-unique-00000001",...overrides});
  const key = await crypto.subtle.importKey("raw",new TextEncoder().encode(signingSecret),{name:"HMAC",hash:"SHA-256"},false,["sign"]);
  const input = header+"."+payload;
  const signature = await crypto.subtle.sign("HMAC",key,new TextEncoder().encode(input));
@@ -24,7 +25,9 @@ function mockDb({ existing = null, account = null, rows = [] } = {}) {
      all: async () => { calls.push({kind:"all",sql,args}); return {results:rows}; },
      first: async () => {
       calls.push({kind:"first",sql,args});
-      return calls.filter(c=>c.kind==="first").length === 1 ? existing : (account ? {...account,id:insertedAccountId || account.id} : null);
+      if (sql.includes("trading_sessions")) return {owner_user_id:"user-account-1"};
+      if (sql.includes("request_key")) return existing || (account ? {...account,id:insertedAccountId || account.id} : null);
+      return null;
      },
      run: async () => {
       calls.push({kind:"run",sql,args});
@@ -48,7 +51,7 @@ test("private identity endpoint rejects missing and malformed bearer tokens",asy
  }
 });
 test("valid signed token resolves only its subject identity",async()=>{
- const response=await handleTradingRequest(new Request("https://trading.test/v1/me",{headers:{authorization:"Bearer "+await tokenFor()}}),env);
+ const response=await handleTradingRequest(new Request("https://trading.test/v1/me",{headers:{authorization:"Bearer "+sessionToken}}),env);
  assert.equal(response.status,200);
  assert.deepEqual(await response.json(),{userId:"user-account-1",tradingExecutionEnabled:false});
 });
@@ -81,7 +84,7 @@ test("account listing is always scoped to the signed-in owner",async()=>{
  assert.deepEqual(await response.json(),{accounts:[{id:"acct-1",display_label:"Account 1"}]});
 });
 test("account creation ignores client owner and broker fields and uses signed identity",async()=>{
- const created={id:"server-account-id",broker:"exness",account_type:"standard_cent",display_label:"Friend account",trading_symbol:"XAUUSDc",status:"pending"};
+ const created={id:"server-account-id",broker:"exness",account_type:"standard_cent",display_label:"Friend account",trading_symbol:null,status:"pending"};
  const db=mockDb({existing:null,account:created});
  const response=await handleTradingRequest(new Request("https://trading.test/v1/accounts",{
   method:"POST",headers:{authorization:"Bearer "+await tokenFor(),"content-type":"application/json","idempotency-key":"request-key-00000001"},
