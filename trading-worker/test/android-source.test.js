@@ -25,6 +25,12 @@ test("Trading UI state and async responses are isolated across MyEarning account
   assert.doesNotMatch(screen, /main\.post \{(?![\s\S]{0,160}AgentConnectionStore)/);
 });
 
+test("daily-risk UI discloses first-heartbeat baseline uncertainty and observed drawdown", () => {
+  assert.match(screen, /Baseline status: .*baselineStatus/);
+  assert.match(screen, /Observed drawdown check: .*observedDrawdownDecision/);
+  assert.match(screen, /daily\.optString\("reason"\)/);
+});
+
 test("Android Trading API refuses redirect-following for bearer credentials", () => {
   assert.equal((screen.match(/instanceFollowRedirects = false/g) || []).length, 2);
 });
