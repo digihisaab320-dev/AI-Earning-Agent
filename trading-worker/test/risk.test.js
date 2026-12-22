@@ -125,8 +125,8 @@ test("daily loss gate blocks at or beyond the owner-configured limit", () => {
   assert.equal(evaluateDailyLossLimit({ dailyLossPercent: 1.99, dailyLossLimitPercent: 2 }).decision, "RISK_WITHIN_LIMITS");
   assert.equal(evaluateDailyLossLimit({ dailyLossPercent: 2, dailyLossLimitPercent: 2 }).reason, "DAILY_LOSS_LIMIT_REACHED");
   assert.equal(evaluateDailyLossLimit({ dailyLossPercent: 4, dailyLossLimitPercent: 2 }).reason, "DAILY_LOSS_LIMIT_REACHED");
-  assert.equal(evaluateDailyLossLimit({ dailyLossPercent: 0, dailyLossLimitPercent: 0.01 }).decision, "ALLOW_NEW_TRADES");
-  assert.equal(evaluateDailyLossLimit({ dailyLossPercent: 1, dailyLossLimitPercent: 100 }).decision, "ALLOW_NEW_TRADES");
+  assert.equal(evaluateDailyLossLimit({ dailyLossPercent: 0, dailyLossLimitPercent: 0.01 }).decision, "RISK_WITHIN_LIMITS");
+  assert.equal(evaluateDailyLossLimit({ dailyLossPercent: 1, dailyLossLimitPercent: 100 }).decision, "RISK_WITHIN_LIMITS");
   assert.equal(evaluateDailyLossLimit({ dailyLossPercent: 1, dailyLossLimitPercent: 100.01 }).reason, "INVALID_DAILY_LOSS_LIMIT");
   assert.equal(evaluateDailyLossLimit({ dailyLossPercent: -1, dailyLossLimitPercent: 2 }).reason, "INVALID_DAILY_LOSS");
   assert.equal(evaluateDailyLossLimit({ dailyLossPercent: Number.NaN, dailyLossLimitPercent: 2 }).reason, "INVALID_DAILY_LOSS");
