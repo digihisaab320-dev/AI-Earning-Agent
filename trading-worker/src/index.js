@@ -192,7 +192,7 @@ async function deviceHeartbeat(request, env) {
       !boundedText(body.currency, /^[A-Za-z]{3,8}$/, 8)) return json({ error: "HEARTBEAT_DATA_INVALID" }, 400);
   const amounts = ["balance", "equity", "margin", "freeMargin"];
   if (amounts.some(key => typeof body[key] !== "number" || !Number.isFinite(body[key]) || Math.abs(body[key]) > 1e12) || body.margin < 0) return json({ error: "ACCOUNT_SNAPSHOT_INVALID" }, 400);
-  if (body.margin > body.equity + 1e-8) return json({ error: "ACCOUNT_SNAPSHOT_INCONSISTENT" }, 400);
+  // Margin may legitimately exceed equity during severe drawdown; preserve the broker snapshot.
   const canonical = "POST\n/v1/device/heartbeat\n" + timestampHeader + "\n" + body.sequence + "\n" + await sha256Hex(raw);
   const now = new Date().toISOString();
   try {
