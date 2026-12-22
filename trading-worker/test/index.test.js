@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { handleTradingRequest, verifyIdentityToken } from "../src/index.js";
+import { handleTradingRequest, readBoundedRequestText, verifyIdentityToken } from "../src/index.js";
 const secret = "phase-one-test-secret-with-at-least-32-bytes";
 const env = { TRADING_IDENTITY_HMAC_SECRET: secret, TRADING_TOKEN_ISSUER: "myearning-ai", TRADING_TOKEN_AUDIENCE: "xau-trading", TRADING_DEVICE_ENCRYPTION_KEY: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" };
 const sessionToken = "a".repeat(64);
@@ -15,6 +15,22 @@ async function tokenFor(overrides = {}, signingSecret = secret) {
  return input+"."+Buffer.from(signature).toString("base64url");
 }
 
+test("bounded request reader cancels an oversized streaming body without buffering it all",async()=>{
+ let cancelled=false;
+ const body=new ReadableStream({
+  pull(controller){controller.enqueue(new Uint8Array(1024));},
+  cancel(){cancelled=true;}
+ });
+ const result=await readBoundedRequestText({body},2048);
+ assert.equal(result,null);
+ assert.equal(cancelled,true);
+});
+test("bounded request reader accepts exact UTF-8 byte limit and rejects invalid UTF-8",async()=>{
+ const encoder=new TextEncoder();
+ const exact=encoder.encode("😀");
+ assert.equal(await readBoundedRequestText({body:new Blob([exact]).stream()},4),"😀");
+ await assert.rejects(()=>readBoundedRequestText({body:new Blob([new Uint8Array([0xff])]).stream()},4),/encoded data/);
+});
 const deviceSigningSecret = "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789";
 async function encryptedDeviceFixture() {
  const key=await crypto.subtle.importKey("raw",Buffer.from(env.TRADING_DEVICE_ENCRYPTION_KEY,"hex"),"AES-GCM",false,["encrypt"]);
