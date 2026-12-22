@@ -513,6 +513,11 @@ test("risk profile update is owner-scoped, bounded and always keeps execution di
  assert.match(update.sql,/owner_user_id = \?/);
  assert.match(update.sql,/enabled = 0/);
  assert.equal(update.args.at(-1),"user-account-1");
+ const boundaryResponse=await handleTradingRequest(new Request("https://trading.test/v1/accounts/acct-1/risk-profile",{
+  method:"PUT",headers:{authorization:"Bearer "+sessionToken,"content-type":"application/json"},
+  body:JSON.stringify({riskPercent:100,dailyLossLimitPercent:0.01,maxOpenPositions:1})
+ }),{...env,TRADING_DB:db});
+ assert.equal(boundaryResponse.status,200);
 });
 test("risk profile update rejects unsafe values without touching the database",async()=>{
  let touched=false;
