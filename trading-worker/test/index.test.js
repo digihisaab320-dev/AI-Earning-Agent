@@ -160,6 +160,12 @@ test("device pairing claim is one-time and returns a device token",async()=>{
  const body=await response.json();
  assert.equal(body.deviceId,"device-1");
  assert.match(body.deviceToken,/^[a-f0-9]{64}$/);
+ assert.match(body.signingSecret,/^[a-f0-9]{64}$/);
+ const claim=db.calls.find(call=>call.sql.includes("signing_secret_ciphertext"));
+ assert.ok(claim);
+ assert.equal(claim.args[2].length,96);
+ assert.equal(claim.args[3].length,24);
+ assert.equal(claim.args.includes(body.signingSecret),false);
  assert.ok(db.calls.some(call=>call.sql.includes("pairing_code_hash = NULL")));
 });
 test("device pairing rejects an already claimed code",async()=>{
