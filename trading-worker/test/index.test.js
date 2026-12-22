@@ -119,7 +119,7 @@ test("account APIs reject unauthenticated requests and missing database",async()
  const unavailable=await handleTradingRequest(new Request("https://trading.test/v1/accounts",{headers:{authorization:"Bearer "+sessionToken}}),env);
  assert.equal(unavailable.status,401);
 });
-\n
+
 test("owner can create a short-lived one-time device pairing code",async()=>{
  const db=mockDb();
  const response=await handleTradingRequest(new Request("https://trading.test/v1/accounts/acct-1/device-pairings",{
