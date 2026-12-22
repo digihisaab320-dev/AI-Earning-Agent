@@ -314,6 +314,8 @@ fun ExnessTradingStudioScreen(back: () -> Unit, agentApi: AgentApiClient, agentC
                             } else {
                                 Text("Maximum daily equity loss: " + (daily.opt("maxDailyLossPercent") ?: "Unavailable") + "%")
                                 Text("Configured daily loss limit: " + daily.opt("dailyLossLimitPercent") + "%")
+                                Text("Baseline status: " + daily.optString("baselineStatus", "unavailable"))
+                                Text("Observed drawdown check: " + daily.optString("observedDrawdownDecision", "NO_TRADE") + " • " + daily.optString("observedDrawdownReason", "Not verified"))
                                 Text("Gate: " + daily.optString("decision") + " • " + daily.optString("reason"),
                                     color = if (daily.optString("decision") == "NO_TRADE") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
                                 Text("UTC day: " + daily.optString("tradingDayUtc", "Waiting for first baseline"), style = MaterialTheme.typography.bodySmall)
