@@ -152,6 +152,16 @@ test("rejects future-issued, malformed-jti, and non-string-subject identity asse
   {sub:""}
  ]) assert.equal(await verifyIdentityToken(await tokenFor(claims),env),null);
 });
+test("JWT issued-at and expiry claims must be numeric safe integers",async()=>{
+ const now=Math.floor(Date.now()/1000);
+ for(const claims of [
+  {iat:String(now)},
+  {exp:String(now+60)},
+  {iat:now+0.5},
+  {exp:Number.MAX_SAFE_INTEGER+1}
+ ]) assert.equal(await verifyIdentityToken(await tokenFor(claims),env),null);
+});
+
 test("rejects unsupported JWT headers and malformed token segment counts",async()=>{
  const valid=await tokenFor();
  const [header,payload,signature]=valid.split(".");
