@@ -1,3 +1,4 @@
+import { evaluateDailyLossLimit } from "./risk.js";
 const JSON_HEADERS = { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" };
 const MAX_TOKEN_LENGTH = 4096;
 const MAX_TOKEN_LIFETIME_SECONDS = 300;
@@ -295,9 +296,18 @@ async function deviceHeartbeat(request, env) {
       ).bind(crypto.randomUUID(), device.account_id, body.balance, body.equity, body.margin, body.freeMargin, body.currency.toUpperCase(), now),
       env.TRADING_DB.prepare(
         "UPDATE trading_accounts SET trading_symbol = ?, status = CASE WHEN ? = 'demo' AND status = 'pending' THEN 'demo_connected' WHEN ? = 'real' AND status = 'pending' THEN 'real_locked' ELSE status END, updated_at = ? WHERE id = ? AND owner_user_id = ? AND changes() = 1"
-      ).bind(body.symbol, body.accountMode, body.accountMode, now, device.account_id, device.owner_user_id)
+      ).bind(body.symbol, body.accountMode, body.accountMode, now, device.account_id, device.owner_user_id),
+      env.TRADING_DB.prepare(
+        "INSERT INTO trading_daily_risk_state (account_id, trading_day_utc, starting_equity, current_equity, max_daily_loss_percent, observed_at) " +
+        "SELECT account_id, date('now'), equity, equity, 0, ? FROM trading_account_snapshots " +
+        "WHERE account_id = ? AND observed_at = ? AND equity > 0 AND changes() = 1 " +
+        "ON CONFLICT(account_id, trading_day_utc) DO UPDATE SET current_equity = excluded.current_equity, " +
+        "max_daily_loss_percent = MAX(trading_daily_risk_state.max_daily_loss_percent, " +
+        "MAX(0, (trading_daily_risk_state.starting_equity - excluded.current_equity) * 100.0 / trading_daily_risk_state.starting_equity)), " +
+        "observed_at = excluded.observed_at"
+      ).bind(now, device.account_id, now)
     ]);
-    if (!results || results.length !== 3 || results.some(result => result?.success === false)) {
+    if (!results || results.length !== 4 || results.some(result => result?.success === false)) {
       return json({ error: "HEARTBEAT_PROCESSING_FAILED" }, 503);
     }
     if (results[0]?.meta?.changes !== 1) return json({ error: "HEARTBEAT_REPLAY_OR_TOO_FREQUENT" }, 409);
@@ -334,6 +344,34 @@ async function getAccountSnapshot(env, accountId, identity) {
     const snapshotStale = !Number.isFinite(observedMs) || Date.now() - observedMs > 90000;
     return json({ snapshot: snapshot || null, snapshotStale, tradingExecutionEnabled: false });
   } catch { return json({ error: "ACCOUNT_SNAPSHOT_READ_FAILED" }, 503); }
+}
+async function getDailyRisk(env, accountId, identity) {
+  try {
+    const row = await env.TRADING_DB.prepare(
+      "SELECT p.daily_loss_limit_percent, d.trading_day_utc, d.starting_equity, d.current_equity, d.max_daily_loss_percent, d.observed_at " +
+      "FROM trading_accounts a JOIN trading_risk_profiles p ON p.account_id = a.id " +
+      "LEFT JOIN trading_daily_risk_state d ON d.account_id = a.id AND d.trading_day_utc = date('now') " +
+      "WHERE a.id = ? AND a.owner_user_id = ? LIMIT 1"
+    ).bind(accountId, identity.userId).first();
+    if (!row) return json({ error: "ACCOUNT_NOT_FOUND" }, 404);
+    const gate = evaluateDailyLossLimit({
+      dailyLossPercent: typeof row.max_daily_loss_percent === "number" ? row.max_daily_loss_percent : undefined,
+      dailyLossLimitPercent: row.daily_loss_limit_percent
+    });
+    return json({
+      dailyRisk: {
+        tradingDayUtc: row.trading_day_utc || null,
+        startingEquity: row.starting_equity ?? null,
+        currentEquity: row.current_equity ?? null,
+        maxDailyLossPercent: row.max_daily_loss_percent ?? null,
+        dailyLossLimitPercent: row.daily_loss_limit_percent,
+        observedAt: row.observed_at || null,
+        decision: gate.decision,
+        reason: gate.reason,
+        tradingExecutionEnabled: false
+      }
+    });
+  } catch { return json({ error: "DAILY_RISK_READ_FAILED" }, 503); }
 }
 async function getRiskProfile(env, accountId, identity) {
   try {
@@ -381,6 +419,13 @@ export async function handleTradingRequest(request, env) {
     if (!identity) return json({ error: "UNAUTHORIZED" }, 401);
     if (!env.TRADING_DB) return json({ error: "TRADING_DATABASE_UNAVAILABLE" }, 503);
     return getAccountSnapshot(env, snapshotMatch[1], identity);
+  }
+  const dailyRiskMatch = /^\/v1\/accounts\/([A-Za-z0-9-]{1,64})\/daily-risk$/.exec(url.pathname);
+  if (dailyRiskMatch && request.method === "GET") {
+    const identity = await requestIdentity(request, env);
+    if (!identity) return json({ error: "UNAUTHORIZED" }, 401);
+    if (!env.TRADING_DB) return json({ error: "TRADING_DATABASE_UNAVAILABLE" }, 503);
+    return getDailyRisk(env, dailyRiskMatch[1], identity);
   }
   const riskProfileMatch = /^\/v1\/accounts\/([A-Za-z0-9-]{1,64})\/risk-profile$/.exec(url.pathname);
   if (riskProfileMatch && (request.method === "GET" || request.method === "PUT")) {
