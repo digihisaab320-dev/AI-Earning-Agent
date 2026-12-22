@@ -244,6 +244,14 @@ async function revokeDevice(request, env, accountId, deviceId, identity) {
     return json({ revoked: true, deviceId });
   } catch { return json({ error: "DEVICE_REVOKE_FAILED" }, 503); }
 }
+async function getAccountSnapshot(env, accountId, identity) {
+  try {
+    const snapshot = await env.TRADING_DB.prepare(
+      "SELECT s.balance, s.equity, s.margin, s.free_margin, s.currency, s.observed_at FROM trading_account_snapshots s JOIN trading_accounts a ON a.id = s.account_id WHERE s.account_id = ? AND a.owner_user_id = ? ORDER BY s.observed_at DESC LIMIT 1"
+    ).bind(accountId, identity.userId).first();
+    return json({ snapshot: snapshot || null, tradingExecutionEnabled: false });
+  } catch { return json({ error: "ACCOUNT_SNAPSHOT_READ_FAILED" }, 503); }
+}
 async function getRiskProfile(env, accountId, identity) {
   try {
     const profile = await env.TRADING_DB.prepare(
@@ -284,6 +292,13 @@ export async function handleTradingRequest(request, env) {
 
   if (url.pathname === "/v1/device/pair" && request.method === "POST") return claimDevicePairing(request, env);
   if (url.pathname === "/v1/device/heartbeat" && request.method === "POST") return deviceHeartbeat(request, env);
+  const snapshotMatch = /^\/v1\/accounts\/([A-Za-z0-9-]{1,64})\/snapshot$/.exec(url.pathname);
+  if (snapshotMatch && request.method === "GET") {
+    const identity = await requestIdentity(request, env);
+    if (!identity) return json({ error: "UNAUTHORIZED" }, 401);
+    if (!env.TRADING_DB) return json({ error: "TRADING_DATABASE_UNAVAILABLE" }, 503);
+    return getAccountSnapshot(env, snapshotMatch[1], identity);
+  }
   const riskProfileMatch = /^\/v1\/accounts\/([A-Za-z0-9-]{1,64})\/risk-profile$/.exec(url.pathname);
   if (riskProfileMatch && (request.method === "GET" || request.method === "PUT")) {
     const identity = await requestIdentity(request, env);
