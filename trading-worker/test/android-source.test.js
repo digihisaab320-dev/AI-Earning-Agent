@@ -18,7 +18,7 @@ test("Android pins staging for debug and production for release builds", () => {
 test("Trading UI state and async responses are isolated across MyEarning account switches", () => {
   assert.match(screen, /val executor = remember\(currentOwnerId\) \{ Executors\.newSingleThreadExecutor\(\) \}/);
   assert.match(screen, /DisposableEffect\(executor\) \{ onDispose \{ executor\.shutdownNow\(\) \} \}/);
-  assert.equal((screen.match(/remember\(currentOwnerId\) \{ mutableStateOf/g) || []).length, 12);
+  assert.equal((screen.match(/remember\(currentOwnerId\) \{ mutableStateOf/g) || []).length, 13);
   assert.match(screen, /fun postForCurrentOwner\(action: \(\) -> Unit\)/);
   assert.match(screen, /if \(AgentConnectionStore\(context\)\.userId\(\) == currentOwnerId\) action\(\)/);
   assert.equal((screen.match(/main\.post \{/g) || []).length, 1);
@@ -30,7 +30,7 @@ test("Android Trading API refuses redirect-following for bearer credentials", ()
 });
 
 test("switching or creating an Exness account clears prior account snapshots and devices", () => {
-  assert.equal((screen.match(/accountSnapshot = null; devices = emptyList\(\); pairingCode = ""/g) || []).length, 2);
+  assert.equal((screen.match(/accountSnapshot = null; dailyRiskSnapshot = null; devices = emptyList\(\); pairingCode = ""/g) || []).length, 2);
   assert.match(screen, /Waiting for its own MT5 heartbeat/);
 });
 
