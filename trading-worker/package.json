@@ -4,6 +4,6 @@
   "type": "module",
   "scripts": {
     "test": "node --test",
-    "check": "node --check src/index.js && node --check src/risk.js && node --check test/index.test.js && node --check test/risk.test.js"
+    "check": "node --check src/index.js && node --check src/risk.js && node --check test/index.test.js && node --check test/risk.test.js && node --check test/mt5-source.test.js"
   }
 }
