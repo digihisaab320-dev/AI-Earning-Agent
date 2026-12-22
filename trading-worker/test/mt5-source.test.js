@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { createHash, createHmac } from "node:crypto";
 
 const ea = readFileSync(new URL("../mt5/TradingMonitorDemo.mq5", import.meta.url), "utf8");
 
@@ -35,3 +36,22 @@ test("MT5 UTF-8 conversion uses MQL5 uchar arrays at conversion API boundaries",
   assert.match(ea, /uchar temp\[\];\s*int copied = StringToCharArray\(value, temp/);
   assert.match(ea, /uchar response_bytes\[\];[\s\S]*CharArrayToString\(response_bytes, 0, -1, CP_UTF8\)/);
 });
+
+test("MT5 signed-heartbeat vector uses exact JSON bytes and LF canonical separators", () => {
+  const vectorBody = '{"sequence":7,"accountMode":"demo","symbol":"XAUUSDc","currency":"USC","balance":500.00,"equity":501.25,"margin":12.50,"freeMargin":488.75}';
+  const canonical = "POST\n/v1/device/heartbeat\n1797960000\n7\n" + requireHash(vectorBody);
+  const key = Buffer.from("1f".repeat(32), "hex");
+  const actual = createHmacVector(key, canonical);
+  assert.equal(actual, "dab34b9374698c4315413462f20a822f00e1c082e0cd46faa0e4223dfa4b0c12");
+  const expectedBodyLine = '   string vector_body = "{\\"sequence\\":7,\\"accountMode\\":\\"demo\\",\\"symbol\\":\\"XAUUSDc\\",\\"currency\\":\\"USC\\",\\"balance\\":500.00,\\"equity\\":501.25,\\"margin\\":12.50,\\"freeMargin\\":488.75}";';
+  const expectedCanonicalLine = '   string canonical = "POST\\n" + HEARTBEAT_PATH + "\\n1797960000\\n7\\n" + BytesToHex(body_hash);';
+  assert.ok(ea.includes(expectedBodyLine));
+  assert.ok(ea.includes(expectedCanonicalLine));
+});
+
+function requireHash(value) {
+  return createHash("sha256").update(value, "utf8").digest("hex");
+}
+function createHmacVector(key, value) {
+  return createHmac("sha256", key).update(value, "utf8").digest("hex");
+}
