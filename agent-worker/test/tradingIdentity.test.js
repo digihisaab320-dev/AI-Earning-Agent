@@ -38,3 +38,21 @@ test("requires a strong signing secret and bounded token lifetime", async () => 
   await assert.rejects(() => createTradingIdentityToken({ id: "u1" }, { ...env, TRADING_IDENTITY_TOKEN_TTL_SECONDS: "600" }), /TTL_INVALID/);
   await assert.rejects(() => createTradingIdentityToken({ id: "u1" }, { ...env, TRADING_IDENTITY_TOKEN_TTL_SECONDS: "10" }), /TTL_INVALID/);
 });
+
+
+test("staging identity assertions use an independent secret and audience", async () => {
+  const stagingEnv = {
+    ...env,
+    TRADING_STAGING_IDENTITY_HMAC_SECRET: "staging-only-secret-with-at-least-32-bytes"
+  };
+  const now = 1_800_000_100;
+  const result = await createTradingIdentityToken({ id: "user-123" }, stagingEnv, now, { environment: "staging" });
+  const claims = decodePart(result.token.split(".")[1]);
+  assert.equal(claims.sub, "user-123");
+  assert.equal(claims.aud, "xau-trading-staging");
+  assert.equal(claims.iat, now);
+  await assert.rejects(
+    () => createTradingIdentityToken({ id: "user-123" }, env, now, { environment: "staging" }),
+    /SECRET_NOT_CONFIGURED/
+  );
+});
