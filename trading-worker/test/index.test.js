@@ -173,7 +173,7 @@ test("device pairing rejects an already claimed code",async()=>{
 test("heartbeat accepts increasing sequence and persists only account snapshot",async()=>{
  const db=mockDb({device:await encryptedDeviceFixture()});
  const response=await handleTradingRequest(await signedHeartbeatRequest({sequence:1,accountMode:"demo",symbol:"XAUUSDc",currency:"USC",balance:500,equity:500,margin:0,freeMargin:500}),{...env,TRADING_DB:db});
- assert.equal(response.status,200);
+ assert.equal(response.status,200,JSON.stringify(await response.clone().json()));
  assert.equal((await response.json()).tradingExecutionEnabled,false);
  assert.ok(db.calls.some(call=>call.sql.includes("INSERT INTO trading_account_snapshots")));
  assert.ok(db.calls.some(call=>call.sql.includes("SET trading_symbol")));
