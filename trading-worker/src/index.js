@@ -305,9 +305,12 @@ async function deviceHeartbeat(request, env) {
         "max_daily_loss_percent = MAX(trading_daily_risk_state.max_daily_loss_percent, " +
         "MAX(0, (trading_daily_risk_state.starting_equity - excluded.current_equity) * 100.0 / trading_daily_risk_state.starting_equity)), " +
         "observed_at = excluded.observed_at"
-      ).bind(now, device.account_id, now)
+      ).bind(now, device.account_id, now),
+      env.TRADING_DB.prepare(
+        "DELETE FROM trading_daily_risk_state WHERE account_id = ? AND trading_day_utc < date('now', '-90 days') AND changes() = 1"
+      ).bind(device.account_id)
     ]);
-    if (!results || results.length !== 4 || results.some(result => result?.success === false)) {
+    if (!results || results.length !== 5 || results.some(result => result?.success === false)) {
       return json({ error: "HEARTBEAT_PROCESSING_FAILED" }, 503);
     }
     if (results[0]?.meta?.changes !== 1) return json({ error: "HEARTBEAT_REPLAY_OR_TOO_FREQUENT" }, 409);
