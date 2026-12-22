@@ -6,7 +6,6 @@ input string InpTradingWorkerUrl = "https://YOUR-TRADING-WORKER.workers.dev";
 input string InpOneTimePairingCode = "";
 input int    InpHeartbeatSeconds = 30;
 input int    InpWebRequestTimeoutMs = 10000;
-input bool   InpRunHmacSelfTest = true;
 
 #define DEVICE_FILE "TradingDevice.dat"
 #define HEARTBEAT_PATH "/v1/device/heartbeat"
@@ -282,13 +281,19 @@ int OnInit()
    while(StringLen(g_worker_base_url) > 0 &&
          StringSubstr(g_worker_base_url, StringLen(g_worker_base_url) - 1, 1) == "/")
       g_worker_base_url = StringSubstr(g_worker_base_url, 0, StringLen(g_worker_base_url) - 1);
+   if(AccountInfoInteger(ACCOUNT_TRADE_MODE) != ACCOUNT_TRADE_MODE_DEMO)
+   {
+      Print("Safety stop: attach this monitor only to a broker DEMO account. No pairing or network request was made.");
+      return INIT_FAILED;
+   }
    if(StringFind(g_worker_base_url, "https://") != 0 ||
       StringFind(g_worker_base_url, "YOUR-TRADING-WORKER") >= 0)
    {
       Print("Set the isolated Trading Worker HTTPS base URL in EA inputs.");
       return INIT_PARAMETERS_INCORRECT;
    }
-   if(InpRunHmacSelfTest && !HmacSelfTest())
+   // The HMAC known-answer test is mandatory and cannot be disabled.
+   if(!HmacSelfTest())
    {
       Print("HMAC-SHA256 self-test failed. EA stopped.");
       return INIT_FAILED;
