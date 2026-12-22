@@ -252,6 +252,18 @@ test("heartbeat batch gates snapshot and account updates when sequence compare f
  const response=await handleTradingRequest(await signedHeartbeatRequest({sequence:1,accountMode:"demo",symbol:"XAUUSDc",currency:"USC",balance:500,equity:500,margin:0,freeMargin:500}),{...env,TRADING_DB:db});
  assert.equal(response.status,409);
 });
+test("heartbeat rejects real-account and non-XAUUSD snapshots",async()=>{
+ const fixture=await encryptedDeviceFixture();
+ for(const body of [
+  {sequence:1,accountMode:"real",symbol:"XAUUSDc",currency:"USC",balance:500,equity:500,margin:0,freeMargin:500},
+  {sequence:1,accountMode:"demo",symbol:"EURUSD",currency:"USD",balance:500,equity:500,margin:0,freeMargin:500}
+ ]){
+  const response=await handleTradingRequest(await signedHeartbeatRequest(body),{...env,TRADING_DB:mockDb({device:fixture})});
+  assert.equal(response.status,400);
+  assert.equal((await response.json()).error,"HEARTBEAT_DATA_INVALID");
+ }
+});
+
 test("heartbeat rejects inconsistent account snapshot and missing device token",async()=>{
  const invalid=await handleTradingRequest(await signedHeartbeatRequest({sequence:1,accountMode:"demo",symbol:"XAUUSDc",currency:"USC",balance:10,equity:10,margin:-1,freeMargin:0}),{...env,TRADING_DB:mockDb({device:await encryptedDeviceFixture()})});
  assert.equal(invalid.status,400);
