@@ -179,7 +179,7 @@ async function deviceHeartbeat(request, env) {
   const tokenHash = await sha256Hex(bearer);
   const timestampHeader = request.headers.get("x-device-timestamp") || "";
   const signature = request.headers.get("x-device-signature") || "";
-  if (!/^\\d{10}$/.test(timestampHeader) || !/^[a-f0-9]{64}$/.test(signature)) return json({ error: "DEVICE_SIGNATURE_REQUIRED" }, 401);
+  if (!/^\d{10}$/.test(timestampHeader) || !/^[a-f0-9]{64}$/.test(signature)) return json({ error: "DEVICE_SIGNATURE_REQUIRED" }, 401);
   const timestamp = Number(timestampHeader);
   if (Math.abs(Math.floor(Date.now() / 1000) - timestamp) > 60) return json({ error: "DEVICE_TIMESTAMP_STALE" }, 401);
   const raw = await request.text();
