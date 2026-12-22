@@ -7,6 +7,7 @@ input string InpOneTimePairingCode = "";
 input int    InpHeartbeatSeconds = 30;
 input int    InpWebRequestTimeoutMs = 10000;
 
+#define TRUSTED_WORKER_BASE_URL "https://myearning-trading-backend.digitalhisaab-app.workers.dev"
 #define HEARTBEAT_PATH "/v1/device/heartbeat"
 #define PAIR_PATH "/v1/device/pair"
 
@@ -277,10 +278,9 @@ int OnInit()
       Print("Safety stop: attach this monitor to the broker's XAUUSD chart symbol only.");
       return INIT_PARAMETERS_INCORRECT;
    }
-   if(StringFind(g_worker_base_url, "https://") != 0 ||
-      StringFind(g_worker_base_url, "YOUR-TRADING-WORKER") >= 0)
+   if(g_worker_base_url != TRUSTED_WORKER_BASE_URL)
    {
-      Print("Set the isolated Trading Worker HTTPS base URL in EA inputs.");
+      Print("Safety stop: use only the approved isolated Trading Worker HTTPS host.");
       return INIT_PARAMETERS_INCORRECT;
    }
    // The HMAC known-answer test is mandatory and cannot be disabled.
