@@ -26,6 +26,7 @@ export async function verifyIdentityToken(token, env, nowSeconds = Math.floor(Da
     const header = decodeJsonPart(encodedHeader); const claims = decodeJsonPart(encodedPayload);
     if (!header || header.alg !== "HS256" || header.typ !== "JWT") return null;
     if (!claims || typeof claims !== "object" || Array.isArray(claims)) return null;
+    if (typeof claims.jti !== "string" || !/^[A-Za-z0-9-]{16,80}$/.test(claims.jti)) return null;
     if (!constantTimeStringEqual(claims.iss, env.TRADING_TOKEN_ISSUER || "myearning-ai")) return null;
     if (!constantTimeStringEqual(claims.aud, env.TRADING_TOKEN_AUDIENCE || "xau-trading")) return null;
     if (typeof claims.sub !== "string" || claims.sub.length < 1 || claims.sub.length > 128) return null;
@@ -38,13 +39,59 @@ export async function verifyIdentityToken(token, env, nowSeconds = Math.floor(Da
     const signature = decodeBase64Url(encodedSignature);
     const input = new TextEncoder().encode(encodedHeader + "." + encodedPayload);
     if (!await crypto.subtle.verify("HMAC", key, signature, input)) return null;
-    return Object.freeze({ userId: claims.sub });
+    return Object.freeze({ userId: claims.sub, jti: claims.jti, expiresAt: expiresAt });
   } catch { return null; }
 }
-async function requestIdentity(request, env) {
+async function bearerValue(request) {
   const authorization = request.headers.get("authorization") || "";
-  const match = /^Bearer ([A-Za-z0-9._-]+)$/.exec(authorization);
-  return match ? verifyIdentityToken(match[1], env) : null;
+  const match = /^Bearer ([A-Za-z0-9._-]{20,512})$/.exec(authorization);
+  return match ? match[1] : null;
+}
+async function sha256Hex(value) {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+  return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+}
+function randomSessionToken() {
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  return Array.from(bytes, byte => byte.toString(16).padStart(2, "0")).join("");
+}
+async function exchangeIdentityToken(request, env) {
+  if (!env.TRADING_DB) return json({ error: "TRADING_DATABASE_UNAVAILABLE" }, 503);
+  const bearer = await bearerValue(request);
+  const identity = bearer ? await verifyIdentityToken(bearer, env) : null;
+  if (!identity) return json({ error: "UNAUTHORIZED" }, 401);
+  const now = new Date();
+  const nowIso = now.toISOString();
+  const expiresAt = new Date(now.getTime() + 15 * 60 * 1000).toISOString();
+  const sessionToken = randomSessionToken();
+  const tokenHash = await sha256Hex(sessionToken);
+  try {
+    // D1 batch is transactional: the unique jti insert and session creation
+    // either both commit or neither commits. Replayed identity assertions fail.
+    const results = await env.TRADING_DB.batch([
+      env.TRADING_DB.prepare("INSERT INTO trading_consumed_identity_tokens (jti, owner_user_id, consumed_at, expires_at) VALUES (?, ?, ?, ?)")
+        .bind(identity.jti, identity.userId, nowIso, new Date(identity.expiresAt * 1000).toISOString()),
+      env.TRADING_DB.prepare("INSERT INTO trading_sessions (token_hash, owner_user_id, created_at, expires_at, revoked_at) VALUES (?, ?, ?, ?, NULL)")
+        .bind(tokenHash, identity.userId, nowIso, expiresAt)
+    ]);
+    if (!results || results.length !== 2 || results.some(result => result.success === false)) {
+      return json({ error: "SESSION_EXCHANGE_FAILED" }, 503);
+    }
+    return json({ accessToken: sessionToken, tokenType: "Bearer", expiresAt });
+  } catch {
+    return json({ error: "IDENTITY_TOKEN_ALREADY_USED_OR_INVALID" }, 401);
+  }
+}
+async function requestIdentity(request, env) {
+  const bearer = await bearerValue(request);
+  if (!bearer || !env.TRADING_DB) return null;
+  const tokenHash = await sha256Hex(bearer);
+  try {
+    const session = await env.TRADING_DB.prepare(
+      "SELECT owner_user_id FROM trading_sessions WHERE token_hash = ? AND revoked_at IS NULL AND expires_at > ? LIMIT 1"
+    ).bind(tokenHash, new Date().toISOString()).first();
+    return session?.owner_user_id ? Object.freeze({ userId: session.owner_user_id }) : null;
+  } catch { return null; }
 }
 function validRequestKey(value) { return typeof value === "string" && /^[A-Za-z0-9_-]{16,100}$/.test(value); }
 export async function handleTradingRequest(request, env) {
@@ -52,6 +99,7 @@ export async function handleTradingRequest(request, env) {
   if (request.method === "GET" && url.pathname === "/health") {
     return json({ ok: true, service: "myearning-trading-worker", tradingExecutionEnabled: false });
   }
+  if (url.pathname === "/v1/session/exchange" && request.method === "POST") return exchangeIdentityToken(request, env);
   if (url.pathname === "/v1/me" && request.method === "GET") {
     const identity = await requestIdentity(request, env);
     if (!identity) return json({ error: "UNAUTHORIZED" }, 401);
