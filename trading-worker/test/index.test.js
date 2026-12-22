@@ -501,7 +501,7 @@ test("daily risk endpoint uses owner-scoped server state and blocks at configure
  const db={prepare(sql){return {bind(...args){return {first:async()=>{
   calls.push({sql,args});
   if(sql.includes("trading_sessions"))return {owner_user_id:"user-account-1"};
-  return {daily_loss_limit_percent:2,trading_day_utc:"2026-12-23",starting_equity:500,current_equity:489,max_daily_loss_percent:2.2,observed_at:"2026-12-23T10:00:00.000Z"};
+  return {daily_loss_limit_percent:2,trading_day_utc:"2026-12-23",starting_equity:500,current_equity:489,max_daily_loss_percent:2.2,observed_at:new Date().toISOString()};
  }};}}}};
  const response=await handleTradingRequest(new Request("https://trading.test/v1/accounts/acct-1/daily-risk",{headers:{authorization:"Bearer "+sessionToken}}),{...env,TRADING_DB:db});
  assert.equal(response.status,200);
