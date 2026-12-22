@@ -15,6 +15,7 @@ android {
         // Debug builds are deliberately isolated from production. The staging Worker
         // is not created/deployed until the owner approves the controlled DEMO phase.
         buildConfigField("String", "TRADING_WORKER_URL", "\"https://myearning-trading-staging.digitalhisaab-app.workers.dev\"")
+        buildConfigField("boolean", "TRADING_STAGING", "true")
     }
     signingConfigs {
         create("release") {
@@ -30,6 +31,7 @@ android {
     buildTypes {
         getByName("release") {
             buildConfigField("String", "TRADING_WORKER_URL", "\"https://myearning-trading-backend.digitalhisaab-app.workers.dev\"")
+            buildConfigField("boolean", "TRADING_STAGING", "false")
             signingConfig = signingConfigs.getByName("release")
             isMinifyEnabled = false
         }
