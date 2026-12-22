@@ -12,6 +12,9 @@ android {
         targetSdk = 35
         versionCode = 34
         versionName = "0.10.24"
+        // Debug builds are deliberately isolated from production. The staging Worker
+        // is not created/deployed until the owner approves the controlled DEMO phase.
+        buildConfigField("String", "TRADING_WORKER_URL", "\"https://myearning-trading-staging.digitalhisaab-app.workers.dev\"")
     }
     signingConfigs {
         create("release") {
@@ -26,11 +29,12 @@ android {
     }
     buildTypes {
         getByName("release") {
+            buildConfigField("String", "TRADING_WORKER_URL", "\"https://myearning-trading-backend.digitalhisaab-app.workers.dev\"")
             signingConfig = signingConfigs.getByName("release")
             isMinifyEnabled = false
         }
     }
-    buildFeatures { compose = true }
+    buildFeatures { compose = true; buildConfig = true }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
