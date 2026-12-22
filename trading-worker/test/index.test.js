@@ -368,9 +368,11 @@ test("heartbeat accepts increasing sequence and persists only account snapshot",
  const response=await handleTradingRequest(await signedHeartbeatRequest({sequence:1,accountMode:"demo",symbol:"XAUUSDc",currency:"USC",balance:500,equity:500,margin:0,freeMargin:500}),{...env,TRADING_DB:db});
  assert.equal(response.status,200,JSON.stringify(await response.clone().json()));
  assert.equal((await response.json()).tradingExecutionEnabled,false);
- assert.ok(db.calls.some(call=>call.kind==="batch" && call.statementCount===3));
+ assert.ok(db.calls.some(call=>call.kind==="batch" && call.statementCount===4));
  const batch = db.calls.find(call=>call.kind==="batch");
  assert.match(batch.statements[1].sql,/ON CONFLICT\(account_id\) DO UPDATE/);
+ assert.match(batch.statements[3].sql,/trading_daily_risk_state/);
+ assert.match(batch.statements[3].sql,/MAX\(trading_daily_risk_state\.max_daily_loss_percent/);
  assert.equal(db.calls.some(call=>call.kind==="run" && call.sql.includes("INSERT INTO trading_account_snapshots")),false);
 });
 test("heartbeat accepts margin-call snapshots where margin exceeds equity",async()=>{
@@ -493,6 +495,32 @@ test("snapshot endpoint marks missing or older-than-90-second data stale",async(
 test("latest account snapshot rejects unauthenticated requests",async()=>{
  const response=await handleTradingRequest(new Request("https://trading.test/v1/accounts/acct-1/snapshot"),{...env,TRADING_DB:mockDb()});
  assert.equal(response.status,401);
+});
+test("daily risk endpoint uses owner-scoped server state and blocks at configured limit",async()=>{
+ const calls=[];
+ const db={prepare(sql){return {bind(...args){return {first:async()=>{
+  calls.push({sql,args});
+  if(sql.includes("trading_sessions"))return {owner_user_id:"user-account-1"};
+  return {daily_loss_limit_percent:2,trading_day_utc:"2026-12-23",starting_equity:500,current_equity:489,max_daily_loss_percent:2.2,observed_at:"2026-12-23T10:00:00.000Z"};
+ }};}}}};
+ const response=await handleTradingRequest(new Request("https://trading.test/v1/accounts/acct-1/daily-risk",{headers:{authorization:"Bearer "+sessionToken}}),{...env,TRADING_DB:db});
+ assert.equal(response.status,200);
+ const body=await response.json();
+ assert.equal(body.dailyRisk.decision,"NO_TRADE");
+ assert.equal(body.dailyRisk.reason,"DAILY_LOSS_LIMIT_REACHED");
+ assert.equal(body.dailyRisk.maxDailyLossPercent,2.2);
+ const query=calls.find(call=>call.sql.includes("trading_daily_risk_state"));
+ assert.ok(query);
+ assert.match(query.sql,/a\\.owner_user_id = \\?/);
+ assert.deepEqual(query.args,["acct-1","user-account-1"]);
+});
+test("daily risk endpoint fails closed before a positive day-start equity baseline exists",async()=>{
+ const db={prepare(sql){return {bind(){return {first:async()=>sql.includes("trading_sessions")?{owner_user_id:"user-account-1"}:{daily_loss_limit_percent:1,trading_day_utc:null,max_daily_loss_percent:null}};}}}};
+ const response=await handleTradingRequest(new Request("https://trading.test/v1/accounts/acct-1/daily-risk",{headers:{authorization:"Bearer "+sessionToken}}),{...env,TRADING_DB:db});
+ assert.equal(response.status,200);
+ const body=await response.json();
+ assert.equal(body.dailyRisk.decision,"NO_TRADE");
+ assert.equal(body.dailyRisk.reason,"INVALID_DAILY_LOSS");
 });
 test("risk profile update is owner-scoped, bounded and always keeps execution disabled",async()=>{
  const calls=[];
