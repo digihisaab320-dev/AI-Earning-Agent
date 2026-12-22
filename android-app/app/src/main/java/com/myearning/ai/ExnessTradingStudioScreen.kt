@@ -116,6 +116,7 @@ private class ExnessTradingApi(private val store: TradingSessionStore) {
     fun pair(accountId: String, label: String) =
         request("/v1/accounts/$accountId/device-pairings", "POST", JSONObject().put("label", label))
     fun devices(accountId: String) = request("/v1/accounts/$accountId/devices", "GET").optJSONArray("devices") ?: JSONArray()
+    fun snapshot(accountId: String) = request("/v1/accounts/$accountId/snapshot", "GET").optJSONObject("snapshot")
 }
 
 @Composable
@@ -136,6 +137,7 @@ fun ExnessTradingStudioScreen(back: () -> Unit, agentApi: AgentApiClient, agentC
     var maxPositions by remember { mutableStateOf("1") }
     var pairingCode by remember { mutableStateOf("") }
     var devices by remember { mutableStateOf(listOf<JSONObject>()) }
+    var accountSnapshot by remember { mutableStateOf<JSONObject?>(null) }
 
     fun runTask(action: (ExnessTradingApi) -> Unit) {
         if (loading) return
@@ -156,6 +158,7 @@ fun ExnessTradingStudioScreen(back: () -> Unit, agentApi: AgentApiClient, agentC
         val chosen = list.firstOrNull { it.optString("id") == selectedId } ?: list.firstOrNull()
         val risk = chosen?.let { api.risk(it.optString("id")) }
         val dev = chosen?.let { api.devices(it.optString("id")) } ?: JSONArray()
+        val snap = chosen?.let { api.snapshot(it.optString("id")) }
         main.post {
             accounts = list
             selectedId = chosen?.optString("id").orEmpty()
@@ -165,6 +168,7 @@ fun ExnessTradingStudioScreen(back: () -> Unit, agentApi: AgentApiClient, agentC
                 maxPositions = it.optString("maxOpenPositions", "1")
             }
             devices = (0 until dev.length()).mapNotNull { dev.optJSONObject(it) }
+            accountSnapshot = snap
             connected = true; loading = false; message = "Trading account data refreshed. Execution remains disabled."
         }
     }
@@ -233,12 +237,13 @@ fun ExnessTradingStudioScreen(back: () -> Unit, agentApi: AgentApiClient, agentC
                         OutlinedButton(onClick = {
                             selectedId = id
                             runTask { api ->
-                                val risk = api.risk(id); val dev = api.devices(id)
+                                val risk = api.risk(id); val dev = api.devices(id); val snap = api.snapshot(id)
                                 main.post {
                                     selectedId = id; riskPercent = risk.optString("riskPercent", "0.5")
                                     dailyLimit = risk.optString("dailyLossLimitPercent", "2")
                                     maxPositions = risk.optString("maxOpenPositions", "1")
                                     devices = (0 until dev.length()).mapNotNull { dev.optJSONObject(it) }
+                                    accountSnapshot = snap
                                     loading = false; message = "Selected account loaded."
                                 }
                             }
@@ -247,6 +252,30 @@ fun ExnessTradingStudioScreen(back: () -> Unit, agentApi: AgentApiClient, agentC
                 }
             }
             if (selectedId.isNotBlank()) {
+                item {
+                    Card {
+                        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Latest MT5 account snapshot", fontWeight = FontWeight.Bold)
+                            val snap = accountSnapshot
+                            if (snap == null) {
+                                Text("First signed MT5 demo heartbeat ka wait ho raha hai.")
+                            } else {
+                                val currency = snap.optString("currency", "")
+                                Text("Balance: ${snap.opt("balance")} $currency")
+                                Text("Equity: ${snap.opt("equity")} $currency")
+                                Text("Margin: ${snap.opt("margin")} $currency")
+                                Text("Free margin: ${snap.opt("free_margin")} $currency")
+                                Text("Updated: ${snap.optString("observed_at")}", style = MaterialTheme.typography.bodySmall)
+                            }
+                            OutlinedButton(onClick = {
+                                runTask { api ->
+                                    val latest = api.snapshot(selectedId)
+                                    main.post { accountSnapshot = latest; loading = false; message = "Latest MT5 snapshot refreshed." }
+                                }
+                            }, enabled = !loading) { Text("Refresh account snapshot") }
+                        }
+                    }
+                }
                 item {
                     Card {
                         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
