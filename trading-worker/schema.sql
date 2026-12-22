@@ -2,7 +2,7 @@ PRAGMA foreign_keys = ON;
 CREATE TABLE IF NOT EXISTS trading_accounts (
  id TEXT PRIMARY KEY, owner_user_id TEXT NOT NULL, broker TEXT NOT NULL CHECK (broker='exness'),
  account_type TEXT NOT NULL CHECK (account_type='standard_cent'), display_label TEXT NOT NULL DEFAULT 'My Exness Cent',
- trading_symbol TEXT NOT NULL DEFAULT 'XAUUSDc',
+ trading_symbol TEXT,
  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','demo_connected','real_locked','disabled')),
  request_key TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
  UNIQUE(owner_user_id,id), UNIQUE(owner_user_id,request_key)
@@ -55,3 +55,14 @@ CREATE TABLE IF NOT EXISTS trading_audit_log (
  event_type TEXT NOT NULL, details_json TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_trading_audit_owner_time ON trading_audit_log(owner_user_id,created_at DESC);
+
+-- A signed identity assertion can be exchanged exactly once for an opaque session.
+CREATE TABLE IF NOT EXISTS trading_consumed_identity_tokens (
+ jti TEXT PRIMARY KEY, owner_user_id TEXT NOT NULL, consumed_at TEXT NOT NULL, expires_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_trading_consumed_tokens_expiry ON trading_consumed_identity_tokens(expires_at);
+CREATE TABLE IF NOT EXISTS trading_sessions (
+ token_hash TEXT PRIMARY KEY, owner_user_id TEXT NOT NULL, created_at TEXT NOT NULL,
+ expires_at TEXT NOT NULL, revoked_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_trading_sessions_owner_expiry ON trading_sessions(owner_user_id,expires_at);
