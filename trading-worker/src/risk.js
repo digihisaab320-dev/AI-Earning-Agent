@@ -19,9 +19,8 @@ function decimalPlaces(value) {
 export function calculatePositionSize(input = {}) {
   const {
     equity, riskPercent, entryPrice, stopLossPrice, side, tickSize, tickValuePerLot,
-    minVolume, volumeStep, maxVolume, existingOpenRiskMoney = 0,
-    maxAggregateRiskPercent = riskPercent, currentSpreadTicks = 0,
-    maxSpreadTicks = Number.POSITIVE_INFINITY
+    minVolume, volumeStep, maxVolume, existingOpenRiskMoney,
+    maxAggregateRiskPercent = riskPercent, currentSpreadTicks, maxSpreadTicks
   } = input;
 
   const positiveFields = { equity, riskPercent, entryPrice, stopLossPrice, tickSize, tickValuePerLot, minVolume, volumeStep, maxVolume };
@@ -36,14 +35,16 @@ export function calculatePositionSize(input = {}) {
     return NO_TRADE("RISK_LIMIT_OUT_OF_RANGE");
   }
   if (!Number.isFinite(existingOpenRiskMoney) || existingOpenRiskMoney < 0) return NO_TRADE("INVALID_EXISTING_RISK");
-  if (!Number.isFinite(currentSpreadTicks) || currentSpreadTicks < 0 ||
-      !(maxSpreadTicks === Number.POSITIVE_INFINITY || finitePositive(maxSpreadTicks))) {
+  if (!Number.isFinite(currentSpreadTicks) || currentSpreadTicks < 0 || !finitePositive(maxSpreadTicks)) {
     return NO_TRADE("INVALID_SPREAD_INPUT");
   }
   if (currentSpreadTicks > maxSpreadTicks) return NO_TRADE("SPREAD_LIMIT_EXCEEDED");
 
-  const stopTicks = Math.abs(entryPrice - stopLossPrice) / tickSize;
-  if (!Number.isFinite(stopTicks) || stopTicks <= 0) return NO_TRADE("INVALID_STOP_DISTANCE");
+  const rawStopTicks = Math.abs(entryPrice - stopLossPrice) / tickSize;
+  if (!Number.isFinite(rawStopTicks) || rawStopTicks <= 0) return NO_TRADE("INVALID_STOP_DISTANCE");
+  // Round stop distance UP to a whole broker tick so floating-point or off-grid
+  // prices can never understate the cash risk used for position sizing.
+  const stopTicks = Math.ceil(rawStopTicks - 1e-9);
 
   const riskBudgetMoney = equity * riskPercent / 100;
   const aggregateRiskCapMoney = equity * maxAggregateRiskPercent / 100;
