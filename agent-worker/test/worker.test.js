@@ -119,6 +119,11 @@ test("staging Trading identity endpoint requires its independent secret and stag
   const request = () => new Request("https://agent.example/v2/trading/staging/identity-token", {
     method: "POST", headers: { authorization: "Bearer valid-session-token" }
   });
+  const unauthenticated = await worker.fetch(request(), {
+    DB: { prepare() { throw new Error("Unauthenticated staging request must not query DB"); } },
+    TRADING_STAGING_IDENTITY_HMAC_SECRET: "staging-only-secret-with-more-than-32-bytes"
+  });
+  assert.equal(unauthenticated.status, 401);
   const baseEnv = {
     DB: { prepare(sql) {
       assert.ok(sql.includes("user_sessions"));
