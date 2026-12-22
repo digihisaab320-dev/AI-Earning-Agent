@@ -10,7 +10,7 @@ This protocol is for the isolated Trading Worker only. It does not enable order 
 4. The response contains a random bearer device token and a random 256-bit signing secret. Both are returned once. The worker stores only the token hash and an AES-256-GCM encrypted copy of the signing secret.
 5. The isolated Trading Worker must have `TRADING_DEVICE_ENCRYPTION_KEY` configured as exactly 64 hexadecimal characters (32 random bytes). This key must be unique to the Trading Worker and must never be reused from the existing MyEarning Worker.
 
-The terminal must store the device token and signing secret locally, protect the file with the operating-system/user profile where possible, and never log either value.
+The current prototype keeps the device token, signing secret and sequence only in process memory. It does not write them to terminal Files, terminal Global Variables, or logs. Restarting MT5 loses the credentials and requires the owner to revoke the old device in the app, create a fresh pairing code, and pair again. This is an intentional security-over-convenience tradeoff until a separately reviewed OS-backed credential vault is implemented and tested.
 
 ## Signed heartbeat
 
@@ -78,7 +78,7 @@ The companion source is `mt5/TradingMonitorDemo.mq5`.
 - It performs a mandatory HMAC-SHA256 known-answer self-test on initialization; there is no input to disable it.
 - Set the isolated Trading Worker base URL and one-time pairing code in the EA inputs.
 - In MT5, add the isolated Worker HTTPS origin to **Tools → Options → Expert Advisors → Allow WebRequest for listed URL**.
-- Pairing credentials are written to the terminal-local `MQL5/Files/TradingDevice.dat` file so they survive restarts. This file is currently plaintext inside the local terminal data folder; protect the Windows user profile/device and revoke the device from the app if the file may have been exposed. Do not copy or share this file.
+- Pairing credentials remain memory-only for the current MT5 process; no token or signing secret is persisted to disk or terminal Global Variables. After an MT5 restart, revoke the previous device in the app and create a fresh one-time pairing code before attaching the EA again.
 - Do not attach this prototype to a real-money account.
 
 **Validation status:** source-level static safety checks are included in CI. This environment does not have MetaEditor or a live MT5 terminal, so this EA is **not MetaEditor-compile-verified and not terminal-tested**. A successful Worker CI run does not replace those manual validation gates.
