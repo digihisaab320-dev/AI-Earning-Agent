@@ -44,7 +44,7 @@ export function calculatePositionSize(input = {}) {
   if (!Number.isFinite(rawStopTicks) || rawStopTicks <= 0) return NO_TRADE("INVALID_STOP_DISTANCE");
   // Round stop distance UP to a whole broker tick so floating-point or off-grid
   // prices can never understate the cash risk used for position sizing.
-  const stopTicks = Math.ceil(rawStopTicks - 1e-9);
+  const stopTicks = Math.ceil(rawStopTicks);
 
   const riskBudgetMoney = equity * riskPercent / 100;
   const aggregateRiskCapMoney = equity * maxAggregateRiskPercent / 100;
