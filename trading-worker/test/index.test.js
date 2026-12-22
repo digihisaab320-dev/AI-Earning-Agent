@@ -497,7 +497,7 @@ test("latest account snapshot rejects unauthenticated requests",async()=>{
  const response=await handleTradingRequest(new Request("https://trading.test/v1/accounts/acct-1/snapshot"),{...env,TRADING_DB:mockDb()});
  assert.equal(response.status,401);
 });
-test("daily risk endpoint uses owner-scoped server state and blocks at configured limit",async()=>{
+test("daily risk endpoint exposes first-heartbeat drawdown but keeps the unverified baseline fail-closed",async()=>{
  const calls=[];
  const db={prepare(sql){return {bind(...args){return {first:async()=>{
   calls.push({sql,args});
@@ -514,6 +514,15 @@ test("daily risk endpoint uses owner-scoped server state and blocks at configure
  assert.ok(query);
  assert.ok(query.sql.includes("a.owner_user_id = ?"));
  assert.deepEqual(query.args,["acct-1","user-account-1"]);
+});
+test("daily risk endpoint does not treat a small first-heartbeat drawdown as a verified day loss",async()=>{
+ const db={prepare(sql){return {bind(){return {first:async()=>sql.includes("trading_sessions")?{owner_user_id:"user-account-1"}:{daily_loss_limit_percent:2,trading_day_utc:"2026-12-23",starting_equity:500,current_equity:499,max_daily_loss_percent:0.2,observed_at:new Date().toISOString()}};}}}}};
+ const response=await handleTradingRequest(new Request("https://trading.test/v1/accounts/acct-1/daily-risk",{headers:{authorization:"Bearer "+sessionToken}}),{...env,TRADING_DB:db});
+ const risk=(await response.json()).dailyRisk;
+ assert.equal(risk.decision,"NO_TRADE");
+ assert.equal(risk.reason,"DAILY_RISK_BASELINE_UNVERIFIED");
+ assert.equal(risk.observedDrawdownDecision,"RISK_WITHIN_LIMITS");
+ assert.equal(risk.baselineStatus,"first_heartbeat_unverified");
 });
 test("daily risk endpoint fails closed before a positive day-start equity baseline exists",async()=>{
  const db={prepare(sql){return {bind(){return {first:async()=>sql.includes("trading_sessions")?{owner_user_id:"user-account-1"}:{daily_loss_limit_percent:1,trading_day_utc:null,max_daily_loss_percent:null}};}}}};
