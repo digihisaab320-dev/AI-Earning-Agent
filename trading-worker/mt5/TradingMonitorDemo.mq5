@@ -51,7 +51,7 @@ bool HexToBytes(const string hex, uchar &out[])
 
 bool Utf8Bytes(const string value, uchar &out[])
 {
-   char temp[];
+   uchar temp[];
    int copied = StringToCharArray(value, temp, 0, WHOLE_ARRAY, CP_UTF8);
    if(copied <= 0) return false;
    int count = copied;
@@ -149,7 +149,10 @@ bool PostJson(const string path, const string json, const string extra_headers,
       Print("Trading Worker request failed. Check MT5 URL allowlist and network. Error=", GetLastError());
       return false;
    }
-   response_text = CharArrayToString(response_data, 0, -1, CP_UTF8);
+   uchar response_bytes[];
+   ArrayResize(response_bytes, ArraySize(response_data));
+   for(int i = 0; i < ArraySize(response_data); i++) response_bytes[i] = (uchar)response_data[i];
+   response_text = CharArrayToString(response_bytes, 0, -1, CP_UTF8);
    return true;
 }
 
