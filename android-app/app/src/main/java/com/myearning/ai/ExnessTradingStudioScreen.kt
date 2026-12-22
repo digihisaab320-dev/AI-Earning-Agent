@@ -122,7 +122,7 @@ private class ExnessTradingApi(private val store: TradingSessionStore) {
 @Composable
 fun ExnessTradingStudioScreen(back: () -> Unit, agentApi: AgentApiClient, agentConnected: Boolean) {
     val context = LocalContext.current
-    val currentOwnerId = remember { AgentConnectionStore(context).userId() }
+    val currentOwnerId = AgentConnectionStore(context).userId()
     val store = remember(context, currentOwnerId) { TradingSessionStore(context, currentOwnerId) }
     val executor = remember { Executors.newSingleThreadExecutor() }
     val main = remember { Handler(Looper.getMainLooper()) }
