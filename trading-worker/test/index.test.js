@@ -368,11 +368,12 @@ test("heartbeat accepts increasing sequence and persists only account snapshot",
  const response=await handleTradingRequest(await signedHeartbeatRequest({sequence:1,accountMode:"demo",symbol:"XAUUSDc",currency:"USC",balance:500,equity:500,margin:0,freeMargin:500}),{...env,TRADING_DB:db});
  assert.equal(response.status,200,JSON.stringify(await response.clone().json()));
  assert.equal((await response.json()).tradingExecutionEnabled,false);
- assert.ok(db.calls.some(call=>call.kind==="batch" && call.statementCount===4));
+ assert.ok(db.calls.some(call=>call.kind==="batch" && call.statementCount===5));
  const batch = db.calls.find(call=>call.kind==="batch");
  assert.match(batch.statements[1].sql,/ON CONFLICT\(account_id\) DO UPDATE/);
  assert.match(batch.statements[3].sql,/trading_daily_risk_state/);
  assert.match(batch.statements[3].sql,/MAX\(trading_daily_risk_state\.max_daily_loss_percent/);
+ assert.match(batch.statements[4].sql,/trading_day_utc < date\('now', '-90 days'\)/);
  assert.equal(db.calls.some(call=>call.kind==="run" && call.sql.includes("INSERT INTO trading_account_snapshots")),false);
 });
 test("heartbeat accepts margin-call snapshots where margin exceeds equity",async()=>{
