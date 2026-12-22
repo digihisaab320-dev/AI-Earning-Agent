@@ -10,8 +10,8 @@ CREATE TABLE IF NOT EXISTS trading_accounts (
 CREATE INDEX IF NOT EXISTS idx_trading_accounts_owner ON trading_accounts(owner_user_id,created_at);
 CREATE TABLE IF NOT EXISTS trading_risk_profiles (
  account_id TEXT PRIMARY KEY REFERENCES trading_accounts(id) ON DELETE CASCADE,
- risk_percent REAL NOT NULL DEFAULT 0.5 CHECK (risk_percent>0 AND risk_percent<=2),
- daily_loss_limit_percent REAL NOT NULL DEFAULT 2 CHECK (daily_loss_limit_percent>0 AND daily_loss_limit_percent<=5),
+ risk_percent REAL NOT NULL DEFAULT 0.5 CHECK (risk_percent>=0.01 AND risk_percent<=100),
+ daily_loss_limit_percent REAL NOT NULL DEFAULT 2 CHECK (daily_loss_limit_percent>=0.01 AND daily_loss_limit_percent<=100),
  max_open_positions INTEGER NOT NULL DEFAULT 1 CHECK (max_open_positions BETWEEN 1 AND 3),
  enabled INTEGER NOT NULL DEFAULT 0 CHECK (enabled IN (0,1)), updated_at TEXT NOT NULL
 );
