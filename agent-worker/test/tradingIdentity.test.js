@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createTradingIdentityToken } from "./tradingIdentity.js";
+import { createTradingIdentityToken } from "../src/tradingIdentity.js";
 
 const env = {
   TRADING_IDENTITY_HMAC_SECRET: "phase-two-test-secret-with-at-least-32-bytes",
