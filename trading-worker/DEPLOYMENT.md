@@ -55,7 +55,7 @@ After approval and creation of the separate D1 database for the selected environ
 1. All Trading Worker tests and isolated schema tests pass on the exact release commit.
 2. Android Kotlin compile and existing studio regression tests pass on the exact release commit.
 3. Actual MetaEditor compile succeeds; the EA HMAC self-test passes inside MT5.
-4. A supported Exness **DEMO** terminal pairing and signed heartbeat work against the non-production staging Worker/D1 using the staging-only identity secret and audience. This validates protocol behavior only; Exness states Standard Cent demo accounts are unavailable, so it does not validate the exact Standard Cent account or cent-lot/currency calculations.
+4. A normal Exness **Standard DEMO** terminal pairing and signed heartbeat work against the non-production staging Worker/D1 using the staging-only identity secret and audience. This is the accepted account type for protocol and monitoring validation.
 5. Owner-isolation, device revocation, expired pairing, replay, stale heartbeat, and key-misconfiguration cases are verified.
 6. No order execution functions or endpoints are introduced; `tradingExecutionEnabled` remains `false`.
 7. Existing four-studio regression suite passes.
@@ -70,9 +70,9 @@ After approval and creation of the separate D1 database for the selected environ
 - Confirm the existing four studios, app login, saved settings, publishing, and queue behavior are unchanged.
 - Do not enable real-account execution as part of this release.
 
-## Exness Standard Cent demo availability constraint
+## Accepted DEMO account type
 
-Exness's current help documentation states that demo accounts are not available for Standard Cent. The current MT5 EA is deliberately DEMO-only, so the exact Standard Cent account cannot be used in the current staging terminal test. A regular Exness DEMO account can validate the secure pairing/heartbeat protocol, but it cannot validate Standard Cent lot sizing, account-currency denomination, or the target account's contract specifications. Do not connect a live Standard Cent account to bypass the DEMO guard. A broker-supported test path for the exact Standard Cent account must be established before claiming Cent-specific validation. Exness also documents Standard Cent's `-c` symbol suffix and cent currencies; see https://get.exness.help/hc/en-us/articles/4408633634322-How-to-create-trading-accounts, https://get.exness.help/hc/en-us/articles/17537782786588-Standard-Cent-account/, and https://get.exness.help/hc/en-us/articles/360014560220-Account-type-suffixes.
+The project test target is a normal Exness Standard DEMO account. No Standard Cent account or Cent-specific contract/currency validation is required for this phase. The Android account record and isolated Trading D1 schema now identify the account type as `standard`. The MT5 EA remains DEMO-only and checks the gold-symbol prefix; during the real terminal test, record the account type shown by Exness, server/company, exact symbol, and account currency. Do not attach the demo-only EA to a live account.
 
 ## Day-start equity baseline: current research and release decision
 
@@ -80,10 +80,10 @@ The current first-heartbeat baseline is not acceptable as a daily-loss authoriza
 
 - MQL5 `TimeGMT()` is calculated from the local computer clock and its timezone/DST configuration, so it is not by itself a trusted broker clock: https://www.mql5.com/en/docs/dateandtime/timegmt
 - MQL5 `OnTimer` is a periodic terminal event and may be delayed/coalesced while an event is queued or the terminal/program is stopped; it cannot guarantee a sample at the exact UTC-day boundary: https://www.mql5.com/en/docs/event_handlers/ontimer and https://www.mql5.com/en/docs/eventfunctions/eventsettimer
-- Exness's API help article contains an eligibility ambiguity: it says “Standard MetaTrader accounts cannot connect”, but its FAQ also says a standard Exness trading account may be used. The target is an Exness Standard Cent MT5 account, so eligibility is **unconfirmed** and must be checked directly with Exness for this exact account/platform before any API design relies on it: https://get.exness.help/hc/en-us/articles/27866287512476-Exness-API
+- Exness's API help article contains an eligibility ambiguity: it says “Standard MetaTrader accounts cannot connect”, but its FAQ also says a standard Exness trading account may be used. Any future API integration must have its eligibility checked directly with Exness for the exact account/platform before relying on it: https://get.exness.help/hc/en-us/articles/27866287512476-Exness-API
 - Exness defines equity as balance plus/minus floating P/L and swap charges; balance includes completed transactions such as deposits and withdrawals. Therefore, a simple equity delta can be affected by external cash movements and charges, not just trading loss: https://get.exness.help/hc/en-us/articles/360014740179-Common-trading-terms
 
-**Decision:** do not replace the current fail-closed gate with a guessed midnight value, the first reconnect heartbeat, a local-PC timestamp alone, or a presumed Exness API. A future DEMO-only candidate may capture a terminal equity sample in a narrow UTC-boundary window and label it explicitly as a terminal-observed snapshot, but it must also use a server-validated timestamp, prove the terminal clock is acceptably synchronized, reject missed-boundary days, and define how deposits/withdrawals, commissions, swaps, and terminal outages are handled. It must remain informational / NO_TRADE until those properties are tested against the exact Exness Standard Cent account and terminal. It is not a broker-certified daily-loss ledger.
+**Decision:** do not replace the current fail-closed gate with a guessed midnight value, the first reconnect heartbeat, a local-PC timestamp alone, or a presumed Exness API. A future DEMO-only candidate may capture a terminal equity sample in a narrow UTC-boundary window and label it explicitly as a terminal-observed snapshot, but it must also use a server-validated timestamp, prove the terminal clock is acceptably synchronized, reject missed-boundary days, and define how deposits/withdrawals, commissions, swaps, and terminal outages are handled. It must remain informational / NO_TRADE until those properties are validated against the normal Exness Standard DEMO terminal. It is not a broker-certified daily-loss ledger.
 
 No implementation change in this phase authorizes trading. `tradingExecutionEnabled` remains `false`, and the daily-risk gate remains `NO_TRADE` while the day-start baseline is unverified.
 
