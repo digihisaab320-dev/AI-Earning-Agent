@@ -194,6 +194,9 @@ fun ExnessTradingStudioScreen(back: () -> Unit, agentApi: AgentApiClient, agentC
             try {
                 val identity = agentApi.tradingIdentityToken().getString("token")
                 val session = ExnessTradingApi(store).exchange(identity)
+                // An account switch may happen while the network exchange is in flight.
+                // Do not persist the previous owner's session into the shared preference slot.
+                if (AgentConnectionStore(context).userId() != currentOwnerId) return@execute
                 store.saveSession(session.getString("accessToken"), session.getString("expiresAt"))
                 postForCurrentOwner { connected = true; loading = false; message = "Secure Trading session connected."; loadAccounts() }
             } catch (e: Exception) {
