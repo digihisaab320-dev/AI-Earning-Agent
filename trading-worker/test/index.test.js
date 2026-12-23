@@ -493,6 +493,13 @@ test("snapshot endpoint marks missing or older-than-90-second data stale",async(
  assert.equal(body.snapshotStale,true);
  assert.equal(body.tradingExecutionEnabled,false);
 });
+test("snapshot endpoint marks implausibly future-dated data stale",async()=>{
+ const db=mockDb({snapshot:{balance:500,equity:501,margin:12,free_margin:489,currency:"USC",observed_at:new Date(Date.now()+120000).toISOString()}});
+ const response=await handleTradingRequest(new Request("https://trading.test/v1/accounts/acct-1/snapshot",{headers:{Authorization:"Bearer "+sessionToken}}),{...env,TRADING_DB:db});
+ const body=await response.json();
+ assert.equal(body.snapshotStale,true);
+ assert.equal(body.tradingExecutionEnabled,false);
+});
 test("latest account snapshot rejects unauthenticated requests",async()=>{
  const response=await handleTradingRequest(new Request("https://trading.test/v1/accounts/acct-1/snapshot"),{...env,TRADING_DB:mockDb()});
  assert.equal(response.status,401);
