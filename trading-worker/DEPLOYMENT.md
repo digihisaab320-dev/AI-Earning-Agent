@@ -66,6 +66,14 @@ The current MT5 heartbeat does **not** provide a broker-certified UTC-day openin
 
 The API labels this state `first_heartbeat_unverified`, reports the observed drawdown separately, and keeps the daily-risk decision at `NO_TRADE` with reason `DAILY_RISK_BASELINE_UNVERIFIED` while the baseline is unverified. A future implementation must obtain a trustworthy broker-side day-opening equity value or an independently validated day-start snapshot before this gate can be considered complete. Deposits, withdrawals, fees, and terminal outages also need explicit treatment.
 
+## Staging identity handoff dependency — do not bypass
+
+The authenticated staging identity-token route is implemented in the Agent Worker source on this feature branch, but this branch has not been deployed to the existing production Agent Worker. Therefore, creating the Trading staging Worker and D1 alone is not sufficient for the Android debug app to complete its real authenticated identity exchange.
+
+A secret-only update to the existing Agent Worker is not sufficient: the running Worker must also contain the staging route code. Do not run the existing production Agent Worker deployment workflow, merge this PR, or deploy the feature branch to the production Agent Worker merely to make staging pairing work. That would be a separate production Worker code deployment and requires separate explicit owner approval after reviewing the exact diff and rollback plan.
+
+Until that approval exists, staging can be prepared and tested independently with synthetic, short-lived staging identity assertions created only for test owners, without production user sessions or production D1 access. Such tests validate Trading Worker token exchange, account isolation, pairing, heartbeat and revocation, but do **not** count as end-to-end Android app authentication validation. Record this distinction in the release checklist. A safer alternative must be designed if the owner does not want any additive staging route deployed to the existing Agent Worker.
+
 ## Database preparation
 
 After approval and creation of the separate D1 database for the selected environment, apply only trading-worker/schema.sql to that database. Verify the schema and indexes with trading-worker/test/schema_test.py before binding it to the Worker. Never share a D1 database between staging and production, and do not run the existing Agent Worker migration/deploy workflow for either Trading database.
