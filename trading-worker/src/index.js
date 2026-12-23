@@ -498,7 +498,7 @@ export async function handleTradingRequest(request, env) {
       if (!validRequestKey(requestKey)) return json({ error: "IDEMPOTENCY_KEY_REQUIRED" }, 400);
       const body = await readJson(request, 2048);
       if (!body) return json({ error: "INVALID_JSON" }, 400);
-      const displayLabel = typeof body.displayLabel === "string" ? body.displayLabel.trim() : "My Exness Cent";
+      const displayLabel = typeof body.displayLabel === "string" ? body.displayLabel.trim() : "My Exness Standard";
       if (!displayLabel || displayLabel.length > 64) return json({ error: "DISPLAY_LABEL_INVALID" }, 400);
       const existing = await env.TRADING_DB.prepare(
         "SELECT id, broker, account_type, display_label, trading_symbol, status, created_at, updated_at FROM trading_accounts WHERE owner_user_id = ? AND request_key = ? LIMIT 1"
@@ -508,7 +508,7 @@ export async function handleTradingRequest(request, env) {
       const now = new Date().toISOString();
       const created = await env.TRADING_DB.batch([
         env.TRADING_DB.prepare(
-          "INSERT OR IGNORE INTO trading_accounts (id, owner_user_id, broker, account_type, display_label, trading_symbol, status, request_key, created_at, updated_at) VALUES (?, ?, 'exness', 'standard_cent', ?, NULL, 'pending', ?, ?, ?)"
+          "INSERT OR IGNORE INTO trading_accounts (id, owner_user_id, broker, account_type, display_label, trading_symbol, status, request_key, created_at, updated_at) VALUES (?, ?, 'exness', 'standard', ?, NULL, 'pending', ?, ?, ?)"
         ).bind(id, identity.userId, displayLabel, requestKey, now, now),
         env.TRADING_DB.prepare(
           "INSERT OR IGNORE INTO trading_risk_profiles (account_id, updated_at) SELECT id, ? FROM trading_accounts WHERE owner_user_id = ? AND request_key = ?"
