@@ -121,6 +121,29 @@ test("Trading session revocation rejects missing bearer and treats repeated or e
  assert.equal(repeated.status,200);
  assert.deepEqual(await repeated.json(),{ok:true,revoked:false,alreadyInactive:true,tradingExecutionEnabled:false});
 });
+test("revoked Trading bearer can no longer resolve private identity",async()=>{
+ const tokenHash=Buffer.from(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(sessionToken))).toString("hex");
+ let revoked=false;
+ const db={prepare(sql){return{bind(...args){return{
+  run:async()=>{
+   if(!sql.includes("UPDATE trading_sessions SET revoked_at")||args[1]!==tokenHash)return{meta:{changes:0}};
+   revoked=true;return{meta:{changes:1}};
+  },
+  first:async()=>{
+   if(!sql.includes("SELECT owner_user_id FROM trading_sessions"))throw new Error("Unexpected SQL: "+sql);
+   return revoked?null:{owner_user_id:"user-account-1"};
+  }
+ };}};}};
+ const revoke=await handleTradingRequest(new Request("https://trading.test/v1/session/revoke",{
+  method:"POST",headers:{authorization:"Bearer "+sessionToken}
+ }),{...env,TRADING_DB:db});
+ assert.equal(revoke.status,200);
+ const me=await handleTradingRequest(new Request("https://trading.test/v1/me",{
+  headers:{authorization:"Bearer "+sessionToken}
+ }),{...env,TRADING_DB:db});
+ assert.equal(me.status,401);
+ assert.deepEqual(await me.json(),{error:"UNAUTHORIZED"});
+});
 test("session revoke endpoint does not accept non-POST methods",async()=>{
  const response=await handleTradingRequest(new Request("https://trading.test/v1/session/revoke",{method:"GET"}),{...env,TRADING_DB:mockDb()});
  assert.equal(response.status,404);
