@@ -1,6 +1,6 @@
 # MT5 DEMO validation checklist
 
-This checklist is for a future controlled test only. It does not authorize deployment or live trading. Staging Cloudflare Worker/D1 creation requires separate explicit owner approval. Use a disposable Exness MT5 **DEMO** account and a non-production Trading Worker/D1 environment. Never enter broker credentials into ChatGPT, Android, or the Worker.
+This checklist is for a future controlled test only. It does not authorize deployment or live trading. Staging Cloudflare Worker/D1 creation requires separate explicit owner approval. Important Exness constraint: Exness currently states that demo accounts are not available for Standard Cent. Therefore, a supported Exness MT5 DEMO account can validate the monitoring protocol only; it cannot validate an exact Standard Cent account, cent-lot contract values, or cent-currency risk calculations. Never connect a live account to this demo-only EA. Never enter broker credentials into ChatGPT, Android, or the Worker.
 
 ## A. MetaEditor source validation
 
@@ -17,7 +17,8 @@ This checklist is for a future controlled test only. It does not authorize deplo
 
 - [ ] Sign in to a dedicated Exness DEMO account in MT5 desktop.
 - [ ] Confirm account mode is DEMO in the terminal before attaching the EA.
-- [ ] Open the broker's actual gold symbol chart. Do not assume the suffix; verify the terminal symbol starts with `XAUUSD`.
+- [ ] Open the broker's actual gold symbol chart and record the exact symbol. Exness documents the Standard Cent gold symbol as `XAUUSDc`; a regular Standard demo symbol is not proof of a Cent account.
+- [ ] Record the DEMO account type shown by Exness. Do not label a non-Cent DEMO account as Standard Cent in test results.
 - [ ] In MT5 Expert Advisors settings, allow WebRequest only to the exact staging HTTPS Worker host for this DEMO test.
 - [ ] Do not enable broad URL wildcards or unrelated hosts.
 - [ ] Attach the EA to the XAUUSD chart and confirm initialization succeeds.
@@ -75,6 +76,8 @@ Do not move to live-account support after this checklist. Demo validation only p
 
 ## Broker account-type verification limitation
 
-The Android account record is configured as Exness Standard Cent by the user, but the current MT5 EA does **not** independently prove the broker's account group/type. It currently enforces DEMO mode and an XAUUSD-prefixed chart symbol; those checks alone do not establish that the terminal is connected to an Exness Standard Cent account. Before any DEMO validation is accepted, manually confirm the account in the Exness Personal Area and MT5 account details, including the account type and account currency (for the intended cent account, verify the broker actually reports the expected USC denomination). Record the observed broker server/company and currency in the test report. If the account type or denomination is unclear or inconsistent, stop and do not treat the account as a valid Standard Cent test. Never infer account type solely from the Android label or a currency string.
+The Android account record is configured as Exness Standard Cent by the user, but the current MT5 EA does **not** independently prove the broker's account group/type. More importantly, Exness currently states that demo accounts are not available for Standard Cent. Its help pages describe Standard Cent as using cent lots, `-c` symbol suffixes (including `XAUUSDc`), and cent account currencies such as USC, EUC, GBC, CHC, AUC, and CAC (with additional currencies/platform or region qualifications). This means a normal Exness DEMO account can validate the protocol and fail-closed monitoring behavior, but cannot validate Standard Cent contract specifications or cent-denominated risk calculations.
 
-This remains a manual precondition until a reliable, broker-supported account-type verification method for the exact Exness MT5 Standard Cent account is independently established. No order execution is enabled.
+Do not try to work around this by attaching the demo-only EA to a live Standard Cent account: `OnInit` deliberately rejects non-DEMO accounts. Before any future Standard Cent-specific validation, confirm current availability and conditions directly in the user's Exness Personal Area and obtain a broker-supported test method for the exact account type. Record the observed account type, server/company, exact symbol, and account currency. Do not infer account type solely from the Android label, currency, or symbol suffix. No order execution is enabled.
+
+Official Exness references: https://get.exness.help/hc/en-us/articles/4408633634322-How-to-create-trading-accounts (demo availability); https://get.exness.help/hc/en-us/articles/17537782786588-Standard-Cent-account/ (cent lots, currencies, and `XAUUSDc`); https://get.exness.help/hc/en-us/articles/360014560220-Account-type-suffixes (account-type suffixes).
