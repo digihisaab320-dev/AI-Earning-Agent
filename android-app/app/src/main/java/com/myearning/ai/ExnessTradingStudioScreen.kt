@@ -135,7 +135,7 @@ fun ExnessTradingStudioScreen(back: () -> Unit, agentApi: AgentApiClient, agentC
     var message by remember(currentOwnerId) { mutableStateOf("Separate Trading Worker is not configured yet.") }
     var accounts by remember(currentOwnerId) { mutableStateOf(listOf<JSONObject>()) }
     var selectedId by remember(currentOwnerId) { mutableStateOf("") }
-    var label by remember(currentOwnerId) { mutableStateOf("My Exness Cent") }
+    var label by remember(currentOwnerId) { mutableStateOf("My Exness Standard") }
     var riskPercent by remember(currentOwnerId) { mutableStateOf("0.5") }
     var dailyLimit by remember(currentOwnerId) { mutableStateOf("2") }
     var maxPositions by remember(currentOwnerId) { mutableStateOf("1") }
@@ -229,7 +229,7 @@ fun ExnessTradingStudioScreen(back: () -> Unit, agentApi: AgentApiClient, agentC
             item {
                 Card {
                     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Your Exness Standard Cent accounts", fontWeight = FontWeight.Bold)
+                        Text("Your Exness Standard DEMO accounts", fontWeight = FontWeight.Bold)
                         OutlinedTextField(label, { label = it }, label = { Text("New account label") }, modifier = Modifier.fillMaxWidth())
                         Button(onClick = {
                             runTask { api ->
@@ -253,9 +253,9 @@ fun ExnessTradingStudioScreen(back: () -> Unit, agentApi: AgentApiClient, agentC
                 val id = account.optString("id")
                 Card {
                     Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                        Text(account.optString("display_label", "Exness Cent"), fontWeight = FontWeight.Bold)
+                        Text(account.optString("display_label", "Exness Standard"), fontWeight = FontWeight.Bold)
                         Text("Status: " + account.optString("status") + " • Symbol: " + account.optString("trading_symbol", "Waiting for MT5 terminal"))
-                        Text("Broker: Exness • Standard Cent")
+                        Text("Broker: Exness • Standard account")
                         OutlinedButton(onClick = {
                             selectedId = id
                             accountSnapshot = null; dailyRiskSnapshot = null; devices = emptyList(); pairingCode = ""
