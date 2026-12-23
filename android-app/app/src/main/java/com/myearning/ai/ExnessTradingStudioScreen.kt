@@ -284,7 +284,7 @@ fun ExnessTradingStudioScreen(back: () -> Unit, agentApi: AgentApiClient, agentC
                             } else {
                                 val currency = snap.optString("currency", "")
                                 if (snap.optBoolean("_snapshot_stale", true)) {
-                                    Text("STALE SNAPSHOT — MT5 heartbeat 90 seconds se purana hai. Is data ko current mat samajhna.", color = MaterialTheme.colorScheme.error)
+                                    Text("STALE / INVALID SNAPSHOT — heartbeat 90 seconds se purana hai ya timestamp invalid/future hai. Is data ko current mat samajhna.", color = MaterialTheme.colorScheme.error)
                                 } else {
                                     Text("Recent MT5 heartbeat received.", color = MaterialTheme.colorScheme.primary)
                                 }
