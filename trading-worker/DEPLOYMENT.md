@@ -77,6 +77,32 @@ A GitHub Actions workflow has been prepared at `.github/workflows/deploy-trading
 
 The workflow does not create the D1 database, does not change the existing Agent Worker, does not configure any production secret, does not deploy a release APK, and does not enable order execution. Do not run it until the Cloudflare D1 resource and GitHub Actions secrets have been independently checked. If the exact D1 identity check fails, stop; do not weaken or bypass that check.
 
+### Pre-merge staging deployment path through Cloudflare Workers Builds
+
+The GitHub Actions manual-dispatch workflow above is prepared for later use, but GitHub only accepts `workflow_dispatch` for workflows present on the repository's default branch. This PR is intentionally still a draft, so **do not merge it just to unlock that workflow**. For pre-merge staging, Cloudflare Workers Builds can connect the isolated staging Worker directly to this feature branch:
+
+1. First create the new D1 database as described above and note its UUID.
+2. In Cloudflare Dashboard → Workers & Pages → Create application → GitHub, create a new Worker named exactly `myearning-trading-staging` and connect repository `digihisaab320-dev/AI-Earning-Agent`.
+3. Set the project root directory to `trading-worker`. Set the production branch for this **new staging Worker only** to `feature/trading-isolated-phase1`; do not connect or change the existing Agent Worker project.
+4. Set the Workers Builds build command to:
+
+   ```sh
+   python3 -c 'import os,pathlib; p=pathlib.Path("wrangler.staging.toml"); s=p.read_text(); k="REPLACE_WITH_NEW_STAGING_D1_DATABASE_ID"; assert s.count(k)==1; p.write_text(s.replace(k,os.environ["TRADING_STAGING_D1_DATABASE_ID"]))' && npx wrangler@4 d1 execute myearning-trading-staging --config wrangler.staging.toml --remote --file=schema.sql
+   ```
+
+   Set the deploy command to:
+
+   ```sh
+   npx wrangler@4 deploy --config wrangler.staging.toml
+   ```
+
+5. Add build variable `TRADING_STAGING_D1_DATABASE_ID` with the new D1 UUID. Use the Cloudflare Build token with only the access required for deploying this Worker and operating this D1 database. Limit build triggers to `trading-worker/**` if the dashboard offers path filters. Keep preview builds disabled for this isolated staging project unless separately reviewed.
+6. Before saving the first deployment, verify the Worker name, branch, root directory, D1 UUID, and exact commands. Saving may immediately build/deploy to the staging Worker. This is within the owner's staging-only approval; it does not authorize any production Worker change.
+7. After first deployment, open Worker → Settings → Variables and Secrets and add the two **runtime secrets** `TRADING_IDENTITY_HMAC_SECRET` and `TRADING_DEVICE_ENCRYPTION_KEY` with the generated staging values. Never place these in build variables, repository files, or chat. The identity secret is reserved for the future staging route on the Agent Worker; that route is not active yet.
+8. Verify `https://myearning-trading-staging.digitalhisaab-app.workers.dev/health` returns `ok:true`, service `myearning-trading-worker`, and `tradingExecutionEnabled:false`. Verify the D1 binding in the Worker configuration is `TRADING_DB` and references only the newly created staging database.
+
+Cloudflare documents the Git connection, branch selection, root directory, build/deploy commands, and preview separation in its Workers Builds guides: https://developers.cloudflare.com/workers/ci-cd/builds/ and https://developers.cloudflare.com/workers/ci-cd/builds/configuration/ . The dashboard labels may change; stop if any selected Worker or database name differs from the staging names above.
+
 ## Daily-loss monitor limitation
 
 The current MT5 heartbeat does **not** provide a broker-certified UTC-day opening-equity value. The Worker currently records the first positive-equity heartbeat received during each UTC date as its baseline. That can miss losses incurred before the first heartbeat of the day, so it must never be represented as a verified day-start baseline or used to authorize trading.
