@@ -122,14 +122,21 @@ class AgentConnectionStore(private val context: Context) {
     private fun contextPrefs(): SharedPreferences =
         context.getSharedPreferences("myearning", Context.MODE_PRIVATE)
 
-    fun clear() {
-        clearTradingSession()
+    fun clear(): Boolean {
+        val tradingRevoked = clearTradingSession()
         prefs.edit().clear().apply()
+        return tradingRevoked
     }
 
     // Trading sessions belong to the authenticated MyEarning owner.
     // Remove the encrypted token and its Keystore key on logout/account switch.
-    private fun clearTradingSession() {
+    private fun clearTradingSession(): Boolean {
+        val ownerId = userId()
+        val tradingRevoked = try {
+            if (ownerId.isBlank()) true else revokeTradingSessionForOwner(context, ownerId)
+        } catch (_: Exception) {
+            false
+        }
         context.getSharedPreferences("exness_trading_session_v1", Context.MODE_PRIVATE)
             .edit().clear().apply()
         try {
@@ -138,6 +145,7 @@ class AgentConnectionStore(private val context: Context) {
         } catch (_: Exception) {
             // Local token removal remains effective if Keystore cleanup is unavailable.
         }
+        return tradingRevoked
     }
 
     fun token(): String {
@@ -457,12 +465,14 @@ class AgentApiClient(private val store: AgentConnectionStore) {
         request("/v1/providers?provider=$provider", "DELETE", null, true)
     fun migrateOwnerData(token: String): JSONObject =
         request("/v2/owner-migration", "POST", JSONObject(), true, mapOf("X-Owner-Migration-Token" to token))
-    fun logout() {
+    fun logout(): Boolean {
+        var tradingRevoked = true
         try {
             if (store.isConfigured()) request("/v1/auth/logout", "POST", JSONObject(), true)
         } finally {
-            store.clear()
+            tradingRevoked = store.clear()
         }
+        return tradingRevoked
     }
     fun health(): JSONObject = request("/health", "GET", null, false)
     fun sequenceOverview(): JSONObject = request("/v2/schedule/overview", "GET", null, true)
