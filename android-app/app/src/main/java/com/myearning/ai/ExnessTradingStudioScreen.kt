@@ -41,6 +41,13 @@ private class TradingSessionStore(context: Context, private val ownerUserId: Str
         prefs.edit().putString("token_enc", Base64.encodeToString(combined, Base64.NO_WRAP))
             .putString("expires_at", expiresAt).putString("owner_user_id", ownerUserId).apply()
     }
+    fun hasUnexpiredSession(): Boolean {
+        if (ownerUserId.isBlank() || prefs.getString("owner_user_id", "") != ownerUserId ||
+            prefs.getString("token_enc", null).isNullOrBlank()) return false
+        val expiry = prefs.getString("expires_at", "") ?: ""
+        val expires = try { java.time.Instant.parse(expiry).toEpochMilli() } catch (_: Exception) { 0L }
+        return expires > System.currentTimeMillis() + 30_000L
+    }
     fun sessionToken(): String {
         check(ownerUserId.isNotBlank() && prefs.getString("owner_user_id", "") == ownerUserId) { "TRADING_SESSION_ACCOUNT_MISMATCH" }
         val expiry = prefs.getString("expires_at", "") ?: ""
@@ -116,10 +123,22 @@ private class ExnessTradingApi(private val store: TradingSessionStore) {
     fun pair(accountId: String, label: String) =
         request("/v1/accounts/$accountId/device-pairings", "POST", JSONObject().put("label", label))
     fun devices(accountId: String) = request("/v1/accounts/$accountId/devices", "GET").optJSONArray("devices") ?: JSONArray()
+    fun revokeSession(): Boolean = request("/v1/session/revoke", "POST").optBoolean("revoked")
     fun revokeDevice(accountId: String, deviceId: String) = request("/v1/accounts/$accountId/devices/$deviceId/revoke", "POST")
     fun snapshot(accountId: String): JSONObject? {
         val response = request("/v1/accounts/$accountId/snapshot", "GET")
         return response.optJSONObject("snapshot")?.apply { put("_snapshot_stale", response.optBoolean("snapshotStale", true)) }
+    }
+}
+
+internal fun revokeTradingSessionForOwner(context: Context, ownerUserId: String): Boolean {
+    if (ownerUserId.isBlank()) return true
+    val store = TradingSessionStore(context, ownerUserId)
+    if (!store.hasUnexpiredSession()) return true
+    return try {
+        ExnessTradingApi(store).revokeSession()
+    } catch (_: Exception) {
+        false
     }
 }
 
