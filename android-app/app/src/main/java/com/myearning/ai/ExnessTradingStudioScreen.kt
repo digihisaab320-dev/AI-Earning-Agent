@@ -120,7 +120,7 @@ private class ExnessTradingApi(private val store: TradingSessionStore) {
     fun pair(accountId: String, label: String) =
         request("/v1/accounts/$accountId/device-pairings", "POST", JSONObject().put("label", label))
     fun devices(accountId: String) = request("/v1/accounts/$accountId/devices", "GET").optJSONArray("devices") ?: JSONArray()
-    fun revokeSession(): Boolean = request("/v1/session/revoke", "POST").optBoolean("revoked")
+    fun revokeSession(): Boolean = request("/v1/session/revoke", "POST").optBoolean("ok")
     fun revokeDevice(accountId: String, deviceId: String) = request("/v1/accounts/$accountId/devices/$deviceId/revoke", "POST")
     fun snapshot(accountId: String): JSONObject? {
         val response = request("/v1/accounts/$accountId/snapshot", "GET")
