@@ -106,7 +106,9 @@ test("opaque Trading session can revoke only the presented active bearer",async(
  assert.deepEqual(await response.json(),{ok:true,revoked:true,tradingExecutionEnabled:false});
  const update=db.calls.find(call=>call.kind==="run");
  assert.match(update.sql,/UPDATE trading_sessions SET revoked_at/);
- assert.deepEqual(update.args.slice(1),[await (async()=>Buffer.from(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(sessionToken))).toString("hex"))(),update.args[2]]);
+ const expectedHash=Buffer.from(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(sessionToken))).toString("hex");
+ assert.equal(update.args[1],expectedHash);
+ assert.equal(typeof update.args[0],"string");
  assert.equal(update.args[2],update.args[0]);
 });
 test("Trading session revocation rejects missing bearer and repeated or expired tokens",async()=>{
