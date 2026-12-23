@@ -55,7 +55,7 @@ After approval and creation of the separate D1 database for the selected environ
 1. All Trading Worker tests and isolated schema tests pass on the exact release commit.
 2. Android Kotlin compile and existing studio regression tests pass on the exact release commit.
 3. Actual MetaEditor compile succeeds; the EA HMAC self-test passes inside MT5.
-4. Exness **DEMO** terminal pairing and signed heartbeat work against the non-production staging Worker/D1 using the staging-only identity secret and audience.
+4. A supported Exness **DEMO** terminal pairing and signed heartbeat work against the non-production staging Worker/D1 using the staging-only identity secret and audience. This validates protocol behavior only; Exness states Standard Cent demo accounts are unavailable, so it does not validate the exact Standard Cent account or cent-lot/currency calculations.
 5. Owner-isolation, device revocation, expired pairing, replay, stale heartbeat, and key-misconfiguration cases are verified.
 6. No order execution functions or endpoints are introduced; `tradingExecutionEnabled` remains `false`.
 7. Existing four-studio regression suite passes.
@@ -69,6 +69,10 @@ After approval and creation of the separate D1 database for the selected environ
 - Pair a demo terminal, confirm heartbeat freshness, then revoke it and verify subsequent heartbeat rejection.
 - Confirm the existing four studios, app login, saved settings, publishing, and queue behavior are unchanged.
 - Do not enable real-account execution as part of this release.
+
+## Exness Standard Cent demo availability constraint
+
+Exness's current help documentation states that demo accounts are not available for Standard Cent. The current MT5 EA is deliberately DEMO-only, so the exact Standard Cent account cannot be used in the current staging terminal test. A regular Exness DEMO account can validate the secure pairing/heartbeat protocol, but it cannot validate Standard Cent lot sizing, account-currency denomination, or the target account's contract specifications. Do not connect a live Standard Cent account to bypass the DEMO guard. A broker-supported test path for the exact Standard Cent account must be established before claiming Cent-specific validation. Exness also documents Standard Cent's `-c` symbol suffix and cent currencies; see https://get.exness.help/hc/en-us/articles/4408633634322-How-to-create-trading-accounts, https://get.exness.help/hc/en-us/articles/17537782786588-Standard-Cent-account/, and https://get.exness.help/hc/en-us/articles/360014560220-Account-type-suffixes.
 
 ## Day-start equity baseline: current research and release decision
 
