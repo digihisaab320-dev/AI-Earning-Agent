@@ -737,10 +737,46 @@ async function providerRoute(request, env, url, user) {
   }
   return null;
 }
+
+function base64UrlEncode(value) {
+  const bytes = typeof value === "string" ? encoder.encode(value) : value;
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+}
+async function issueTradingIdentityToken(user, env) {
+  const secret = String(env.TRADING_IDENTITY_HMAC_SECRET || "");
+  if (secret.length < 32) return reply({ error: "TRADING_IDENTITY_NOT_CONFIGURED" }, 503);
+  const issuedAt = Math.floor(Date.now() / 1000);
+  const claims = {
+    iss: env.TRADING_TOKEN_ISSUER || "myearning-ai",
+    aud: env.TRADING_TOKEN_AUDIENCE || "xau-trading-staging",
+    sub: user.id,
+    jti: crypto.randomUUID(),
+    iat: issuedAt,
+    exp: issuedAt + 120
+  };
+  const header = base64UrlEncode(JSON.stringify({ alg: "HS256", typ: "JWT" }));
+  const payload = base64UrlEncode(JSON.stringify(claims));
+  const message = header + "." + payload;
+  const key = await crypto.subtle.importKey(
+    "raw", encoder.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]
+  );
+  const signature = await crypto.subtle.sign("HMAC", key, encoder.encode(message));
+  return reply({ token: message + "." + base64UrlEncode(new Uint8Array(signature)), tokenType: "Bearer", expiresIn: 120 });
+}
+
 export async function routeUserAuth(request, env, url) {
   try {
     const auth = await authRoute(request, env, url);
     if (auth) return auth;
+    if (url.pathname === "/v2/trading/identity-token") {
+      if (request.method !== "POST") return reply({ error: "METHOD_NOT_ALLOWED" }, 405);
+      const user = await authenticateUser(request, env);
+      if (!user) return reply({ error: "UNAUTHORIZED" }, 401);
+      if (await isRateLimited(env, "trading-identity:" + user.id, 10)) return reply({ error: "RATE_LIMITED_TRY_LATER" }, 429);
+      return await issueTradingIdentityToken(user, env);
+    }
     if (url.pathname.startsWith("/v1/providers")) {
       const user = await authenticateUser(request, env);
       if (!user) return reply({ error: "UNAUTHORIZED", diagnostic: await sessionRejectionCode(request, env) }, 401);
