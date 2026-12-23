@@ -45,6 +45,22 @@ jobs:
           grep -q 'REPLACE_WITH_NEW_STAGING_D1_DATABASE_ID' wrangler.staging.toml
           python3 test/schema_test.py
 
+      - name: Confirm D1 ID belongs to the new staging database
+        env:
+          CF_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          STAGING_D1_ID: ${{ secrets.TRADING_STAGING_D1_DATABASE_ID }}
+        run: |
+          set -euo pipefail
+          response="$(curl --fail --silent --show-error \
+            -H "Authorization: Bearer $CF_API_TOKEN" \
+            "https://api.cloudflare.com/client/v4/accounts/$CF_ACCOUNT_ID/d1/database")"
+          printf '%s' "$response" | jq -e --arg id "$STAGING_D1_ID" '
+            .success == true
+            and any(.result[]; .uuid == $id and .name == "myearning-trading-staging")
+            and (all(.result[]; .uuid != $id or .name != "myearning-agent"))
+          ' >/dev/null
+
       - name: Install Wrangler
         run: npx --yes wrangler@4 --version
         env:
