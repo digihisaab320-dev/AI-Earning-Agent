@@ -87,7 +87,7 @@ The GitHub Actions manual-dispatch workflow above is prepared for later use, but
 4. Set the Workers Builds build command to:
 
    ```sh
-   python3 -c 'import os,pathlib; p=pathlib.Path("wrangler.staging.toml"); s=p.read_text(); k="REPLACE_WITH_NEW_STAGING_D1_DATABASE_ID"; assert s.count(k)==1; p.write_text(s.replace(k,os.environ["TRADING_STAGING_D1_DATABASE_ID"]))' && npx wrangler@4 d1 execute myearning-trading-staging --config wrangler.staging.toml --remote --file=schema.sql
+   node -e 'const fs=require("node:fs"); const p="wrangler.staging.toml"; let s=fs.readFileSync(p,"utf8"); const k="REPLACE_WITH_NEW_STAGING_D1_DATABASE_ID"; if(s.split(k).length!==2 || !process.env.TRADING_STAGING_D1_DATABASE_ID) process.exit(1); fs.writeFileSync(p,s.replace(k,process.env.TRADING_STAGING_D1_DATABASE_ID));' && npx wrangler@4 d1 execute myearning-trading-staging --config wrangler.staging.toml --remote --file=schema.sql
    ```
 
    Set the deploy command to:
