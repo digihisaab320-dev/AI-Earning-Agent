@@ -101,10 +101,11 @@ fun PassphraseGateScreen(onUnlocked: () -> Unit) {
                 onClick = {
                     val submitted = passphrase
                     var keyRequired = false
+                    var tradingRevoked = true
                     runTask({
                         val result = api.authenticatePassphrase(endpoint, submitted)
                         keyRequired = !result.optBoolean("providerConfigured")
-                        val tradingRevoked = result.optBoolean("previousTradingSessionRevoked", true)
+                        tradingRevoked = result.optBoolean("previousTradingSessionRevoked", true)
                         AgentSyncScheduler.ensureScheduled(context)
                         val welcome = if (keyRequired) "First-time setup: add your Gemini API key once."
                             else "Welcome back. Your workspace is unlocked."
@@ -112,6 +113,13 @@ fun PassphraseGateScreen(onUnlocked: () -> Unit) {
                         else welcome + " Previous account's Trading session revoke could not be confirmed; any copied token may remain valid until its 15-minute expiry."
                     }, onSuccess = {
                         passphrase = ""
+                        if (!tradingRevoked) {
+                            android.widget.Toast.makeText(
+                                context,
+                                "Previous Trading session revoke could not be confirmed. A copied token may remain valid for up to 15 minutes.",
+                                android.widget.Toast.LENGTH_LONG
+                            ).show()
+                        }
                         if (keyRequired) needsKey = true else {
                             store.markDeviceTrusted()
                             askNotificationPermission()
