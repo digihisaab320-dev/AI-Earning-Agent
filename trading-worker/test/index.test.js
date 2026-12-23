@@ -475,6 +475,18 @@ test("heartbeat rejects missing, stale and invalid device signatures before chan
  assert.equal(db.calls.some(call=>call.sql.includes("SET last_sequence")),false);
 });
 
+test("revoked EA device token cannot submit another heartbeat",async()=>{
+ const body={sequence:2,accountMode:"demo",symbol:"XAUUSDc",currency:"USC",balance:500,equity:500,margin:0,freeMargin:500};
+ const db=mockDb({device:null});
+ const response=await handleTradingRequest(
+  await signedHeartbeatRequest(body,deviceSigningSecret,Math.floor(Date.now()/1000)),
+  {...env,TRADING_DB:db}
+ );
+ assert.equal(response.status,401);
+ assert.deepEqual(await response.json(),{error:"DEVICE_UNAUTHORIZED"});
+ assert.equal(db.calls.some(call=>call.sql.includes("SET last_sequence")),false);
+});
+
 test("latest account snapshot is owner-scoped and never enables execution",async()=>{
  const calls=[];
  const snapshot={balance:500,equity:501.25,margin:12.5,free_margin:488.75,currency:"USC",observed_at:"2026-12-22T00:00:00.000Z"};
