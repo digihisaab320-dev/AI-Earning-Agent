@@ -87,7 +87,7 @@ The GitHub Actions manual-dispatch workflow above is prepared for later use, but
 4. Set the Workers Builds build command to:
 
    ```sh
-   node -e 'const fs=require("node:fs"); const p="wrangler.staging.toml"; let s=fs.readFileSync(p,"utf8"); const k="REPLACE_WITH_NEW_STAGING_D1_DATABASE_ID"; if(s.split(k).length!==2 || !process.env.TRADING_STAGING_D1_DATABASE_ID) process.exit(1); fs.writeFileSync(p,s.replace(k,process.env.TRADING_STAGING_D1_DATABASE_ID));' && npx wrangler@4 d1 execute myearning-trading-staging --config wrangler.staging.toml --remote --file=schema.sql
+   node scripts/prepare-staging.mjs && npx wrangler@4 d1 execute myearning-trading-staging --config wrangler.staging.toml --remote --file=schema.sql
    ```
 
    Set the deploy command to:
@@ -96,7 +96,7 @@ The GitHub Actions manual-dispatch workflow above is prepared for later use, but
    npx wrangler@4 deploy --config wrangler.staging.toml
    ```
 
-5. Add build variable `TRADING_STAGING_D1_DATABASE_ID` with the new D1 UUID. Use the Cloudflare Build token with only the access required for deploying this Worker and operating this D1 database. Limit build triggers to `trading-worker/**` if the dashboard offers path filters. Keep preview builds disabled for this isolated staging project unless separately reviewed.
+5. Add build variable `TRADING_STAGING_D1_DATABASE_ID` with the new D1 UUID, `CLOUDFLARE_ACCOUNT_ID` with the account ID, and build secret `CLOUDFLARE_API_TOKEN` with a restricted token that has D1 Read/Edit and Workers Scripts Edit. The checked-in `scripts/prepare-staging.mjs` calls Cloudflare's D1 API and refuses to continue unless the UUID is actually named `myearning-trading-staging`; it then replaces exactly one placeholder. The same token is used by Wrangler in the build. Do not use a broad Global API Key. Limit build triggers to `trading-worker/**` if the dashboard offers path filters. Keep preview builds disabled for this isolated staging project unless separately reviewed.
 6. Before saving the first deployment, verify the Worker name, branch, root directory, D1 UUID, and exact commands. Saving may immediately build/deploy to the staging Worker. This is within the owner's staging-only approval; it does not authorize any production Worker change.
 7. After first deployment, open Worker → Settings → Variables and Secrets and add the two **runtime secrets** `TRADING_IDENTITY_HMAC_SECRET` and `TRADING_DEVICE_ENCRYPTION_KEY` with the generated staging values. Never place these in build variables, repository files, or chat. The identity secret is reserved for the future staging route on the Agent Worker; that route is not active yet.
 8. Verify `https://myearning-trading-staging.digitalhisaab-app.workers.dev/health` returns `ok:true`, service `myearning-trading-worker`, and `tradingExecutionEnabled:false`. Verify the D1 binding in the Worker configuration is `TRADING_DB` and references only the newly created staging database.
