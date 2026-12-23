@@ -216,7 +216,7 @@ test("account listing is always scoped to the signed-in owner",async()=>{
  assert.deepEqual(await response.json(),{accounts:[{id:"acct-1",display_label:"Account 1"}]});
 });
 test("account creation ignores client owner and broker fields and uses signed identity",async()=>{
- const created={id:"server-account-id",broker:"exness",account_type:"standard_cent",display_label:"Friend account",trading_symbol:null,status:"pending"};
+ const created={id:"server-account-id",broker:"exness",account_type:"standard",display_label:"Friend account",trading_symbol:null,status:"pending"};
  const db=mockDb({existing:null,account:created});
  const response=await handleTradingRequest(new Request("https://trading.test/v1/accounts",{
   method:"POST",headers:{authorization:"Bearer "+sessionToken,"content-type":"application/json","idempotency-key":"request-key-00000001"},
