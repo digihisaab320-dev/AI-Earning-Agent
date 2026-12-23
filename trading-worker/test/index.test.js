@@ -111,14 +111,14 @@ test("opaque Trading session can revoke only the presented active bearer",async(
  assert.equal(typeof update.args[0],"string");
  assert.equal(update.args[2],update.args[0]);
 });
-test("Trading session revocation rejects missing bearer and repeated or expired tokens",async()=>{
+test("Trading session revocation rejects missing bearer and treats repeated or expired tokens idempotently",async()=>{
  const missing=await handleTradingRequest(new Request("https://trading.test/v1/session/revoke",{method:"POST"}),{...env,TRADING_DB:mockDb()});
  assert.equal(missing.status,401);
  const repeated=await handleTradingRequest(new Request("https://trading.test/v1/session/revoke",{
   method:"POST",headers:{authorization:"Bearer "+sessionToken}
  }),{...env,TRADING_DB:mockDb({changes:0})});
- assert.equal(repeated.status,401);
- assert.deepEqual(await repeated.json(),{error:"UNAUTHORIZED"});
+ assert.equal(repeated.status,200);
+ assert.deepEqual(await repeated.json(),{ok:true,revoked:false,alreadyInactive:true,tradingExecutionEnabled:false});
 });
 test("session revoke endpoint does not accept non-POST methods",async()=>{
  const response=await handleTradingRequest(new Request("https://trading.test/v1/session/revoke",{method:"GET"}),{...env,TRADING_DB:mockDb()});
