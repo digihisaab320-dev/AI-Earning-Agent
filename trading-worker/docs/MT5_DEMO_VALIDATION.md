@@ -72,3 +72,9 @@ Do not move to live-account support after this checklist. Demo validation only p
 - [ ] Confirm no endpoint or EA command can use this unverified baseline to authorize an order.
 
 **Release limitation:** this DEMO checklist can validate fail-closed reporting and account-specific configuration only. It cannot validate a trustworthy day-start loss limit using the current first-heartbeat baseline. Daily-loss authorization remains unavailable until a broker-trustworthy UTC opening-equity source or independently validated day-start snapshot is implemented and tested, including missed snapshots, terminal outages, deposits/withdrawals, commissions, and swaps. The first heartbeat must never be treated as a verified day-start baseline. Order execution remains absent and disabled.
+
+## Broker account-type verification limitation
+
+The Android account record is configured as Exness Standard Cent by the user, but the current MT5 EA does **not** independently prove the broker's account group/type. It currently enforces DEMO mode and an XAUUSD-prefixed chart symbol; those checks alone do not establish that the terminal is connected to an Exness Standard Cent account. Before any DEMO validation is accepted, manually confirm the account in the Exness Personal Area and MT5 account details, including the account type and account currency (for the intended cent account, verify the broker actually reports the expected USC denomination). Record the observed broker server/company and currency in the test report. If the account type or denomination is unclear or inconsistent, stop and do not treat the account as a valid Standard Cent test. Never infer account type solely from the Android label or a currency string.
+
+This remains a manual precondition until a reliable, broker-supported account-type verification method for the exact Exness MT5 Standard Cent account is independently established. No order execution is enabled.
