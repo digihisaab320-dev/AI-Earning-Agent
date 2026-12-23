@@ -83,6 +83,20 @@ function mockDb({ existing = null, account = null, rows = [], device = null, cha
   }
  };
 }
+test("worker exposes no order placement, execution, command-claim or trade-management routes",async()=>{
+ for(const [method,path] of [
+  ["POST","/v1/orders"],
+  ["POST","/v1/execute"],
+  ["POST","/v1/commands/claim"],
+  ["POST","/v1/trades"],
+  ["POST","/v1/accounts/acct-1/orders"],
+  ["DELETE","/v1/positions/position-1"]
+ ]){
+  const response=await handleTradingRequest(new Request("https://trading.test"+path,{method}),env);
+  assert.equal(response.status,404,method+" "+path+" must remain unavailable");
+  assert.deepEqual(await response.json(),{error:"NOT_FOUND"});
+ }
+});
 test("health endpoint reports execution disabled",async()=>{
  const response=await handleTradingRequest(new Request("https://trading.test/health"),{});
  assert.equal(response.status,200);
