@@ -631,6 +631,23 @@ test("risk profile update is owner-scoped, bounded and always keeps execution di
  assert.equal(boundaryUpdate.args[0],100);
  assert.equal(boundaryUpdate.args[1],0.01);
 });
+test("risk profile update cannot modify another owner's account",async()=>{
+ const calls=[];
+ const db={prepare(sql){return {bind(...args){
+  if(sql.includes("trading_sessions"))return {first:async()=>({owner_user_id:"user-account-1"})};
+  if(sql.startsWith("UPDATE trading_risk_profiles"))return {run:async()=>{calls.push({sql,args});return {success:true,meta:{changes:0}}}};
+  throw new Error("cross-owner update must not read or modify another owner's profile");
+ }};}};
+ const response=await handleTradingRequest(new Request("https://trading.test/v1/accounts/other-owner-account/risk-profile",{
+  method:"PUT",headers:{authorization:"Bearer "+sessionToken,"content-type":"application/json"},
+  body:JSON.stringify({riskPercent:1,dailyLossLimitPercent:2,maxOpenPositions:1})
+ }),{...env,TRADING_DB:db});
+ assert.equal(response.status,404);
+ assert.equal((await response.json()).error,"ACCOUNT_NOT_FOUND");
+ assert.equal(calls.length,1);
+ assert.match(calls[0].sql,/owner_user_id = \\?/);
+ assert.equal(calls[0].args.at(-1),"user-account-1");
+});
 test("risk profile update rejects unsafe values without touching the database",async()=>{
  let touched=false;
  const db={prepare(sql){if(sql.includes("trading_sessions"))return {bind(){return {first:async()=>({owner_user_id:"user-account-1"})}}};touched=true;throw new Error("risk profile query must not run for invalid values");}};
