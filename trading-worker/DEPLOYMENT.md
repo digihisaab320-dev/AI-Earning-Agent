@@ -38,7 +38,27 @@ Android debug builds point only to the staging host and request an identity asse
 
 The Agent Worker requires a separate TRADING_STAGING_IDENTITY_HMAC_SECRET secret for the staging route. Set it to the same random 32-byte value as TRADING_IDENTITY_HMAC_SECRET on the staging Trading Worker. Production continues to use TRADING_IDENTITY_HMAC_SECRET on both production Workers. Staging and production therefore use different signing secrets and audiences; a staging assertion cannot be exchanged by production. The staging Worker also requires its own independent TRADING_DEVICE_ENCRYPTION_KEY.
 
-Creating or deploying the staging Worker/D1 is a separate non-production setup action and is not authorized by this runbook. Obtain explicit owner approval before creating any Cloudflare resource, even for staging.
+**Staging authorization status (2026-12-23):** the owner has explicitly approved creating the separate non-production staging Worker and D1 only. This approval does not authorize production resource creation, deployment, PR merge, release APK delivery, paid-plan upgrade, or live trading. Provisioning must still be performed by an authorized Cloudflare account operator; never claim it is complete until the resource IDs, bindings, secrets, schema, and health endpoint have been verified.
+
+## Cloudflare Free-plan capacity and guardrails
+
+The intended hosting target is the existing Cloudflare Workers Free plan. The Trading staging environment must remain isolated and must not consume or alter the existing Agent D1 database. Current published account-level Free limits (verify again in the Cloudflare dashboard before provisioning) include:
+
+- Workers: 100,000 incoming Worker requests per account per UTC day across Worker scripts; 10 ms CPU time per invocation; up to 100 Worker scripts per account.
+- D1: 10 databases per account; 5 million rows read/day and 100,000 rows written/day across the account; 5 GB total D1 storage across the account. A Free D1 database has a 500 MB maximum database size.
+- D1 daily read/write limits are enforced: once exceeded, D1 queries fail until the UTC-day reset. Stored data is not deleted.
+
+These are shared account limits, not separate allowances for each Worker or database. A fifth studio does not itself cause a limit issue; actual request volume, CPU time, D1 row scans/writes, and storage determine capacity. The three planned MT5 monitor heartbeats at a 35-second interval would generate approximately 7,405 heartbeat requests/day if all three terminals remain connected continuously; this is an estimate, not a measured load, and excludes app/API requests and retries.
+
+Operational guardrails:
+
+1. Keep Trading heartbeat interval at the existing 35-second minimum and avoid adding frequent Cron Triggers or polling loops without measuring their request/write cost.
+2. Keep database queries indexed and owner-scoped; avoid unbounded table scans and write only meaningful snapshot changes. Retain the existing cleanup/retention behavior and test it before enabling any higher-volume activity.
+3. Review Workers Analytics and each D1 database's Metrics → Row Metrics daily during staging tests. Treat 80% of any daily quota as a review threshold, not as a Cloudflare-enforced alert.
+4. If any shared quota approaches the threshold, pause nonessential staging traffic and optimize first. Do not automatically upgrade the account or enable paid billing. Any paid-plan decision requires the owner's separate explicit approval.
+5. If a Free quota is exceeded, expect affected Worker requests or D1 queries to fail until the relevant reset; this can affect the other studios sharing that account. Keep live trading execution disabled and fail closed.
+
+Official references: https://developers.cloudflare.com/workers/platform/limits/ ; https://developers.cloudflare.com/d1/platform/pricing/ ; https://developers.cloudflare.com/d1/platform/limits/ .
 
 ## Daily-loss monitor limitation
 
