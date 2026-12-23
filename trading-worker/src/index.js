@@ -432,6 +432,23 @@ export async function handleTradingRequest(request, env) {
   }
   if (url.pathname === "/v1/session/exchange" && request.method === "POST") return exchangeIdentityToken(request, env);
 
+  // Revoke only the opaque Trading bearer presented by this caller. The token
+  // hash is the sole selector; no owner ID or other account can be supplied.
+  if (url.pathname === "/v1/session/revoke" && request.method === "POST") {
+    const bearer = await bearerValue(request);
+    if (!bearer || !env.TRADING_DB) return json({ error: "UNAUTHORIZED" }, 401);
+    const tokenHash = await sha256Hex(bearer);
+    try {
+      const result = await env.TRADING_DB.prepare(
+        "UPDATE trading_sessions SET revoked_at = ? WHERE token_hash = ? AND revoked_at IS NULL AND expires_at > ?"
+      ).bind(new Date().toISOString(), tokenHash, new Date().toISOString()).run();
+      if (result?.meta?.changes !== 1) return json({ error: "UNAUTHORIZED" }, 401);
+      return json({ ok: true, revoked: true, tradingExecutionEnabled: false });
+    } catch {
+      return json({ error: "SESSION_REVOCATION_FAILED" }, 503);
+    }
+  }
+
   if (url.pathname === "/v1/device/pair" && request.method === "POST") return claimDevicePairing(request, env);
   if (url.pathname === "/v1/device/heartbeat" && request.method === "POST") return deviceHeartbeat(request, env);
   const snapshotMatch = /^\/v1\/accounts\/([A-Za-z0-9-]{1,64})\/snapshot$/.exec(url.pathname);
