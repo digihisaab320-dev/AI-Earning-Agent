@@ -109,8 +109,9 @@ test("opaque Trading session can revoke only the presented active bearer",async(
  assert.doesNotMatch(update.sql,/owner_user_id|account_id/);
  const expectedHash=Buffer.from(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(sessionToken))).toString("hex");
  assert.equal(update.args[1],expectedHash);
- assert.equal(typeof update.args[0],"string");
- assert.equal(update.args[2],update.args[0]);
+ assert.ok(Number.isFinite(Date.parse(update.args[0])));
+ assert.ok(Number.isFinite(Date.parse(update.args[2])));
+ assert.ok(Date.parse(update.args[2])>=Date.parse(update.args[0]));
 });
 test("Trading session revocation rejects missing bearer and treats repeated or expired tokens idempotently",async()=>{
  const missing=await handleTradingRequest(new Request("https://trading.test/v1/session/revoke",{method:"POST"}),{...env,TRADING_DB:mockDb()});
