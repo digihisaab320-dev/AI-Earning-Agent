@@ -344,7 +344,8 @@ async function getAccountSnapshot(env, accountId, identity) {
       "SELECT s.balance, s.equity, s.margin, s.free_margin, s.currency, s.observed_at FROM trading_account_snapshots s JOIN trading_accounts a ON a.id = s.account_id WHERE s.account_id = ? AND a.owner_user_id = ? ORDER BY s.observed_at DESC LIMIT 1"
     ).bind(accountId, identity.userId).first();
     const observedMs = snapshot ? Date.parse(snapshot.observed_at) : NaN;
-    const snapshotStale = !Number.isFinite(observedMs) || Date.now() - observedMs > 90000;
+    const nowMs = Date.now();
+    const snapshotStale = !Number.isFinite(observedMs) || observedMs > nowMs + 60000 || nowMs - observedMs > 90000;
     return json({ snapshot: snapshot || null, snapshotStale, tradingExecutionEnabled: false });
   } catch { return json({ error: "ACCOUNT_SNAPSHOT_READ_FAILED" }, 503); }
 }
