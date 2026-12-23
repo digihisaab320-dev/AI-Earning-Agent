@@ -1,7 +1,7 @@
 PRAGMA foreign_keys = ON;
 CREATE TABLE IF NOT EXISTS trading_accounts (
  id TEXT PRIMARY KEY, owner_user_id TEXT NOT NULL, broker TEXT NOT NULL CHECK (broker='exness'),
- account_type TEXT NOT NULL CHECK (account_type='standard_cent'), display_label TEXT NOT NULL DEFAULT 'My Exness Cent',
+ account_type TEXT NOT NULL CHECK (account_type='standard'), display_label TEXT NOT NULL DEFAULT 'My Exness Standard',
  trading_symbol TEXT,
  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','demo_connected','real_locked','disabled')),
  request_key TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
