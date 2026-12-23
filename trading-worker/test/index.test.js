@@ -103,7 +103,7 @@ test("opaque Trading session can revoke only the presented active bearer",async(
   method:"POST",headers:{authorization:"Bearer "+sessionToken}
  }),{...env,TRADING_DB:db});
  assert.equal(response.status,200);
- assert.deepEqual(await response.json(),{ok:true,revoked:true,tradingExecutionEnabled:false});
+ assert.deepEqual(await response.json(),{ok:true,revoked:true,alreadyInactive:false,tradingExecutionEnabled:false});
  const update=db.calls.find(call=>call.kind==="run");
  assert.match(update.sql,/UPDATE trading_sessions SET revoked_at/);
  assert.doesNotMatch(update.sql,/owner_user_id|account_id/);
