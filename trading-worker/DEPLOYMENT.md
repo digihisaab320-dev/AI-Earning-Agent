@@ -60,6 +60,23 @@ Operational guardrails:
 
 Official references: https://developers.cloudflare.com/workers/platform/limits/ ; https://developers.cloudflare.com/d1/platform/pricing/ ; https://developers.cloudflare.com/d1/platform/limits/ .
 
+## Manual staging deployment workflow (isolated only)
+
+A GitHub Actions workflow has been prepared at `.github/workflows/deploy-trading-staging.yml`. It is **manual-dispatch only** and requires the operator to type `STAGING`. It never deploys the Agent Worker or production Trading Worker. Before it can run successfully, an authorized operator must:
+
+1. In Cloudflare Dashboard, create a brand-new D1 database named exactly `myearning-trading-staging` in the same Cloudflare account. Do not select or reuse `myearning-agent`. Copy its D1 UUID.
+2. Create a Cloudflare API token with only the account-level permissions required for D1 read/write and Workers script deployment. Keep the token private.
+3. In GitHub repository Settings → Secrets and variables → Actions, add these repository secrets (never commit or paste values into chat):
+   - `CLOUDFLARE_API_TOKEN`: the restricted Cloudflare API token.
+   - `CLOUDFLARE_ACCOUNT_ID`: the Cloudflare account ID.
+   - `TRADING_STAGING_D1_DATABASE_ID`: UUID of the newly created `myearning-trading-staging` D1 database.
+   - `TRADING_STAGING_IDENTITY_HMAC_SECRET`: a freshly generated random secret with at least 32 characters. Keep it separate from the production identity secret. This is staged for the future Agent Worker route; the route itself is not yet deployed.
+   - `TRADING_STAGING_DEVICE_ENCRYPTION_KEY`: a different random 32-byte key encoded as exactly 64 hexadecimal characters.
+4. Review the latest workflow file and PR diff. Then use GitHub Actions → Deploy isolated Trading STAGING Worker → Run workflow, type exactly `STAGING`, and run it only after confirming the D1 name/UUID and all secrets.
+5. The workflow independently queries Cloudflare's D1 API and refuses to proceed unless the supplied UUID is named exactly `myearning-trading-staging`. It then applies only `trading-worker/schema.sql`, deploys only Worker `myearning-trading-staging`, configures its two staging-only secrets, and verifies `/health` reports `tradingExecutionEnabled:false`.
+
+The workflow does not create the D1 database, does not change the existing Agent Worker, does not configure any production secret, does not deploy a release APK, and does not enable order execution. Do not run it until the Cloudflare D1 resource and GitHub Actions secrets have been independently checked. If the exact D1 identity check fails, stop; do not weaken or bypass that check.
+
 ## Daily-loss monitor limitation
 
 The current MT5 heartbeat does **not** provide a broker-certified UTC-day opening-equity value. The Worker currently records the first positive-equity heartbeat received during each UTC date as its baseline. That can miss losses incurred before the first heartbeat of the day, so it must never be represented as a verified day-start baseline or used to authorize trading.
