@@ -41,13 +41,10 @@ private class TradingSessionStore(context: Context, private val ownerUserId: Str
         prefs.edit().putString("token_enc", Base64.encodeToString(combined, Base64.NO_WRAP))
             .putString("expires_at", expiresAt).putString("owner_user_id", ownerUserId).apply()
     }
-    fun hasUnexpiredSession(): Boolean {
-        if (ownerUserId.isBlank() || prefs.getString("owner_user_id", "") != ownerUserId ||
-            prefs.getString("token_enc", null).isNullOrBlank()) return false
-        val expiry = prefs.getString("expires_at", "") ?: ""
-        val expires = try { java.time.Instant.parse(expiry).toEpochMilli() } catch (_: Exception) { 0L }
-        return expires > System.currentTimeMillis() + 30_000L
-    }
+    fun hasStoredSession(): Boolean =
+        ownerUserId.isNotBlank() &&
+            prefs.getString("owner_user_id", "") == ownerUserId &&
+            !prefs.getString("token_enc", null).isNullOrBlank()
     fun sessionToken(): String {
         check(ownerUserId.isNotBlank() && prefs.getString("owner_user_id", "") == ownerUserId) { "TRADING_SESSION_ACCOUNT_MISMATCH" }
         val expiry = prefs.getString("expires_at", "") ?: ""
@@ -134,7 +131,7 @@ private class ExnessTradingApi(private val store: TradingSessionStore) {
 internal fun revokeTradingSessionForOwner(context: Context, ownerUserId: String): Boolean {
     if (ownerUserId.isBlank()) return true
     val store = TradingSessionStore(context, ownerUserId)
-    if (!store.hasUnexpiredSession()) return true
+    if (!store.hasStoredSession()) return true
     return try {
         ExnessTradingApi(store).revokeSession()
     } catch (_: Exception) {
