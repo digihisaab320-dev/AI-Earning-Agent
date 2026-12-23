@@ -338,6 +338,10 @@ fun ExnessTradingStudioScreen(back: () -> Unit, agentApi: AgentApiClient, agentC
                             Button(onClick = {
                                 val risk = riskPercent.toDoubleOrNull(); val daily = dailyLimit.toDoubleOrNull(); val max = maxPositions.toIntOrNull()
                                 if (risk == null || daily == null || max == null) { message = "Valid numeric risk settings enter karo."; return@Button }
+                                if (risk !in 0.01..100.0 || daily !in 0.01..100.0 || max !in 1..3) {
+                                    message = "Risk per trade aur daily loss 0.01–100% ke beech rakho; maximum open positions 1–3 honi chahiye."
+                                    return@Button
+                                }
                                 runTask { api ->
                                     api.saveRisk(selectedId, risk, daily, max)
                                     val updatedDailyRisk = api.dailyRisk(selectedId)
