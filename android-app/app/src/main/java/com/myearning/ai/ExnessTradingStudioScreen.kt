@@ -52,7 +52,7 @@ private class TradingSessionStore(context: Context, private val ownerUserId: Str
         cipher.init(Cipher.DECRYPT_MODE, secretKey(), GCMParameterSpec(128, bytes.copyOfRange(0, 12)))
         return String(cipher.doFinal(bytes.copyOfRange(12, bytes.size)), Charsets.UTF_8)
     }
-    fun clear() { prefs.edit().remove("token_enc").remove("expires_at").apply() }
+    fun clear() { prefs.edit().remove("token_enc").remove("expires_at").remove("owner_user_id").apply() }
     private fun secretKey(): SecretKey {
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         (store.getKey(alias, null) as? SecretKey)?.let { return it }
@@ -307,7 +307,7 @@ fun ExnessTradingStudioScreen(back: () -> Unit, agentApi: AgentApiClient, agentC
                 item {
                     Card {
                         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text("Server-calculated daily loss monitor", fontWeight = FontWeight.Bold)
+                            Text("Informational daily drawdown monitor", fontWeight = FontWeight.Bold)
                             val daily = dailyRiskSnapshot
                             if (daily == null || daily.length() == 0) {
                                 Text("Daily loss baseline abhi available nahi hai. Risk gate NO_TRADE rahega.")
@@ -315,11 +315,14 @@ fun ExnessTradingStudioScreen(back: () -> Unit, agentApi: AgentApiClient, agentC
                                 Text("Maximum daily equity loss: " + (daily.opt("maxDailyLossPercent") ?: "Unavailable") + "%")
                                 Text("Configured daily loss limit: " + daily.opt("dailyLossLimitPercent") + "%")
                                 Text("Baseline status: " + daily.optString("baselineStatus", "unavailable"))
+                                if (daily.optString("baselineStatus") == "first_heartbeat_unverified") {
+                                    Text("WARNING: First heartbeat is not verified day-opening equity. This drawdown is informational only; daily-risk authorization remains blocked.", color = MaterialTheme.colorScheme.error)
+                                }
                                 Text("Observed drawdown check: " + daily.optString("observedDrawdownDecision", "NO_TRADE") + " • " + daily.optString("observedDrawdownReason", "Not verified"))
                                 Text("Gate: " + daily.optString("decision") + " • " + daily.optString("reason"),
                                     color = if (daily.optString("decision") == "NO_TRADE") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
                                 Text("UTC day: " + daily.optString("tradingDayUtc", "Waiting for first baseline"), style = MaterialTheme.typography.bodySmall)
-                                Text("Equity-drawdown monitor only; no order control. Execution remains disabled.", style = MaterialTheme.typography.bodySmall)
+                                Text("Not a broker-certified daily-loss ledger. Equity changes may include deposits, withdrawals, floating P/L and charges. No order control; execution remains disabled.", style = MaterialTheme.typography.bodySmall)
                             }
                         }
                     }
