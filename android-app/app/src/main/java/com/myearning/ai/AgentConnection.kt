@@ -68,14 +68,15 @@ class AgentConnectionStore(private val context: Context) {
         prefs.edit().putString("endpoint", endpoint).apply()
     }
 
-    fun save(endpointInput: String, tokenInput: String, userId: String) {
+    fun save(endpointInput: String, tokenInput: String, userId: String): Boolean {
         val endpoint = endpointInput.trim().trimEnd('/')
         val token = tokenInput.trim()
         val accountId = userId.trim()
         val previousAccountId = prefs.getString("user_id", null)
+        var previousTradingSessionRevoked = true
         if (!previousAccountId.isNullOrBlank() && previousAccountId != accountId) {
             prefs.edit().remove("trusted_user_id").apply()
-            clearTradingSession()
+            previousTradingSessionRevoked = clearTradingSession()
         }
         require(endpoint.startsWith("https://")) { "Worker URL must use HTTPS." }
         require(token.length >= 32) { "Session token appears too short." }
@@ -115,6 +116,7 @@ class AgentConnectionStore(private val context: Context) {
             .putString("user_id", accountId)
             .putString("token_enc", Base64.encodeToString(combined, Base64.NO_WRAP))
             .apply()
+        return previousTradingSessionRevoked
     }
 
     fun userId(): String = prefs.getString("user_id", "") ?: ""
@@ -196,7 +198,8 @@ class AgentApiClient(private val store: AgentConnectionStore) {
         val result = request("/v1/auth/passphrase/login", "POST", JSONObject().put("passphrase", passphrase), false)
         val sessionToken = result.getJSONObject("session").getString("token")
         val userId = result.getJSONObject("user").getString("id")
-        store.save(endpoint, sessionToken, userId)
+        val previousTradingSessionRevoked = store.save(endpoint, sessionToken, userId)
+        result.put("previousTradingSessionRevoked", previousTradingSessionRevoked)
         return result
     }
 
