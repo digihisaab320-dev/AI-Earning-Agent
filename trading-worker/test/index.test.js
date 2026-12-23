@@ -475,6 +475,25 @@ test("heartbeat rejects missing, stale and invalid device signatures before chan
  assert.equal(db.calls.some(call=>call.sql.includes("SET last_sequence")),false);
 });
 
+test("heartbeat sequence update is conditional on active token so concurrent revocation blocks snapshot writes",async()=>{
+ const body={sequence:2,accountMode:"demo",symbol:"XAUUSDc",currency:"USC",balance:500,equity:500,margin:0,freeMargin:500};
+ const db=mockDb({device:await encryptedDeviceFixture(),batchResults:[
+  {success:true,meta:{changes:0}},
+  {success:true,meta:{changes:0}},
+  {success:true,meta:{changes:0}},
+  {success:true,meta:{changes:0}},
+  {success:true,meta:{changes:0}}
+ ]});
+ const response=await handleTradingRequest(await signedHeartbeatRequest(body),{...env,TRADING_DB:db});
+ assert.equal(response.status,409);
+ assert.deepEqual(await response.json(),{error:"HEARTBEAT_REPLAY_OR_TOO_FREQUENT"});
+ const batch=db.calls.find(call=>call.kind==="batch");
+ assert.ok(batch);
+ assert.match(batch.statements[0].sql,/token_hash = \? AND status = 'active'/);
+ assert.match(batch.statements[0].sql,/last_sequence < \?/);
+ assert.match(batch.statements[1].sql,/WHERE changes\(\) = 1/);
+ assert.equal(batch.statements.length,5);
+});
 test("revoked EA device token cannot submit another heartbeat",async()=>{
  const body={sequence:2,accountMode:"demo",symbol:"XAUUSDc",currency:"USC",balance:500,equity:500,margin:0,freeMargin:500};
  const db=mockDb({device:null});
