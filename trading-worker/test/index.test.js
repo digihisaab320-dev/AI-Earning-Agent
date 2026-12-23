@@ -106,6 +106,7 @@ test("opaque Trading session can revoke only the presented active bearer",async(
  assert.deepEqual(await response.json(),{ok:true,revoked:true,tradingExecutionEnabled:false});
  const update=db.calls.find(call=>call.kind==="run");
  assert.match(update.sql,/UPDATE trading_sessions SET revoked_at/);
+ assert.doesNotMatch(update.sql,/owner_user_id|account_id/);
  const expectedHash=Buffer.from(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(sessionToken))).toString("hex");
  assert.equal(update.args[1],expectedHash);
  assert.equal(typeof update.args[0],"string");
