@@ -442,8 +442,12 @@ export async function handleTradingRequest(request, env) {
       const result = await env.TRADING_DB.prepare(
         "UPDATE trading_sessions SET revoked_at = ? WHERE token_hash = ? AND revoked_at IS NULL AND expires_at > ?"
       ).bind(new Date().toISOString(), tokenHash, new Date().toISOString()).run();
-      if (result?.meta?.changes !== 1) return json({ error: "UNAUTHORIZED" }, 401);
-      return json({ ok: true, revoked: true, tradingExecutionEnabled: false });
+      if (result?.meta?.changes === 1) {
+        return json({ ok: true, revoked: true, alreadyInactive: false, tradingExecutionEnabled: false });
+      }
+      // Idempotent retry: a lost response or concurrent logout must not turn an
+      // already-revoked/expired bearer into a misleading client-side failure.
+      return json({ ok: true, revoked: false, alreadyInactive: true, tradingExecutionEnabled: false });
     } catch {
       return json({ error: "SESSION_REVOCATION_FAILED" }, 503);
     }
