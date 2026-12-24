@@ -348,7 +348,7 @@ async function deviceHeartbeatV2(request, env) {
   }
   const amounts = ["balance", "equity", "margin", "freeMargin"];
   if (amounts.some(key => typeof body[key] !== "number" || !Number.isFinite(body[key]) || Math.abs(body[key]) > 1e12) ||
-      body.balance < 0 || body.equity <= 0 || body.margin < 0 || body.freeMargin < 0) {
+      body.balance < 0 || body.equity <= 0 || body.margin < 0) {
     return json({ error: "ACCOUNT_SNAPSHOT_INVALID" }, 400);
   }
 
