@@ -18,7 +18,7 @@ test("Android pins staging for debug and production for release builds", () => {
 test("Trading UI state and async responses are isolated across MyEarning account switches", () => {
   assert.match(screen, /val executor = remember\(currentOwnerId\) \{ Executors\.newSingleThreadExecutor\(\) \}/);
   assert.match(screen, /DisposableEffect\(executor\) \{ onDispose \{ executor\.shutdownNow\(\) \} \}/);
-  assert.equal((screen.match(/remember\(currentOwnerId\) \{ mutableStateOf/g) || []).length, 13);
+  assert.equal((screen.match(/remember\(currentOwnerId\) \{ mutableStateOf/g) || []).length, 15);
   assert.match(screen, /fun postForCurrentOwner\(action: \(\) -> Unit\)/);
   assert.match(screen, /if \(AgentConnectionStore\(context\)\.userId\(\) == currentOwnerId\) action\(\)/);
   assert.equal((screen.match(/main\.post \{/g) || []).length, 1);
