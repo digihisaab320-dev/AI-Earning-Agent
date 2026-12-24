@@ -407,10 +407,10 @@ async function deviceHeartbeatV2(request, env) {
     ];
     for (const position of telemetry.positions) {
       statements.push(env.TRADING_DB.prepare(
-        "INSERT INTO trading_open_positions (id, account_id, broker_position_id, symbol, side, volume, stop_loss, opened_at, current_price, observed_at) " +
-        "SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE " + acceptedDevice
+        "INSERT INTO trading_open_positions (id, account_id, broker_position_id, symbol, side, volume, open_price, stop_loss, opened_at, current_price, observed_at) " +
+        "SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE " + acceptedDevice
       ).bind(crypto.randomUUID(), device.account_id, position.positionId, position.symbol,
-        position.side, position.volume, position.stopLoss, position.openedAt, position.currentPrice, now,
+        position.side, position.volume, position.openPrice, position.stopLoss, position.openedAt, position.currentPrice, now,
         device.id, device.account_id, body.sequence, now));
     }
     const results = await env.TRADING_DB.batch(statements);
