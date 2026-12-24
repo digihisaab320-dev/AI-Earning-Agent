@@ -136,3 +136,20 @@ test("v2 heartbeat rejects incomplete exposure snapshots before D1 batch", async
   assert.equal((await response.json()).error, "POSITIONS_SNAPSHOT_INCOMPLETE");
   assert.equal(db.calls.length, 0);
 });
+
+test("v2 heartbeat stores missing stop-loss as unknown and marks the snapshot non-risk-evaluable", async () => {
+  const device = await encryptedDevice();
+  const db = makeDb(device);
+  const position = {
+    positionId: "90002", symbol: "XAUUSD.a", side: "buy", volume: 0.02,
+    openPrice: 2499.5, stopLoss: 0, currentPrice: 2500,
+    openedAt: "1798106400"
+  };
+  const response = await handleTradingRequest(await requestFor(bodyWith([position])), { ...env, TRADING_DB: db });
+  const payload = await response.json();
+  assert.equal(response.status, 200);
+  assert.equal(payload.positionsComplete, true);
+  assert.equal(payload.riskEvaluable, false);
+  const insert = db.calls.find(x => x.sql.includes("INSERT INTO trading_open_positions"));
+  assert.equal(insert.args[7], null);
+});
