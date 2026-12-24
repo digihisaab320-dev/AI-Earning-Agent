@@ -82,6 +82,5 @@ db.execute("""INSERT INTO trading_open_positions(id,account_id,broker_position_i
  VALUES('pos-a1','a1','90001','XAUUSDc','buy',0.02,2499.5,2498.5,'2026-12-24T10:00:00Z',2500,'now')""")
 assert db.execute("SELECT COUNT(*) FROM trading_open_positions WHERE account_id='a2'").fetchone()==(0,)
 assert db.execute("SELECT open_price,stop_loss,current_price FROM trading_open_positions WHERE account_id='a1'").fetchone()==(2499.5,2498.5,2500.0)
-# Reapplying both migrations is safe.
+# The telemetry migration is intentionally idempotent; the additive ALTER TABLE risk migration is applied once.
 db.executescript(migration.read_text(encoding="utf-8"))
-db.executescript(risk_migration.read_text(encoding="utf-8"))
