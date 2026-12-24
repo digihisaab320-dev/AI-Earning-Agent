@@ -1,0 +1,137 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { handleTradingRequest } from "../src/index.js";
+
+const deviceToken = "d".repeat(64);
+const signingSecret = "ab".repeat(32);
+const env = {
+  TRADING_DEVICE_ENCRYPTION_KEY: "01".repeat(32),
+  TRADING_DB: null
+};
+
+async function encryptedDevice() {
+  const key = await crypto.subtle.importKey("raw", Buffer.from(env.TRADING_DEVICE_ENCRYPTION_KEY, "hex"),
+    "AES-GCM", false, ["encrypt"]);
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ciphertext = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, Buffer.from(signingSecret, "hex"));
+  return {
+    id: "device-1", account_id: "account-1", owner_user_id: "owner-1",
+    signing_secret_ciphertext: Buffer.from(ciphertext).toString("hex"),
+    signing_secret_iv: Buffer.from(iv).toString("hex")
+  };
+}
+
+function makeDb(device, { replay = false } = {}) {
+  const calls = [];
+  const db = {
+    calls,
+    prepare(sql) {
+      return {
+        bind(...args) {
+          return {
+            sql, args,
+            first: async () => sql.includes("JOIN trading_accounts") ? device : null,
+            run: async () => ({ success: true, meta: { changes: 1 } })
+          };
+        }
+      };
+    },
+    async batch(statements) {
+      calls.push(...statements);
+      for (const statement of statements) {
+        assert.equal((statement.sql.match(/\?/g) || []).length, statement.args.length,
+          "SQL bind count mismatch: " + statement.sql);
+      }
+      return statements.map((_, i) => ({
+        success: true,
+        meta: { changes: replay ? 0 : (i === 3 ? 0 : 1) }
+      }));
+    }
+  };
+  return db;
+}
+
+async function requestFor(body) {
+  const timestamp = String(Math.floor(Date.now() / 1000));
+  const raw = JSON.stringify(body);
+  const digest = Buffer.from(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(raw))).toString("hex");
+  const canonical = "POST\n/v2/device/heartbeat\n" + timestamp + "\n" + body.sequence + "\n" + digest;
+  const key = await crypto.subtle.importKey("raw", Buffer.from(signingSecret, "hex"),
+    { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const signature = Buffer.from(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(canonical))).toString("hex");
+  return new Request("https://trading.test/v2/device/heartbeat", {
+    method: "POST",
+    headers: {
+      authorization: "Bearer " + deviceToken,
+      "content-type": "application/json",
+      "x-device-timestamp": timestamp,
+      "x-device-signature": signature
+    },
+    body: raw
+  });
+}
+
+function bodyWith(positions = []) {
+  return {
+    telemetryVersion: 2, sequence: 1, accountMode: "demo", symbol: "XAUUSD.a",
+    currency: "USD", balance: 1000, equity: 1000, margin: 0, freeMargin: 1000,
+    positionsComplete: true,
+    symbolMetadata: {
+      symbol: "XAUUSD.a", digits: 2, tickSize: 0.01, tickValuePerLot: 1,
+      volumeMin: 0.01, volumeStep: 0.01, volumeMax: 100, bid: 2500, ask: 2500.03
+    },
+    positions
+  };
+}
+
+test("v2 heartbeat accepts and atomically stores an explicit complete empty-position snapshot", async () => {
+  const device = await encryptedDevice();
+  const db = makeDb(device);
+  const response = await handleTradingRequest(await requestFor(bodyWith()), { ...env, TRADING_DB: db });
+  const payload = await response.json();
+  assert.equal(response.status, 200);
+  assert.equal(payload.accepted, true);
+  assert.equal(payload.positionsComplete, true);
+  assert.equal(payload.positionsCount, 0);
+  assert.equal(payload.tradingExecutionEnabled, false);
+  assert.equal(db.calls.length, 4);
+  assert.ok(db.calls.some(x => x.sql.includes("DELETE FROM trading_open_positions")));
+});
+
+test("v2 heartbeat stores each validated position under the paired account only", async () => {
+  const device = await encryptedDevice();
+  const db = makeDb(device);
+  const position = {
+    positionId: "90001", symbol: "XAUUSD.a", side: "buy", volume: 0.02,
+    openPrice: 2499.5, stopLoss: 2498.5, currentPrice: 2500,
+    openedAt: "2026-12-24T10:00:00Z"
+  };
+  const response = await handleTradingRequest(await requestFor(bodyWith([position])), { ...env, TRADING_DB: db });
+  const payload = await response.json();
+  assert.equal(response.status, 200);
+  assert.equal(payload.positionsCount, 1);
+  const insert = db.calls.find(x => x.sql.includes("INSERT INTO trading_open_positions"));
+  assert.ok(insert);
+  assert.equal(insert.args[1], "account-1");
+  assert.equal(insert.args[2], "90001");
+  assert.equal(insert.args[7], position.openedAt);
+  assert.equal(insert.args[8], position.currentPrice);
+});
+
+test("v2 heartbeat rejects replayed sequence without applying snapshot writes", async () => {
+  const device = await encryptedDevice();
+  const db = makeDb(device, { replay: true });
+  const response = await handleTradingRequest(await requestFor(bodyWith()), { ...env, TRADING_DB: db });
+  assert.equal(response.status, 409);
+  assert.equal((await response.json()).error, "HEARTBEAT_REPLAY_OR_TOO_FREQUENT");
+});
+
+test("v2 heartbeat rejects incomplete exposure snapshots before D1 batch", async () => {
+  const device = await encryptedDevice();
+  const db = makeDb(device);
+  const body = { ...bodyWith(), positionsComplete: false };
+  const response = await handleTradingRequest(await requestFor(body), { ...env, TRADING_DB: db });
+  assert.equal(response.status, 422);
+  assert.equal((await response.json()).error, "POSITIONS_SNAPSHOT_INCOMPLETE");
+  assert.equal(db.calls.length, 0);
+});
