@@ -15,7 +15,7 @@ function encodeJson(value) { return base64Url(encoder.encode(JSON.stringify(valu
 export async function createTradingIdentityToken(authenticatedUser, env, nowSeconds = Math.floor(Date.now() / 1000), options = {}) {
   const userId = authenticatedUser?.id;
   const isStaging = options.environment === "staging";
-  const secret = String(isStaging ? env.TRADING_STAGING_IDENTITY_HMAC_SECRET || "" : env.TRADING_IDENTITY_HMAC_SECRET || "");
+  const secret = String(env.TRADING_IDENTITY_HMAC_SECRET || "");
   if (typeof userId !== "string" || userId.length < 1 || userId.length > 128) {
     throw new Error("AUTHENTICATED_USER_REQUIRED");
   }
