@@ -1,0 +1,35 @@
+# Agent Worker staging isolation
+
+The file `wrangler.staging.toml` is a separate deployment target for the identity
+issuer used by the isolated XAUUSD Trading Studio.
+
+## Hard isolation rules
+
+- Worker name: `myearning-ai-backend-staging`.
+- D1 name: `myearning-agent-staging`; its ID must be a newly created staging database.
+- R2 bucket: `myearning-scene-visuals-staging`; never reuse production media storage.
+- No cron trigger is configured, so staging cannot start scheduled generation.
+- The staging identity route is `POST /v2/trading/staging/identity-token` and mints
+  audience `xau-trading-staging` only.
+- Staging Agent Worker and `myearning-trading-staging` must share the staging-only
+  `TRADING_IDENTITY_HMAC_SECRET`. Do not reuse a production secret.
+- Staging requires its own `USER_CREDENTIALS_ENCRYPTION_KEY`; never copy the
+  production encryption key or production D1 data into staging.
+
+## Remaining provisioning and validation
+
+1. Create a new D1 database named `myearning-agent-staging` and a new R2 bucket
+   named `myearning-scene-visuals-staging` in the same Cloudflare account.
+2. Replace the D1 placeholder in `wrangler.staging.toml` with the new database ID.
+3. Apply `schema.sql` and every ordered migration to that staging D1 only.
+4. Add the staging HMAC and encryption secrets to the staging Worker.
+5. Provision a synthetic test login in staging only; never copy real user rows,
+   passphrase hashes, provider credentials, OAuth tokens, or production content.
+6. Deploy using `wrangler deploy --config wrangler.staging.toml` only after the
+   resource IDs, secret names, migration state, and target Worker name are verified.
+7. Test authenticated token issuance, audience rejection by production Trading
+   verifier, audience acceptance by staging Trading verifier, and replay rejection.
+
+This configuration is preparation only. It does not deploy, create Cloudflare
+resources, apply migrations, or change production. Production deployment remains
+manual and separately authorized. Trading execution remains disabled.
