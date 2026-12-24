@@ -106,8 +106,10 @@ jobs:
           response="$(curl --fail --silent --show-error -X POST \
             -H "Authorization: Bearer $CF_API_TOKEN" \
             -H "Content-Type: application/json" \
-            --data '{"sql":"SELECT COUNT(*) AS table_count FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"}' \
-            "https://api.cloudflare.com/client/v4/accounts/$CF_ACCOUNT_ID/d1/database/$STAGING_D1_ID/query")"
+            --data-binary @- "https://api.cloudflare.com/client/v4/accounts/$CF_ACCOUNT_ID/d1/database/$STAGING_D1_ID/query" <<'JSON' 
+          {"sql":"SELECT COUNT(*) AS table_count FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"}
+          JSON
+          )"
           printf '%s' "$response" | jq -e '.success == true and .result[0].results[0].table_count == 0' >/dev/null
 
       - name: Apply base schema and ordered staging migrations
