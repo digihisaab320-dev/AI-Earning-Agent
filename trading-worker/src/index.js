@@ -402,15 +402,15 @@ async function deviceHeartbeatV2(request, env) {
         telemetry.symbolMetadata.volumeMax, telemetry.symbolMetadata.bid, telemetry.symbolMetadata.ask,
         telemetry.symbolMetadata.spreadTicks, now, device.id, device.account_id, body.sequence, now),
       env.TRADING_DB.prepare(
-        "DELETE FROM trading_positions WHERE account_id = ? AND " + acceptedDevice
+        "DELETE FROM trading_open_positions WHERE account_id = ? AND " + acceptedDevice
       ).bind(device.account_id, device.id, device.account_id, body.sequence, now)
     ];
     for (const position of telemetry.positions) {
       statements.push(env.TRADING_DB.prepare(
-        "INSERT INTO trading_positions (id, account_id, broker_position_id, symbol, side, volume, stop_loss, take_profit, opened_at, closed_at, current_price) " +
+        "INSERT INTO trading_open_positions (id, account_id, broker_position_id, symbol, side, volume, stop_loss, opened_at, current_price, observed_at) " +
         "SELECT ?, ?, ?, ?, ?, ?, ?, NULL, ?, NULL, ? WHERE " + acceptedDevice
       ).bind(crypto.randomUUID(), device.account_id, position.positionId, position.symbol,
-        position.side, position.volume, position.stopLoss, position.openedAt, position.currentPrice,
+        position.side, position.volume, position.stopLoss, position.openedAt, position.currentPrice, now,
         device.id, device.account_id, body.sequence, now));
     }
     const results = await env.TRADING_DB.batch(statements);
