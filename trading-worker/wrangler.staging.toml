@@ -13,7 +13,7 @@ database_id = "REPLACE_WITH_NEW_STAGING_D1_DATABASE_ID"
 TRADING_TOKEN_ISSUER = "myearning-ai"
 TRADING_TOKEN_AUDIENCE = "xau-trading-staging"
 
-# Configure TRADING_IDENTITY_HMAC_SECRET using the same value as
-# TRADING_STAGING_IDENTITY_HMAC_SECRET on the existing Agent Worker.
+# Configure TRADING_IDENTITY_HMAC_SECRET with the same staging-only value
+# on both this Trading Worker and the existing Agent Worker.
 # Configure a separate random TRADING_DEVICE_ENCRYPTION_KEY for this staging Worker.
 # Never reuse the production Trading Worker D1 database or device-encryption key.
