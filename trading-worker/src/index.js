@@ -353,7 +353,7 @@ async function deviceHeartbeatV2(request, env) {
   }
 
   const canonical = "POST\n/v2/device/heartbeat\n" + timestampHeader + "\n" +
-    body.sequence + "\\n" + await sha256Hex(raw);
+    body.sequence + "\n" + await sha256Hex(raw);
   const now = new Date().toISOString();
   try {
     const device = await env.TRADING_DB.prepare(
