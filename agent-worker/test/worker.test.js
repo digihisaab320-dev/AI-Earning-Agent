@@ -1495,3 +1495,77 @@ test("scheduler reclaims the same paused sequence task after the account is re-e
   assert.equal(lockClaim.values[1], "account-A");
   assert.equal(state.active_task_id, "paused-task-A");
 });
+
+test("Trading identity endpoint requires an authenticated app session and configured issuer secret", async () => {
+  let dbTouched = false;
+  const unauthenticated = await worker.fetch(new Request("https://agent.example/v2/trading/identity-token", { method: "POST" }), {
+    DB: { prepare() { dbTouched = true; throw new Error("Unauthenticated request must not query DB"); } }
+  });
+  assert.equal(unauthenticated.status, 401);
+  assert.equal(dbTouched, false);
+
+  const response = await worker.fetch(new Request("https://agent.example/v2/trading/identity-token", {
+    method: "POST", headers: { authorization: "Bearer valid-session-token" }
+  }), {
+    DB: { prepare(sql) {
+      assert.ok(sql.includes("user_sessions"));
+      return { bind() { return { first: async () => ({ id: "owner-42", email: "owner@example.com" }) }; } };
+    } },
+    TRADING_IDENTITY_HMAC_SECRET: "integration-test-secret-with-more-than-32-bytes",
+    TRADING_TOKEN_ISSUER: "myearning-ai",
+    TRADING_TOKEN_AUDIENCE: "xau-trading"
+  });
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.equal(body.tokenType, "Bearer");
+  assert.equal(body.audience, "xau-trading");
+  assert.ok(body.expiresAt > Math.floor(Date.now() / 1000));
+  const claims = JSON.parse(Buffer.from(body.token.split(".")[1], "base64url").toString("utf8"));
+  assert.equal(claims.sub, "owner-42");
+  assert.equal(claims.iss, "myearning-ai");
+  assert.equal(claims.aud, "xau-trading");
+  assert.ok(claims.exp - claims.iat <= 60);
+  assert.equal("secret" in body, false);
+});
+
+test("staging Trading identity endpoint uses the configured identity secret and staging audience", async () => {
+  const request = () => new Request("https://agent.example/v2/trading/staging/identity-token", {
+    method: "POST", headers: { authorization: "Bearer valid-session-token" }
+  });
+  const unauthenticated = await worker.fetch(request(), {
+    DB: { prepare(sql) {
+      assert.ok(sql.includes("user_sessions"));
+      return { bind() { return { first: async () => null }; } };
+    } },
+    TRADING_IDENTITY_HMAC_SECRET: "shared-trading-hmac-secret-with-more-than-32-bytes"
+  });
+  assert.equal(unauthenticated.status, 401);
+  const baseEnv = {
+    DB: { prepare(sql) {
+      assert.ok(sql.includes("user_sessions"));
+      return { bind() { return { first: async () => ({ id: "owner-42", email: "owner@example.com" }) }; } };
+    } },
+    TRADING_IDENTITY_HMAC_SECRET: "shared-trading-hmac-secret-with-more-than-32-bytes",
+    TRADING_TOKEN_ISSUER: "myearning-ai",
+    TRADING_TOKEN_AUDIENCE: "xau-trading"
+  };
+  const response = await worker.fetch(request(), baseEnv);
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.equal(body.audience, "xau-trading-staging");
+  const claims = JSON.parse(Buffer.from(body.token.split(".")[1], "base64url").toString("utf8"));
+  assert.equal(claims.sub, "owner-42");
+  assert.equal(claims.aud, "xau-trading-staging");
+  assert.equal(claims.iss, "myearning-ai");
+});
+test("Trading identity endpoint fails closed when issuer secret is not configured", async () => {
+  const response = await worker.fetch(new Request("https://agent.example/v2/trading/identity-token", {
+    method: "POST", headers: { authorization: "Bearer valid-session-token" }
+  }), {
+    DB: { prepare(sql) {
+      return { bind() { return { first: async () => ({ id: "owner-42", email: "owner@example.com" }) }; } };
+    } }
+  });
+  assert.equal(response.status, 503);
+  assert.deepEqual(await response.json(), { error: "TRADING_IDENTITY_NOT_CONFIGURED" });
+});
