@@ -1994,9 +1994,7 @@ async function handleUserApi(request, env, url, user) {
   const tradingIdentityStaging = url.pathname === "/v2/trading/staging/identity-token";
   if (url.pathname === "/v2/trading/identity-token" || tradingIdentityStaging) {
     if (request.method !== "POST") return json({ error: "METHOD_NOT_ALLOWED" }, 405);
-    const signingSecret = tradingIdentityStaging
-      ? env.TRADING_STAGING_IDENTITY_HMAC_SECRET
-      : env.TRADING_IDENTITY_HMAC_SECRET;
+    const signingSecret = env.TRADING_IDENTITY_HMAC_SECRET;
     if (String(signingSecret || "").length < 32) {
       return json({ error: "TRADING_IDENTITY_NOT_CONFIGURED" }, 503);
     }
