@@ -54,6 +54,7 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
     var gumroadOptimizations by remember { mutableStateOf<Map<String, JSONObject>>(emptyMap()) }
     var optimizingGumroadIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var appliedGumroadIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var completedGumroadIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var optimizerMessage by remember { mutableStateOf("") }
     var confirmProductOptimization by remember { mutableStateOf<Pair<String, JSONObject>?>(null) }
     var applySuggestedPrice by remember { mutableStateOf(false) }
@@ -221,6 +222,15 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
                     draft.optString("source_job_id").takeIf { it.isNotBlank() }?.let { it to draft }
                 }.toMap()
             } else emptyMap()
+            val optimizationStatus = if (studioKey == "product" && connectedToGumroad) {
+                try { api.gumroadOptimizationStatus() } catch (_: Exception) { JSONObject() }
+            } else JSONObject()
+            val completedIds = optimizationStatus.optJSONArray("optimizedProductIds")?.let { array ->
+                (0 until array.length()).map { array.optString(it) }.filter { it.isNotBlank() }.toSet()
+            } ?: emptySet()
+            val appliedIds = optimizationStatus.optJSONArray("appliedProductIds")?.let { array ->
+                (0 until array.length()).map { array.optString(it) }.filter { it.isNotBlank() }.toSet()
+            } ?: emptySet()
             val productCatalog = if (studioKey == "product" && connectedToGumroad) {
                 try {
                     val products = api.gumroadProducts().optJSONArray("products") ?: JSONArray()
@@ -232,6 +242,8 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
                 gumroadConnected = connectedToGumroad
                 gumroadDrafts = draftMap
                 gumroadProducts = productCatalog
+                completedGumroadIds = completedIds
+                appliedGumroadIds = appliedIds
                 jobs = result
                 youtubePublishHistory = publishHistory
                 shortsPrefs?.optJSONObject("preferences")?.let { prefs ->
@@ -312,7 +324,7 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
         if (studioKey == "product" && gumroadConnected) {
             gumroadProducts.take(5).forEach { product ->
                 val id = product.optString("id")
-                if (id.isNotBlank() && id !in gumroadOptimizations && id !in optimizingGumroadIds && id !in appliedGumroadIds) {
+                if (id.isNotBlank() && id !in gumroadOptimizations && id !in optimizingGumroadIds && id !in completedGumroadIds) {
                     analyzeGumroadProduct(id)
                 }
             }
@@ -395,7 +407,21 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
                             if (product.optString("short_url").isNotBlank()) Text(product.optString("short_url"), style = MaterialTheme.typography.bodySmall)
                             val productId = product.optString("id")
                             val optimization = gumroadOptimizations[productId]
-                            if (optimization == null) {
+                            if (optimization == null && productId in completedGumroadIds) {
+                                Text(
+                                    if (productId in appliedGumroadIds) "Listing already optimized and saved. No repeat optimization needed."
+                                    else "Optimization already completed. Use Re-analyze only when you want a fresh review.",
+                                    color = MaterialTheme.colorScheme.primary,
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                                if (productId !in appliedGumroadIds) {
+                                    OutlinedButton(
+                                        enabled = !busy && productId !in optimizingGumroadIds,
+                                        onClick = { completedGumroadIds = completedGumroadIds - productId; analyzeGumroadProduct(productId) },
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) { Text("Re-analyze listing") }
+                                }
+                            } else if (optimization == null) {
                                 OutlinedButton(
                                     enabled = productId !in optimizingGumroadIds && !busy,
                                     onClick = { analyzeGumroadProduct(productId) },
@@ -686,6 +712,7 @@ fun AutonomousStudioScreen(studio: String, back: () -> Unit, openApprovals: () -
                         android.os.Handler(android.os.Looper.getMainLooper()).post {
                             gumroadProducts = products
                             appliedGumroadIds = appliedGumroadIds + productId
+                            completedGumroadIds = completedGumroadIds + productId
                             optimizerMessage = "Approved listing title, description, summary and selected tags applied. " + response.optString("productId")
                             busy = false
                         }
