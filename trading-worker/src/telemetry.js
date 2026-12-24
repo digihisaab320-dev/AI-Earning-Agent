@@ -35,7 +35,7 @@ export function validateTelemetryV2(body = {}) {
     return NO_TRADE("INVALID_SYMBOL_DIGITS");
   }
   if (meta.volumeMin > meta.volumeMax || meta.volumeStep > meta.volumeMax || meta.ask < meta.bid) return NO_TRADE("INVALID_SYMBOL_RANGE");
-  const spreadTicks = Math.ceil((meta.ask - meta.bid) / meta.tickSize);
+  const spreadTicks = Math.ceil(((meta.ask - meta.bid) / meta.tickSize) - 1e-9);
   if (!Number.isSafeInteger(spreadTicks) || spreadTicks < 0) return NO_TRADE("INVALID_SPREAD_METADATA");
 
   const seen = new Set();
