@@ -328,7 +328,7 @@ async function deviceHeartbeatV2(request, env) {
   const tokenHash = await sha256Hex(bearer);
   const timestampHeader = request.headers.get("x-device-timestamp") || "";
   const signature = request.headers.get("x-device-signature") || "";
-  if (!/^\\d{10}$/.test(timestampHeader) || !/^[a-f0-9]{64}$/.test(signature)) {
+  if (!/^\d{10}$/.test(timestampHeader) || !/^[a-f0-9]{64}$/.test(signature)) {
     return json({ error: "DEVICE_SIGNATURE_REQUIRED" }, 401);
   }
   const timestamp = Number(timestampHeader);
@@ -352,7 +352,7 @@ async function deviceHeartbeatV2(request, env) {
     return json({ error: "ACCOUNT_SNAPSHOT_INVALID" }, 400);
   }
 
-  const canonical = "POST\\n/v2/device/heartbeat\\n" + timestampHeader + "\\n" +
+  const canonical = "POST\n/v2/device/heartbeat\n" + timestampHeader + "\n" +
     body.sequence + "\\n" + await sha256Hex(raw);
   const now = new Date().toISOString();
   try {
