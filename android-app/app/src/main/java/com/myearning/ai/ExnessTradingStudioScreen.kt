@@ -285,12 +285,16 @@ fun ExnessTradingStudioScreen(back: () -> Unit, agentApi: AgentApiClient, agentC
                             selectedId = id
                             accountSnapshot = null; dailyRiskSnapshot = null; devices = emptyList(); pairingCode = ""
                             riskPercent = "0.5"; dailyLimit = "2"; maxPositions = "1"
+                            riskProfileVersion = 0; riskProfileConfirmed = false; riskProfileConfirmedAt = ""
                             runTask { api ->
                                 val risk = api.risk(id); val dev = api.devices(id); val snap = api.snapshot(id); val daily = api.dailyRisk(id)
                                 postForCurrentOwner {
                                     selectedId = id; riskPercent = risk.optString("riskPercent", "0.5")
                                     dailyLimit = risk.optString("dailyLossLimitPercent", "2")
                                     maxPositions = risk.optString("maxOpenPositions", "1")
+                                    riskProfileVersion = risk.optInt("profileVersion", 0)
+                                    riskProfileConfirmed = risk.optBoolean("confirmed", false)
+                                    riskProfileConfirmedAt = risk.optString("confirmedAt", "")
                                     devices = (0 until dev.length()).mapNotNull { dev.optJSONObject(it) }
                                     accountSnapshot = snap
                                     dailyRiskSnapshot = daily
