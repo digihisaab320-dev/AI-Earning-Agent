@@ -66,3 +66,4 @@ test("rejects oversized position snapshots", () => {
   const positions = Array.from({ length: 51 }, (_, i) => ({ ...valid.positions[0], positionId: String(i + 1) }));
   assert.equal(validateTelemetryV2({ ...valid, positions }).reason, "POSITIONS_LIST_INVALID");
 });
+\ntest("accepts terminal epoch-second timestamps without falsely labeling broker time as UTC", () => {\n  assert.equal(validateTelemetryV2({\n    ...valid,\n    positions: [{ ...valid.positions[0], openedAt: "1798106400" }]\n  }).ok, true);\n});\n
