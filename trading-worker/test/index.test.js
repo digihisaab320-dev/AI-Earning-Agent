@@ -737,18 +737,55 @@ test("risk profile update cannot modify another owner's account",async()=>{
  const calls=[];
  const db={prepare(sql){return {bind(...args){
   if(sql.includes("trading_sessions"))return {first:async()=>({owner_user_id:"user-account-1"})};
-  if(sql.startsWith("UPDATE trading_risk_profiles"))return {run:async()=>{calls.push({sql,args});return {success:true,meta:{changes:0}}}};
-  throw new Error("cross-owner update must not read or modify another owner's profile");
- }};}};
+  if(sql.includes("SELECT 1 AS ok FROM trading_accounts"))return {first:async()=>null};
+  return {first:async()=>null};
+ }};},
+ async batch(statements){calls.push(...statements.map(x=>({sql:x.sql,args:x.args})));return [{success:true,meta:{changes:0}},{success:true,meta:{changes:0}}]}};
  const response=await handleTradingRequest(new Request("https://trading.test/v1/accounts/other-owner-account/risk-profile",{
   method:"PUT",headers:{authorization:"Bearer "+sessionToken,"content-type":"application/json"},
   body:JSON.stringify({riskPercent:1,dailyLossLimitPercent:2,maxOpenPositions:1})
  }),{...env,TRADING_DB:db});
  assert.equal(response.status,404);
  assert.equal((await response.json()).error,"ACCOUNT_NOT_FOUND");
- assert.equal(calls.length,1);
+ assert.equal(calls.length,2);
  assert.match(calls[0].sql,/owner_user_id = \\?/);
  assert.equal(calls[0].args.at(-1),"user-account-1");
+});
+
+test("owner confirms only the exact current risk profile version and execution stays disabled",async()=>{
+ const calls=[];
+ const db={prepare(sql){return {bind(...args){return {sql,args,
+  first:async()=>{calls.push({kind:"first",sql,args});
+   if(sql.includes("trading_sessions"))return {owner_user_id:"user-account-1"};
+   if(sql.includes("SELECT 1 AS ok FROM trading_accounts"))return {ok:1};
+   if(sql.includes("trading_risk_profiles"))return {risk_percent:0.75,daily_loss_limit_percent:2.5,max_open_positions:2,enabled:0,updated_at:"now",profile_version:4,confirmed_version:4,confirmed_at:"2026-12-24T00:00:00.000Z"};
+   return null;
+  }
+ };}};},
+ async batch(statements){calls.push({kind:"batch",statements:statements.map(x=>({sql:x.sql,args:x.args}))});return [{success:true,meta:{changes:1}},{success:true,meta:{changes:1}}]}};
+ const response=await handleTradingRequest(new Request("https://trading.test/v1/accounts/acct-1/risk-profile/confirm",{
+  method:"POST",headers:{authorization:"Bearer "+sessionToken,"content-type":"application/json"},body:JSON.stringify({profileVersion:4})
+ }),{...env,TRADING_DB:db});
+ assert.equal(response.status,200);
+ const body=await response.json();
+ assert.equal(body.riskProfile.confirmed,true);
+ assert.equal(body.riskProfile.profileVersion,4);
+ assert.equal(body.riskProfile.enabled,false);
+ assert.equal(body.tradingExecutionEnabled,false);
+ const batch=calls.find(x=>x.kind==="batch");
+ assert.match(batch.statements[0].sql,/profile_version = \\?/);
+ assert.match(batch.statements[0].sql,/enabled = 0/);
+ assert.match(batch.statements[1].sql,/risk_profile_owner_confirmed/);
+});
+
+test("stale owner risk confirmation is rejected with conflict",async()=>{
+ const db={prepare(sql){return {bind(){return {first:async()=>sql.includes("trading_sessions")?{owner_user_id:"user-account-1"}:null}};}},
+  async batch(){return [{success:true,meta:{changes:0}},{success:true,meta:{changes:0}}]}};
+ const response=await handleTradingRequest(new Request("https://trading.test/v1/accounts/acct-1/risk-profile/confirm",{
+  method:"POST",headers:{authorization:"Bearer "+sessionToken,"content-type":"application/json"},body:JSON.stringify({profileVersion:3})
+ }),{...env,TRADING_DB:db});
+ assert.equal(response.status,409);
+ assert.equal((await response.json()).error,"RISK_PROFILE_VERSION_CONFLICT");
 });
 test("risk profile update rejects unsafe values without touching the database",async()=>{
  let touched=false;
