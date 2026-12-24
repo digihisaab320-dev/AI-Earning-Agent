@@ -524,12 +524,14 @@ async function getDailyRisk(env, accountId, identity) {
 async function getRiskProfile(env, accountId, identity) {
   try {
     const profile = await env.TRADING_DB.prepare(
-      "SELECT p.risk_percent, p.daily_loss_limit_percent, p.max_open_positions, p.enabled, p.updated_at FROM trading_risk_profiles p JOIN trading_accounts a ON a.id = p.account_id WHERE p.account_id = ? AND a.owner_user_id = ? LIMIT 1"
+      "SELECT p.risk_percent, p.daily_loss_limit_percent, p.max_open_positions, p.enabled, p.updated_at, COALESCE(p.profile_version, 1) AS profile_version, p.confirmed_version, p.confirmed_at FROM trading_risk_profiles p JOIN trading_accounts a ON a.id = p.account_id WHERE p.account_id = ? AND a.owner_user_id = ? LIMIT 1"
     ).bind(accountId, identity.userId).first();
     if (!profile) return json({ error: "ACCOUNT_NOT_FOUND" }, 404);
+    const confirmed = profile.confirmed_version != null && profile.confirmed_version === profile.profile_version && !!profile.confirmed_at;
     return json({
       riskProfile: { riskPercent: profile.risk_percent, dailyLossLimitPercent: profile.daily_loss_limit_percent,
-        maxOpenPositions: profile.max_open_positions, enabled: false, updatedAt: profile.updated_at },
+        maxOpenPositions: profile.max_open_positions, enabled: false, updatedAt: profile.updated_at,
+        profileVersion: profile.profile_version, confirmed, confirmedAt: confirmed ? profile.confirmed_at : null },
       tradingExecutionEnabled: false
     });
   } catch { return json({ error: "RISK_PROFILE_READ_FAILED" }, 503); }
@@ -543,13 +545,43 @@ async function updateRiskProfile(request, env, accountId, identity) {
       !Number.isSafeInteger(maxOpenPositions) || maxOpenPositions < 1 || maxOpenPositions > 3) {
     return json({ error: "RISK_PROFILE_INVALID", limits: { riskPercent: "0.01-100", dailyLossLimitPercent: "0.01-100", maxOpenPositions: "1-3" } }, 400);
   }
+  const now = new Date().toISOString();
   try {
-    const result = await env.TRADING_DB.prepare(
-      "UPDATE trading_risk_profiles SET risk_percent = ?, daily_loss_limit_percent = ?, max_open_positions = ?, enabled = 0, updated_at = ? WHERE account_id = ? AND account_id IN (SELECT id FROM trading_accounts WHERE id = ? AND owner_user_id = ?)"
-    ).bind(riskPercent, dailyLossLimitPercent, maxOpenPositions, new Date().toISOString(), accountId, accountId, identity.userId).run();
-    if (result?.meta?.changes !== 1) return json({ error: "ACCOUNT_NOT_FOUND" }, 404);
+    const results = await env.TRADING_DB.batch([
+      env.TRADING_DB.prepare(
+        "UPDATE trading_risk_profiles SET risk_percent = ?, daily_loss_limit_percent = ?, max_open_positions = ?, enabled = 0, profile_version = COALESCE(profile_version, 1) + 1, confirmed_version = NULL, confirmed_at = NULL, confirmed_by_owner_user_id = NULL, updated_at = ? WHERE account_id = ? AND account_id IN (SELECT id FROM trading_accounts WHERE id = ? AND owner_user_id = ?)"
+      ).bind(riskPercent, dailyLossLimitPercent, maxOpenPositions, now, accountId, accountId, identity.userId),
+      env.TRADING_DB.prepare(
+        "INSERT INTO trading_audit_log (id, owner_user_id, account_id, event_type, details_json, created_at) SELECT ?, ?, ?, 'risk_profile_saved_unconfirmed', json_object('profileVersion', profile_version), ? FROM trading_risk_profiles WHERE account_id = ? AND account_id IN (SELECT id FROM trading_accounts WHERE id = ? AND owner_user_id = ?)"
+      ).bind(crypto.randomUUID(), identity.userId, accountId, now, accountId, accountId, identity.userId)
+    ]);
+    if (results?.[0]?.meta?.changes !== 1) return json({ error: "ACCOUNT_NOT_FOUND" }, 404);
     return getRiskProfile(env, accountId, identity);
   } catch { return json({ error: "RISK_PROFILE_UPDATE_FAILED" }, 503); }
+}
+async function confirmRiskProfile(request, env, accountId, identity) {
+  const body = await readJson(request, 1024);
+  if (!body) return json({ error: "INVALID_JSON" }, 400);
+  if (!Number.isSafeInteger(body.profileVersion) || body.profileVersion < 1 ||
+      Object.keys(body).some(key => key !== "profileVersion")) {
+    return json({ error: "RISK_PROFILE_CONFIRMATION_INVALID" }, 400);
+  }
+  const now = new Date().toISOString();
+  try {
+    const results = await env.TRADING_DB.batch([
+      env.TRADING_DB.prepare(
+        "UPDATE trading_risk_profiles SET confirmed_version = profile_version, confirmed_at = ?, confirmed_by_owner_user_id = ?, enabled = 0 WHERE account_id = ? AND profile_version = ? AND account_id IN (SELECT id FROM trading_accounts WHERE id = ? AND owner_user_id = ?)"
+      ).bind(now, identity.userId, accountId, body.profileVersion, accountId, identity.userId),
+      env.TRADING_DB.prepare(
+        "INSERT INTO trading_audit_log (id, owner_user_id, account_id, event_type, details_json, created_at) SELECT ?, ?, ?, 'risk_profile_owner_confirmed', json_object('profileVersion', confirmed_version), ? FROM trading_risk_profiles WHERE account_id = ? AND profile_version = ? AND confirmed_version = profile_version AND confirmed_at = ? AND confirmed_by_owner_user_id = ? AND account_id IN (SELECT id FROM trading_accounts WHERE id = ? AND owner_user_id = ?)"
+      ).bind(crypto.randomUUID(), identity.userId, accountId, now, accountId, body.profileVersion, now, identity.userId, accountId, identity.userId)
+    ]);
+    if (results?.[0]?.meta?.changes !== 1) {
+      const owned = await env.TRADING_DB.prepare("SELECT 1 AS ok FROM trading_accounts WHERE id = ? AND owner_user_id = ?").bind(accountId, identity.userId).first();
+      return owned ? json({ error: "RISK_PROFILE_VERSION_CONFLICT" }, 409) : json({ error: "ACCOUNT_NOT_FOUND" }, 404);
+    }
+    return getRiskProfile(env, accountId, identity);
+  } catch { return json({ error: "RISK_PROFILE_CONFIRMATION_FAILED" }, 503); }
 }
 function validRequestKey(value) { return typeof value === "string" && /^[A-Za-z0-9_-]{16,100}$/.test(value); }
 export async function handleTradingRequest(request, env) {
@@ -596,6 +628,13 @@ export async function handleTradingRequest(request, env) {
     if (!identity) return json({ error: "UNAUTHORIZED" }, 401);
     if (!env.TRADING_DB) return json({ error: "TRADING_DATABASE_UNAVAILABLE" }, 503);
     return getDailyRisk(env, dailyRiskMatch[1], identity);
+  }
+  const riskConfirmMatch = /^\/v1\/accounts\/([A-Za-z0-9-]{1,64})\/risk-profile\/confirm$/.exec(url.pathname);
+  if (riskConfirmMatch && request.method === "POST") {
+    const identity = await requestIdentity(request, env);
+    if (!identity) return json({ error: "UNAUTHORIZED" }, 401);
+    if (!env.TRADING_DB) return json({ error: "TRADING_DATABASE_UNAVAILABLE" }, 503);
+    return confirmRiskProfile(request, env, riskConfirmMatch[1], identity);
   }
   const riskProfileMatch = /^\/v1\/accounts\/([A-Za-z0-9-]{1,64})\/risk-profile$/.exec(url.pathname);
   if (riskProfileMatch && (request.method === "GET" || request.method === "PUT")) {
