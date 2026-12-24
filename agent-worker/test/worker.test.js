@@ -128,6 +128,7 @@ test("staging Trading identity endpoint uses the configured identity secret and 
   });
   assert.equal(unauthenticated.status, 401);
   const baseEnv = {
+    APP_ENV: "staging",
     DB: { prepare(sql) {
       assert.ok(sql.includes("user_sessions"));
       return { bind() { return { first: async () => ({ id: "owner-42", email: "owner@example.com" }) }; } };
