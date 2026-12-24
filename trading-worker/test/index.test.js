@@ -779,8 +779,15 @@ test("owner confirms only the exact current risk profile version and execution s
 });
 
 test("stale owner risk confirmation is rejected with conflict",async()=>{
- const db={prepare(sql){return {bind(){return {first:async()=>sql.includes("trading_sessions")?{owner_user_id:"user-account-1"}:null}};}},
-  async batch(){return [{success:true,meta:{changes:0}},{success:true,meta:{changes:0}}]}};
+ const db={
+  prepare(sql){
+   return {bind(){return {first:async()=>{
+    if(sql.includes("trading_sessions"))return {owner_user_id:"user-account-1"};
+    return null;
+   }};}};
+  },
+  async batch(){return [{success:true,meta:{changes:0}},{success:true,meta:{changes:0}}]}
+ };
  const response=await handleTradingRequest(new Request("https://trading.test/v1/accounts/acct-1/risk-profile/confirm",{
   method:"POST",headers:{authorization:"Bearer "+sessionToken,"content-type":"application/json"},body:JSON.stringify({profileVersion:3})
  }),{...env,TRADING_DB:db});
