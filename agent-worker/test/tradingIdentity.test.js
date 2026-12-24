@@ -40,19 +40,16 @@ test("requires a strong signing secret and bounded token lifetime", async () => 
 });
 
 
-test("staging identity assertions use an independent secret and audience", async () => {
-  const stagingEnv = {
-    ...env,
-    TRADING_STAGING_IDENTITY_HMAC_SECRET: "staging-only-secret-with-at-least-32-bytes"
-  };
+test("staging identity assertions use the configured shared secret and staging audience", async () => {
   const now = 1_800_000_100;
-  const result = await createTradingIdentityToken({ id: "user-123" }, stagingEnv, now, { environment: "staging" });
-  const claims = decodePart(result.token.split(".")[1]);
+  const result = await createTradingIdentityToken({ id: "user-123" }, env, now, { environment: "staging" });
+  const [headerPart, payloadPart, signaturePart] = result.token.split(".");
+  const claims = decodePart(payloadPart);
+  assert.deepEqual(decodePart(headerPart), { alg: "HS256", typ: "JWT" });
   assert.equal(claims.sub, "user-123");
   assert.equal(claims.aud, "xau-trading-staging");
   assert.equal(claims.iat, now);
-  await assert.rejects(
-    () => createTradingIdentityToken({ id: "user-123" }, env, now, { environment: "staging" }),
-    /SECRET_NOT_CONFIGURED/
-  );
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(env.TRADING_IDENTITY_HMAC_SECRET), { name: "HMAC", hash: "SHA-256" }, false, ["verify"]);
+  const signature = Uint8Array.from(Buffer.from(signaturePart, "base64url"));
+  assert.equal(await crypto.subtle.verify("HMAC", key, signature, new TextEncoder().encode(headerPart + "." + payloadPart)), true);
 });
