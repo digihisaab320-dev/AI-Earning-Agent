@@ -329,7 +329,7 @@ test("account creation requires an idempotency key",async()=>{
 test("risk profile updates are owner-scoped and reject another owner's account",async()=>{
  for(const changes of [1,0]){
   const calls=[];
-  const db={prepare(sql){return {bind(...args){return {first:async()=>{
+  const db={prepare(sql){return {bind(...args){return {sql,args,first:async()=>{
    calls.push({kind:"first",sql,args});
    if(sql.includes("trading_sessions"))return {owner_user_id:"user-account-1"};
    if(sql.includes("trading_risk_profiles"))return {risk_percent:0.75,daily_loss_limit_percent:3,max_open_positions:2,enabled:0,updated_at:"2026-12-24T00:00:00.000Z",profile_version:2,confirmed_version:null,confirmed_at:null};
@@ -725,7 +725,7 @@ test("risk profile update increments version, invalidates confirmation and keeps
 });
 test("risk profile update cannot modify another owner's account",async()=>{
  const calls=[];
- const db={prepare(sql){return {bind(...args){return {first:async()=>{
+ const db={prepare(sql){return {bind(...args){return {sql,args,first:async()=>{
   if(sql.includes("trading_sessions"))return {owner_user_id:"user-account-1"};
   if(sql.includes("SELECT 1 AS ok FROM trading_accounts"))return null;
   return null;
