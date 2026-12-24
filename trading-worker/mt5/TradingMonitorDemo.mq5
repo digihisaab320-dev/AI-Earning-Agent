@@ -9,7 +9,8 @@ input int    InpWebRequestTimeoutMs = 10000;
 
 #define TRUSTED_STAGING_WORKER_BASE_URL "https://myearning-trading-staging.digitalhisaab-app.workers.dev"
 #define TRUSTED_PRODUCTION_WORKER_BASE_URL "https://myearning-trading-backend.digitalhisaab-app.workers.dev"
-#define HEARTBEAT_PATH "/v1/device/heartbeat"
+#define HEARTBEAT_V1_PATH "/v1/device/heartbeat"
+#define HEARTBEAT_PATH "/v2/device/heartbeat"
 #define PAIR_PATH "/v1/device/pair"
 
 bool IsTrustedWorkerUrl(const string url)
@@ -137,7 +138,7 @@ bool HmacSelfTest()
    string vector_body = "{\"sequence\":7,\"accountMode\":\"demo\",\"symbol\":\"XAUUSDc\",\"currency\":\"USC\",\"balance\":500.00,\"equity\":501.25,\"margin\":12.50,\"freeMargin\":488.75}";
    uchar body_bytes[], body_hash[];
    if(!Utf8Bytes(vector_body, body_bytes) || !Sha256(body_bytes, body_hash)) return false;
-   string canonical = "POST\n" + HEARTBEAT_PATH + "\n1797960000\n7\n" + BytesToHex(body_hash);
+   string canonical = "POST\n" + HEARTBEAT_V1_PATH + "\n1797960000\n7\n" + BytesToHex(body_hash);
    string vector_expected = "dab34b9374698c4315413462f20a822f00e1c082e0cd46faa0e4223dfa4b0c12";
    return (HmacSha256(vector_key, canonical, actual) && actual == vector_expected);
 }
@@ -218,6 +219,111 @@ bool PairTerminal()
    return true;
 }
 
+bool BuildTelemetryV2Body(string &body)
+{
+   string symbol = Symbol();
+   if(!IsXauUsdSymbol(symbol)) return false;
+   double tick_size = SymbolInfoDouble(symbol, SYMBOL_TRADE_TICK_SIZE);
+   double tick_value = SymbolInfoDouble(symbol, SYMBOL_TRADE_TICK_VALUE_LOSS);
+   if(tick_value <= 0) tick_value = SymbolInfoDouble(symbol, SYMBOL_TRADE_TICK_VALUE);
+   double volume_min = SymbolInfoDouble(symbol, SYMBOL_VOLUME_MIN);
+   double volume_step = SymbolInfoDouble(symbol, SYMBOL_VOLUME_STEP);
+   double volume_max = SymbolInfoDouble(symbol, SYMBOL_VOLUME_MAX);
+   double bid = SymbolInfoDouble(symbol, SYMBOL_BID);
+   double ask = SymbolInfoDouble(symbol, SYMBOL_ASK);
+   int digits = (int)SymbolInfoInteger(symbol, SYMBOL_DIGITS);
+   if(tick_size <= 0 || tick_value <= 0 || volume_min <= 0 || volume_step <= 0 ||
+      volume_max <= 0 || bid <= 0 || ask < bid || digits < 0 || digits > 8)
+   {
+      Print("Safety stop: broker XAUUSD contract metadata is incomplete. No heartbeat sent.");
+      return false;
+   }
+
+   int total = PositionsTotal();
+   if(total > 50)
+   {
+      Print("Safety stop: more than 50 open positions; complete snapshot limit exceeded.");
+      return false;
+   }
+
+   string positions_json = "[";
+   for(int i = 0; i < total; i++)
+   {
+      ulong ticket = PositionGetTicket(i);
+      if(ticket == 0) return false;
+      string position_symbol = PositionGetString(POSITION_SYMBOL);
+      if(position_symbol != symbol)
+      {
+         Print("Safety stop: another symbol has an open position; exposure cannot be evaluated safely.");
+         return false;
+      }
+      ENUM_POSITION_TYPE position_type = (ENUM_POSITION_TYPE)PositionGetInteger(POSITION_TYPE);
+      string side = "";
+      if(position_type == POSITION_TYPE_BUY) side = "buy";
+      else if(position_type == POSITION_TYPE_SELL) side = "sell";
+      else return false;
+
+      ulong identifier = (ulong)PositionGetInteger(POSITION_IDENTIFIER);
+      double volume = PositionGetDouble(POSITION_VOLUME);
+      double open_price = PositionGetDouble(POSITION_PRICE_OPEN);
+      double stop_loss = PositionGetDouble(POSITION_SL);
+      double current_price = PositionGetDouble(POSITION_PRICE_CURRENT);
+      long opened_at = (long)PositionGetInteger(POSITION_TIME);
+      if(identifier == 0 || volume <= 0 || open_price <= 0 || stop_loss <= 0 ||
+         current_price <= 0 || opened_at <= 0)
+      {
+         Print("Safety stop: open position lacks required volume, price, stop-loss or timestamp.");
+         return false;
+      }
+      if((side == "buy" && stop_loss >= open_price) ||
+         (side == "sell" && stop_loss <= open_price))
+      {
+         Print("Safety stop: an open position has an invalid stop-loss direction.");
+         return false;
+      }
+
+      if(i > 0) positions_json += ",";
+      positions_json += "{";
+      positions_json += "\"positionId\":\"" + IntegerToString((long)identifier) + "\",";
+      positions_json += "\"symbol\":\"" + position_symbol + "\",";
+      positions_json += "\"side\":\"" + side + "\",";
+      positions_json += "\"volume\":" + DoubleToString(volume, 8) + ",";
+      positions_json += "\"openPrice\":" + DoubleToString(open_price, 8) + ",";
+      positions_json += "\"stopLoss\":" + DoubleToString(stop_loss, 8) + ",";
+      positions_json += "\"currentPrice\":" + DoubleToString(current_price, 8) + ",";
+      positions_json += "\"openedAt\":\"" + IntegerToString(opened_at) + "\"";
+      positions_json += "}";
+   }
+   positions_json += "]";
+
+   string currency = AccountInfoString(ACCOUNT_CURRENCY);
+   body = "{";
+   body += "\"telemetryVersion\":2,";
+   body += "\"sequence\":" + IntegerToString(g_sequence) + ",";
+   body += "\"accountMode\":\"demo\",";
+   body += "\"symbol\":\"" + symbol + "\",";
+   body += "\"currency\":\"" + currency + "\",";
+   body += "\"balance\":" + DoubleToString(AccountInfoDouble(ACCOUNT_BALANCE), 8) + ",";
+   body += "\"equity\":" + DoubleToString(AccountInfoDouble(ACCOUNT_EQUITY), 8) + ",";
+   body += "\"margin\":" + DoubleToString(AccountInfoDouble(ACCOUNT_MARGIN), 8) + ",";
+   body += "\"freeMargin\":" + DoubleToString(AccountInfoDouble(ACCOUNT_MARGIN_FREE), 8) + ",";
+   body += "\"positionsComplete\":true,";
+   body += "\"symbolMetadata\":{";
+   body += "\"symbol\":\"" + symbol + "\",";
+   body += "\"digits\":" + IntegerToString(digits) + ",";
+   body += "\"tickSize\":" + DoubleToString(tick_size, 8) + ",";
+   body += "\"tickValuePerLot\":" + DoubleToString(tick_value, 8) + ",";
+   body += "\"volumeMin\":" + DoubleToString(volume_min, 8) + ",";
+   body += "\"volumeStep\":" + DoubleToString(volume_step, 8) + ",";
+   body += "\"volumeMax\":" + DoubleToString(volume_max, 8) + ",";
+   body += "\"bid\":" + DoubleToString(bid, 8) + ",";
+   body += "\"ask\":" + DoubleToString(ask, 8);
+   body += "},";
+   body += "\"positions\":" + positions_json;
+   body += "}";
+   return (StringLen(body) > 0 && StringLen(body) <= 32768);
+}
+
 bool SendHeartbeat()
 {
    if(!IsXauUsdSymbol(Symbol()))
@@ -231,41 +337,35 @@ bool SendHeartbeat()
       return false;
    }
 
-   // Sequence is session-local because device credentials are never written to disk.
    g_sequence++;
-
-   string symbol = Symbol();
-   string currency = AccountInfoString(ACCOUNT_CURRENCY);
-   string body = StringFormat(
-      "{\"sequence\":%I64d,\"accountMode\":\"demo\",\"symbol\":\"%s\",\"currency\":\"%s\",\"balance\":%.2f,\"equity\":%.2f,\"margin\":%.2f,\"freeMargin\":%.2f}",
-      g_sequence, symbol, currency,
-      AccountInfoDouble(ACCOUNT_BALANCE),
-      AccountInfoDouble(ACCOUNT_EQUITY),
-      AccountInfoDouble(ACCOUNT_MARGIN),
-      AccountInfoDouble(ACCOUNT_MARGIN_FREE)
-   );
+   string body = "";
+   if(!BuildTelemetryV2Body(body))
+   {
+      Print("Safety stop: complete v2 telemetry could not be built. No heartbeat sent.");
+      return false;
+   }
 
    datetime now = TimeGMT();
    string timestamp = IntegerToString((long)now);
    uchar body_bytes[], body_hash[];
    if(!Utf8Bytes(body, body_bytes) || !Sha256(body_bytes, body_hash)) return false;
-   string canonical = "POST\n" + HEARTBEAT_PATH + "\n" + timestamp + "\n" +
-                      IntegerToString(g_sequence) + "\n" + BytesToHex(body_hash);
+   string canonical = "POST\\n" + HEARTBEAT_PATH + "\\n" + timestamp + "\\n" +
+                      IntegerToString(g_sequence) + "\\n" + BytesToHex(body_hash);
    string signature = "";
    if(!HmacSha256(g_signing_secret, canonical, signature)) return false;
 
-   string headers = "Authorization: Bearer " + g_device_token + "\r\n" +
-                    "x-device-timestamp: " + timestamp + "\r\n" +
-                    "x-device-signature: " + signature + "\r\n";
+   string headers = "Authorization: Bearer " + g_device_token + "\\r\\n" +
+                    "x-device-timestamp: " + timestamp + "\\r\\n" +
+                    "x-device-signature: " + signature + "\\r\\n";
    string response = "";
    int status = 0;
    if(!PostJson(HEARTBEAT_PATH, body, headers, response, status)) return false;
    if(status != 200)
    {
-      Print("Trading Worker heartbeat rejected. HTTP status=", status);
+      Print("Trading Worker v2 heartbeat rejected. HTTP status=", status);
       return false;
    }
-   Print("Demo account heartbeat accepted. Sequence=", g_sequence);
+   Print("Complete demo telemetry heartbeat accepted. Sequence=", g_sequence);
    return true;
 }
 
