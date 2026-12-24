@@ -324,6 +324,35 @@ test("account creation requires an idempotency key",async()=>{
  assert.equal(response.status,400);
  assert.equal(db.calls.filter(c=>c.kind==="run" || c.kind==="all").length,0);
 });
+test("risk profile updates are owner-scoped and reject another owner's account",async()=>{
+ for(const changes of [1,0]){
+  const calls=[];
+  const db={prepare(sql){return {bind(...args){return {
+   first:async()=>{
+    calls.push({kind:"first",sql,args});
+    if(sql.includes("trading_sessions"))return {owner_user_id:"user-account-1"};
+    if(sql.includes("trading_risk_profiles"))return {risk_percent:0.75,daily_loss_limit_percent:3,max_open_positions:2,enabled:0,updated_at:"2026-12-24T00:00:00.000Z"};
+    return null;
+   },
+   run:async()=>{calls.push({kind:"run",sql,args});return {success:true,meta:{changes}};}
+  };}}}};
+  const response=await handleTradingRequest(new Request("https://trading.test/v1/accounts/acct-target/risk-profile",{
+   method:"PUT",headers:{authorization:"Bearer "+sessionToken,"content-type":"application/json"},
+   body:JSON.stringify({riskPercent:0.75,dailyLossLimitPercent:3,maxOpenPositions:2,owner_user_id:"victim-user"})
+  }),{...env,TRADING_DB:db});
+  const update=calls.find(call=>call.kind==="run");
+  assert.ok(update);
+  assert.match(update.sql,/account_id IN \(SELECT id FROM trading_accounts WHERE id = \? AND owner_user_id = \?\)/);
+  assert.deepEqual(update.args.slice(-3),["acct-target","acct-target","user-account-1"]);
+  if(changes===1){
+   assert.equal(response.status,200);
+   assert.equal((await response.json()).riskProfile.riskPercent,0.75);
+  }else{
+   assert.equal(response.status,404);
+   assert.deepEqual(await response.json(),{error:"ACCOUNT_NOT_FOUND"});
+  }
+ }
+});
 test("account APIs reject unauthenticated requests and missing database",async()=>{
  const unauthorized=await handleTradingRequest(new Request("https://trading.test/v1/accounts"),{...env,TRADING_DB:mockDb()});
  assert.equal(unauthorized.status,401);
