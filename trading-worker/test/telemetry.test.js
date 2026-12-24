@@ -56,9 +56,12 @@ test("rejects duplicate IDs, mismatched symbols and invalid positions", () => {
   assert.equal(validateTelemetryV2({ ...valid, positions: [{ ...valid.positions[0], volume: 0 }] }).reason, "POSITION_VOLUME_INVALID");
 });
 
-test("rejects absent stop loss and malformed timestamps rather than understate exposure", () => {
+test("accepts a missing stop loss for monitoring but marks exposure not risk-evaluable", () => {
   const { stopLoss, ...withoutStop } = valid.positions[0];
-  assert.equal(validateTelemetryV2({ ...valid, positions: [withoutStop] }).reason, "POSITION_STOP_LOSS_INVALID");
+  const result = validateTelemetryV2({ ...valid, positions: [withoutStop] });
+  assert.equal(result.ok, true);
+  assert.equal(result.riskEvaluable, false);
+  assert.equal(result.positions[0].stopLoss, null);
   assert.equal(validateTelemetryV2({ ...valid, positions: [{ ...valid.positions[0], openedAt: "yesterday" }] }).reason, "POSITION_OPEN_TIME_INVALID");
 });
 
