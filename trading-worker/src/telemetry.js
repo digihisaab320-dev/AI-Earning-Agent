@@ -1,0 +1,78 @@
+const NO_TRADE = (reason) => ({ ok: false, decision: "NO_TRADE", reason });
+const MAX_POSITIONS = 50;
+
+function positive(value) {
+  return typeof value === "number" && Number.isFinite(value) && value > 0;
+}
+function xauUsdSymbol(value) {
+  return typeof value === "string" && /^XAUUSD[A-Za-z]{0,5}$/i.test(value);
+}
+
+/**
+ * Validate the proposed v2 signed-heartbeat telemetry payload.
+ * The caller must verify the HMAC, sequence, paired device and account first.
+ * This function is pure: it does not trust client owner/account identifiers,
+ * persist records, or authorize a trade.
+ */
+export function validateTelemetryV2(body = {}) {
+  if (!body || typeof body !== "object" || Array.isArray(body)) return NO_TRADE("TELEMETRY_INVALID");
+  if (body.telemetryVersion !== 2) return NO_TRADE("TELEMETRY_VERSION_UNSUPPORTED");
+  if (body.accountMode !== "demo") return NO_TRADE("DEMO_ONLY");
+  if (!xauUsdSymbol(body.symbol)) return NO_TRADE("SYMBOL_NOT_SUPPORTED");
+  if (body.positionsComplete !== true) return NO_TRADE("POSITIONS_SNAPSHOT_INCOMPLETE");
+  if (!Array.isArray(body.positions) || body.positions.length > MAX_POSITIONS) {
+    return NO_TRADE("POSITIONS_LIST_INVALID");
+  }
+
+  const meta = body.symbolMetadata;
+  if (!meta || typeof meta !== "object" || Array.isArray(meta) || meta.symbol !== body.symbol) {
+    return NO_TRADE("SYMBOL_METADATA_MISSING_OR_MISMATCHED");
+  }
+  for (const field of ["tickSize", "tickValuePerLot", "volumeMin", "volumeStep", "volumeMax", "bid", "ask"]) {
+    if (!positive(meta[field])) return NO_TRADE("INVALID_SYMBOL_" + field.replace(/[A-Z]/g, x => "_" + x).toUpperCase());
+  }
+  if (!Number.isSafeInteger(meta.digits) || meta.digits < 0 || meta.digits > 8) {
+    return NO_TRADE("INVALID_SYMBOL_DIGITS");
+  }
+  if (meta.volumeMin > meta.volumeMax || meta.ask < meta.bid) return NO_TRADE("INVALID_SYMBOL_RANGE");
+  const spreadTicks = Math.ceil((meta.ask - meta.bid) / meta.tickSize);
+  if (!Number.isSafeInteger(spreadTicks) || spreadTicks < 0) return NO_TRADE("INVALID_SPREAD_METADATA");
+
+  const seen = new Set();
+  const positions = [];
+  for (const p of body.positions) {
+    if (!p || typeof p !== "object" || Array.isArray(p)) return NO_TRADE("POSITION_INVALID");
+    if (typeof p.positionId !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(p.positionId) || seen.has(p.positionId)) {
+      return NO_TRADE("POSITION_ID_INVALID_OR_DUPLICATE");
+    }
+    seen.add(p.positionId);
+    if (!xauUsdSymbol(p.symbol) || p.symbol !== body.symbol) return NO_TRADE("POSITION_SYMBOL_MISMATCH");
+    if (p.side !== "buy" && p.side !== "sell") return NO_TRADE("POSITION_SIDE_INVALID");
+    for (const field of ["volume", "openPrice", "stopLoss", "currentPrice"]) {
+      if (!positive(p[field])) return NO_TRADE("POSITION_" + field.replace(/[A-Z]/g, x => "_" + x).toUpperCase() + "_INVALID");
+    }
+    if ((p.side === "buy" && p.stopLoss >= p.openPrice) ||
+        (p.side === "sell" && p.stopLoss <= p.openPrice)) return NO_TRADE("POSITION_STOP_LOSS_INVALID");
+    if (p.side === "buy" && p.currentPrice <= 0) return NO_TRADE("POSITION_PRICE_INVALID");
+    if (typeof p.openedAt !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/.test(p.openedAt) ||
+        !Number.isFinite(Date.parse(p.openedAt))) return NO_TRADE("POSITION_OPEN_TIME_INVALID");
+    positions.push(Object.freeze({
+      positionId: p.positionId, symbol: p.symbol, side: p.side,
+      volume: p.volume, openPrice: p.openPrice, stopLoss: p.stopLoss,
+      currentPrice: p.currentPrice, openedAt: p.openedAt
+    }));
+  }
+
+  return {
+    ok: true,
+    decision: "TELEMETRY_VALIDATED",
+    recommendationOnly: true,
+    symbolMetadata: Object.freeze({
+      symbol: meta.symbol, digits: meta.digits, tickSize: meta.tickSize,
+      tickValuePerLot: meta.tickValuePerLot, volumeMin: meta.volumeMin,
+      volumeStep: meta.volumeStep, volumeMax: meta.volumeMax,
+      bid: meta.bid, ask: meta.ask, spreadTicks
+    }),
+    positions: Object.freeze(positions)
+  };
+}
