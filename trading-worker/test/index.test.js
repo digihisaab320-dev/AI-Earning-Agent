@@ -183,6 +183,29 @@ test("identity exchange creates an opaque 15-minute session in the same D1 batch
  assert.ok(cleanup.some(sql=>sql.includes("DELETE FROM trading_consumed_identity_tokens")));
  assert.ok(cleanup.some(sql=>sql.includes("DELETE FROM trading_sessions")));
 });
+test("identity assertion jti can be consumed only once across repeated exchange attempts",async()=>{
+ const db=mockDb();
+ let consumed=false;
+ db.batch=async statements=>{
+  db.calls.push({kind:"batch",statementCount:statements.length,statements:statements.map(statement=>({sql:statement.sql,args:statement.args}))});
+  assert.equal(statements.length,2);
+  assert.match(statements[0].sql,/INSERT INTO trading_consumed_identity_tokens/);
+  assert.match(statements[1].sql,/INSERT INTO trading_sessions/);
+  if(consumed) throw new Error("UNIQUE constraint failed: trading_consumed_identity_tokens.jti");
+  consumed=true;
+  return [{success:true,meta:{changes:1}},{success:true,meta:{changes:1}}];
+ };
+ const identityToken=await tokenFor({jti:"single-use-jti-replay-0001"});
+ const request=()=>new Request("https://trading.test/v1/session/exchange",{
+  method:"POST",headers:{authorization:"Bearer "+identityToken}
+ });
+ const first=await handleTradingRequest(request(),{...env,TRADING_DB:db});
+ assert.equal(first.status,200);
+ const second=await handleTradingRequest(request(),{...env,TRADING_DB:db});
+ assert.equal(second.status,401);
+ assert.deepEqual(await second.json(),{error:"IDENTITY_TOKEN_ALREADY_USED_OR_INVALID"});
+ assert.equal(db.calls.filter(call=>call.kind==="batch").length,2);
+});
 test("identity exchange fails closed when atomic jti/session batch fails",async()=>{
  const db=mockDb({batchError:true});
  const identityToken=await tokenFor({jti:"exchange-jti-failure-0001"});
