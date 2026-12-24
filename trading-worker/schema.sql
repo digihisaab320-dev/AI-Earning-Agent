@@ -13,7 +13,9 @@ CREATE TABLE IF NOT EXISTS trading_risk_profiles (
  risk_percent REAL NOT NULL DEFAULT 0.5 CHECK (risk_percent>=0.01 AND risk_percent<=100),
  daily_loss_limit_percent REAL NOT NULL DEFAULT 2 CHECK (daily_loss_limit_percent>=0.01 AND daily_loss_limit_percent<=100),
  max_open_positions INTEGER NOT NULL DEFAULT 1 CHECK (max_open_positions BETWEEN 1 AND 3),
- enabled INTEGER NOT NULL DEFAULT 0 CHECK (enabled IN (0,1)), updated_at TEXT NOT NULL
+ enabled INTEGER NOT NULL DEFAULT 0 CHECK (enabled IN (0,1)), updated_at TEXT NOT NULL,
+ profile_version INTEGER NOT NULL DEFAULT 1 CHECK (profile_version>=1), confirmed_version INTEGER,
+ confirmed_at TEXT, confirmed_by_owner_user_id TEXT
 );
 CREATE TABLE IF NOT EXISTS trading_ea_devices (
  id TEXT PRIMARY KEY, account_id TEXT NOT NULL REFERENCES trading_accounts(id) ON DELETE CASCADE,
