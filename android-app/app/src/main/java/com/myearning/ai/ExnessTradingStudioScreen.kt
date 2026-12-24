@@ -117,6 +117,8 @@ private class ExnessTradingApi(private val store: TradingSessionStore) {
     fun saveRisk(accountId: String, risk: Double, daily: Double, maxPositions: Int) =
         request("/v1/accounts/$accountId/risk-profile", "PUT", JSONObject().put("riskPercent", risk)
             .put("dailyLossLimitPercent", daily).put("maxOpenPositions", maxPositions))
+    fun confirmRisk(accountId: String, profileVersion: Int) =
+        request("/v1/accounts/$accountId/risk-profile/confirm", "POST", JSONObject().put("profileVersion", profileVersion))
     fun pair(accountId: String, label: String) =
         request("/v1/accounts/$accountId/device-pairings", "POST", JSONObject().put("label", label))
     fun devices(accountId: String) = request("/v1/accounts/$accountId/devices", "GET").optJSONArray("devices") ?: JSONArray()
@@ -155,6 +157,9 @@ fun ExnessTradingStudioScreen(back: () -> Unit, agentApi: AgentApiClient, agentC
     var riskPercent by remember(currentOwnerId) { mutableStateOf("0.5") }
     var dailyLimit by remember(currentOwnerId) { mutableStateOf("2") }
     var maxPositions by remember(currentOwnerId) { mutableStateOf("1") }
+    var riskProfileVersion by remember(currentOwnerId) { mutableIntStateOf(0) }
+    var riskProfileConfirmed by remember(currentOwnerId) { mutableStateOf(false) }
+    var riskProfileConfirmedAt by remember(currentOwnerId) { mutableStateOf("") }
     var pairingCode by remember(currentOwnerId) { mutableStateOf("") }
     var devices by remember(currentOwnerId) { mutableStateOf(listOf<JSONObject>()) }
     var accountSnapshot by remember(currentOwnerId) { mutableStateOf<JSONObject?>(null) }
@@ -195,6 +200,9 @@ fun ExnessTradingStudioScreen(back: () -> Unit, agentApi: AgentApiClient, agentC
                 riskPercent = it.optString("riskPercent", "0.5")
                 dailyLimit = it.optString("dailyLossLimitPercent", "2")
                 maxPositions = it.optString("maxOpenPositions", "1")
+                riskProfileVersion = it.optInt("profileVersion", 0)
+                riskProfileConfirmed = it.optBoolean("confirmed", false)
+                riskProfileConfirmedAt = it.optString("confirmedAt", "")
             }
             devices = (0 until dev.length()).mapNotNull { dev.optJSONObject(it) }
             accountSnapshot = snap
@@ -257,6 +265,7 @@ fun ExnessTradingStudioScreen(back: () -> Unit, agentApi: AgentApiClient, agentC
                                     accounts = list; selectedId = id
                                     accountSnapshot = null; dailyRiskSnapshot = null; devices = emptyList(); pairingCode = ""
                                     riskPercent = "0.5"; dailyLimit = "2"; maxPositions = "1"
+                                    riskProfileVersion = 0; riskProfileConfirmed = false; riskProfileConfirmedAt = ""
                                     loading = false; message = "Private account created. Waiting for its own MT5 heartbeat."
                                 }
                             }
@@ -362,16 +371,44 @@ fun ExnessTradingStudioScreen(back: () -> Unit, agentApi: AgentApiClient, agentC
                                     message = "Risk per trade aur daily loss 0.01–100% ke beech rakho; maximum open positions 1–3 honi chahiye."
                                     return@Button
                                 }
+                                val accountAtSave = selectedId
                                 runTask { api ->
-                                    api.saveRisk(selectedId, risk, daily, max)
-                                    val updatedDailyRisk = api.dailyRisk(selectedId)
+                                    api.saveRisk(accountAtSave, risk, daily, max)
+                                    val updatedRisk = api.risk(accountAtSave)
                                     postForCurrentOwner {
-                                        dailyRiskSnapshot = updatedDailyRisk
-                                        loading = false
-                                        message = "Risk profile saved. Trading execution is still disabled."
+                                        if (selectedId == accountAtSave) {
+                                            riskPercent = updatedRisk.optString("riskPercent", risk.toString())
+                                            dailyLimit = updatedRisk.optString("dailyLossLimitPercent", daily.toString())
+                                            maxPositions = updatedRisk.optString("maxOpenPositions", max.toString())
+                                            riskProfileVersion = updatedRisk.optInt("profileVersion", 0)
+                                            riskProfileConfirmed = updatedRisk.optBoolean("confirmed", false)
+                                            riskProfileConfirmedAt = updatedRisk.optString("confirmedAt", "")
+                                            loading = false
+                                            message = "Settings saved. Owner confirmation is now required; trading remains disabled."
+                                        } else loading = false
                                     }
                                 }
                             }, enabled = !loading) { Text("Save risk profile") }
+                            Text(if (riskProfileConfirmed) "Owner confirmed • " + riskProfileConfirmedAt else "Status: NOT CONFIRMED • Profile version " + riskProfileVersion, color = if (riskProfileConfirmed) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                            if (!riskProfileConfirmed && riskProfileVersion > 0) {
+                                Text("Confirm tabhi karo jab upar dikh rahi teeno settings tumne khud check kar li hon. Ye sirf owner acknowledgement record karta hai; trading ya orders enable nahi karta.", style = MaterialTheme.typography.bodySmall)
+                                Button(onClick = {
+                                    val accountAtConfirm = selectedId
+                                    val versionAtConfirm = riskProfileVersion
+                                    runTask { api ->
+                                        val confirmed = api.confirmRisk(accountAtConfirm, versionAtConfirm)
+                                        postForCurrentOwner {
+                                            if (selectedId == accountAtConfirm) {
+                                                riskProfileVersion = confirmed.optInt("profileVersion", versionAtConfirm)
+                                                riskProfileConfirmed = confirmed.optBoolean("confirmed", false)
+                                                riskProfileConfirmedAt = confirmed.optString("confirmedAt", "")
+                                                loading = false
+                                                message = if (riskProfileConfirmed) "Owner confirmation recorded for this exact version. Trading remains disabled." else "Confirmation not verified. Refresh the profile."
+                                            } else loading = false
+                                        }
+                                    }
+                                }, enabled = !loading && selectedId.isNotBlank()) { Text("I reviewed these settings — confirm ownership") }
+                            }
                             Text("Risk settings abhi configuration only hain. Ye EA ko live orders place karne ki permission nahi deti.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                         }
                     }
