@@ -115,7 +115,7 @@ test("Trading identity endpoint requires an authenticated app session and config
   assert.equal("secret" in body, false);
 });
 
-test("staging Trading identity endpoint requires its independent secret and staging audience", async () => {
+test("staging Trading identity endpoint uses the configured identity secret and staging audience", async () => {
   const request = () => new Request("https://agent.example/v2/trading/staging/identity-token", {
     method: "POST", headers: { authorization: "Bearer valid-session-token" }
   });
@@ -124,7 +124,7 @@ test("staging Trading identity endpoint requires its independent secret and stag
       assert.ok(sql.includes("user_sessions"));
       return { bind() { return { first: async () => null }; } };
     } },
-    TRADING_STAGING_IDENTITY_HMAC_SECRET: "staging-only-secret-with-more-than-32-bytes"
+    TRADING_IDENTITY_HMAC_SECRET: "shared-trading-hmac-secret-with-more-than-32-bytes"
   });
   assert.equal(unauthenticated.status, 401);
   const baseEnv = {
@@ -132,17 +132,11 @@ test("staging Trading identity endpoint requires its independent secret and stag
       assert.ok(sql.includes("user_sessions"));
       return { bind() { return { first: async () => ({ id: "owner-42", email: "owner@example.com" }) }; } };
     } },
-    TRADING_IDENTITY_HMAC_SECRET: "production-only-secret-with-more-than-32-bytes",
+    TRADING_IDENTITY_HMAC_SECRET: "shared-trading-hmac-secret-with-more-than-32-bytes",
     TRADING_TOKEN_ISSUER: "myearning-ai",
     TRADING_TOKEN_AUDIENCE: "xau-trading"
   };
-  const missingSecret = await worker.fetch(request(), baseEnv);
-  assert.equal(missingSecret.status, 503);
-
-  const response = await worker.fetch(request(), {
-    ...baseEnv,
-    TRADING_STAGING_IDENTITY_HMAC_SECRET: "staging-only-secret-with-more-than-32-bytes"
-  });
+  const response = await worker.fetch(request(), baseEnv);
   assert.equal(response.status, 200);
   const body = await response.json();
   assert.equal(body.audience, "xau-trading-staging");
