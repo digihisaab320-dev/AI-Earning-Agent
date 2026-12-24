@@ -42,3 +42,25 @@ The owner must deliberately save and confirm their own per-trade risk, daily-los
 6. Only after separate owner approval: coordinated staging validation/deployment. Production, APK release and live trading remain separately gated.
 
 No merge, deployment, APK release, or trade execution is authorized by this readiness document.
+
+## Telemetry v2 implementation status — code only, not deployed
+
+The next implementation slice now exists on the PR branch:
+
+- The existing `POST /v1/device/heartbeat` route remains registered and unchanged.
+- A separate `POST /v2/device/heartbeat` route verifies the paired device bearer, timestamp, and HMAC over the exact raw request body and v2 path.
+- The v2 request is bounded to 32 KiB and must declare `telemetryVersion: 2`, DEMO mode, XAUUSD, and `positionsComplete: true`.
+- The validator requires broker tick/volume metadata and a complete bounded position list. It rejects unsupported symbols, missing stop-loss, invalid direction, duplicate IDs, stale/replayed sequence, invalid broker volume increments, and malformed timestamps.
+- Account snapshot, symbol metadata, and replacement of the per-account open-position snapshot are submitted as one D1 batch. All follow-up writes are gated on the paired device's accepted account/sequence/timestamp. The dedicated `trading_open_positions` table preserves entry price, stop-loss, current price, volume, side, and position identifier.
+- The MT5 monitor now builds a v2 body from terminal symbol metadata and open positions and signs `/v2/device/heartbeat`. It remains DEMO-only and contains no order execution APIs. If another symbol is open, the snapshot is incomplete, a position has no valid stop-loss, or broker metadata is unavailable, the EA refuses to send the heartbeat rather than under-report exposure.
+- Position open timestamps are sent as broker terminal epoch seconds (not mislabeled as UTC).
+
+### Remaining validation gates
+
+1. The Windows MetaEditor CI compile must report zero errors and zero warnings for the modified EA.
+2. Worker tests, signed v2 heartbeat integration tests, and SQLite schema/migration tests must pass on the same final commit.
+3. Apply the idempotent v2 migration only to the isolated staging Trading D1, then verify the resulting tables.
+4. Deploy only through the already-approved staging workflow after the tests pass; then run authenticated pairing, v2 heartbeat, explicit empty-position snapshot, non-empty snapshot, replay rejection, cross-account isolation, and device revocation checks.
+5. Until those checks pass, the signal evaluator remains disconnected, owner risk profiles remain unconfirmed/disabled, and all execution remains disabled.
+
+This section records implementation intent, not proof of a deployed or runtime-validated endpoint.
