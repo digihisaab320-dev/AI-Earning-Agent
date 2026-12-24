@@ -5,7 +5,7 @@ function positive(value) {
   return typeof value === "number" && Number.isFinite(value) && value > 0;
 }
 function xauUsdSymbol(value) {
-  return typeof value === "string" && /^XAUUSD[A-Za-z]{0,5}$/i.test(value);
+  return typeof value === "string" && /^XAUUSD[A-Za-z0-9._-]{0,8}$/i.test(value);
 }
 
 /**
