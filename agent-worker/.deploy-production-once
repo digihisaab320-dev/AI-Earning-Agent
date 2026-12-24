@@ -1,3 +1,5 @@
 Owner-authorized one-time production deployment marker. Leave unchanged after the deployment; future ordinary Worker commits remain manual-only.
 
 Deployment authorized for PR #188 Account 3 mobile passphrase recovery on 2026-12-22.
+
+Deployment authorized for PR #195 Gumroad optimizer persistence and Roman Hindi YouTube metadata on 2026-12-24.
