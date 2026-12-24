@@ -734,3 +734,27 @@ test("account creation enforces a UTF-8 byte limit before database writes",async
  assert.equal((await response.json()).error,"INVALID_JSON");
  assert.equal(db.calls.some(call=>call.kind==="batch" || call.kind==="run" || call.kind==="all"),false);
 });
+
+test("synthetic staging handoff exchanges one identity assertion for an owner-scoped session end to end",async()=>{
+ const db=mockDb({batchResults:[{success:true,meta:{changes:1}},{success:true,meta:{changes:1}}]});
+ const identityToken=await tokenFor({aud:"xau-trading-staging",jti:"synthetic-e2e-staging-0001"});
+ const stagingEnv={...env,TRADING_TOKEN_AUDIENCE:"xau-trading-staging",TRADING_DB:db};
+ const exchange=await handleTradingRequest(new Request("https://trading-staging.test/v1/session/exchange",{
+  method:"POST",headers:{authorization:"Bearer "+identityToken}
+ }),stagingEnv);
+ assert.equal(exchange.status,200);
+ const issued=await exchange.json();
+ assert.match(issued.accessToken,/^[a-f0-9]{64}$/);
+ assert.notEqual(issued.accessToken,identityToken);
+ const me=await handleTradingRequest(new Request("https://trading-staging.test/v1/me",{
+  headers:{authorization:"Bearer "+issued.accessToken}
+ }),stagingEnv);
+ assert.equal(me.status,200);
+ assert.deepEqual(await me.json(),{userId:"user-account-1",tradingExecutionEnabled:false});
+ const batch=db.calls.find(call=>call.kind==="batch");
+ assert.ok(batch,"identity consumption and session issuance must use one atomic D1 batch");
+ assert.equal(batch.statementCount,2);
+ assert.match(batch.statements[0].sql,/trading_consumed_identity_tokens/);
+ assert.match(batch.statements[1].sql,/trading_sessions/);
+ assert.equal(batch.statements[1].args.includes(issued.accessToken),false,"raw bearer must never be persisted");
+});
