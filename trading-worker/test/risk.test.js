@@ -56,6 +56,15 @@ test("risk percentages accept the configured 0.01 to 100 percent range and rejec
   assert.equal(calculatePositionSize({ ...base, riskPercent: 1, maxAggregateRiskPercent: 5.01 }).reason, "RISK_LIMIT_OUT_OF_RANGE");
 });
 
+test("the separate five-percent aggregate cap stays independent when omitted", () => {
+  const lowPerTradeRisk = calculatePositionSize({
+    ...base, riskPercent: 0.01, minVolume: 0.0001, volumeStep: 0.0001,
+    maxAggregateRiskPercent: undefined
+  });
+  assert.equal(lowPerTradeRisk.decision, "TRADE");
+  assert.equal(lowPerTradeRisk.aggregateRiskCapMoney, 50);
+});
+
 test("aggregate open risk constrains a new position", () => {
   const result = calculatePositionSize({ ...base, existingOpenRiskMoney: 18, maxAggregateRiskPercent: 2 });
   assert.equal(result.decision, "TRADE");
