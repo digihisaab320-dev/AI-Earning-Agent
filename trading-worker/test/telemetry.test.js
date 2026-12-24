@@ -67,3 +67,11 @@ test("rejects oversized position snapshots", () => {
   assert.equal(validateTelemetryV2({ ...valid, positions }).reason, "POSITIONS_LIST_INVALID");
 });
 \ntest("accepts terminal epoch-second timestamps without falsely labeling broker time as UTC", () => {\n  assert.equal(validateTelemetryV2({\n    ...valid,\n    positions: [{ ...valid.positions[0], openedAt: "1798106400" }]\n  }).ok, true);\n});\n
+test("rejects position volumes outside broker min/max or off the broker volume step", () => {
+  assert.equal(validateTelemetryV2({
+    ...valid, positions: [{ ...valid.positions[0], volume: 0.015 }]
+  }).reason, "POSITION_VOLUME_OFF_BROKER_STEP");
+  assert.equal(validateTelemetryV2({
+    ...valid, positions: [{ ...valid.positions[0], volume: 101 }]
+  }).reason, "POSITION_VOLUME_OFF_BROKER_STEP");
+});
