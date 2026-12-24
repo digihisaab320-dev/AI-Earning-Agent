@@ -4,7 +4,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { runSharedSequence, nextSharedDailySequencePosition, localClock } from "../src/index.js";
+import { runSharedSequence, nextSharedDailySequencePosition, localClock, loadGumroadOptimizationStatus } from "../src/index.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const workerRoot = dirname(here);
@@ -170,5 +170,26 @@ test("SQLite/D1 integration: quota-deferred task is retried once per local day, 
   await runSharedSequence(env, dependencies);
   assert.equal(observed.filter(item => item.long).length, 1, "same long-video task must not retry again during the same local day");
   assert.equal(db.prepare("SELECT local_date FROM user_scheduled_tasks WHERE id='quota-long-task'").get().local_date, today);
+  db.close();
+});
+
+
+test("SQLite/D1 integration: Gumroad optimizer completion persists per account and suppresses repeat analysis", async () => {
+  const { db, DB } = createSqliteD1();
+  seedAccounts(db, ["account-A", "account-B"]);
+  const timestamp = new Date().toISOString();
+  await DB.prepare("INSERT INTO user_audit_log(user_id,event,detail_json,created_at) VALUES(?,?,?,?)")
+    .bind("account-A", "gumroad_product_optimization_generated", JSON.stringify({ productId: "product-1" }), timestamp).run();
+  await DB.prepare("INSERT INTO user_audit_log(user_id,event,detail_json,created_at) VALUES(?,?,?,?)")
+    .bind("account-A", "gumroad_product_listing_optimized", JSON.stringify({ productId: "product-1" }), timestamp).run();
+  await DB.prepare("INSERT INTO user_audit_log(user_id,event,detail_json,created_at) VALUES(?,?,?,?)")
+    .bind("account-B", "gumroad_product_optimization_generated", JSON.stringify({ productId: "product-2" }), timestamp).run();
+
+  const accountA = await loadGumroadOptimizationStatus({ DB }, "account-A");
+  const accountB = await loadGumroadOptimizationStatus({ DB }, "account-B");
+  assert.deepEqual(accountA.optimizedProductIds, ["product-1"]);
+  assert.deepEqual(accountA.appliedProductIds, ["product-1"]);
+  assert.deepEqual(accountB.optimizedProductIds, ["product-2"]);
+  assert.deepEqual(accountB.appliedProductIds, []);
   db.close();
 });
