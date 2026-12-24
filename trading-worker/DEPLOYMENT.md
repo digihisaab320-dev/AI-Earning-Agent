@@ -64,12 +64,12 @@ Official references: https://developers.cloudflare.com/workers/platform/limits/ 
 
 A GitHub Actions workflow has been prepared at `.github/workflows/deploy-trading-staging.yml`. It is **manual-dispatch only** and requires the operator to type `STAGING`. It never deploys the Agent Worker or production Trading Worker. Before it can run successfully, an authorized operator must:
 
-1. In Cloudflare Dashboard, create a brand-new D1 database named exactly `myearning-trading-staging` in the same Cloudflare account. Do not select or reuse `myearning-agent`. Copy its D1 UUID.
+1. Use the already-provisioned, dedicated staging D1 named exactly `myearning-trading-staging` (UUID recorded in the staging resource inventory below). Do **not** create a second database with the same name and do not select or reuse `myearning-agent`. If the existing staging D1 was deleted or its identity cannot be confirmed in Cloudflare, stop and provision a replacement only after checking the resource inventory.
 2. Create a Cloudflare API token with only the account-level permissions required for D1 read/write and Workers script deployment. Keep the token private.
 3. In GitHub repository Settings → Secrets and variables → Actions, add these repository secrets (never commit or paste values into chat):
    - `CLOUDFLARE_API_TOKEN`: the restricted Cloudflare API token.
    - `CLOUDFLARE_ACCOUNT_ID`: the Cloudflare account ID.
-   - `TRADING_STAGING_D1_DATABASE_ID`: UUID of the newly created `myearning-trading-staging` D1 database.
+   - `TRADING_STAGING_D1_DATABASE_ID`: UUID of the already-provisioned dedicated `myearning-trading-staging` D1 database; verify it against Cloudflare before saving the secret.
    - `TRADING_STAGING_IDENTITY_HMAC_SECRET`: for this optional manual workflow only, store the same value as `TRADING_IDENTITY_HMAC_SECRET` already configured on the Agent Worker and staging Trading Worker. This GitHub secret name is a workflow input label; it is not a second signing key.
    - `TRADING_STAGING_DEVICE_ENCRYPTION_KEY`: a different random 32-byte key encoded as exactly 64 hexadecimal characters.
 4. Review the latest workflow file and PR diff. Then use GitHub Actions → Deploy isolated Trading STAGING Worker → Run workflow, type exactly `STAGING`, and run it only after confirming the D1 name/UUID and all secrets.
@@ -81,7 +81,7 @@ The workflow does not create the D1 database, does not change the existing Agent
 
 The GitHub Actions manual-dispatch workflow above is prepared for later use, but GitHub only accepts `workflow_dispatch` for workflows present on the repository's default branch. This PR is intentionally still a draft, so **do not merge it just to unlock that workflow**. For pre-merge staging, Cloudflare Workers Builds can connect the isolated staging Worker directly to this feature branch:
 
-1. First create the new D1 database as described above and note its UUID.
+1. Reuse the already-provisioned dedicated `myearning-trading-staging` D1 database and confirm its UUID; do not create a duplicate.
 2. In Cloudflare Dashboard → Workers & Pages → Create application → GitHub, create a new Worker named exactly `myearning-trading-staging` and connect repository `digihisaab320-dev/AI-Earning-Agent`.
 3. Set the project root directory to `trading-worker`. Set the production branch for this **new staging Worker only** to `feature/trading-isolated-phase1`; do not connect or change the existing Agent Worker project.
 4. Set the Workers Builds build command to:
@@ -96,7 +96,7 @@ The GitHub Actions manual-dispatch workflow above is prepared for later use, but
    npx wrangler@4 deploy --config wrangler.staging.toml
    ```
 
-5. Add build variable `TRADING_STAGING_D1_DATABASE_ID` with the new D1 UUID, `CLOUDFLARE_ACCOUNT_ID` with the account ID, and build secret `CLOUDFLARE_API_TOKEN` with a restricted token that has D1 Read/Edit and Workers Scripts Edit. The checked-in `scripts/prepare-staging.mjs` calls Cloudflare's D1 API and refuses to continue unless the UUID is actually named `myearning-trading-staging`; it then replaces exactly one placeholder. The same token is used by Wrangler in the build. Do not use a broad Global API Key. Limit build triggers to `trading-worker/**` if the dashboard offers path filters. Keep preview builds disabled for this isolated staging project unless separately reviewed.
+5. Add build variable `TRADING_STAGING_D1_DATABASE_ID` with the verified existing staging D1 UUID, `CLOUDFLARE_ACCOUNT_ID` with the account ID, and build secret `CLOUDFLARE_API_TOKEN` with a restricted token that has D1 Read/Edit and Workers Scripts Edit. The checked-in `scripts/prepare-staging.mjs` calls Cloudflare's D1 API and refuses to continue unless the UUID is actually named `myearning-trading-staging`; it then replaces exactly one placeholder. The same token is used by Wrangler in the build. Do not use a broad Global API Key. Limit build triggers to `trading-worker/**` if the dashboard offers path filters. Keep preview builds disabled for this isolated staging project unless separately reviewed.
 6. Before saving the first deployment, verify the Worker name, branch, root directory, D1 UUID, and exact commands. Saving may immediately build/deploy to the staging Worker. This is within the owner's staging-only approval; it does not authorize any production Worker change.
 7. The staging Worker runtime secrets are `TRADING_IDENTITY_HMAC_SECRET` (the same value configured on the Agent Worker) and `TRADING_DEVICE_ENCRYPTION_KEY` (staging-only). Never place these in build variables, repository files, or chat. The staging identity route is present in the feature-branch Agent Worker code but is not deployed to the running Agent Worker.
 8. Verify `https://myearning-trading-staging.digitalhisaab-app.workers.dev/health` returns `ok:true`, service `myearning-trading-worker`, and `tradingExecutionEnabled:false`. Verify the D1 binding in the Worker configuration is `TRADING_DB` and references only the newly created staging database. Treat `/health` as a **liveness-only** check: it returns a static response and does not prove that the D1 binding, schema, HMAC secret, or device-encryption key is usable. After liveness passes, separately verify authenticated identity exchange, owner-scoped D1 access, pairing, signed heartbeat, replay rejection, and revocation. Do not mark staging end-to-end ready from `/health` alone.
