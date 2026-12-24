@@ -1,4 +1,5 @@
 import { evaluateDailyLossLimit } from "./risk.js";
+import { validateTelemetryV2 } from "./telemetry.js";
 const JSON_HEADERS = { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" };
 const MAX_TOKEN_LENGTH = 4096;
 const MAX_TOKEN_LIFETIME_SECONDS = 300;
@@ -320,6 +321,131 @@ async function deviceHeartbeat(request, env) {
     return json({ accepted: true, deviceId: device.id, observedAt: now, tradingExecutionEnabled: false });
   } catch { return json({ error: "HEARTBEAT_PROCESSING_FAILED" }, 503); }
 }
+async function deviceHeartbeatV2(request, env) {
+  if (!env.TRADING_DB) return json({ error: "TRADING_DATABASE_UNAVAILABLE" }, 503);
+  const bearer = await bearerValue(request);
+  if (!bearer) return json({ error: "UNAUTHORIZED" }, 401);
+  const tokenHash = await sha256Hex(bearer);
+  const timestampHeader = request.headers.get("x-device-timestamp") || "";
+  const signature = request.headers.get("x-device-signature") || "";
+  if (!/^\\d{10}$/.test(timestampHeader) || !/^[a-f0-9]{64}$/.test(signature)) {
+    return json({ error: "DEVICE_SIGNATURE_REQUIRED" }, 401);
+  }
+  const timestamp = Number(timestampHeader);
+  if (Math.abs(Math.floor(Date.now() / 1000) - timestamp) > 60) {
+    return json({ error: "DEVICE_TIMESTAMP_STALE" }, 401);
+  }
+  let raw;
+  try { raw = await readBoundedRequestText(request, 32768); }
+  catch { return json({ error: "INVALID_JSON" }, 400); }
+  if (raw === null) return json({ error: "REQUEST_TOO_LARGE" }, 413);
+  let body;
+  try { body = JSON.parse(raw); } catch { return json({ error: "INVALID_JSON" }, 400); }
+  if (!body || typeof body !== "object" || Array.isArray(body) ||
+      !Number.isSafeInteger(body.sequence) || body.sequence < 1 ||
+      !boundedText(body.currency, /^[A-Za-z]{3,8}$/, 8)) {
+    return json({ error: "HEARTBEAT_DATA_INVALID" }, 400);
+  }
+  const amounts = ["balance", "equity", "margin", "freeMargin"];
+  if (amounts.some(key => typeof body[key] !== "number" || !Number.isFinite(body[key]) || Math.abs(body[key]) > 1e12) ||
+      body.balance < 0 || body.equity <= 0 || body.margin < 0 || body.freeMargin < 0) {
+    return json({ error: "ACCOUNT_SNAPSHOT_INVALID" }, 400);
+  }
+
+  const canonical = "POST\\n/v2/device/heartbeat\\n" + timestampHeader + "\\n" +
+    body.sequence + "\\n" + await sha256Hex(raw);
+  const now = new Date().toISOString();
+  try {
+    const device = await env.TRADING_DB.prepare(
+      "SELECT d.id, d.account_id, d.signing_secret_ciphertext, d.signing_secret_iv, a.owner_user_id " +
+      "FROM trading_ea_devices d JOIN trading_accounts a ON a.id = d.account_id " +
+      "WHERE d.token_hash = ? AND d.status = 'active' LIMIT 1"
+    ).bind(tokenHash).first();
+    if (!device?.signing_secret_ciphertext || !device?.signing_secret_iv) {
+      return json({ error: "DEVICE_UNAUTHORIZED" }, 401);
+    }
+    const signingSecret = await decryptDeviceSecret(device.signing_secret_ciphertext, device.signing_secret_iv, env);
+    const expected = await hmacSha256Hex(signingSecret, canonical);
+    if (!constantTimeStringEqual(expected, signature)) return json({ error: "DEVICE_SIGNATURE_INVALID" }, 401);
+
+    const telemetry = validateTelemetryV2(body);
+    if (!telemetry.ok) return json({ error: telemetry.reason, decision: "NO_TRADE" }, 422);
+
+    // Every write is in one D1 batch. Follow-up statements are scoped to the
+    // device's accepted sequence and timestamp; a failed/replayed sequence
+    // cannot replace account data or clear a previous position snapshot.
+    const acceptedDevice = "EXISTS (SELECT 1 FROM trading_ea_devices WHERE id = ? AND account_id = ? " +
+      "AND status = 'active' AND last_sequence = ? AND last_heartbeat_at = ?)";
+    const statements = [
+      env.TRADING_DB.prepare(
+        "UPDATE trading_ea_devices SET last_sequence = ?, last_heartbeat_at = ? " +
+        "WHERE id = ? AND token_hash = ? AND status = 'active' AND last_sequence < ? " +
+        "AND (last_heartbeat_at IS NULL OR last_heartbeat_at < ?)"
+      ).bind(body.sequence, now, device.id, tokenHash, body.sequence, new Date(Date.now() - 30000).toISOString()),
+      env.TRADING_DB.prepare(
+        "INSERT INTO trading_account_snapshots (id, account_id, balance, equity, margin, free_margin, currency, observed_at) " +
+        "SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE " + acceptedDevice +
+        " ON CONFLICT(account_id) DO UPDATE SET balance = excluded.balance, equity = excluded.equity, " +
+        "margin = excluded.margin, free_margin = excluded.free_margin, currency = excluded.currency, observed_at = excluded.observed_at"
+      ).bind(crypto.randomUUID(), device.account_id, body.balance, body.equity, body.margin, body.freeMargin,
+        body.currency.toUpperCase(), now, device.id, device.account_id, body.sequence, now),
+      env.TRADING_DB.prepare(
+        "INSERT INTO trading_symbol_metadata (account_id, symbol, digits, tick_size, tick_value_per_lot, volume_min, volume_step, volume_max, bid, ask, spread_ticks, observed_at) " +
+        "SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE " + acceptedDevice +
+        " ON CONFLICT(account_id) DO UPDATE SET symbol = excluded.symbol, digits = excluded.digits, " +
+        "tick_size = excluded.tick_size, tick_value_per_lot = excluded.tick_value_per_lot, " +
+        "volume_min = excluded.volume_min, volume_step = excluded.volume_step, volume_max = excluded.volume_max, " +
+        "bid = excluded.bid, ask = excluded.ask, spread_ticks = excluded.spread_ticks, observed_at = excluded.observed_at"
+      ).bind(device.account_id, telemetry.symbolMetadata.symbol, telemetry.symbolMetadata.digits,
+        telemetry.symbolMetadata.tickSize, telemetry.symbolMetadata.tickValuePerLot,
+        telemetry.symbolMetadata.volumeMin, telemetry.symbolMetadata.volumeStep,
+        telemetry.symbolMetadata.volumeMax, telemetry.symbolMetadata.bid, telemetry.symbolMetadata.ask,
+        telemetry.symbolMetadata.spreadTicks, now, device.id, device.account_id, body.sequence, now),
+      env.TRADING_DB.prepare(
+        "DELETE FROM trading_positions WHERE account_id = ? AND " + acceptedDevice
+      ).bind(device.account_id, device.id, device.account_id, body.sequence, now)
+    ];
+    for (const position of telemetry.positions) {
+      statements.push(env.TRADING_DB.prepare(
+        "INSERT INTO trading_positions (id, account_id, broker_position_id, symbol, side, volume, stop_loss, take_profit, opened_at, closed_at, current_price) " +
+        "SELECT ?, ?, ?, ?, ?, ?, ?, NULL, ?, NULL, ? WHERE " + acceptedDevice
+      ).bind(crypto.randomUUID(), device.account_id, position.positionId, position.symbol,
+        position.side, position.volume, position.stopLoss, position.openedAt, position.currentPrice,
+        device.id, device.account_id, body.sequence, now));
+    }
+    const results = await env.TRADING_DB.batch(statements);
+    if (!results || results.length !== statements.length || results.some(result => result?.success === false)) {
+      return json({ error: "HEARTBEAT_PROCESSING_FAILED" }, 503);
+    }
+    if (results[0]?.meta?.changes !== 1) return json({ error: "HEARTBEAT_REPLAY_OR_TOO_FREQUENT" }, 409);
+    if (results[1]?.meta?.changes !== 1 || results[2]?.meta?.changes !== 1 ||
+        results[3]?.success === false ||
+        results.slice(4).some(result => result?.meta?.changes !== 1)) {
+      return json({ error: "HEARTBEAT_PROCESSING_FAILED" }, 503);
+    }
+
+    // Daily drawdown tracking remains deliberately unverified. It is not a
+    // permission to trade and this endpoint does not enable any execution path.
+    const daily = await env.TRADING_DB.prepare(
+      "INSERT INTO trading_daily_risk_state (account_id, trading_day_utc, starting_equity, current_equity, max_daily_loss_percent, observed_at) " +
+      "SELECT ?, date('now'), ?, ?, 0, ? WHERE ? > 0 " +
+      "ON CONFLICT(account_id, trading_day_utc) DO UPDATE SET current_equity = excluded.current_equity, " +
+      "max_daily_loss_percent = MAX(trading_daily_risk_state.max_daily_loss_percent, " +
+      "MAX(0, (trading_daily_risk_state.starting_equity - excluded.current_equity) * 100.0 / trading_daily_risk_state.starting_equity)), " +
+      "observed_at = excluded.observed_at"
+    ).bind(device.account_id, body.equity, body.equity, now, body.equity).run();
+    if (daily?.success === false) return json({ error: "HEARTBEAT_PROCESSING_FAILED" }, 503);
+    await env.TRADING_DB.prepare(
+      "DELETE FROM trading_daily_risk_state WHERE account_id = ? AND trading_day_utc < date('now', '-90 days')"
+    ).bind(device.account_id).run();
+    return json({
+      accepted: true, telemetryVersion: 2, deviceId: device.id,
+      positionsCount: telemetry.positions.length, positionsComplete: true,
+      symbol: telemetry.symbolMetadata.symbol, observedAt: now,
+      tradingExecutionEnabled: false, recommendationOnly: true
+    });
+  } catch { return json({ error: "HEARTBEAT_PROCESSING_FAILED" }, 503); }
+}
 async function listAccountDevices(env, accountId, identity) {
   try {
     const result = await env.TRADING_DB.prepare(
@@ -455,6 +581,7 @@ export async function handleTradingRequest(request, env) {
 
   if (url.pathname === "/v1/device/pair" && request.method === "POST") return claimDevicePairing(request, env);
   if (url.pathname === "/v1/device/heartbeat" && request.method === "POST") return deviceHeartbeat(request, env);
+  if (url.pathname === "/v2/device/heartbeat" && request.method === "POST") return deviceHeartbeatV2(request, env);
   const snapshotMatch = /^\/v1\/accounts\/([A-Za-z0-9-]{1,64})\/snapshot$/.exec(url.pathname);
   if (snapshotMatch && request.method === "GET") {
     const identity = await requestIdentity(request, env);
