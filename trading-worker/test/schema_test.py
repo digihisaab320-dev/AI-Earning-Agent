@@ -2,14 +2,18 @@ import pathlib, sqlite3
 schema_dir=pathlib.Path(__file__).resolve().parents[1]
 schema=schema_dir/"schema.sql"
 migration=schema_dir/"migrations"/"0002_telemetry_v2.sql"
+risk_migration=schema_dir/"migrations"/"0003_owner_confirmed_risk_profile.sql"
 db=sqlite3.connect(":memory:")
 db.executescript(schema.read_text(encoding="utf-8"))
 db.executescript(migration.read_text(encoding="utf-8"))
+db.executescript(risk_migration.read_text(encoding="utf-8"))
 expected={"trading_accounts","trading_risk_profiles","trading_ea_devices","trading_account_snapshots","trading_daily_risk_state","trading_commands","trading_positions","trading_open_positions","trading_symbol_metadata","trading_trade_history","trading_audit_log","trading_rate_limits"}
 found={r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
 assert expected<=found, f"Missing tables: {expected-found}"
 columns={r[1] for r in db.execute("PRAGMA table_info(trading_accounts)")}
 assert "owner_user_id" in columns and "request_key" in columns
+risk_columns={r[1] for r in db.execute("PRAGMA table_info(trading_risk_profiles)")}
+assert {"profile_version","confirmed_version","confirmed_at","confirmed_by_owner_user_id"} <= risk_columns
 assert "broker_password" not in columns and "password" not in columns
 db.execute("INSERT INTO trading_accounts(id,owner_user_id,broker,account_type,request_key,created_at,updated_at) VALUES('a1','u1','exness','standard','request-u1-00000001','now','now')")
 db.execute("INSERT INTO trading_risk_profiles(account_id,updated_at) VALUES('a1','now')")
@@ -78,5 +82,6 @@ db.execute("""INSERT INTO trading_open_positions(id,account_id,broker_position_i
  VALUES('pos-a1','a1','90001','XAUUSDc','buy',0.02,2499.5,2498.5,'2026-12-24T10:00:00Z',2500,'now')""")
 assert db.execute("SELECT COUNT(*) FROM trading_open_positions WHERE account_id='a2'").fetchone()==(0,)
 assert db.execute("SELECT open_price,stop_loss,current_price FROM trading_open_positions WHERE account_id='a1'").fetchone()==(2499.5,2498.5,2500.0)
-# Reapplying the v2 table migration is safe.
+# Reapplying both migrations is safe.
 db.executescript(migration.read_text(encoding="utf-8"))
+db.executescript(risk_migration.read_text(encoding="utf-8"))
