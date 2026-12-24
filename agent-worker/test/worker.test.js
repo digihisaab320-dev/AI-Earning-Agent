@@ -1541,6 +1541,7 @@ test("staging Trading identity endpoint uses the configured identity secret and 
   });
   assert.equal(unauthenticated.status, 401);
   const baseEnv = {
+    APP_ENV: "staging",
     DB: { prepare(sql) {
       assert.ok(sql.includes("user_sessions"));
       return { bind() { return { first: async () => ({ id: "owner-42", email: "owner@example.com" }) }; } };
@@ -1571,7 +1572,8 @@ test("Trading identity endpoint fails closed when issuer secret is not configure
 });
 
 test("Trading identity routes are POST-only and ignore caller-supplied identity fields", async () => {
-  const makeEnv = () => ({
+  const makeEnv = (staging = false) => ({
+    APP_ENV: staging ? "staging" : "production",
     DB: { prepare(sql) {
       assert.ok(sql.includes("user_sessions"));
       return { bind() { return { first: async () => ({ id: "authenticated-owner", email: "owner@example.com" }) }; } };
@@ -1584,14 +1586,14 @@ test("Trading identity routes are POST-only and ignore caller-supplied identity 
   for (const path of ["/v2/trading/identity-token", "/v2/trading/staging/identity-token"]) {
     const getResponse = await worker.fetch(new Request("https://agent.example" + path, {
       method: "GET", headers: { authorization: "Bearer valid-session-token" }
-    }), makeEnv());
+    }), makeEnv(path.includes("/staging/")));
     assert.equal(getResponse.status, 405, path + " must reject GET");
 
     const postResponse = await worker.fetch(new Request("https://agent.example" + path, {
       method: "POST",
       headers: { authorization: "Bearer valid-session-token", "content-type": "application/json" },
       body: JSON.stringify({ userId: "attacker-selected-user", sub: "attacker-selected-user", accountId: "other-account" })
-    }), makeEnv());
+    }), makeEnv(path.includes("/staging/")));
     assert.equal(postResponse.status, 200, path + " should issue for authenticated session");
     const body = await postResponse.json();
     const claims = JSON.parse(Buffer.from(body.token.split(".")[1], "base64url").toString("utf8"));
