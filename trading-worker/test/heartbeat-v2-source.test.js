@@ -23,8 +23,8 @@ test("v2 authenticates the exact raw body and endpoint path before accepting tel
 test("v2 persistence is scoped to paired device account and accepted sequence", () => {
   assert.match(source, /WHERE d\.token_hash = \? AND d\.status = 'active'/);
   assert.match(source, /const acceptedDevice = "EXISTS \(SELECT 1 FROM trading_ea_devices/);
-  assert.match(source, /DELETE FROM trading_positions WHERE account_id = \? AND /);
-  assert.match(source, /INSERT INTO trading_positions/);
+  assert.match(source, /DELETE FROM trading_open_positions WHERE account_id = \? AND /);
+  assert.match(source, /INSERT INTO trading_open_positions/);
   assert.match(source, /env\.TRADING_DB\.batch\(statements\)/);
   assert.match(source, /positionsComplete: true/);
   assert.match(source, /tradingExecutionEnabled: false/);
@@ -33,6 +33,6 @@ test("v2 persistence is scoped to paired device account and accepted sequence", 
 test("schema and migration include per-account symbol metadata and current position price", () => {
   assert.match(schema, /CREATE TABLE IF NOT EXISTS trading_symbol_metadata/);
   assert.match(schema, /current_price REAL/);
-  assert.match(migration, /ALTER TABLE trading_positions ADD COLUMN current_price REAL/);
+  assert.match(migration, /CREATE TABLE IF NOT EXISTS trading_open_positions/);
   assert.match(migration, /CREATE TABLE IF NOT EXISTS trading_symbol_metadata/);
 });
