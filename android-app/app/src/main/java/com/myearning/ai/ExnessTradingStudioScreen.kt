@@ -350,6 +350,7 @@ fun ExnessTradingStudioScreen(back: () -> Unit, agentApi: AgentApiClient, agentC
                     Card {
                         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("Risk profile • Saved per account", fontWeight = FontWeight.Bold)
+                            Text("IMPORTANT: 0.5% per-trade and 2% daily-loss values shown on a new account are software placeholders only. They are NOT approved settings for you or your friends. Each account owner must choose and save their own values; do not treat this profile as authorized for trading.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                             OutlinedTextField(riskPercent, { riskPercent = it }, label = { Text("Risk per trade (%) • 0.01–100") }, singleLine = true)
                             OutlinedTextField(dailyLimit, { dailyLimit = it }, label = { Text("Daily loss limit (%) • 0.01–100") }, singleLine = true)
                             OutlinedTextField(maxPositions, { maxPositions = it }, label = { Text("Maximum open positions • 1–3") }, singleLine = true)
