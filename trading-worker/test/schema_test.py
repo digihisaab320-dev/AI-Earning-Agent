@@ -1,8 +1,11 @@
 import pathlib, sqlite3
-schema=pathlib.Path(__file__).resolve().parents[1]/"schema.sql"
+schema_dir=pathlib.Path(__file__).resolve().parents[1]
+schema=schema_dir/"schema.sql"
+migration=schema_dir/"migrations"/"0002_telemetry_v2.sql"
 db=sqlite3.connect(":memory:")
 db.executescript(schema.read_text(encoding="utf-8"))
-expected={"trading_accounts","trading_risk_profiles","trading_ea_devices","trading_account_snapshots","trading_daily_risk_state","trading_commands","trading_positions","trading_trade_history","trading_audit_log","trading_rate_limits"}
+db.executescript(migration.read_text(encoding="utf-8"))
+expected={"trading_accounts","trading_risk_profiles","trading_ea_devices","trading_account_snapshots","trading_daily_risk_state","trading_commands","trading_positions","trading_open_positions","trading_symbol_metadata","trading_trade_history","trading_audit_log","trading_rate_limits"}
 found={r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
 assert expected<=found, f"Missing tables: {expected-found}"
 columns={r[1] for r in db.execute("PRAGMA table_info(trading_accounts)")}
@@ -67,3 +70,13 @@ update_daily_equity('2026-12-22',510,'2026-12-22T02:00:00Z')
 assert db.execute("SELECT max_daily_loss_percent FROM trading_daily_risk_state WHERE account_id='a1' AND trading_day_utc='2026-12-22'").fetchone()[0]==4
 update_daily_equity('2026-12-23',490,'2026-12-23T00:00:00Z')
 assert db.execute("SELECT starting_equity,max_daily_loss_percent FROM trading_daily_risk_state WHERE account_id='a1' AND trading_day_utc='2026-12-23'").fetchone()==(490.0,0.0)
+
+# Telemetry v2 stores the complete per-account exposure snapshot separately.
+db.execute("""INSERT INTO trading_symbol_metadata(account_id,symbol,digits,tick_size,tick_value_per_lot,volume_min,volume_step,volume_max,bid,ask,spread_ticks,observed_at)
+ VALUES('a1','XAUUSDc',2,0.01,1,0.01,0.01,100,2500,2500.03,3,'now')""")
+db.execute("""INSERT INTO trading_open_positions(id,account_id,broker_position_id,symbol,side,volume,open_price,stop_loss,opened_at,current_price,observed_at)
+ VALUES('pos-a1','a1','90001','XAUUSDc','buy',0.02,2499.5,2498.5,'2026-12-24T10:00:00Z',2500,'now')""")
+assert db.execute("SELECT COUNT(*) FROM trading_open_positions WHERE account_id='a2'").fetchone()==(0,)
+assert db.execute("SELECT open_price,stop_loss,current_price FROM trading_open_positions WHERE account_id='a1'").fetchone()==(2499.5,2498.5,2500.0)
+# Reapplying the v2 table migration is safe.
+db.executescript(migration.read_text(encoding="utf-8"))
