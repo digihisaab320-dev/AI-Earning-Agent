@@ -441,6 +441,7 @@ async function deviceHeartbeatV2(request, env) {
     return json({
       accepted: true, telemetryVersion: 2, deviceId: device.id,
       positionsCount: telemetry.positions.length, positionsComplete: true,
+      riskEvaluable: telemetry.riskEvaluable,
       symbol: telemetry.symbolMetadata.symbol, observedAt: now,
       tradingExecutionEnabled: false, recommendationOnly: true
     });
