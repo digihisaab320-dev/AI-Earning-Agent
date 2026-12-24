@@ -269,14 +269,14 @@ bool BuildTelemetryV2Body(string &body)
       double stop_loss = PositionGetDouble(POSITION_SL);
       double current_price = PositionGetDouble(POSITION_PRICE_CURRENT);
       long opened_at = (long)PositionGetInteger(POSITION_TIME);
-      if(identifier == 0 || volume <= 0 || open_price <= 0 || stop_loss <= 0 ||
+      if(identifier == 0 || volume <= 0 || open_price <= 0 || stop_loss < 0 ||
          current_price <= 0 || opened_at <= 0)
       {
          Print("Safety stop: open position lacks required volume, price, stop-loss or timestamp.");
          return false;
       }
-      if((side == "buy" && stop_loss >= open_price) ||
-         (side == "sell" && stop_loss <= open_price))
+      if(stop_loss > 0 && ((side == "buy" && stop_loss >= open_price) ||
+         (side == "sell" && stop_loss <= open_price)))
       {
          Print("Safety stop: an open position has an invalid stop-loss direction.");
          return false;
