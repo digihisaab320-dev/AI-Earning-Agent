@@ -26,6 +26,7 @@ test("MT5 monitor accepts only the exact staging or production Worker host", () 
   assert.doesNotMatch(ea, /StringFind\(g_worker_base_url|workers\.dev\*|http:\/\//);
   assert.match(ea, /exact allowlisted isolated Trading Worker HTTPS host/);
 });
+
 test("MT5 monitor only reports an XAUUSD chart symbol", () => {
   assert.match(ea, /bool IsXauUsdSymbol\(const string symbol\)/);
   assert.match(ea, /StringToUpper\(normalized\)/);
@@ -33,15 +34,23 @@ test("MT5 monitor only reports an XAUUSD chart symbol", () => {
   assert.match(ea, /if\(!IsXauUsdSymbol\(Symbol\(\)\)\)/);
 });
 
-test("MT5 monitor implements the signed heartbeat protocol", () => {
+test("MT5 monitor sends complete signed v2 broker telemetry", () => {
   assert.match(ea, /\/v1\/device\/heartbeat/);
-  assert.match(ea, /\\/v2\\/device\\/heartbeat/);\n  assert.match(ea, /SYMBOL_TRADE_TICK_SIZE/);\n  assert.match(ea, /POSITION_IDENTIFIER/);\n  assert.match(ea, /SYMBOL_TRADE_TICK_VALUE_LOSS/);\n  assert.match(ea, /x-device-timestamp/);
+  assert.match(ea, /\/v2\/device\/heartbeat/);
+  assert.match(ea, /telemetryVersion/);
+  assert.match(ea, /positionsComplete/);
+  assert.match(ea, /SYMBOL_TRADE_TICK_SIZE/);
+  assert.match(ea, /SYMBOL_TRADE_TICK_VALUE_LOSS/);
+  assert.match(ea, /SYMBOL_VOLUME_MIN/);
+  assert.match(ea, /POSITION_IDENTIFIER/);
+  assert.match(ea, /POSITION_PRICE_OPEN/);
+  assert.match(ea, /POSITION_SL/);
+  assert.match(ea, /x-device-timestamp/);
   assert.match(ea, /x-device-signature/);
   assert.match(ea, /CRYPT_HASH_SHA256/);
   assert.match(ea, /b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7/);
   assert.match(ea, /EventSetTimer\(g_timer_seconds\)/);
   assert.match(ea, /if\(g_timer_seconds < 35\) g_timer_seconds = 35/);
-  assert.match(ea, /5-second margin for network and scheduling jitter/);
 });
 
 test("MT5 monitor never contains broker password or order-entry inputs", () => {
@@ -59,7 +68,7 @@ test("MT5 UTF-8 conversion uses MQL5 uchar arrays at conversion API boundaries",
   assert.match(ea, /uchar response_bytes\[\];[\s\S]*CharArrayToString\(response_bytes, 0, -1, CP_UTF8\)/);
 });
 
-test("MT5 signed-heartbeat vector uses exact JSON bytes and LF canonical separators", () => {
+test("MT5 legacy HMAC known-answer vector remains unchanged while runtime uses v2", () => {
   const vectorBody = '{"sequence":7,"accountMode":"demo","symbol":"XAUUSDc","currency":"USC","balance":500.00,"equity":501.25,"margin":12.50,"freeMargin":488.75}';
   const canonical = "POST\n/v1/device/heartbeat\n1797960000\n7\n" + requireHash(vectorBody);
   const key = Buffer.from("1f".repeat(32), "hex");
@@ -69,6 +78,7 @@ test("MT5 signed-heartbeat vector uses exact JSON bytes and LF canonical separat
   const expectedCanonicalLine = '   string canonical = "POST\\n" + HEARTBEAT_V1_PATH + "\\n1797960000\\n7\\n" + BytesToHex(body_hash);';
   assert.ok(ea.includes(expectedBodyLine));
   assert.ok(ea.includes(expectedCanonicalLine));
+  assert.match(ea, /string canonical = "POST\\n" \+ HEARTBEAT_PATH/);
 });
 
 function requireHash(value) {
