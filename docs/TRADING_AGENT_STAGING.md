@@ -18,16 +18,25 @@ issuer used by the isolated XAUUSD Trading Studio.
 
 ## Remaining provisioning and validation
 
-1. Create a new D1 database named `myearning-agent-staging` and a new R2 bucket
+1. Create a new, empty D1 database named `myearning-agent-staging` and a new R2 bucket
    named `myearning-scene-visuals-staging` in the same Cloudflare account.
 2. Replace the D1 placeholder in `wrangler.staging.toml` with the new database ID.
-3. Apply `schema.sql` and every ordered migration to that staging D1 only.
-4. Add the staging HMAC and encryption secrets to the staging Worker.
-5. Provision a synthetic test login in staging only; never copy real user rows,
+3. Initialize only that empty staging D1: apply `schema.sql` first, then apply every
+   file in `migrations/` in ascending filename order (currently `0002` through
+   `0018`). The base schema is not a substitute for these migrations.
+4. Treat migration application as a one-time ordered operation on the fresh database.
+   In particular, `0017_fair_account_batch_rotation.sql` contains non-idempotent
+   `ALTER TABLE ... ADD COLUMN` statements. If any schema or migration command
+   partially fails, stop and inspect the actual staging schema before retrying;
+   never blindly replay the entire sequence and never point it at production D1.
+5. Add the staging HMAC and encryption secrets to the staging Worker.
+6. Provision a synthetic test login in staging only; never copy real user rows,
    passphrase hashes, provider credentials, OAuth tokens, or production content.
-6. Deploy using `wrangler deploy --config wrangler.staging.toml` only after the
-   resource IDs, secret names, migration state, and target Worker name are verified.
-7. Test authenticated token issuance, audience rejection by production Trading
+7. Before deploy, verify the Worker name, D1 UUID/name, R2 bucket, APP_ENV, audience,
+   secret names, and migration state against the staging-only resource inventory.
+8. Deploy using `wrangler deploy --config wrangler.staging.toml` only after all
+   preflight checks pass.
+9. Test authenticated token issuance, audience rejection by production Trading
    verifier, audience acceptance by staging Trading verifier, and replay rejection.
 
 This configuration is preparation only. It does not deploy, create Cloudflare
@@ -40,5 +49,7 @@ The runtime also enforces environment-specific route availability using `APP_ENV
 
 - `POST /v2/trading/staging/identity-token` is available only when `APP_ENV=staging`.
 - `POST /v2/trading/identity-token` is unavailable when `APP_ENV=staging`.
-- The staging route returns 404 in production, even if the staging route code is present in the deployed bundle.
-- Route-level tests cover both cross-environment denials and successful staging-only issuance.
+- The staging route returns 404 in production, even if the staging route code is
+  present in the deployed bundle.
+- Route-level tests cover both cross-environment denials and successful staging-only
+  issuance.
