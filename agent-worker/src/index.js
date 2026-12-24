@@ -1992,7 +1992,12 @@ async function handleUserApi(request, env, url, user) {
   // It mints a short-lived assertion for the isolated Trading Worker; it does not
   // expose credentials or change any existing studio route or queue behavior.
   const tradingIdentityStaging = url.pathname === "/v2/trading/staging/identity-token";
-  if (url.pathname === "/v2/trading/identity-token" || tradingIdentityStaging) {
+  const tradingIdentityProduction = url.pathname === "/v2/trading/identity-token";
+  // Keep environment-specific issuer routes isolated even if this source is
+  // accidentally deployed to the wrong Worker target.
+  if (tradingIdentityStaging && env.APP_ENV !== "staging") return json({ error: "NOT_FOUND" }, 404);
+  if (tradingIdentityProduction && env.APP_ENV === "staging") return json({ error: "NOT_FOUND" }, 404);
+  if (tradingIdentityProduction || tradingIdentityStaging) {
     if (request.method !== "POST") return json({ error: "METHOD_NOT_ALLOWED" }, 405);
     const signingSecret = env.TRADING_IDENTITY_HMAC_SECRET;
     if (String(signingSecret || "").length < 32) {
