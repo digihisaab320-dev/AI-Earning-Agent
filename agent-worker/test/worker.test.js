@@ -1569,3 +1569,33 @@ test("Trading identity endpoint fails closed when issuer secret is not configure
   assert.equal(response.status, 503);
   assert.deepEqual(await response.json(), { error: "TRADING_IDENTITY_NOT_CONFIGURED" });
 });
+
+test("Trading identity routes are POST-only and ignore caller-supplied identity fields", async () => {
+  const makeEnv = () => ({
+    DB: { prepare(sql) {
+      assert.ok(sql.includes("user_sessions"));
+      return { bind() { return { first: async () => ({ id: "authenticated-owner", email: "owner@example.com" }) }; } };
+    } },
+    TRADING_IDENTITY_HMAC_SECRET: "shared-trading-hmac-secret-with-more-than-32-bytes",
+    TRADING_TOKEN_ISSUER: "myearning-ai",
+    TRADING_TOKEN_AUDIENCE: "xau-trading"
+  });
+
+  for (const path of ["/v2/trading/identity-token", "/v2/trading/staging/identity-token"]) {
+    const getResponse = await worker.fetch(new Request("https://agent.example" + path, {
+      method: "GET", headers: { authorization: "Bearer valid-session-token" }
+    }), makeEnv());
+    assert.equal(getResponse.status, 405, path + " must reject GET");
+
+    const postResponse = await worker.fetch(new Request("https://agent.example" + path, {
+      method: "POST",
+      headers: { authorization: "Bearer valid-session-token", "content-type": "application/json" },
+      body: JSON.stringify({ userId: "attacker-selected-user", sub: "attacker-selected-user", accountId: "other-account" })
+    }), makeEnv());
+    assert.equal(postResponse.status, 200, path + " should issue for authenticated session");
+    const body = await postResponse.json();
+    const claims = JSON.parse(Buffer.from(body.token.split(".")[1], "base64url").toString("utf8"));
+    assert.equal(claims.sub, "authenticated-owner", "token subject must come from authenticated session, not request body");
+    assert.equal(claims.aud, path.includes("/staging/") ? "xau-trading-staging" : "xau-trading");
+  }
+});
