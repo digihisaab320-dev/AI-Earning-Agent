@@ -12,6 +12,7 @@ on:
     paths:
       - "agent-worker/**"
       - ".github/workflows/agent-worker-test.yml"
+      - ".github/workflows/deploy-agent-staging.yml"
 
 permissions:
   contents: read
