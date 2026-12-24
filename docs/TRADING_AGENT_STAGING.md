@@ -33,3 +33,12 @@ issuer used by the isolated XAUUSD Trading Studio.
 This configuration is preparation only. It does not deploy, create Cloudflare
 resources, apply migrations, or change production. Production deployment remains
 manual and separately authorized. Trading execution remains disabled.
+
+## Issuer route environment guards
+
+The runtime also enforces environment-specific route availability using `APP_ENV`:
+
+- `POST /v2/trading/staging/identity-token` is available only when `APP_ENV=staging`.
+- `POST /v2/trading/identity-token` is unavailable when `APP_ENV=staging`.
+- The staging route returns 404 in production, even if the staging route code is present in the deployed bundle.
+- Route-level tests cover both cross-environment denials and successful staging-only issuance.
