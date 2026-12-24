@@ -153,3 +153,12 @@ test("v2 heartbeat stores missing stop-loss as unknown and marks the snapshot no
   const insert = db.calls.find(x => x.sql.includes("INSERT INTO trading_open_positions"));
   assert.equal(insert.args[7], null);
 });
+
+test("v2 heartbeat preserves a negative free-margin reading during a margin warning", async () => {
+  const device = await encryptedDevice();
+  const db = makeDb(device);
+  const body = { ...bodyWith(), freeMargin: -12.5 };
+  const response = await handleTradingRequest(await requestFor(body), { ...env, TRADING_DB: db });
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).accepted, true);
+});
