@@ -36,9 +36,9 @@ The repository contains two explicit Worker configurations:
 
 Android debug builds point only to the staging host and request an identity assertion from /v2/trading/staging/identity-token. Android release builds point only to production and use /v2/trading/identity-token. The MT5 EA defaults to staging and accepts only these two exact HTTPS hosts; no wildcard or user-defined URL is accepted.
 
-The Agent Worker requires a separate TRADING_STAGING_IDENTITY_HMAC_SECRET secret for the staging route. Set it to the same random 32-byte value as TRADING_IDENTITY_HMAC_SECRET on the staging Trading Worker. Production continues to use TRADING_IDENTITY_HMAC_SECRET on both production Workers. Staging and production therefore use different signing secrets and audiences; a staging assertion cannot be exchanged by production. The staging Worker also requires its own independent TRADING_DEVICE_ENCRYPTION_KEY.
+The Agent Worker code uses `TRADING_IDENTITY_HMAC_SECRET` for both identity-token routes. The same value must be configured on the Agent Worker and the isolated staging Trading Worker; the staging route sets audience `xau-trading-staging`, which the staging Trading Worker validates. Do not create a second, different staging signing key under another Worker variable name. The staging Worker also requires its own independent `TRADING_DEVICE_ENCRYPTION_KEY`. Production rollout and its matching verifier configuration remain a separate approval gate.
 
-**Staging authorization status (2026-12-23):** the owner has explicitly approved creating the separate non-production staging Worker and D1 only. This approval does not authorize production resource creation, deployment, PR merge, release APK delivery, paid-plan upgrade, or live trading. Provisioning must still be performed by an authorized Cloudflare account operator; never claim it is complete until the resource IDs, bindings, secrets, schema, and health endpoint have been verified.
+**Staging resource status (2026-12-24):** the owner approved the separate non-production staging Worker and D1, and the isolated `myearning-trading-staging` Worker/D1 have since been provisioned through Cloudflare Workers Builds. The staging D1 is `myearning-trading-staging` (UUID `c236fa4f-912e-4f0c-b150-92c7f9b84315`) and the schema was applied there. The latest known build for feature-branch commit `b2eb7c308305af62b95f3844836084a48e8fe338` completed successfully. Recheck `/health` and the actual runtime identity exchange before treating staging as end-to-end validated. This staging approval does not authorize production deployment, PR merge, release APK delivery, paid-plan upgrade, or live trading.
 
 ## Cloudflare Free-plan capacity and guardrails
 
@@ -70,7 +70,7 @@ A GitHub Actions workflow has been prepared at `.github/workflows/deploy-trading
    - `CLOUDFLARE_API_TOKEN`: the restricted Cloudflare API token.
    - `CLOUDFLARE_ACCOUNT_ID`: the Cloudflare account ID.
    - `TRADING_STAGING_D1_DATABASE_ID`: UUID of the newly created `myearning-trading-staging` D1 database.
-   - `TRADING_STAGING_IDENTITY_HMAC_SECRET`: a freshly generated random secret with at least 32 characters. Keep it separate from the production identity secret. This is staged for the future Agent Worker route; the route itself is not yet deployed.
+   - `TRADING_STAGING_IDENTITY_HMAC_SECRET`: for this optional manual workflow only, store the same value as `TRADING_IDENTITY_HMAC_SECRET` already configured on the Agent Worker and staging Trading Worker. This GitHub secret name is a workflow input label; it is not a second signing key.
    - `TRADING_STAGING_DEVICE_ENCRYPTION_KEY`: a different random 32-byte key encoded as exactly 64 hexadecimal characters.
 4. Review the latest workflow file and PR diff. Then use GitHub Actions → Deploy isolated Trading STAGING Worker → Run workflow, type exactly `STAGING`, and run it only after confirming the D1 name/UUID and all secrets.
 5. The workflow independently queries Cloudflare's D1 API and refuses to proceed unless the supplied UUID is named exactly `myearning-trading-staging`. It then applies only `trading-worker/schema.sql`, deploys only Worker `myearning-trading-staging`, configures its two staging-only secrets, and verifies `/health` reports `tradingExecutionEnabled:false`.
@@ -98,7 +98,7 @@ The GitHub Actions manual-dispatch workflow above is prepared for later use, but
 
 5. Add build variable `TRADING_STAGING_D1_DATABASE_ID` with the new D1 UUID, `CLOUDFLARE_ACCOUNT_ID` with the account ID, and build secret `CLOUDFLARE_API_TOKEN` with a restricted token that has D1 Read/Edit and Workers Scripts Edit. The checked-in `scripts/prepare-staging.mjs` calls Cloudflare's D1 API and refuses to continue unless the UUID is actually named `myearning-trading-staging`; it then replaces exactly one placeholder. The same token is used by Wrangler in the build. Do not use a broad Global API Key. Limit build triggers to `trading-worker/**` if the dashboard offers path filters. Keep preview builds disabled for this isolated staging project unless separately reviewed.
 6. Before saving the first deployment, verify the Worker name, branch, root directory, D1 UUID, and exact commands. Saving may immediately build/deploy to the staging Worker. This is within the owner's staging-only approval; it does not authorize any production Worker change.
-7. After first deployment, open Worker → Settings → Variables and Secrets and add the two **runtime secrets** `TRADING_IDENTITY_HMAC_SECRET` and `TRADING_DEVICE_ENCRYPTION_KEY` with the generated staging values. Never place these in build variables, repository files, or chat. The identity secret is reserved for the future staging route on the Agent Worker; that route is not active yet.
+7. The staging Worker runtime secrets are `TRADING_IDENTITY_HMAC_SECRET` (the same value configured on the Agent Worker) and `TRADING_DEVICE_ENCRYPTION_KEY` (staging-only). Never place these in build variables, repository files, or chat. The staging identity route is present in the feature-branch Agent Worker code but is not deployed to the running Agent Worker.
 8. Verify `https://myearning-trading-staging.digitalhisaab-app.workers.dev/health` returns `ok:true`, service `myearning-trading-worker`, and `tradingExecutionEnabled:false`. Verify the D1 binding in the Worker configuration is `TRADING_DB` and references only the newly created staging database.
 
 Cloudflare documents the Git connection, branch selection, root directory, build/deploy commands, and preview separation in its Workers Builds guides: https://developers.cloudflare.com/workers/ci-cd/builds/ and https://developers.cloudflare.com/workers/ci-cd/builds/configuration/ . The dashboard labels may change; stop if any selected Worker or database name differs from the staging names above.
@@ -111,7 +111,7 @@ The API labels this state `first_heartbeat_unverified`, reports the observed dra
 
 ## Staging identity handoff dependency — do not bypass
 
-The authenticated staging identity-token route is implemented in the Agent Worker source on this feature branch, but this branch has not been deployed to the existing production Agent Worker. Therefore, creating the Trading staging Worker and D1 alone is not sufficient for the Android debug app to complete its real authenticated identity exchange.
+The authenticated staging identity-token route is implemented in the Agent Worker source on this feature branch, but this branch has not been deployed to the running Agent Worker. Therefore, the isolated Trading staging Worker/D1 can be deployed and health-checked independently, but the Android debug app cannot complete its real authenticated identity exchange until that additive Agent Worker route is separately reviewed and explicitly approved for deployment.
 
 A secret-only update to the existing Agent Worker is not sufficient: the running Worker must also contain the staging route code. Do not run the existing production Agent Worker deployment workflow, merge this PR, or deploy the feature branch to the production Agent Worker merely to make staging pairing work. That would be a separate production Worker code deployment and requires separate explicit owner approval after reviewing the exact diff and rollback plan.
 
@@ -126,7 +126,7 @@ After approval and creation of the separate D1 database for the selected environ
 1. All Trading Worker tests and isolated schema tests pass on the exact release commit.
 2. Android Kotlin compile and existing studio regression tests pass on the exact release commit.
 3. Actual MetaEditor compile succeeds; the EA HMAC self-test passes inside MT5.
-4. A normal Exness **Standard DEMO** terminal pairing and signed heartbeat work against the non-production staging Worker/D1 using the staging-only identity secret and audience. This is the accepted account type for protocol and monitoring validation.
+4. A normal Exness **Standard DEMO** terminal pairing and signed heartbeat work against the non-production staging Worker/D1 using the shared `TRADING_IDENTITY_HMAC_SECRET` and staging audience `xau-trading-staging`. This is the accepted account type for protocol and monitoring validation.
 5. Owner-isolation, device revocation, expired pairing, replay, stale heartbeat, and key-misconfiguration cases are verified.
 6. No order execution functions or endpoints are introduced; `tradingExecutionEnabled` remains `false`.
 7. Existing four-studio regression suite passes.
