@@ -349,14 +349,14 @@ bool SendHeartbeat()
    string timestamp = IntegerToString((long)now);
    uchar body_bytes[], body_hash[];
    if(!Utf8Bytes(body, body_bytes) || !Sha256(body_bytes, body_hash)) return false;
-   string canonical = "POST\\n" + HEARTBEAT_PATH + "\\n" + timestamp + "\\n" +
-                      IntegerToString(g_sequence) + "\\n" + BytesToHex(body_hash);
+   string canonical = "POST\n" + HEARTBEAT_PATH + "\n" + timestamp + "\n" +
+                      IntegerToString(g_sequence) + "\n" + BytesToHex(body_hash);
    string signature = "";
    if(!HmacSha256(g_signing_secret, canonical, signature)) return false;
 
-   string headers = "Authorization: Bearer " + g_device_token + "\\r\\n" +
-                    "x-device-timestamp: " + timestamp + "\\r\\n" +
-                    "x-device-signature: " + signature + "\\r\\n";
+   string headers = "Authorization: Bearer " + g_device_token + "\r\n" +
+                    "x-device-timestamp: " + timestamp + "\r\n" +
+                    "x-device-signature: " + signature + "\r\n";
    string response = "";
    int status = 0;
    if(!PostJson(HEARTBEAT_PATH, body, headers, response, status)) return false;
