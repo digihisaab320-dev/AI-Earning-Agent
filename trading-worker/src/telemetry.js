@@ -48,11 +48,14 @@ export function validateTelemetryV2(body = {}) {
     seen.add(p.positionId);
     if (!xauUsdSymbol(p.symbol) || p.symbol !== body.symbol) return NO_TRADE("POSITION_SYMBOL_MISMATCH");
     if (p.side !== "buy" && p.side !== "sell") return NO_TRADE("POSITION_SIDE_INVALID");
-    for (const field of ["volume", "openPrice", "stopLoss", "currentPrice"]) {
+    for (const field of ["volume", "openPrice", "currentPrice"]) {
       if (!positive(p[field])) return NO_TRADE("POSITION_" + field.replace(/[A-Z]/g, x => "_" + x).toUpperCase() + "_INVALID");
     }
-    if ((p.side === "buy" && p.stopLoss >= p.openPrice) ||
-        (p.side === "sell" && p.stopLoss <= p.openPrice)) return NO_TRADE("POSITION_STOP_LOSS_INVALID");
+    const hasStopLoss = typeof p.stopLoss === "number" && Number.isFinite(p.stopLoss) && p.stopLoss > 0;
+    if (p.stopLoss !== null && p.stopLoss !== undefined &&
+        (typeof p.stopLoss !== "number" || !Number.isFinite(p.stopLoss) || p.stopLoss < 0)) return NO_TRADE("POSITION_STOP_LOSS_INVALID");
+    if (hasStopLoss && ((p.side === "buy" && p.stopLoss >= p.openPrice) ||
+        (p.side === "sell" && p.stopLoss <= p.openPrice))) return NO_TRADE("POSITION_STOP_LOSS_INVALID");
     const volumeSteps = (p.volume - meta.volumeMin) / meta.volumeStep;
     if (p.volume < meta.volumeMin || p.volume > meta.volumeMax ||
         Math.abs(volumeSteps - Math.round(volumeSteps)) > 1e-6) return NO_TRADE("POSITION_VOLUME_OFF_BROKER_STEP");
@@ -62,7 +65,7 @@ export function validateTelemetryV2(body = {}) {
     if (!isoOpenedAt && !terminalOpenedAt) return NO_TRADE("POSITION_OPEN_TIME_INVALID");
     positions.push(Object.freeze({
       positionId: p.positionId, symbol: p.symbol, side: p.side,
-      volume: p.volume, openPrice: p.openPrice, stopLoss: p.stopLoss,
+      volume: p.volume, openPrice: p.openPrice, stopLoss: hasStopLoss ? p.stopLoss : null,
       currentPrice: p.currentPrice, openedAt: p.openedAt
     }));
   }
@@ -71,6 +74,7 @@ export function validateTelemetryV2(body = {}) {
     ok: true,
     decision: "TELEMETRY_VALIDATED",
     recommendationOnly: true,
+    riskEvaluable: positions.every(position => position.stopLoss !== null),
     symbolMetadata: Object.freeze({
       symbol: meta.symbol, digits: meta.digits, tickSize: meta.tickSize,
       tickValuePerLot: meta.tickValuePerLot, volumeMin: meta.volumeMin,
