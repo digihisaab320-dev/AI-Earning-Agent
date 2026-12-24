@@ -54,8 +54,8 @@ export function validateTelemetryV2(body = {}) {
     if ((p.side === "buy" && p.stopLoss >= p.openPrice) ||
         (p.side === "sell" && p.stopLoss <= p.openPrice)) return NO_TRADE("POSITION_STOP_LOSS_INVALID");
     if (p.side === "buy" && p.currentPrice <= 0) return NO_TRADE("POSITION_PRICE_INVALID");
-    const isoOpenedAt = typeof p.openedAt === "string" && /^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,3})?Z$/.test(p.openedAt) && Number.isFinite(Date.parse(p.openedAt));
-    const terminalOpenedAt = typeof p.openedAt === "string" && /^\\d{10}$/.test(p.openedAt);
+    const isoOpenedAt = typeof p.openedAt === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/.test(p.openedAt) && Number.isFinite(Date.parse(p.openedAt));
+    const terminalOpenedAt = typeof p.openedAt === "string" && /^\d{10}$/.test(p.openedAt);
     if (!isoOpenedAt && !terminalOpenedAt) return NO_TRADE("POSITION_OPEN_TIME_INVALID");
     positions.push(Object.freeze({
       positionId: p.positionId, symbol: p.symbol, side: p.side,
