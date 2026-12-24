@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { handleTradingRequest, readBoundedRequestText, verifyIdentityToken } from "../src/index.js";
+import { createTradingIdentityToken } from "../../agent-worker/src/tradingIdentity.js";
 const secret = "phase-one-test-secret-with-at-least-32-bytes";
 const env = { TRADING_IDENTITY_HMAC_SECRET: secret, TRADING_TOKEN_ISSUER: "myearning-ai", TRADING_TOKEN_AUDIENCE: "xau-trading", TRADING_DEVICE_ENCRYPTION_KEY: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" };
 const sessionToken = "a".repeat(64);
@@ -785,6 +786,22 @@ test("account creation enforces a UTF-8 byte limit before database writes",async
  assert.equal(response.status,400);
  assert.equal((await response.json()).error,"INVALID_JSON");
  assert.equal(db.calls.some(call=>call.kind==="batch" || call.kind==="run" || call.kind==="all"),false);
+});
+
+test("actual Agent Worker issuer tokens verify in the Trading Worker for staging and production audiences",async()=>{
+ const now=1_800_000_000;
+ const issuerEnv={TRADING_IDENTITY_HMAC_SECRET:secret,TRADING_TOKEN_ISSUER:"myearning-ai"};
+ const stagingIssued=await createTradingIdentityToken({id:"owner-staging-01"},issuerEnv,now,{environment:"staging"});
+ const stagingVerifier={...env,TRADING_TOKEN_AUDIENCE:"xau-trading-staging"};
+ const stagingIdentity=await verifyIdentityToken(stagingIssued.token,stagingVerifier,now);
+ assert.equal(stagingIdentity.userId,"owner-staging-01");
+ assert.equal(stagingIdentity.expiresAt,now+60);
+ assert.equal(await verifyIdentityToken(stagingIssued.token,env,now),null,"staging assertion must not verify for production audience");
+
+ const productionIssued=await createTradingIdentityToken({id:"owner-production-01"},issuerEnv,now);
+ const productionIdentity=await verifyIdentityToken(productionIssued.token,env,now);
+ assert.equal(productionIdentity.userId,"owner-production-01");
+ assert.equal(await verifyIdentityToken(productionIssued.token,stagingVerifier,now),null,"production assertion must not verify for staging audience");
 });
 
 test("synthetic staging handoff exchanges one identity assertion for an owner-scoped session end to end",async()=>{
