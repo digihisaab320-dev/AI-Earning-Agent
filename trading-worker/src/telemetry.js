@@ -34,7 +34,7 @@ export function validateTelemetryV2(body = {}) {
   if (!Number.isSafeInteger(meta.digits) || meta.digits < 0 || meta.digits > 8) {
     return NO_TRADE("INVALID_SYMBOL_DIGITS");
   }
-  if (meta.volumeMin > meta.volumeMax || meta.ask < meta.bid) return NO_TRADE("INVALID_SYMBOL_RANGE");
+  if (meta.volumeMin > meta.volumeMax || meta.volumeStep > meta.volumeMax || meta.ask < meta.bid) return NO_TRADE("INVALID_SYMBOL_RANGE");
   const spreadTicks = Math.ceil((meta.ask - meta.bid) / meta.tickSize);
   if (!Number.isSafeInteger(spreadTicks) || spreadTicks < 0) return NO_TRADE("INVALID_SPREAD_METADATA");
 
@@ -53,6 +53,9 @@ export function validateTelemetryV2(body = {}) {
     }
     if ((p.side === "buy" && p.stopLoss >= p.openPrice) ||
         (p.side === "sell" && p.stopLoss <= p.openPrice)) return NO_TRADE("POSITION_STOP_LOSS_INVALID");
+    const volumeSteps = (p.volume - meta.volumeMin) / meta.volumeStep;
+    if (p.volume < meta.volumeMin || p.volume > meta.volumeMax ||
+        Math.abs(volumeSteps - Math.round(volumeSteps)) > 1e-6) return NO_TRADE("POSITION_VOLUME_OFF_BROKER_STEP");
     if (p.side === "buy" && p.currentPrice <= 0) return NO_TRADE("POSITION_PRICE_INVALID");
     const isoOpenedAt = typeof p.openedAt === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/.test(p.openedAt) && Number.isFinite(Date.parse(p.openedAt));
     const terminalOpenedAt = typeof p.openedAt === "string" && /^\d{10}$/.test(p.openedAt);
