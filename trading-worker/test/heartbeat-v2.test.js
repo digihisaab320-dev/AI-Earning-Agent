@@ -114,8 +114,9 @@ test("v2 heartbeat stores each validated position under the paired account only"
   assert.ok(insert);
   assert.equal(insert.args[1], "account-1");
   assert.equal(insert.args[2], "90001");
-  assert.equal(insert.args[7], position.openedAt);
-  assert.equal(insert.args[8], position.currentPrice);
+  assert.equal(insert.args[6], position.openPrice);
+  assert.equal(insert.args[8], position.openedAt);
+  assert.equal(insert.args[9], position.currentPrice);
 });
 
 test("v2 heartbeat rejects replayed sequence without applying snapshot writes", async () => {
