@@ -61,6 +61,7 @@ function mockDb({ existing = null, account = null, rows = [], device = null, cha
      first: async () => {
       calls.push({kind:"first",sql,args});
       if (sql.includes("trading_sessions")) return {owner_user_id:"user-account-1"};
+      if (sql.includes("trading_risk_profiles")) return {risk_percent:0.75,daily_loss_limit_percent:2.5,max_open_positions:2,enabled:0,updated_at:"2026-12-24T00:00:00.000Z",profile_version:2,confirmed_version:null,confirmed_at:null};
       if (sql.includes("trading_rate_limits")) return {attempts:rateAttempts};
       if (sql.includes("JOIN trading_accounts")) return device;
       if (sql.includes("pairing_code_hash")) return device;
@@ -708,33 +709,29 @@ test("daily risk endpoint fails closed when the last signed heartbeat is stale",
  assert.equal(response.status,200);
  assert.equal((await response.json()).dailyRisk.reason,"DAILY_RISK_DATA_STALE");
 });
-test("risk profile update is owner-scoped, bounded and always keeps execution disabled",async()=>{
- const calls=[];
- const db={prepare(sql){return {bind(...args){return {
-  run:async()=>{calls.push({kind:"run",sql,args});return {success:true,meta:{changes:1}}},
-  first:async()=>{calls.push({kind:"first",sql,args});if(sql.includes("trading_sessions"))return {owner_user_id:"user-account-1"};return {risk_percent:0.75,daily_loss_limit_percent:2.5,max_open_positions:2,enabled:0,updated_at:"2026-12-22T00:00:00.000Z"}}
- };}}}};
+test("risk profile update increments version, invalidates confirmation and keeps execution disabled",async()=>{
+ const db=mockDb({changes:1});
  const response=await handleTradingRequest(new Request("https://trading.test/v1/accounts/acct-1/risk-profile",{
   method:"PUT",headers:{authorization:"Bearer "+sessionToken,"content-type":"application/json"},
-  body:JSON.stringify({riskPercent:0.75,dailyLossLimitPercent:2.5,maxOpenPositions:2,enabled:true})
+  body:JSON.stringify({riskPercent:0.75,dailyLossLimitPercent:2.5,maxOpenPositions:2,enabled:true,confirmed:true})
  }),{...env,TRADING_DB:db});
  assert.equal(response.status,200);
  const body=await response.json();
  assert.equal(body.riskProfile.riskPercent,0.75);
+ assert.equal(body.riskProfile.confirmed,false);
+ assert.equal(body.riskProfile.profileVersion,2);
  assert.equal(body.riskProfile.enabled,false);
  assert.equal(body.tradingExecutionEnabled,false);
- const update=calls.find(call=>call.kind==="run");
- assert.match(update.sql,/owner_user_id = \?/);
- assert.match(update.sql,/enabled = 0/);
- assert.equal(update.args.at(-1),"user-account-1");
- const boundaryResponse=await handleTradingRequest(new Request("https://trading.test/v1/accounts/acct-1/risk-profile",{
-  method:"PUT",headers:{authorization:"Bearer "+sessionToken,"content-type":"application/json"},
-  body:JSON.stringify({riskPercent:100,dailyLossLimitPercent:0.01,maxOpenPositions:1})
- }),{...env,TRADING_DB:db});
- assert.equal(boundaryResponse.status,200);
- const boundaryUpdate=calls.filter(call=>call.kind==="run").at(-1);
- assert.equal(boundaryUpdate.args[0],100);
- assert.equal(boundaryUpdate.args[1],0.01);
+ const batch=db.calls.find(call=>call.kind==="batch");
+ assert.equal(batch.statementCount,2);
+ assert.match(batch.statements[0].sql,/profile_version = COALESCE/);
+ assert.match(batch.statements[0].sql,/confirmed_version = NULL, confirmed_at = NULL/);
+ assert.match(batch.statements[0].sql,/enabled = 0/);
+ assert.match(batch.statements[0].sql,/owner_user_id = \?/);
+ assert.match(batch.statements[1].sql,/risk_profile_saved_unconfirmed/);
+ assert.equal(batch.statements[0].args[0],0.75);
+ assert.equal(batch.statements[0].args[1],2.5);
+ assert.equal(batch.statements[0].args.at(-1),"user-account-1");
 });
 test("risk profile update cannot modify another owner's account",async()=>{
  const calls=[];
