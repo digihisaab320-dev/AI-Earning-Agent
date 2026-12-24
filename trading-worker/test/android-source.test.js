@@ -1,0 +1,67 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+
+const screen = readFileSync(new URL("../../android-app/app/src/main/java/com/myearning/ai/ExnessTradingStudioScreen.kt", import.meta.url), "utf8");
+
+test("Android pins staging for debug and production for release builds", () => {
+  const gradle = readFileSync(new URL("../../android-app/app/build.gradle.kts", import.meta.url), "utf8");
+  assert.match(gradle, /buildConfigField\("String", "TRADING_WORKER_URL", "\\"https:\/\/myearning-trading-staging\.digitalhisaab-app\.workers\.dev\\""/);
+  assert.match(gradle, /getByName\("release"\)[\s\S]*?buildConfigField\("String", "TRADING_WORKER_URL", "\\"https:\/\/myearning-trading-backend\.digitalhisaab-app\.workers\.dev\\""/);
+  assert.match(screen, /fun workerUrl\(\): String = BuildConfig\.TRADING_WORKER_URL/);
+  const connection = readFileSync(new URL("../../android-app/app/src/main/java/com/myearning/ai/AgentConnection.kt", import.meta.url), "utf8");
+  assert.match(connection, /if \(BuildConfig\.TRADING_STAGING\) "\/v2\/trading\/staging\/identity-token" else "\/v2\/trading\/identity-token"/);
+  assert.match(screen, /instanceFollowRedirects = false/);
+  assert.doesNotMatch(screen, /fun setWorkerUrl|OutlinedTextField\(workerUrl/);
+});
+
+test("Trading UI state and async responses are isolated across MyEarning account switches", () => {
+  assert.match(screen, /val executor = remember\(currentOwnerId\) \{ Executors\.newSingleThreadExecutor\(\) \}/);
+  assert.match(screen, /DisposableEffect\(executor\) \{ onDispose \{ executor\.shutdownNow\(\) \} \}/);
+  assert.equal((screen.match(/remember\(currentOwnerId\) \{ mutableStateOf/g) || []).length, 13);
+  assert.match(screen, /fun postForCurrentOwner\(action: \(\) -> Unit\)/);
+  assert.match(screen, /if \(AgentConnectionStore\(context\)\.userId\(\) == currentOwnerId\) action\(\)/);
+  assert.equal((screen.match(/main\.post \{/g) || []).length, 1);
+  assert.doesNotMatch(screen, /main\.post \{(?![\s\S]{0,160}AgentConnectionStore)/);
+});
+
+test("daily-risk UI discloses first-heartbeat baseline uncertainty and observed drawdown", () => {
+  assert.match(screen, /Baseline status: .*baselineStatus/);
+  assert.match(screen, /Observed drawdown check: .*observedDrawdownDecision/);
+  assert.match(screen, /daily\.optString\("reason"\)/);
+});
+
+test("Android Trading API refuses redirect-following for bearer credentials", () => {
+  assert.equal((screen.match(/instanceFollowRedirects = false/g) || []).length, 2);
+});
+
+test("switching or creating an Exness account clears prior account snapshots and devices", () => {
+  assert.equal((screen.match(/accountSnapshot = null; dailyRiskSnapshot = null; devices = emptyList\(\); pairingCode = ""/g) || []).length, 2);
+  assert.match(screen, /Waiting for its own MT5 heartbeat/);
+});
+
+const connection = readFileSync(new URL("../../android-app/app/src/main/java/com/myearning/ai/AgentConnection.kt", import.meta.url), "utf8");
+
+test("Android revokes owner-bound Trading sessions before clearing on logout and account switch", () => {
+  assert.match(connection, /if \(!previousAccountId\.isNullOrBlank\(\) && previousAccountId != accountId\) \{[\s\S]*?clearTradingSession\(\)/);
+  assert.match(connection, /fun clear\(\): Boolean \{\s*val tradingRevoked = clearTradingSession\(\)/);
+  assert.match(connection, /private fun clearTradingSession\(\): Boolean \{[\s\S]*?revokeTradingSessionForOwner\(context, ownerId\)/);
+  assert.match(connection, /fun logout\(\): Boolean[\s\S]*?tradingRevoked = store\.clear\(\)/);
+  assert.match(screen, /fun revokeSession\(\): Boolean = request\("\/v1\/session\/revoke", "POST"\)\.optBoolean\("ok"\)/);
+  assert.match(screen, /internal fun revokeTradingSessionForOwner\(context: Context, ownerUserId: String\)/);
+  const signOut = readFileSync(new URL("../../android-app/app/src/main/java/com/myearning/ai/AgentConnectionScreen.kt", import.meta.url), "utf8");
+  const passphraseGate = readFileSync(new URL("../../android-app/app/src/main/java/com/myearning/ai/PassphraseGateScreen.kt", import.meta.url), "utf8");
+  assert.match(signOut, /val tradingRevoked = api\.logout\(\)[\s\S]*?Trading server revocation could not be confirmed/);
+  assert.match(passphraseGate, /Previous Trading session revoke could not be confirmed/);
+  assert.match(connection, /getSharedPreferences\("exness_trading_session_v1", Context\.MODE_PRIVATE\)[\s\S]*?edit\(\)\.clear\(\)\.apply\(\)/);
+  assert.match(connection, /deleteEntry\("myearning_exness_trading_session_v1"\)/);
+});
+
+const backupRules = readFileSync(new URL("../../android-app/app/src/main/res/xml/backup_rules.xml", import.meta.url), "utf8");
+const extractionRules = readFileSync(new URL("../../android-app/app/src/main/res/xml/data_extraction_rules.xml", import.meta.url), "utf8");
+
+test("encrypted Trading session preferences are excluded from Android backup and device transfer", () => {
+  assert.match(backupRules, /exclude domain="sharedpref" path="exness_trading_session_v1"/);
+  assert.match(extractionRules, /<cloud-backup>[\s\S]*?exclude domain="sharedpref" path="exness_trading_session_v1"/);
+  assert.match(extractionRules, /<device-transfer>[\s\S]*?exclude domain="sharedpref" path="exness_trading_session_v1"/);
+});

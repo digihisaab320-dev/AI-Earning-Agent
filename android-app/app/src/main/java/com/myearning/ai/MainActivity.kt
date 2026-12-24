@@ -180,7 +180,7 @@ private fun MyEarningApp(
         page = when (page) {
             "Research" -> "More"
             "Publishing Performance", "Studios", "More", "Approvals" -> "Home"
-            "Book Studio", "Product Studio", "Shorts Studio", "Long Video Studio", "Trading" -> "Studios"
+            "Book Studio", "Product Studio", "Shorts Studio", "Long Video Studio", "Trading", "Exness Trading Studio" -> "Studios"
             "Published History", "Settings", "Agent Connection" -> "More"
             "Finance" -> "Agent Connection"
             else -> "Home"
@@ -250,7 +250,7 @@ private fun MyEarningApp(
                 NavigationBar(containerColor = Color.White) {
                     nav.forEachIndexed { i, label ->
                         NavigationBarItem(
-                            selected = page == label || (label == "Studio" && page in listOf("Studios", "Book Studio", "Product Studio", "Shorts Studio", "Long Video Studio")),
+                            selected = page == label || (label == "Studio" && page in listOf("Studios", "Book Studio", "Product Studio", "Shorts Studio", "Long Video Studio", "Trading", "Exness Trading Studio")),
                             onClick = { page = if (label == "Studio") "Studios" else label },
                             icon = { Icon(navIcons[i], null) },
                             label = { Text(label, fontWeight = if (page == label) FontWeight.SemiBold else FontWeight.Normal) },
@@ -286,7 +286,8 @@ private fun MyEarningApp(
                     "Published History" -> PublishedHistoryScreen({ page = "More" }) { page = it }
                     "Agent Connection" -> AgentConnectionScreen({ page = "More" }, { unlocked = false }, publishingOAuthReturnCount)
                     "Finance" -> SalesFinanceScreen { page = "Agent Connection" }
-                    "Trading" -> TradingAssistantScreen({ page = "Studios" }, { page = "Agent Connection" })
+                    "Trading" -> TradingAssistantScreen({ page = "Studios" }, { page = "Agent Connection" }, { page = "Exness Trading Studio" })
+                    "Exness Trading Studio" -> ExnessTradingStudioScreen({ page = "Trading" }, agentApi, connectionStore.isConfigured())
                     "Settings" -> SettingsScreen(paused, {
                         paused = it
                         accountPrefs(context).edit().putBoolean("paused", it).apply()

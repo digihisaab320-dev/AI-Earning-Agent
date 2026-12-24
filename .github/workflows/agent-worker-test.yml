@@ -6,11 +6,13 @@ on:
     paths:
       - "agent-worker/**"
       - ".github/workflows/agent-worker-test.yml"
+      - ".github/workflows/deploy-agent-staging.yml"
   pull_request:
     branches: [main]
     paths:
       - "agent-worker/**"
       - ".github/workflows/agent-worker-test.yml"
+      - ".github/workflows/deploy-agent-staging.yml"
 
 permissions:
   contents: read
@@ -23,6 +25,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
+      - name: Validate isolated staging deployment workflow YAML
+        run: ruby -e 'require "yaml"; YAML.load_file(".github/workflows/deploy-agent-staging.yml")'
       - name: Syntax check
         run: npm --prefix agent-worker run check
       - name: Validate D1 schema, migration and isolation constraints

@@ -68,13 +68,15 @@ class AgentConnectionStore(private val context: Context) {
         prefs.edit().putString("endpoint", endpoint).apply()
     }
 
-    fun save(endpointInput: String, tokenInput: String, userId: String) {
+    fun save(endpointInput: String, tokenInput: String, userId: String): Boolean {
         val endpoint = endpointInput.trim().trimEnd('/')
         val token = tokenInput.trim()
         val accountId = userId.trim()
         val previousAccountId = prefs.getString("user_id", null)
+        var previousTradingSessionRevoked = true
         if (!previousAccountId.isNullOrBlank() && previousAccountId != accountId) {
             prefs.edit().remove("trusted_user_id").apply()
+            previousTradingSessionRevoked = clearTradingSession()
         }
         require(endpoint.startsWith("https://")) { "Worker URL must use HTTPS." }
         require(token.length >= 32) { "Session token appears too short." }
@@ -114,6 +116,7 @@ class AgentConnectionStore(private val context: Context) {
             .putString("user_id", accountId)
             .putString("token_enc", Base64.encodeToString(combined, Base64.NO_WRAP))
             .apply()
+        return previousTradingSessionRevoked
     }
 
     fun userId(): String = prefs.getString("user_id", "") ?: ""
@@ -121,7 +124,31 @@ class AgentConnectionStore(private val context: Context) {
     private fun contextPrefs(): SharedPreferences =
         context.getSharedPreferences("myearning", Context.MODE_PRIVATE)
 
-    fun clear() { prefs.edit().clear().apply() }
+    fun clear(): Boolean {
+        val tradingRevoked = clearTradingSession()
+        prefs.edit().clear().apply()
+        return tradingRevoked
+    }
+
+    // Trading sessions belong to the authenticated MyEarning owner.
+    // Remove the encrypted token and its Keystore key on logout/account switch.
+    private fun clearTradingSession(): Boolean {
+        val ownerId = userId()
+        val tradingRevoked = try {
+            if (ownerId.isBlank()) true else revokeTradingSessionForOwner(context, ownerId)
+        } catch (_: Exception) {
+            false
+        }
+        context.getSharedPreferences("exness_trading_session_v1", Context.MODE_PRIVATE)
+            .edit().clear().apply()
+        try {
+            KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+                .deleteEntry("myearning_exness_trading_session_v1")
+        } catch (_: Exception) {
+            // Local token removal remains effective if Keystore cleanup is unavailable.
+        }
+        return tradingRevoked
+    }
 
     fun token(): String {
         val encoded = prefs.getString("token_enc", null) ?: error("Agent connection is not configured.")
@@ -171,7 +198,8 @@ class AgentApiClient(private val store: AgentConnectionStore) {
         val result = request("/v1/auth/passphrase/login", "POST", JSONObject().put("passphrase", passphrase), false)
         val sessionToken = result.getJSONObject("session").getString("token")
         val userId = result.getJSONObject("user").getString("id")
-        store.save(endpoint, sessionToken, userId)
+        val previousTradingSessionRevoked = store.save(endpoint, sessionToken, userId)
+        result.put("previousTradingSessionRevoked", previousTradingSessionRevoked)
         return result
     }
 
@@ -440,12 +468,14 @@ class AgentApiClient(private val store: AgentConnectionStore) {
         request("/v1/providers?provider=$provider", "DELETE", null, true)
     fun migrateOwnerData(token: String): JSONObject =
         request("/v2/owner-migration", "POST", JSONObject(), true, mapOf("X-Owner-Migration-Token" to token))
-    fun logout() {
+    fun logout(): Boolean {
+        var tradingRevoked = true
         try {
             if (store.isConfigured()) request("/v1/auth/logout", "POST", JSONObject(), true)
         } finally {
-            store.clear()
+            tradingRevoked = store.clear()
         }
+        return tradingRevoked
     }
     fun health(): JSONObject = request("/health", "GET", null, false)
     fun sequenceOverview(): JSONObject = request("/v2/schedule/overview", "GET", null, true)
@@ -481,6 +511,7 @@ class AgentApiClient(private val store: AgentConnectionStore) {
     fun setAutomationPaused(paused: Boolean): JSONObject = request("/v2/control", "POST", JSONObject().put("paused", paused), true)
     fun emergencyStop(): JSONObject = request("/v2/control", "POST", JSONObject().put("paused", true).put("emergencyStop", true), true)
     fun clearEmergencyStop(): JSONObject = request("/v2/control", "POST", JSONObject().put("paused", true).put("emergencyStop", false).put("clearEmergencyStop", true), true)
+    fun tradingIdentityToken(): JSONObject = request(if (BuildConfig.TRADING_STAGING) "/v2/trading/staging/identity-token" else "/v2/trading/identity-token", "POST", JSONObject(), true)
     fun tradingMarket(): JSONObject = request("/v2/trading/market", "GET", null, true)
     fun personalTradingMarket(): JSONObject = request("/v2/trading/personal-market", "GET", null, true)
     fun salesLedger(): JSONObject = request("/v2/sales", "GET", null, true)

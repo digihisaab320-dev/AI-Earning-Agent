@@ -1,0 +1,32 @@
+# Dedicated non-production Agent Worker for Trading identity handoff tests.
+# Never replace production wrangler.toml or point this config at production resources.
+name = "myearning-ai-backend-staging"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+
+[vars]
+APP_ENV = "staging"
+AUTH_EMAIL_FROM = "digitalhisaab.app@gmail.com"
+MAX_DAILY_JOBS = "1"
+GEMINI_FREE_TIER_ONLY = "true"
+GOOGLE_OAUTH_REDIRECT_URI = "https://myearning-ai-backend-staging.digitalhisaab-app.workers.dev/v1/publishing/youtube/callback"
+GUMROAD_OAUTH_REDIRECT_URI = "https://myearning-ai-backend-staging.digitalhisaab-app.workers.dev/v1/publishing/gumroad/callback"
+TRADING_TOKEN_AUDIENCE = "xau-trading-staging"
+
+[[r2_buckets]]
+binding = "SCENE_VISUALS_BUCKET"
+bucket_name = "myearning-scene-visuals-staging"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "myearning-agent-staging"
+database_id = "REPLACE_WITH_DEDICATED_STAGING_D1_DATABASE_ID"
+
+[ai]
+binding = "AI"
+
+# Intentionally no cron trigger: staging must not run scheduled content jobs.
+# Configure staging-only secrets separately:
+# TRADING_IDENTITY_HMAC_SECRET (same staging-only value as Trading Staging Worker)
+# USER_CREDENTIALS_ENCRYPTION_KEY (unique staging key; never production key)
+# APP_ACCESS_TOKEN / other auth secrets only if required by isolated staging auth.
