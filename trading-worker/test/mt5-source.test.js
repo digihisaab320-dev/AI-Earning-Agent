@@ -35,7 +35,7 @@ test("MT5 monitor only reports an XAUUSD chart symbol", () => {
 
 test("MT5 monitor implements the signed heartbeat protocol", () => {
   assert.match(ea, /\/v1\/device\/heartbeat/);
-  assert.match(ea, /x-device-timestamp/);
+  assert.match(ea, /\\/v2\\/device\\/heartbeat/);\n  assert.match(ea, /SYMBOL_TRADE_TICK_SIZE/);\n  assert.match(ea, /POSITION_IDENTIFIER/);\n  assert.match(ea, /SYMBOL_TRADE_TICK_VALUE_LOSS/);\n  assert.match(ea, /x-device-timestamp/);
   assert.match(ea, /x-device-signature/);
   assert.match(ea, /CRYPT_HASH_SHA256/);
   assert.match(ea, /b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7/);
@@ -66,7 +66,7 @@ test("MT5 signed-heartbeat vector uses exact JSON bytes and LF canonical separat
   const actual = createHmacVector(key, canonical);
   assert.equal(actual, "dab34b9374698c4315413462f20a822f00e1c082e0cd46faa0e4223dfa4b0c12");
   const expectedBodyLine = '   string vector_body = "{\\"sequence\\":7,\\"accountMode\\":\\"demo\\",\\"symbol\\":\\"XAUUSDc\\",\\"currency\\":\\"USC\\",\\"balance\\":500.00,\\"equity\\":501.25,\\"margin\\":12.50,\\"freeMargin\\":488.75}";';
-  const expectedCanonicalLine = '   string canonical = "POST\\n" + HEARTBEAT_PATH + "\\n1797960000\\n7\\n" + BytesToHex(body_hash);';
+  const expectedCanonicalLine = '   string canonical = "POST\\n" + HEARTBEAT_V1_PATH + "\\n1797960000\\n7\\n" + BytesToHex(body_hash);';
   assert.ok(ea.includes(expectedBodyLine));
   assert.ok(ea.includes(expectedCanonicalLine));
 });
