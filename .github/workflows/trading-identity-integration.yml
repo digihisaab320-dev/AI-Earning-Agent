@@ -1,4 +1,4 @@
-name: Trading Identity Cross-Worker Tests
+name: Trading Identity Cross-Worker Tests # validates real Agent-to-Trading verifier compatibility
 
 on:
   push:
