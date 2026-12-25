@@ -67,3 +67,5 @@ test("accepts the minimum supported short identity token lifetime", async () => 
   assert.equal(claims.exp, now + 15);
   assert.equal(result.expiresAt, now + 15);
 });
+
+// Agent unit-test coverage remains isolated from the separate cross-worker integration suite.
