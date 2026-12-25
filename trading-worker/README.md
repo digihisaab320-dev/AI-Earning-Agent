@@ -1,6 +1,6 @@
 # MyEarning Trading Worker — isolated prototype
 
-This directory contains a separate, isolated Trading Worker prototype. The Android app has a monitoring-only Trading Studio screen. A dedicated `myearning-trading-staging` Worker and D1 database have been provisioned for DEMO validation; the production Trading Worker has not been deployed. The matching staging identity-token route exists only on this feature branch and is not yet deployed to the running Agent Worker.
+This directory contains a separate, isolated Trading Worker prototype. The Android app has a monitoring-only Trading Studio screen. A dedicated `myearning-trading-staging` Worker and D1 database have been provisioned for DEMO validation; the production Trading Worker has not been deployed. The authenticated Agent staging identity issuer was deployed from the reviewed PR #196 source to the existing Agent staging Worker, and the isolated identity exchange/replay/owner-isolation test workflow passed with all temporary test data cleaned up. This integration branch carries the same issuer route on top of current `main`; PR #197 remains draft and unmerged.
 
 ## Current scope
 
