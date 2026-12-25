@@ -590,3 +590,99 @@ test("Account 3 recovery is fixed-target, single-use and hashes with the login P
   assert.ok(statements.every(sql => !sql.includes("user_sessions") && !sql.includes("provider_credentials")));
   const boundTarget = batches[0].flatMap(item => item.bindings || []);
 });
+
+
+test("trading identity route issues a short-lived HS256 assertion only for an authenticated account", async () => {
+  const secret = "test-only-trading-hmac-secret-at-least-32-chars";
+  const DB = {
+    prepare(query) {
+      return {
+        bind(...values) { this.values = values; return this; },
+        async first() {
+          if (query.includes("INSERT INTO auth_rate_limits")) return { attempts: 1 };
+          if (query.includes("SELECT u.id,u.email FROM user_sessions")) return { id: "user-trading-1", email: "private@example.invalid" };
+          throw new Error("Unexpected query: " + query);
+        }
+      };
+    }
+  };
+  const response = await routeUserAuthForTest(new Request("https://agent.example/v2/trading/identity-token", {
+    method: "POST",
+    headers: { authorization: "Bearer valid-session-token" }
+  }), { DB, TRADING_IDENTITY_HMAC_SECRET: secret }, new URL("https://agent.example/v2/trading/identity-token"));
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.equal(body.tokenType, "Bearer");
+  assert.equal(body.expiresIn, 120);
+  const [headerPart, payloadPart, signaturePart] = body.token.split(".");
+  const decode = value => JSON.parse(Buffer.from(value.replace(/-/g, "+").replace(/_/g, "/"), "base64").toString("utf8"));
+  const header = decode(headerPart);
+  const claims = decode(payloadPart);
+  assert.deepEqual(header, { alg: "HS256", typ: "JWT" });
+  assert.equal(claims.iss, "myearning-ai");
+  assert.equal(claims.aud, "xau-trading-staging");
+  assert.equal(claims.sub, "user-trading-1");
+  assert.match(claims.jti, /^[A-Za-z0-9-]{16,80}$/);
+  assert.equal(claims.exp - claims.iat, 120);
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["verify"]);
+  const signature = Uint8Array.from(Buffer.from(signaturePart.replace(/-/g, "+").replace(/_/g, "/"), "base64"));
+  assert.equal(await crypto.subtle.verify("HMAC", key, signature, new TextEncoder().encode(headerPart + "." + payloadPart)), true);
+});
+
+test("trading identity route rejects requests without an app session", async () => {
+  const response = await routeUserAuthForTest(new Request("https://agent.example/v2/trading/identity-token", {
+    method: "POST"
+  }), { DB: { prepare() { throw new Error("Unauthenticated request must not query D1"); } } }, new URL("https://agent.example/v2/trading/identity-token"));
+  assert.equal(response.status, 401);
+  assert.deepEqual(await response.json(), { error: "UNAUTHORIZED" });
+});
+
+test("trading identity route rejects non-POST methods before database access", async () => {
+  let touched = false;
+  const response = await routeUserAuthForTest(new Request("https://agent.example/v2/trading/identity-token", {
+    method: "GET"
+  }), { DB: { prepare() { touched = true; throw new Error("Method rejection must not query D1"); } } },
+  new URL("https://agent.example/v2/trading/identity-token"));
+  assert.equal(response.status, 405);
+  assert.deepEqual(await response.json(), { error: "METHOD_NOT_ALLOWED" });
+  assert.equal(touched, false);
+});
+
+test("trading identity route fails closed when its HMAC secret is missing or too short", async () => {
+  for (const secret of [undefined, "too-short"]) {
+    const DB = {
+      prepare(query) {
+        return { bind() { return this; }, async first() {
+          if (query.includes("INSERT INTO auth_rate_limits")) return { attempts: 1 };
+          if (query.includes("SELECT u.id,u.email FROM user_sessions")) return { id: "user-trading-1", email: "private@example.invalid" };
+          throw new Error("Unexpected query: " + query);
+        } };
+      }
+    };
+    const env = { DB };
+    if (secret !== undefined) env.TRADING_IDENTITY_HMAC_SECRET = secret;
+    const response = await routeUserAuthForTest(new Request("https://agent.example/v2/trading/identity-token", {
+      method: "POST", headers: { authorization: "Bearer valid-session-token" }
+    }), env, new URL("https://agent.example/v2/trading/identity-token"));
+    assert.equal(response.status, 503);
+    assert.deepEqual(await response.json(), { error: "TRADING_IDENTITY_NOT_CONFIGURED" });
+  }
+});
+
+test("trading identity route rate-limits authenticated accounts after ten requests", async () => {
+  const DB = {
+    prepare(query) {
+      return { bind() { return this; }, async first() {
+        if (query.includes("INSERT INTO auth_rate_limits")) return { attempts: 11 };
+        if (query.includes("SELECT u.id,u.email FROM user_sessions")) return { id: "user-trading-1", email: "private@example.invalid" };
+        throw new Error("Unexpected query: " + query);
+      } };
+    }
+  };
+  const response = await routeUserAuthForTest(new Request("https://agent.example/v2/trading/identity-token", {
+    method: "POST", headers: { authorization: "Bearer valid-session-token" }
+  }), { DB, TRADING_IDENTITY_HMAC_SECRET: "test-only-trading-hmac-secret-at-least-32-chars" },
+  new URL("https://agent.example/v2/trading/identity-token"));
+  assert.equal(response.status, 429);
+  assert.deepEqual(await response.json(), { error: "RATE_LIMITED_TRY_LATER" });
+});
