@@ -13,8 +13,15 @@ database_id = "REPLACE_WITH_NEW_STAGING_D1_DATABASE_ID"
 TRADING_TOKEN_ISSUER = "myearning-ai"
 TRADING_TOKEN_AUDIENCE = "xau-trading-staging"
 
-# Cloudflare's preview build uses a separate, non-production variable set.
-# These values are public identifiers, not secrets; preview must never bind production resources.
+# Cloudflare Preview must use the same isolated Trading staging D1, never production.
+# The staging preparation script replaces both database ID placeholders after verifying
+# the exact myearning-trading-staging database against the Cloudflare account.
+[[previews.d1_databases]]
+binding = "TRADING_DB"
+database_name = "myearning-trading-staging"
+database_id = "REPLACE_WITH_NEW_STAGING_D1_DATABASE_ID"
+
+# Preview uses a distinct issuer/audience namespace.
 [previews.vars]
 TRADING_TOKEN_ISSUER = "myearning-ai-preview"
 TRADING_TOKEN_AUDIENCE = "xau-trading-staging-preview"
