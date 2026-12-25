@@ -1,0 +1,32 @@
+name: Trading Identity Cross-Worker Tests
+
+on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "agent-worker/src/tradingIdentity.js"
+      - "agent-worker/integration-tests/**"
+      - ".github/workflows/trading-identity-integration.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  identity-integration:
+    name: Agent issuer to Trading verifier
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout pull request
+        uses: actions/checkout@v4
+      - name: Checkout isolated Trading Worker implementation
+        uses: actions/checkout@v4
+        with:
+          ref: feature/trading-isolated-phase1
+          path: trading-worker
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Verify Agent-issued token with real Trading verifier
+        run: node --test agent-worker/integration-tests/tradingIdentity.integration.test.js
