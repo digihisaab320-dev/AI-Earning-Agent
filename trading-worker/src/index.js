@@ -90,6 +90,16 @@ async function exchangeIdentityToken(request, env) {
   const sessionToken = randomSessionToken();
   const tokenHash = await sha256Hex(sessionToken);
   try {
+    // Only a verified Agent identity can consume this per-owner exchange budget.
+    // Ten exchanges per ten-minute window allow normal multi-device sign-in
+    // while limiting repeated session creation for a single owner.
+    let exchangeAllowed;
+    try {
+      exchangeAllowed = await consumeRateLimit(env, "identity-session-exchange", identity.userId, 10, 600);
+    } catch {
+      return json({ error: "SESSION_EXCHANGE_RATE_LIMIT_UNAVAILABLE" }, 503);
+    }
+    if (!exchangeAllowed) return json({ error: "SESSION_EXCHANGE_RATE_LIMITED" }, 429);
     // Expired replay markers and opaque sessions are no longer needed.
     // Cleanup is best-effort so a maintenance hiccup never blocks sign-in.
     await env.TRADING_DB.prepare(
