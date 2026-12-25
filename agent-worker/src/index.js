@@ -12,6 +12,7 @@ import { oauthConnectPage } from "./oauthConnectPage.js";
 import { passphraseSetupPage } from "./passphraseSetupPage.js";
 import { getXauMarketSnapshot } from "./xauMarket.js";
 import { getPersonalTwelveDataSnapshot } from "./xauTwelveData.js";
+import { createTradingIdentityToken } from "./tradingIdentity.js";
 const JSON_HEADERS = { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" };
 const MAX_BODY_BYTES = 4096;
 const ALLOWED_STUDIOS = new Set(["shorts", "book", "product"]);
@@ -2008,6 +2009,26 @@ export async function loadGumroadOptimizationStatus(env, userId) {
 }
 
 async function handleUserApi(request, env, url, user) {
+  // Additive isolated Trading identity handoff; reached only after the existing authenticated /v2 session gate.
+  const tradingIdentityStaging = url.pathname === "/v2/trading/staging/identity-token";
+  if (url.pathname === "/v2/trading/identity-token" || tradingIdentityStaging) {
+    // The staging issuer must never be usable from the production Agent Worker.
+    if (tradingIdentityStaging && env.APP_ENV !== "staging") return json({ error: "NOT_FOUND" }, 404);
+    if (request.method !== "POST") return json({ error: "METHOD_NOT_ALLOWED" }, 405);
+    if (String(env.TRADING_IDENTITY_HMAC_SECRET || "").length < 32) {
+      return json({ error: "TRADING_IDENTITY_NOT_CONFIGURED" }, 503);
+    }
+    try {
+      const issued = await createTradingIdentityToken(
+        user, env, undefined, tradingIdentityStaging ? { environment: "staging" } : {}
+      );
+      const audience = tradingIdentityStaging ? "xau-trading-staging" : (env.TRADING_TOKEN_AUDIENCE || "xau-trading");
+      return json({ ...issued, tokenType: "Bearer", audience });
+    } catch (error) {
+      const code = safeText(error?.message || "TRADING_IDENTITY_ISSUE_FAILED", 100);
+      return json({ error: code }, code === "TRADING_IDENTITY_SECRET_NOT_CONFIGURED" ? 503 : 500);
+    }
+  }
   if (url.pathname === "/v2/product-optimizer/status" && request.method === "GET") {
     try { return json({ ok: true, ...(await loadGumroadOptimizationStatus(env, user.id)) }); }
     catch (error) { return json({ error: safeText(error?.message || "PRODUCT_OPTIMIZATION_STATUS_FAILED", 140) }, 502); }
