@@ -36,3 +36,5 @@ test("Agent-issued staging identity assertion is accepted only by matching Tradi
     ...tradingStagingEnv, TRADING_IDENTITY_HMAC_SECRET: "different-secret-with-at-least-32-bytes"
   }, now + 1), null, "different HMAC secret must reject token");
 });
+
+// Integration suite is executed independently from the Agent unit-test command.
