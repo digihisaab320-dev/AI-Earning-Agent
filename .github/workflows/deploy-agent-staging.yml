@@ -106,7 +106,7 @@ jobs:
             -H "Authorization: Bearer $CF_API_TOKEN" \
             -H "Content-Type: application/json" \
             --data-binary @- "https://api.cloudflare.com/client/v4/accounts/$CF_ACCOUNT_ID/d1/database/$STAGING_D1_ID/query" <<'JSON' 
-          {"sql":"SELECT COUNT(*) AS table_count FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"}
+          {"sql":"SELECT COUNT(*) AS table_count FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name != '_cf_KV'"}
           JSON
           )"
           printf '%s' "$response" | jq -e '.success == true and .result[0].results[0].table_count == 0' >/dev/null
