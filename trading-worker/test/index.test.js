@@ -415,6 +415,20 @@ test("pairing-code creation is rate limited per owner account",async()=>{
  assert.equal(db.calls.some(call=>call.sql.includes("INSERT INTO trading_ea_devices")),false);
  assert.ok(db.calls.some(call=>call.sql.includes("trading_rate_limits")));
 });
+test("pairing-code creation fails closed when the rate-limit store is unavailable",async()=>{
+ const db=mockDb();
+ const prepare=db.prepare.bind(db);
+ db.prepare=(sql)=>{
+  if(sql.includes("INSERT INTO trading_rate_limits")) return {bind(){return{first:async()=>{throw new Error("RATE_LIMIT_STORE_DOWN");}}}};
+  return prepare(sql);
+ };
+ const response=await handleTradingRequest(new Request("https://trading.test/v1/accounts/acct-1/device-pairings",{
+  method:"POST",headers:{authorization:"Bearer "+sessionToken,"content-type":"application/json"},body:JSON.stringify({label:"My MT5"})
+ }),{...env,TRADING_DB:db});
+ assert.equal(response.status,503);
+ assert.deepEqual(await response.json(),{error:"PAIRING_RATE_LIMIT_UNAVAILABLE"});
+ assert.equal(db.calls.some(call=>call.sql.includes("INSERT INTO trading_ea_devices")),false);
+});
 test("device pairing claims are rate limited by client IP before code lookup",async()=>{
  const db=mockDb({rateAttempts:21});
  const response=await handleTradingRequest(new Request("https://trading.test/v1/device/pair",{
@@ -445,6 +459,21 @@ test("device pairing rate limit hashes the Cloudflare connecting IP header",asyn
  const rateCall=db.calls.find(call=>call.kind==="first" && call.sql.includes("trading_rate_limits"));
  const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode("device-pair-claim\n203.0.113.12"));
  assert.equal(rateCall.args[0],Buffer.from(digest).toString("hex"));
+});
+test("device pairing claim fails closed when the rate-limit store is unavailable",async()=>{
+ const db=mockDb();
+ const prepare=db.prepare.bind(db);
+ db.prepare=(sql)=>{
+  if(sql.includes("INSERT INTO trading_rate_limits")) return {bind(){return{first:async()=>{throw new Error("RATE_LIMIT_STORE_DOWN");}}}};
+  return prepare(sql);
+ };
+ const response=await handleTradingRequest(new Request("https://trading.test/v1/device/pair",{
+  method:"POST",headers:{"content-type":"application/json","CF-Connecting-IP":"203.0.113.19"},
+  body:JSON.stringify({pairingCode:"a".repeat(32),fingerprint:"b".repeat(64)})
+ }),{...env,TRADING_DB:db});
+ assert.equal(response.status,503);
+ assert.deepEqual(await response.json(),{error:"PAIRING_RATE_LIMIT_UNAVAILABLE"});
+ assert.equal(db.calls.some(call=>call.sql.includes("pairing_code_hash = ?")),false);
 });
 test("pairing JSON enforces the byte limit for multibyte UTF-8",async()=>{
  const response=await handleTradingRequest(new Request("https://trading.test/v1/device/pair",{
