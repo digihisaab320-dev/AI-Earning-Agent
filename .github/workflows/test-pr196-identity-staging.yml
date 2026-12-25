@@ -164,12 +164,12 @@ jobs:
           const created = await fetch(trading+'/v1/accounts',{method:'POST',headers:{authorization:'Bearer '+exchanges[0],'content-type':'application/json','idempotency-key':'ci_owner_isolation_test_20261225'},body:JSON.stringify({displayLabel:'Temporary CI owner isolation test'})});
           const createdBody = await created.json().catch(()=>({}));
           if (![200,201].includes(created.status) || !createdBody.account?.id) throw new Error('OWNER_TEST_ACCOUNT_CREATE_FAILED_'+created.status);
-          fs.appendFileSync(process.env.GITHUB_ENV,'TRADING_TEST_ACCOUNT_ID='+createdBody.account.id+'\\n');
+          fs.appendFileSync(process.env.GITHUB_ENV,'TRADING_TEST_ACCOUNT_ID='+createdBody.account.id+'\n');
           const denied = await fetch(trading+'/v1/accounts/'+createdBody.account.id+'/risk-profile',{headers:{authorization:'Bearer '+exchanges[1]}});
           if (denied.status !== 404) throw new Error('CROSS_OWNER_ACCESS_NOT_DENIED_'+denied.status);
           const allowed = await fetch(trading+'/v1/accounts/'+createdBody.account.id+'/risk-profile',{headers:{authorization:'Bearer '+exchanges[0]}});
           if (allowed.status !== 200) throw new Error('OWNER_ACCESS_FAILED_'+allowed.status);
-          fs.appendFileSync(process.env.GITHUB_ENV,'TEST_EXCHANGE_PASS=true\\n');
+          fs.appendFileSync(process.env.GITHUB_ENV,'TEST_EXCHANGE_PASS=true\n');
           console.log('PASS: three authenticated users issued distinct identity tokens.');
           console.log('PASS: all three tokens exchanged for distinct Trading staging sessions.');
           console.log('PASS: replay of consumed identity token rejected.');
