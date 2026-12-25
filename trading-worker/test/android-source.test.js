@@ -68,7 +68,7 @@ test("Android revokes owner-bound Trading sessions before clearing on logout and
 test("failed Trading revocation preserves the local bearer and blocks account switch or logout", () => {
   assert.match(connection, /if \(!previousTradingSessionRevoked\) return false/);
   assert.match(connection, /if \(!tradingRevoked\) return false/);
-  assert.match(connection, /if \(!tradingRevoked\) return false;[\s\S]*?exness_trading_session_v1/);
+  assert.match(connection, /if \(!tradingRevoked\) return false[\s\S]*?getSharedPreferences\("exness_trading_session_v1"/);
   assert.match(connection, /check\(previousTradingSessionRevoked\)[\s\S]*?Previous Trading session revoke could not be confirmed/);
 });
 
