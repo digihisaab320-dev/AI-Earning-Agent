@@ -1,6 +1,13 @@
 name: Trading Identity Cross-Worker Tests
 
 on:
+  push:
+    branches:
+      - staging/trading-identity-integration
+    paths:
+      - "agent-worker/src/tradingIdentity.js"
+      - "agent-worker/integration-tests/**"
+      - ".github/workflows/trading-identity-integration.yml"
   pull_request:
     branches:
       - main
