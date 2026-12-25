@@ -11,13 +11,16 @@ if (!/^[0-9a-fA-F-]{36}$/.test(databaseId) || !accountId || !apiToken) {
 const configPath = new URL("../wrangler.staging.toml", import.meta.url);
 let config = await readFile(configPath, "utf8");
 const placeholder = "REPLACE_WITH_NEW_STAGING_D1_DATABASE_ID";
-if (
-  config.split(placeholder).length !== 3 ||
-  !config.includes('name = "myearning-trading-staging"') ||
-  !config.includes('database_name = "myearning-trading-staging"') ||
-  !config.includes('binding = "TRADING_DB"') ||
-  !config.includes('[[previews.d1_databases]]')
-) {
+const placeholderCount = config.split(placeholder).length - 1;
+const databaseIdLines = [...config.matchAll(/^database_id\\s*=\\s*"([^"]+)"\\s*$/gm)].map((match) => match[1]);
+const hasExpectedStagingResources =
+  config.includes('name = "myearning-trading-staging"') &&
+  config.includes('database_name = "myearning-trading-staging"') &&
+  config.includes('binding = "TRADING_DB"') &&
+  config.includes('[[previews.d1_databases]]') &&
+  databaseIdLines.length === 2 &&
+  (placeholderCount === 2 || (placeholderCount === 0 && databaseIdLines.every((id) => id === databaseId)));
+if (!hasExpectedStagingResources || (placeholderCount !== 0 && placeholderCount !== 2)) {
   throw new Error("STAGING_WRANGLER_CONFIG_MISMATCH");
 }
 
@@ -35,6 +38,6 @@ if (!selected || selected.name !== "myearning-trading-staging" || selected.name 
   throw new Error("D1_ID_IS_NOT_THE_NEW_TRADING_STAGING_DATABASE");
 }
 
-config = config.replaceAll(placeholder, databaseId);
+if (placeholderCount === 2) config = config.replaceAll(placeholder, databaseId);
 await writeFile(configPath, config, "utf8");
 console.log("Verified exact staging D1 identity and prepared isolated Wrangler config.");
