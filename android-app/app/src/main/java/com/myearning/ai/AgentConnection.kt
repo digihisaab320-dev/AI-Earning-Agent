@@ -467,13 +467,15 @@ class AgentApiClient(private val store: AgentConnectionStore) {
     fun migrateOwnerData(token: String): JSONObject =
         request("/v2/owner-migration", "POST", JSONObject(), true, mapOf("X-Owner-Migration-Token" to token))
     fun logout(): Boolean {
-        var tradingRevoked = true
+        var remoteLogoutConfirmed = true
         try {
             if (store.isConfigured()) request("/v1/auth/logout", "POST", JSONObject(), true)
+        } catch (_: Exception) {
+            remoteLogoutConfirmed = false
         } finally {
-            tradingRevoked = store.clear()
+            remoteLogoutConfirmed = store.clear() && remoteLogoutConfirmed
         }
-        return tradingRevoked
+        return remoteLogoutConfirmed
     }
     fun health(): JSONObject = request("/health", "GET", null, false)
     fun sequenceOverview(): JSONObject = request("/v2/schedule/overview", "GET", null, true)
