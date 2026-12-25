@@ -22,13 +22,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 051459302f096b191d58a64d6037b76e68f8399f
+          ref: aa479dd090d17878c082cf5fd2f103f12fa203b7
 
       - name: Verify reviewed PR commit is checked out
         run: |
           set -euo pipefail
           actual="$(git rev-parse HEAD)"
-          expected="051459302f096b191d58a64d6037b76e68f8399f"
+          expected="aa479dd090d17878c082cf5fd2f103f12fa203b7"
           test "$actual" = "$expected"
           echo "Verified exact reviewed PR #196 commit: $actual"
 
