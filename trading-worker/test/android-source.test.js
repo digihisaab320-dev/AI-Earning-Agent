@@ -31,6 +31,14 @@ test("daily-risk UI discloses first-heartbeat baseline uncertainty and observed 
   assert.match(screen, /daily\.optString\("reason"\)/);
 });
 
+test("new account risk placeholders stay blank and cannot be owner-confirmed", () => {
+  assert.ok(screen.includes('var riskPercent by remember(currentOwnerId) { mutableStateOf("") }'));
+  assert.ok(screen.includes('var dailyLimit by remember(currentOwnerId) { mutableStateOf("") }'));
+  assert.ok(screen.includes('val ownerConfigured = confirmed || version > 1'));
+  assert.ok(screen.includes('if (!riskProfileConfirmed && riskProfileVersion > 1)'));
+  assert.doesNotMatch(screen, /mutableStateOf\("0\.5"\)|mutableStateOf\("2"\)/);
+});
+
 test("Android Trading API refuses redirect-following for bearer credentials", () => {
   assert.equal((screen.match(/instanceFollowRedirects = false/g) || []).length, 2);
 });
