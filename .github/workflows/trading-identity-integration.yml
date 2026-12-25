@@ -1,4 +1,4 @@
-name: Trading Identity Cross-Worker Tests # validates real Agent-to-Trading verifier compatibility
+name: Trading Identity Cross-Worker Tests
 
 on:
   push:
@@ -6,14 +6,14 @@ on:
       - staging/trading-identity-integration
     paths:
       - "agent-worker/src/tradingIdentity.js"
-      - "integration-tests/**"
+      - "agent-worker/integration-tests/**"
       - ".github/workflows/trading-identity-integration.yml"
   pull_request:
     branches:
       - main
     paths:
       - "agent-worker/src/tradingIdentity.js"
-      - "integration-tests/**"
+      - "agent-worker/integration-tests/**"
       - ".github/workflows/trading-identity-integration.yml"
 
 permissions:
@@ -36,4 +36,4 @@ jobs:
         with:
           node-version: "22"
       - name: Verify Agent-issued token with real Trading verifier
-        run: node --test integration-tests/tradingIdentity.integration.test.js
+        run: node --test agent-worker/integration-tests/tradingIdentity.integration.test.js
