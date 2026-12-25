@@ -141,7 +141,7 @@ jobs:
           set -euo pipefail
           test -n "$TRADING_STAGING_IDENTITY_HMAC_SECRET"
           node <<'NODE'
-          const fs = require('node:fs');
+          import fs from 'node:fs';
           const users = JSON.parse(fs.readFileSync('/tmp/staging-test-users.json','utf8'));
           const agent = 'https://myearning-ai-backend-staging.digitalhisaab-app.workers.dev';
           const trading = 'https://myearning-trading-staging.digitalhisaab-app.workers.dev';
