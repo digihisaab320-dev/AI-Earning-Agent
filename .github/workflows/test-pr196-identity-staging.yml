@@ -235,3 +235,9 @@ jobs:
           COUNT=$(printf '%s' "$RESULT" | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const x=JSON.parse(s);const r=x[0]?.results?.[0]||x[0]?.result?.[0]||{};process.stdout.write(String(r.users??''));});")
           test "$COUNT" = "0"
           echo "PASS: no ephemeral staging test accounts remain."
+          if [ -n "${TRADING_TEST_ACCOUNT_ID:-}" ]; then
+            TRADING_RESULT=$(wrangler d1 execute myearning-trading-staging --remote --config /tmp/wrangler.trading.staging.test.toml --command "SELECT COUNT(*) AS accounts FROM trading_accounts WHERE id='$TRADING_TEST_ACCOUNT_ID';" --json 2>/dev/null)
+            TRADING_COUNT=$(printf '%s' "$TRADING_RESULT" | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const x=JSON.parse(s);const r=x[0]?.results?.[0]||x[0]?.result?.[0]||{};process.stdout.write(String(r.accounts??''));});")
+            test "$TRADING_COUNT" = "0"
+            echo "PASS: temporary Trading account removed."
+          fi
