@@ -1,0 +1,197 @@
+name: Test PR #196 identity exchange on isolated STAGING
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirmation:
+        description: Type RUN-STAGING-IDENTITY-TEST to create temporary staging-only test accounts
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr196-identity-staging-test
+  cancel-in-progress: false
+
+jobs:
+  identity-exchange:
+    if: ${{ github.event.inputs.confirmation == 'RUN-STAGING-IDENTITY-TEST' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout reviewed identity issuer
+        uses: actions/checkout@v4
+        with:
+          ref: 051459302f096b191d58a64d6037b76e68f8399f
+
+      - name: Verify pinned source and staging-only configuration
+        shell: bash
+        env:
+          AGENT_STAGING_D1_DATABASE_ID: ${{ secrets.AGENT_STAGING_D1_DATABASE_ID }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "051459302f096b191d58a64d6037b76e68f8399f"
+          test -n "$AGENT_STAGING_D1_DATABASE_ID"
+          test "$AGENT_STAGING_D1_DATABASE_ID" != "b8bec769-a616-47c0-b11d-627d1a088c0e"
+          grep -q 'name = "myearning-ai-backend-staging"' agent-worker/wrangler.staging.toml
+          grep -q 'database_name = "myearning-agent-staging"' agent-worker/wrangler.staging.toml
+          ! grep -q 'name = "myearning-ai-backend"' agent-worker/wrangler.staging.toml
+          echo "Pinned source and staging target guards passed."
+
+      - name: Install dependencies
+        run: npm install --global wrangler@4
+
+      - name: Prepare ephemeral identities and SQL
+        id: prepare
+        shell: bash
+        run: |
+          set -euo pipefail
+          node <<'NODE'
+          const fs = require('node:fs');
+          const crypto = require('node:crypto');
+          const users = [];
+          const sql = [];
+          for (let i = 0; i < 3; i++) {
+            const id = crypto.randomUUID();
+            const phrase = crypto.randomBytes(36).toString('base64url');
+            const salt = crypto.randomBytes(16);
+            const hash = crypto.pbkdf2Sync(phrase, salt, 100000, 32, 'sha256');
+            const placeholderSalt = crypto.randomBytes(16).toString('base64');
+            const placeholderHash = crypto.randomBytes(32).toString('base64');
+            const b64 = value => Buffer.from(value).toString('base64');
+            const email = `staging-test-${id}@accounts.myearning.invalid`;
+            const q = value => "'" + String(value).replace(/'/g, "''") + "'";
+            sql.push(`INSERT INTO users(id,email,password_hash,password_salt,created_at) VALUES(${q(id)},${q(email)},${q(placeholderHash)},${q(placeholderSalt)},CURRENT_TIMESTAMP);`);
+            sql.push(`INSERT INTO user_agent_settings(user_id,automation_paused,emergency_stop,updated_at) VALUES(${q(id)},1,0,CURRENT_TIMESTAMP);`);
+            sql.push(`INSERT INTO user_passphrases(user_id,passphrase_hash,passphrase_salt,created_at) VALUES(${q(id)},${q(b64(hash))},${q(b64(salt))},CURRENT_TIMESTAMP);`);
+            users.push({id, phrase});
+          }
+          fs.writeFileSync('/tmp/staging-identity-setup.sql', sql.join('\n'));
+          fs.appendFileSync(process.env.GITHUB_ENV, 'TEST_USER_IDS=' + users.map(x => x.id).join(',') + '\n');
+          fs.writeFileSync('/tmp/staging-test-users.json', JSON.stringify(users));
+          NODE
+          echo "Temporary test identities prepared locally; credentials are not printed."
+
+      - name: Create temporary staging D1 config
+        shell: bash
+        env:
+          AGENT_STAGING_D1_DATABASE_ID: ${{ secrets.AGENT_STAGING_D1_DATABASE_ID }}
+        run: |
+          set -euo pipefail
+          sed "s/REPLACE_WITH_DEDICATED_STAGING_D1_DATABASE_ID/$AGENT_STAGING_D1_DATABASE_ID/" agent-worker/wrangler.staging.toml > /tmp/wrangler.staging.test.toml
+          grep -q "$AGENT_STAGING_D1_DATABASE_ID" /tmp/wrangler.staging.test.toml
+          ! grep -q 'REPLACE_WITH_DEDICATED_STAGING_D1_DATABASE_ID' /tmp/wrangler.staging.test.toml
+
+      - name: Verify staging DB is empty before provisioning
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          RESULT=$(wrangler d1 execute myearning-agent-staging --remote --config /tmp/wrangler.staging.test.toml --command "SELECT (SELECT COUNT(*) FROM users) AS users,(SELECT COUNT(*) FROM user_passphrases) AS passphrases;" --json 2>/dev/null)
+          USERS=$(printf '%s' "$RESULT" | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const x=JSON.parse(s);const r=x[0]?.results?.[0]||x[0]?.result?.[0]||{};process.stdout.write(String(r.users??''));});")
+          PHRASES=$(printf '%s' "$RESULT" | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const x=JSON.parse(s);const r=x[0]?.results?.[0]||x[0]?.result?.[0]||{};process.stdout.write(String(r.passphrases??''));});")
+          test "$USERS" = "0"
+          test "$PHRASES" = "0"
+          echo "Staging identity tables are empty; safe to provision ephemeral accounts."
+
+      - name: Provision ephemeral accounts in staging D1
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          wrangler d1 execute myearning-agent-staging --remote --config /tmp/wrangler.staging.test.toml --file /tmp/staging-identity-setup.sql >/dev/null 2>&1
+          echo "Three ephemeral identities provisioned in staging only."
+
+      - name: Exercise authenticated identity issuance, exchange, replay and owner separation
+        shell: bash
+        env:
+          TRADING_STAGING_IDENTITY_HMAC_SECRET: ${{ secrets.TRADING_STAGING_IDENTITY_HMAC_SECRET }}
+        run: |
+          set -euo pipefail
+          test -n "$TRADING_STAGING_IDENTITY_HMAC_SECRET"
+          node <<'NODE'
+          const fs = require('node:fs');
+          const users = JSON.parse(fs.readFileSync('/tmp/staging-test-users.json','utf8'));
+          const agent = 'https://myearning-ai-backend-staging.digitalhisaab-app.workers.dev';
+          const trading = 'https://myearning-trading-staging.digitalhisaab-app.workers.dev';
+          async function post(url, body, token) {
+            const response = await fetch(url, {method:'POST', headers:{'content-type':'application/json', ...(token?{authorization:'Bearer '+token}:{})}, body:JSON.stringify(body)});
+            const data = await response.json().catch(()=>({}));
+            return {status:response.status,data};
+          }
+          const sessions = [];
+          const identities = [];
+          for (const user of users) {
+            const login = await post(agent+'/v1/auth/passphrase/login',{passphrase:user.phrase});
+            if (login.status !== 200 || !login.data.session?.token) throw new Error('STAGING_TEST_LOGIN_FAILED_'+login.status);
+            sessions.push(login.data.session.token);
+            const issued = await post(agent+'/v2/trading/staging/identity-token',{},login.data.session.token);
+            if (issued.status !== 200 || !issued.data.token) throw new Error('IDENTITY_ISSUE_FAILED_'+issued.status);
+            identities.push(issued.data.token);
+          }
+          const exchanges = [];
+          for (const token of identities) {
+            const exchange = await post(trading+'/v1/session/exchange',{identityToken:token});
+            if (exchange.status !== 200 || !exchange.data.session?.token) throw new Error('STAGING_EXCHANGE_FAILED_'+exchange.status);
+            exchanges.push(exchange.data.session.token);
+          }
+          const replay = await post(trading+'/v1/session/exchange',{identityToken:identities[0]});
+          if (replay.status !== 401 && replay.status !== 409) throw new Error('REPLAY_NOT_REJECTED_'+replay.status);
+          const subjects = identities.map(token => JSON.parse(Buffer.from(token.split('.')[1],'base64url').toString()).sub);
+          if (new Set(subjects).size !== 3) throw new Error('IDENTITY_SUBJECTS_NOT_UNIQUE');
+          if (new Set(exchanges).size !== 3) throw new Error('OWNER_SESSIONS_NOT_UNIQUE');
+          fs.appendFileSync(process.env.GITHUB_ENV,'TEST_EXCHANGE_PASS=true\n');
+          console.log('PASS: three authenticated users issued distinct identity tokens.');
+          console.log('PASS: all three tokens exchanged for distinct Trading staging sessions.');
+          console.log('PASS: replay of consumed identity token rejected.');
+          console.log('PASS: owner subjects and session tokens are distinct.');
+          NODE
+
+      - name: Always clean up ephemeral staging accounts and sessions
+        if: always()
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          if [ -z "${TEST_USER_IDS:-}" ]; then
+            echo "No temporary account IDs were recorded; nothing to clean."
+            exit 0
+          fi
+          IFS=',' read -ra IDS <<< "$TEST_USER_IDS"
+          SQL=""
+          for ID in "${IDS[@]}"; do
+            [[ "$ID" =~ ^[0-9a-f-]{36}$ ]] || { echo "Invalid cleanup ID; refusing cleanup."; exit 1; }
+            SQL+="DELETE FROM user_sessions WHERE user_id='$ID';"
+            SQL+="DELETE FROM user_passphrases WHERE user_id='$ID';"
+            SQL+="DELETE FROM user_agent_settings WHERE user_id='$ID';"
+            SQL+="DELETE FROM provider_credentials WHERE user_id='$ID';"
+            SQL+="DELETE FROM users WHERE id='$ID';"
+          done
+          printf '%s' "$SQL" > /tmp/staging-identity-cleanup.sql
+          wrangler d1 execute myearning-agent-staging --remote --config /tmp/wrangler.staging.test.toml --command "$SQL" >/dev/null 2>&1
+          echo "Ephemeral staging identities and their sessions removed."
+
+      - name: Verify staging cleanup
+        if: always()
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          if [ -z "${TEST_USER_IDS:-}" ]; then
+            echo "Cleanup verification skipped because no accounts were created."
+            exit 0
+          fi
+          RESULT=$(wrangler d1 execute myearning-agent-staging --remote --config /tmp/wrangler.staging.test.toml --command "SELECT COUNT(*) AS users FROM users WHERE email LIKE 'staging-test-%@accounts.myearning.invalid';" --json 2>/dev/null)
+          COUNT=$(printf '%s' "$RESULT" | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const x=JSON.parse(s);const r=x[0]?.results?.[0]||x[0]?.result?.[0]||{};process.stdout.write(String(r.users??''));});")
+          test "$COUNT" = "0"
+          echo "PASS: no ephemeral staging test accounts remain."
