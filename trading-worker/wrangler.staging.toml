@@ -13,6 +13,12 @@ database_id = "REPLACE_WITH_NEW_STAGING_D1_DATABASE_ID"
 TRADING_TOKEN_ISSUER = "myearning-ai"
 TRADING_TOKEN_AUDIENCE = "xau-trading-staging"
 
+# Cloudflare's preview build uses a separate, non-production variable set.
+# These values are public identifiers, not secrets; preview must never bind production resources.
+[previews.vars]
+TRADING_TOKEN_ISSUER = "myearning-ai-preview"
+TRADING_TOKEN_AUDIENCE = "xau-trading-staging-preview"
+
 # Configure TRADING_IDENTITY_HMAC_SECRET with the same staging-only value
 # on both this Trading Worker and the existing Agent Worker.
 # Configure a separate random TRADING_DEVICE_ENCRYPTION_KEY for this staging Worker.
