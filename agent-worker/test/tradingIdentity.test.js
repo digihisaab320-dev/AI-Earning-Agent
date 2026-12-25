@@ -53,3 +53,17 @@ test("staging identity assertions use the configured shared secret and staging a
   const signature = Uint8Array.from(Buffer.from(signaturePart, "base64url"));
   assert.equal(await crypto.subtle.verify("HMAC", key, signature, new TextEncoder().encode(headerPart + "." + payloadPart)), true);
 });
+
+
+test("accepts the minimum supported short identity token lifetime", async () => {
+  const now = 1_800_000_200;
+  const result = await createTradingIdentityToken(
+    { id: "user-min-ttl" },
+    { ...env, TRADING_IDENTITY_TOKEN_TTL_SECONDS: "15" },
+    now
+  );
+  const claims = decodePart(result.token.split(".")[1]);
+  assert.equal(claims.iat, now);
+  assert.equal(claims.exp, now + 15);
+  assert.equal(result.expiresAt, now + 15);
+});
