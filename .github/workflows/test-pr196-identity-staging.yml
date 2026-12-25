@@ -24,7 +24,7 @@ jobs:
       - name: Checkout reviewed identity issuer
         uses: actions/checkout@v4
         with:
-          ref: 051459302f096b191d58a64d6037b76e68f8399f
+          ref: aa479dd090d17878c082cf5fd2f103f12fa203b7
 
       - name: Verify pinned source and staging-only configuration
         shell: bash
@@ -32,7 +32,7 @@ jobs:
           AGENT_STAGING_D1_DATABASE_ID: ${{ secrets.AGENT_STAGING_D1_DATABASE_ID }}
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "051459302f096b191d58a64d6037b76e68f8399f"
+          test "$(git rev-parse HEAD)" = "aa479dd090d17878c082cf5fd2f103f12fa203b7"
           test -n "$AGENT_STAGING_D1_DATABASE_ID"
           test "$AGENT_STAGING_D1_DATABASE_ID" != "b8bec769-a616-47c0-b11d-627d1a088c0e"
           grep -q 'name = "myearning-ai-backend-staging"' agent-worker/wrangler.staging.toml
