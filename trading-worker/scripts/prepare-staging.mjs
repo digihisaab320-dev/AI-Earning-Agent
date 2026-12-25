@@ -12,7 +12,7 @@ const configPath = new URL("../wrangler.staging.toml", import.meta.url);
 let config = await readFile(configPath, "utf8");
 const placeholder = "REPLACE_WITH_NEW_STAGING_D1_DATABASE_ID";
 const placeholderCount = config.split(placeholder).length - 1;
-const databaseIdLines = [...config.matchAll(/^database_id\\s*=\\s*"([^"]+)"\\s*$/gm)].map((match) => match[1]);
+const databaseIdLines = [...config.matchAll(/^database_id\s*=\s*"([^"]+)"\s*$/gm)].map((match) => match[1]);
 const hasExpectedStagingResources =
   config.includes('name = "myearning-trading-staging"') &&
   config.includes('database_name = "myearning-trading-staging"') &&
