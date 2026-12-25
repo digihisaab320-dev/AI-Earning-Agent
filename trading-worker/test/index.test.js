@@ -763,6 +763,28 @@ test("risk profile update cannot modify another owner's account",async()=>{
  assert.equal(response.status,404);assert.equal((await response.json()).error,"ACCOUNT_NOT_FOUND");
  assert.equal(calls.length,2);assert.match(calls[0].sql,/owner_user_id = \?/);assert.equal(calls[0].args.at(-1),"user-account-1");
 });
+test("unconfigured schema placeholder risk profile cannot be owner-confirmed",async()=>{
+  let riskProfileTouched=false;
+  let batchTouched=false;
+  const db={
+   prepare(sql){
+    return {bind(){return {first:async()=>{
+     if(sql.includes("trading_sessions"))return {owner_user_id:"user-account-1"};
+     riskProfileTouched=true;
+     return null;
+    }};}};
+   },
+   async batch(){batchTouched=true;throw new Error("placeholder confirmation must not write");}
+  };
+  const response=await handleTradingRequest(new Request("https://trading.test/v1/accounts/acct-1/risk-profile/confirm",{
+   method:"POST",headers:{authorization:"Bearer "+sessionToken,"content-type":"application/json"},body:JSON.stringify({profileVersion:1})
+  }),{...env,TRADING_DB:db});
+  assert.equal(response.status,409);
+  assert.equal((await response.json()).error,"RISK_PROFILE_OWNER_CHOICE_REQUIRED");
+  assert.equal(riskProfileTouched,false);
+  assert.equal(batchTouched,false);
+});
+
 test("owner confirms only the exact current risk profile version and execution stays disabled",async()=>{
  const calls=[];
  const db={prepare(sql){return {bind(...args){return {sql,args,
