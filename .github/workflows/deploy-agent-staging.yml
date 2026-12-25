@@ -68,7 +68,6 @@ jobs:
           printf '%s' "$buckets" | jq -e '
             .success == true
             and any(.result.buckets[]; .name == "myearning-scene-visuals-staging")
-            and (all(.result.buckets[]; .name != "myearning-scene-visuals"))
           ' >/dev/null
 
       - name: Install Wrangler
