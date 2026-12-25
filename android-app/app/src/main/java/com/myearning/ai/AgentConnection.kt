@@ -72,15 +72,19 @@ class AgentConnectionStore(private val context: Context) {
         val endpoint = endpointInput.trim().trimEnd('/')
         val token = tokenInput.trim()
         val accountId = userId.trim()
+        require(endpoint.startsWith("https://")) { "Worker URL must use HTTPS." }
+        require(token.length >= 32) { "Session token appears too short." }
+        require(accountId.isNotBlank()) { "Account ID is missing." }
         val previousAccountId = prefs.getString("user_id", null)
         var previousTradingSessionRevoked = true
         if (!previousAccountId.isNullOrBlank() && previousAccountId != accountId) {
             prefs.edit().remove("trusted_user_id").apply()
             previousTradingSessionRevoked = clearTradingSession()
+            // Do not switch Agent identities while the previous Trading bearer
+            // is still active on the server. Keep its encrypted local copy so
+            // the owner can retry revocation instead of orphaning the session.
+            if (!previousTradingSessionRevoked) return false
         }
-        require(endpoint.startsWith("https://")) { "Worker URL must use HTTPS." }
-        require(token.length >= 32) { "Session token appears too short." }
-        require(accountId.isNotBlank()) { "Account ID is missing." }
 
         // Claim existing on-device workspace data once for the first account.
         // Later accounts always receive a separate preference namespace.
@@ -126,8 +130,11 @@ class AgentConnectionStore(private val context: Context) {
 
     fun clear(): Boolean {
         val tradingRevoked = clearTradingSession()
+        // Keep the Agent login available when remote Trading revocation cannot
+        // be confirmed, so the owner can retry safely.
+        if (!tradingRevoked) return false
         prefs.edit().clear().apply()
-        return tradingRevoked
+        return true
     }
 
     private fun clearTradingSession(): Boolean {
@@ -137,6 +144,9 @@ class AgentConnectionStore(private val context: Context) {
         } catch (_: Exception) {
             false
         }
+        // Never discard the only local bearer capable of revoking the remote
+        // Trading session. A failed revoke must be retryable.
+        if (!tradingRevoked) return false
         context.getSharedPreferences("exness_trading_session_v1", Context.MODE_PRIVATE)
             .edit().clear().apply()
         try {
@@ -145,7 +155,7 @@ class AgentConnectionStore(private val context: Context) {
         } catch (_: Exception) {
             // Local token removal remains effective if Keystore cleanup is unavailable.
         }
-        return tradingRevoked
+        return true
     }
 
     fun token(): String {
@@ -187,7 +197,10 @@ class AgentApiClient(private val store: AgentConnectionStore) {
         if (register && result.optBoolean("verificationRequired")) return result
         val sessionToken = result.getJSONObject("session").getString("token")
         val userId = result.getJSONObject("user").getString("id")
-        store.save(endpoint, sessionToken, userId)
+        val previousTradingSessionRevoked = store.save(endpoint, sessionToken, userId)
+        check(previousTradingSessionRevoked) {
+            "Previous Trading session revoke could not be confirmed. Retry sign-in after checking the connection."
+        }
         return result
     }
 
