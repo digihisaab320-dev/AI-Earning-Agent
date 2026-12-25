@@ -75,7 +75,7 @@ async function requestFor(body) {
 async function signedRequestWithOptions(body, { timestamp = Math.floor(Date.now() / 1000), signatureOverride = null } = {}) {
   const raw = JSON.stringify(body);
   const digest = Buffer.from(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(raw))).toString("hex");
-  const canonical = "POST\\n/v2/device/heartbeat\\n" + timestamp + "\\n" + body.sequence + "\\n" + digest;
+  const canonical = "POST\n/v2/device/heartbeat\n" + timestamp + "\n" + body.sequence + "\n" + digest;
   const key = await crypto.subtle.importKey("raw", Buffer.from(signingSecret, "hex"),
     { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
   const computed = Buffer.from(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(canonical))).toString("hex");
