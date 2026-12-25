@@ -572,9 +572,14 @@ async function updateRiskProfile(request, env, accountId, identity) {
 async function confirmRiskProfile(request, env, accountId, identity) {
   const body = await readJson(request, 1024);
   if (!body) return json({ error: "INVALID_JSON" }, 400);
-  if (!Number.isSafeInteger(body.profileVersion) || body.profileVersion < 1 ||
+  if (!Number.isSafeInteger(body.profileVersion) ||
       Object.keys(body).some(key => key !== "profileVersion")) {
     return json({ error: "RISK_PROFILE_CONFIRMATION_INVALID" }, 400);
+  }
+  // Schema version 1 contains unapproved placeholders only. An owner must save
+  // their own risk choices first, which advances the profile version to 2+.
+  if (body.profileVersion < 2) {
+    return json({ error: "RISK_PROFILE_OWNER_CHOICE_REQUIRED" }, 409);
   }
   const now = new Date().toISOString();
   try {
