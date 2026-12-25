@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createTradingIdentityToken } from "../src/tradingIdentity.js";
-import { verifyIdentityToken } from "../../trading-worker/src/index.js";
+import { verifyIdentityToken } from "../../trading-worker/trading-worker/src/index.js";
 
 // Test-only secret; never reused by either deployed staging Worker.\nconst sharedSecret = "cross-worker-staging-secret-with-at-least-32-bytes";
 
