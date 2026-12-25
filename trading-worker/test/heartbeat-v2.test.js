@@ -71,6 +71,26 @@ async function requestFor(body) {
   });
 }
 
+
+async function signedRequestWithOptions(body, { timestamp = Math.floor(Date.now() / 1000), signatureOverride = null } = {}) {
+  const raw = JSON.stringify(body);
+  const digest = Buffer.from(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(raw))).toString("hex");
+  const canonical = "POST\\n/v2/device/heartbeat\\n" + timestamp + "\\n" + body.sequence + "\\n" + digest;
+  const key = await crypto.subtle.importKey("raw", Buffer.from(signingSecret, "hex"),
+    { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const computed = Buffer.from(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(canonical))).toString("hex");
+  return new Request("https://trading.test/v2/device/heartbeat", {
+    method: "POST",
+    headers: {
+      authorization: "Bearer " + deviceToken,
+      "content-type": "application/json",
+      "x-device-timestamp": String(timestamp),
+      "x-device-signature": signatureOverride || computed
+    },
+    body: raw
+  });
+}
+
 function bodyWith(positions = []) {
   return {
     telemetryVersion: 2, sequence: 1, accountMode: "demo", symbol: "XAUUSD.a",
@@ -161,4 +181,39 @@ test("v2 heartbeat preserves a negative free-margin reading during a margin warn
   const response = await handleTradingRequest(await requestFor(body), { ...env, TRADING_DB: db });
   assert.equal(response.status, 200);
   assert.equal((await response.json()).accepted, true);
+});
+
+
+test("v2 heartbeat rejects a stale signed timestamp before reading device state", async () => {
+  const db = makeDb(await encryptedDevice());
+  const stale = Math.floor(Date.now() / 1000) - 61;
+  const response = await handleTradingRequest(
+    await signedRequestWithOptions(bodyWith(), { timestamp: stale }),
+    { ...env, TRADING_DB: db }
+  );
+  assert.equal(response.status, 401);
+  assert.equal((await response.json()).error, "DEVICE_TIMESTAMP_STALE");
+  assert.equal(db.calls.length, 0);
+});
+
+test("v2 heartbeat rejects a modified HMAC signature without writing telemetry", async () => {
+  const db = makeDb(await encryptedDevice());
+  const response = await handleTradingRequest(
+    await signedRequestWithOptions(bodyWith(), { signatureOverride: "f".repeat(64) }),
+    { ...env, TRADING_DB: db }
+  );
+  assert.equal(response.status, 401);
+  assert.equal((await response.json()).error, "DEVICE_SIGNATURE_INVALID");
+  assert.equal(db.calls.some(call => call.sql && /^(INSERT|UPDATE|DELETE)/i.test(call.sql.trim())), false);
+});
+
+test("v2 heartbeat rejects a REAL account payload with NO_TRADE and no D1 batch", async () => {
+  const db = makeDb(await encryptedDevice());
+  const response = await handleTradingRequest(
+    await requestFor({ ...bodyWith(), accountMode: "real" }),
+    { ...env, TRADING_DB: db }
+  );
+  assert.equal(response.status, 422);
+  assert.equal((await response.json()).error, "DEMO_ONLY");
+  assert.equal(db.calls.length, 0);
 });
