@@ -51,9 +51,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test -f trading-source/trading-source/trading-worker/wrangler.staging.toml
-          grep -q 'name = "myearning-trading-staging"' trading-source/trading-source/trading-worker/wrangler.staging.toml
-          grep -q 'database_name = "myearning-trading-staging"' trading-source/trading-source/trading-worker/wrangler.staging.toml
+          test -f trading-source/trading-worker/wrangler.staging.toml
+          grep -q 'name = "myearning-trading-staging"' trading-source/trading-worker/wrangler.staging.toml
+          grep -q 'database_name = "myearning-trading-staging"' trading-source/trading-worker/wrangler.staging.toml
           echo "Trading staging config checked out from isolated Trading branch."
 
       - name: Install dependencies
