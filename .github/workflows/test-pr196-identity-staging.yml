@@ -40,6 +40,22 @@ jobs:
           ! grep -q 'name = "myearning-ai-backend"' agent-worker/wrangler.staging.toml
           echo "Pinned source and staging target guards passed."
 
+      - name: Checkout isolated Trading staging configuration
+        uses: actions/checkout@v4
+        with:
+          ref: feature/trading-isolated-phase1
+          path: trading-source
+          persist-credentials: false
+
+      - name: Verify Trading staging config source
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f trading-source/trading-source/trading-worker/wrangler.staging.toml
+          grep -q 'name = "myearning-trading-staging"' trading-source/trading-source/trading-worker/wrangler.staging.toml
+          grep -q 'database_name = "myearning-trading-staging"' trading-source/trading-source/trading-worker/wrangler.staging.toml
+          echo "Trading staging config checked out from isolated Trading branch."
+
       - name: Install dependencies
         run: npm install --global wrangler@4
 
@@ -89,7 +105,7 @@ jobs:
         run: |
           set -euo pipefail
           test "c236fa4f-912e-4f0c-b150-92c7f9b84315" != "b8bec769-a616-47c0-b11d-627d1a088c0e"
-          sed 's/REPLACE_WITH_NEW_STAGING_D1_DATABASE_ID/c236fa4f-912e-4f0c-b150-92c7f9b84315/' trading-worker/wrangler.staging.toml > /tmp/wrangler.trading.staging.test.toml
+          sed 's/REPLACE_WITH_NEW_STAGING_D1_DATABASE_ID/c236fa4f-912e-4f0c-b150-92c7f9b84315/' trading-source/trading-worker/wrangler.staging.toml > /tmp/wrangler.trading.staging.test.toml
           grep -q 'name = "myearning-trading-staging"' /tmp/wrangler.trading.staging.test.toml
           grep -q 'c236fa4f-912e-4f0c-b150-92c7f9b84315' /tmp/wrangler.trading.staging.test.toml
 
