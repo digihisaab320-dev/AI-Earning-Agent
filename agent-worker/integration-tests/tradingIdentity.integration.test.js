@@ -26,6 +26,7 @@ test("Agent-issued staging identity assertion is accepted only by matching Tradi
   assert.equal(accepted.userId, "owner-staging-42");
   assert.equal(accepted.expiresAt, now + 60);
   assert.match(accepted.jti, /^[0-9a-f-]{36}$/i);
+  assert.equal(await verifyIdentityToken(issued.token, tradingStagingEnv, now + 61), null, "expired identity token must be rejected");
 
   assert.equal(await verifyIdentityToken(issued.token, {
     ...tradingStagingEnv, TRADING_TOKEN_AUDIENCE: "xau-trading"
