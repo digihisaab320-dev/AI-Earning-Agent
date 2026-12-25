@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test test/index.test.js test/risk.test.js test/mt5-source.test.js test/signal-evaluation.test.js test/telemetry.test.js test/heartbeat-v2-source.test.js test/heartbeat-v2.test.js",
-    "check": "node --check src/index.js && node --check src/risk.js && node --check test/index.test.js && node --check test/risk.test.js && node --check test/mt5-source.test.js && node --check scripts/prepare-staging.mjs && node --check src/signal-evaluation.js && node --check test/signal-evaluation.test.js && node --check src/telemetry.js && node --check test/telemetry.test.js && node --check test/heartbeat-v2-source.test.js && node --check test/heartbeat-v2.test.js"
+    "test": "node --test test/index.test.js test/risk.test.js test/mt5-source.test.js test/signal-evaluation.test.js test/telemetry.test.js test/heartbeat-v2-source.test.js test/heartbeat-v2.test.js test/android-source.test.js",
+    "check": "node --check src/index.js && node --check src/risk.js && node --check test/index.test.js && node --check test/risk.test.js && node --check test/mt5-source.test.js && node --check scripts/prepare-staging.mjs && node --check src/signal-evaluation.js && node --check test/signal-evaluation.test.js && node --check src/telemetry.js && node --check test/telemetry.test.js && node --check test/heartbeat-v2-source.test.js && node --check test/heartbeat-v2.test.js && node --check test/android-source.test.js"
   }
 }
