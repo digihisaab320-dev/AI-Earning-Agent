@@ -1541,6 +1541,7 @@ test("staging Trading identity endpoint uses the configured identity secret and 
   });
   assert.equal(unauthenticated.status, 401);
   const baseEnv = {
+    APP_ENV: "staging",
     DB: { prepare(sql) {
       assert.ok(sql.includes("user_sessions"));
       return { bind() { return { first: async () => ({ id: "owner-42", email: "owner@example.com" }) }; } };
@@ -1558,6 +1559,21 @@ test("staging Trading identity endpoint uses the configured identity secret and 
   assert.equal(claims.aud, "xau-trading-staging");
   assert.equal(claims.iss, "myearning-ai");
 });
+test("staging identity endpoint is unavailable outside the staging Agent Worker", async () => {
+  const response = await worker.fetch(new Request("https://agent.example/v2/trading/staging/identity-token", {
+    method: "POST", headers: { authorization: "Bearer valid-session-token" }
+  }), {
+    APP_ENV: "production",
+    DB: { prepare(sql) {
+      assert.ok(sql.includes("user_sessions"));
+      return { bind() { return { first: async () => ({ id: "owner-42", email: "owner@example.com" }) }; } };
+    } },
+    TRADING_IDENTITY_HMAC_SECRET: "shared-trading-hmac-secret-with-more-than-32-bytes"
+  });
+  assert.equal(response.status, 404);
+  assert.deepEqual(await response.json(), { error: "NOT_FOUND" });
+});
+
 test("Trading identity endpoint fails closed when issuer secret is not configured", async () => {
   const response = await worker.fetch(new Request("https://agent.example/v2/trading/identity-token", {
     method: "POST", headers: { authorization: "Bearer valid-session-token" }
@@ -1572,6 +1588,7 @@ test("Trading identity endpoint fails closed when issuer secret is not configure
 
 test("Trading identity routes are POST-only and ignore caller-supplied identity fields", async () => {
   const makeEnv = () => ({
+    APP_ENV: "staging",
     DB: { prepare(sql) {
       assert.ok(sql.includes("user_sessions"));
       return { bind() { return { first: async () => ({ id: "authenticated-owner", email: "owner@example.com" }) }; } };
