@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createTradingIdentityToken } from "../src/tradingIdentity.js";
 import { verifyIdentityToken } from "../../trading-worker/src/index.js";
 
-const sharedSecret = "cross-worker-staging-secret-with-at-least-32-bytes";
+// Test-only secret; never reused by either deployed staging Worker.\nconst sharedSecret = "cross-worker-staging-secret-with-at-least-32-bytes";
 
 test("Agent-issued staging identity assertion is accepted only by matching Trading staging verifier", async () => {
   const now = 1_800_000_000;
