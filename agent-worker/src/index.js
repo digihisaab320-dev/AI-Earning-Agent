@@ -2012,6 +2012,8 @@ async function handleUserApi(request, env, url, user) {
   // Additive isolated Trading identity handoff; reached only after the existing authenticated /v2 session gate.
   const tradingIdentityStaging = url.pathname === "/v2/trading/staging/identity-token";
   if (url.pathname === "/v2/trading/identity-token" || tradingIdentityStaging) {
+    // The staging issuer must never be usable from the production Agent Worker.
+    if (tradingIdentityStaging && env.APP_ENV !== "staging") return json({ error: "NOT_FOUND" }, 404);
     if (request.method !== "POST") return json({ error: "METHOD_NOT_ALLOWED" }, 405);
     if (String(env.TRADING_IDENTITY_HMAC_SECRET || "").length < 32) {
       return json({ error: "TRADING_IDENTITY_NOT_CONFIGURED" }, 503);
