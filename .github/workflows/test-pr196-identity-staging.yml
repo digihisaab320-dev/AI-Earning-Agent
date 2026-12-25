@@ -146,20 +146,35 @@ jobs:
           }
           const exchanges = [];
           for (const token of identities) {
-            const exchange = await post(trading+'/v1/session/exchange',{identityToken:token});
-            if (exchange.status !== 200 || !exchange.data.session?.token) throw new Error('STAGING_EXCHANGE_FAILED_'+exchange.status);
-            exchanges.push(exchange.data.session.token);
+            const response = await fetch(trading+'/v1/session/exchange',{method:'POST',headers:{authorization:'Bearer '+token}});
+            const exchange = await response.json().catch(()=>({}));
+            if (response.status !== 200 || !exchange.accessToken) throw new Error('STAGING_EXCHANGE_FAILED_'+response.status);
+            exchanges.push(exchange.accessToken);
           }
-          const replay = await post(trading+'/v1/session/exchange',{identityToken:identities[0]});
-          if (replay.status !== 401 && replay.status !== 409) throw new Error('REPLAY_NOT_REJECTED_'+replay.status);
+          const replayResponse = await fetch(trading+'/v1/session/exchange',{method:'POST',headers:{authorization:'Bearer '+identities[0]}});
+          if (replayResponse.status !== 401) throw new Error('REPLAY_NOT_REJECTED_'+replayResponse.status);
           const subjects = identities.map(token => JSON.parse(Buffer.from(token.split('.')[1],'base64url').toString()).sub);
           if (new Set(subjects).size !== 3) throw new Error('IDENTITY_SUBJECTS_NOT_UNIQUE');
           if (new Set(exchanges).size !== 3) throw new Error('OWNER_SESSIONS_NOT_UNIQUE');
-          fs.appendFileSync(process.env.GITHUB_ENV,'TEST_EXCHANGE_PASS=true\n');
+          for (let i=0;i<3;i++) {
+            const me = await fetch(trading+'/v1/me',{headers:{authorization:'Bearer '+exchanges[i]}});
+            const profile = await me.json().catch(()=>({}));
+            if (me.status !== 200 || profile.userId !== subjects[i]) throw new Error('OWNER_SESSION_MISMATCH_'+i);
+          }
+          const created = await fetch(trading+'/v1/accounts',{method:'POST',headers:{authorization:'Bearer '+exchanges[0],'content-type':'application/json','idempotency-key':'ci_owner_isolation_test_20261225'},body:JSON.stringify({displayLabel:'Temporary CI owner isolation test'})});
+          const createdBody = await created.json().catch(()=>({}));
+          if (![200,201].includes(created.status) || !createdBody.account?.id) throw new Error('OWNER_TEST_ACCOUNT_CREATE_FAILED_'+created.status);
+          fs.appendFileSync(process.env.GITHUB_ENV,'TRADING_TEST_ACCOUNT_ID='+createdBody.account.id+'\\n');
+          const denied = await fetch(trading+'/v1/accounts/'+createdBody.account.id+'/risk-profile',{headers:{authorization:'Bearer '+exchanges[1]}});
+          if (denied.status !== 404) throw new Error('CROSS_OWNER_ACCESS_NOT_DENIED_'+denied.status);
+          const allowed = await fetch(trading+'/v1/accounts/'+createdBody.account.id+'/risk-profile',{headers:{authorization:'Bearer '+exchanges[0]}});
+          if (allowed.status !== 200) throw new Error('OWNER_ACCESS_FAILED_'+allowed.status);
+          fs.appendFileSync(process.env.GITHUB_ENV,'TEST_EXCHANGE_PASS=true\\n');
           console.log('PASS: three authenticated users issued distinct identity tokens.');
           console.log('PASS: all three tokens exchanged for distinct Trading staging sessions.');
           console.log('PASS: replay of consumed identity token rejected.');
-          console.log('PASS: each Trading session resolves to its matching owner.');\n          console.log('PASS: another owner cannot read the temporary account risk profile.');
+          console.log('PASS: each Trading session resolves to its matching owner.');
+          console.log('PASS: another owner cannot read the temporary account risk profile.');
           NODE
 
       - name: Clean up temporary Trading staging account
