@@ -205,9 +205,13 @@ async function createDevicePairing(request, env, accountId, identity) {
     "SELECT id FROM trading_accounts WHERE id = ? AND owner_user_id = ? LIMIT 1"
   ).bind(accountId, identity.userId).first();
   if (!account) return json({ error: "ACCOUNT_NOT_FOUND" }, 404);
-  if (!await consumeRateLimit(env, "pairing-code-create", identity.userId + ":" + accountId, 5, 3600)) {
-    return json({ error: "PAIRING_RATE_LIMITED" }, 429);
+  let pairingAllowed;
+  try {
+    pairingAllowed = await consumeRateLimit(env, "pairing-code-create", identity.userId + ":" + accountId, 5, 3600);
+  } catch {
+    return json({ error: "PAIRING_RATE_LIMIT_UNAVAILABLE" }, 503);
   }
+  if (!pairingAllowed) return json({ error: "PAIRING_RATE_LIMITED" }, 429);
   const code = randomHex(16);
   const codeHash = await sha256Hex(code);
   const id = crypto.randomUUID();
@@ -236,9 +240,13 @@ async function claimDevicePairing(request, env) {
   if (!clientIp || clientIp.length > 64 || /[\s,]/.test(clientIp)) {
     return json({ error: "CLIENT_IP_UNAVAILABLE" }, 503);
   }
-  if (!await consumeRateLimit(env, "device-pair-claim", clientIp, 20, 600)) {
-    return json({ error: "PAIRING_RATE_LIMITED" }, 429);
+  let claimAllowed;
+  try {
+    claimAllowed = await consumeRateLimit(env, "device-pair-claim", clientIp, 20, 600);
+  } catch {
+    return json({ error: "PAIRING_RATE_LIMIT_UNAVAILABLE" }, 503);
   }
+  if (!claimAllowed) return json({ error: "PAIRING_RATE_LIMITED" }, 429);
   const codeHash = await sha256Hex(body.pairingCode);
   const fingerprintHash = await sha256Hex(body.fingerprint.toLowerCase());
   const now = new Date().toISOString();
