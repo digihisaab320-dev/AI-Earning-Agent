@@ -185,6 +185,35 @@ test("identity exchange creates an opaque 15-minute session in the same D1 batch
  assert.ok(cleanup.some(sql=>sql.includes("DELETE FROM trading_consumed_identity_tokens")));
  assert.ok(cleanup.some(sql=>sql.includes("DELETE FROM trading_sessions")));
 });
+test("identity session exchange is rate-limited per verified owner before session creation",async()=>{
+ const db=mockDb({rateAttempts:11});
+ const identityToken=await tokenFor({jti:"exchange-rate-limit-jti-0001"});
+ const response=await handleTradingRequest(new Request("https://trading.test/v1/session/exchange",{
+  method:"POST",headers:{authorization:"Bearer "+identityToken}
+ }),{...env,TRADING_DB:db});
+ assert.equal(response.status,429);
+ assert.deepEqual(await response.json(),{error:"SESSION_EXCHANGE_RATE_LIMITED"});
+ const rateInsert=db.calls.find(call=>call.kind==="first"&&call.sql.includes("INSERT INTO trading_rate_limits"));
+ assert.ok(rateInsert);
+ assert.equal(rateInsert.args[0],Buffer.from(await crypto.subtle.digest("SHA-256",new TextEncoder().encode("identity-session-exchange\\nuser-account-1"))).toString("base64"));
+ assert.equal(db.calls.filter(call=>call.kind==="batch").length,0);
+ assert.equal(db.calls.some(call=>call.sql?.includes("DELETE FROM trading_consumed_identity_tokens")),false);
+});
+test("identity session exchange fails closed when its rate-limit store is unavailable",async()=>{
+ const db=mockDb();
+ const prepare=db.prepare.bind(db);
+ db.prepare=(sql)=>{
+  if(sql.includes("INSERT INTO trading_rate_limits")) return {bind(){return{first:async()=>{throw new Error("RATE_LIMIT_STORE_DOWN");}}}};
+  return prepare(sql);
+ };
+ const identityToken=await tokenFor({jti:"exchange-rate-limit-down-0001"});
+ const response=await handleTradingRequest(new Request("https://trading.test/v1/session/exchange",{
+  method:"POST",headers:{authorization:"Bearer "+identityToken}
+ }),{...env,TRADING_DB:db});
+ assert.equal(response.status,503);
+ assert.deepEqual(await response.json(),{error:"SESSION_EXCHANGE_RATE_LIMIT_UNAVAILABLE"});
+ assert.equal(db.calls.filter(call=>call.kind==="batch").length,0);
+});
 test("identity assertion jti can be consumed only once across repeated exchange attempts",async()=>{
  const db=mockDb();
  let consumed=false;
