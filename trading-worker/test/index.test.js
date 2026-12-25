@@ -195,7 +195,7 @@ test("identity session exchange is rate-limited per verified owner before sessio
  assert.deepEqual(await response.json(),{error:"SESSION_EXCHANGE_RATE_LIMITED"});
  const rateInsert=db.calls.find(call=>call.kind==="first"&&call.sql.includes("INSERT INTO trading_rate_limits"));
  assert.ok(rateInsert);
- assert.equal(rateInsert.args[0],Buffer.from(await crypto.subtle.digest("SHA-256",new TextEncoder().encode("identity-session-exchange\\nuser-account-1"))).toString("base64"));
+ assert.equal(rateInsert.args[0],Buffer.from(await crypto.subtle.digest("SHA-256",new TextEncoder().encode("identity-session-exchange\\nuser-account-1"))).toString("hex"));
  assert.equal(db.calls.filter(call=>call.kind==="batch").length,0);
  assert.equal(db.calls.some(call=>call.sql?.includes("DELETE FROM trading_consumed_identity_tokens")),false);
 });
