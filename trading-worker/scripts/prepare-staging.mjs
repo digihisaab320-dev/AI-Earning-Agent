@@ -13,15 +13,21 @@ let config = await readFile(configPath, "utf8");
 const placeholder = "REPLACE_WITH_NEW_STAGING_D1_DATABASE_ID";
 const placeholderCount = config.split(placeholder).length - 1;
 const databaseIdLines = [...config.matchAll(/^database_id\s*=\s*"([^"]+)"\s*$/gm)].map((match) => match[1]);
-const hasExpectedStagingResources =
-  config.includes('name = "myearning-trading-staging"') &&
-  config.includes('database_name = "myearning-trading-staging"') &&
-  config.includes('binding = "TRADING_DB"') &&
-  config.includes('[[previews.d1_databases]]') &&
-  databaseIdLines.length === 2 &&
-  (placeholderCount === 2 || (placeholderCount === 0 && databaseIdLines.every((id) => id === databaseId)));
-if (!hasExpectedStagingResources || (placeholderCount !== 0 && placeholderCount !== 2)) {
-  throw new Error("STAGING_WRANGLER_CONFIG_MISMATCH");
+const configChecks = {
+  workerName: config.includes('name = "myearning-trading-staging"'),
+  databaseName: config.includes('database_name = "myearning-trading-staging"'),
+  binding: config.includes('binding = "TRADING_DB"'),
+  previewDatabase: config.includes('[[previews.d1_databases]]'),
+  databaseIdLineCount: databaseIdLines.length === 2,
+  placeholderCount: placeholderCount === 0 || placeholderCount === 2,
+  resolvedIdsMatchSecret:
+    placeholderCount === 2 || databaseIdLines.every((id) => id === databaseId),
+};
+const failedChecks = Object.entries(configChecks)
+  .filter(([, passed]) => !passed)
+  .map(([name]) => name);
+if (failedChecks.length > 0) {
+  throw new Error(`STAGING_WRANGLER_CONFIG_MISMATCH: ${failedChecks.join(",")}`);
 }
 
 const response = await fetch(
