@@ -1495,3 +1495,68 @@ test("scheduler reclaims the same paused sequence task after the account is re-e
   assert.equal(lockClaim.values[1], "account-A");
   assert.equal(state.active_task_id, "paused-task-A");
 });
+
+
+test("Trading identity issuer requires an authenticated Agent session", async () => {
+  const response = await worker.fetch(new Request("https://agent.example/v2/trading/identity-token", {
+    method: "POST"
+  }), {});
+  assert.equal(response.status, 401);
+  assert.equal((await response.json()).error, "UNAUTHORIZED");
+});
+
+test("authenticated Trading identity issuer binds token subject to session owner, not request body", async () => {
+  const secret = "agent-worker-identity-test-secret-at-least-32-bytes";
+  const env = {
+    APP_ENV: "staging",
+    TRADING_IDENTITY_HMAC_SECRET: secret,
+    TRADING_TOKEN_AUDIENCE: "xau-trading",
+    DB: {
+      prepare(sql) {
+        return {
+          bind() { return this; },
+          first: async () => sql.includes("FROM user_sessions")
+            ? { id: "owner-from-session", email: "owner@example.invalid" }
+            : null
+        };
+      }
+    }
+  };
+  const response = await worker.fetch(new Request("https://agent.example/v2/trading/staging/identity-token", {
+    method: "POST",
+    headers: { authorization: "Bearer valid-agent-session", "content-type": "application/json" },
+    body: JSON.stringify({ userId: "attacker-selected-user" })
+  }), env);
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.equal(body.audience, "xau-trading-staging");
+  assert.equal(body.tokenType, "Bearer");
+  const payload = JSON.parse(Buffer.from(body.token.split(".")[1], "base64url").toString("utf8"));
+  assert.equal(payload.sub, "owner-from-session");
+  assert.equal(payload.aud, "xau-trading-staging");
+  assert.equal(typeof payload.jti, "string");
+  assert.equal("secret" in body, false);
+});
+
+test("staging Trading identity route is hidden outside the staging Agent Worker", async () => {
+  const env = {
+    APP_ENV: "production",
+    TRADING_IDENTITY_HMAC_SECRET: "agent-worker-identity-test-secret-at-least-32-bytes",
+    DB: {
+      prepare(sql) {
+        return {
+          bind() { return this; },
+          first: async () => sql.includes("FROM user_sessions")
+            ? { id: "owner-from-session", email: "owner@example.invalid" }
+            : null
+        };
+      }
+    }
+  };
+  const response = await worker.fetch(new Request("https://agent.example/v2/trading/staging/identity-token", {
+    method: "POST",
+    headers: { authorization: "Bearer valid-agent-session" }
+  }), env);
+  assert.equal(response.status, 404);
+  assert.deepEqual(await response.json(), { error: "NOT_FOUND" });
+});
