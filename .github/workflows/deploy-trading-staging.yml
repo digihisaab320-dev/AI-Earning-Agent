@@ -86,7 +86,7 @@ jobs:
           p.write_text(text, encoding="utf-8")
           PY
 
-      - name: Refuse to initialize a non-empty Trading staging D1
+      - name: Verify pre-created Trading staging schema is complete and empty
         env:
           CF_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CF_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -97,12 +97,24 @@ jobs:
             -H "Authorization: Bearer $CF_API_TOKEN" \
             -H "Content-Type: application/json" \
             --data-binary @- "https://api.cloudflare.com/client/v4/accounts/$CF_ACCOUNT_ID/d1/database/$STAGING_D1_ID/query" <<'JSON'
-          {"sql":"SELECT COUNT(*) AS table_count FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"}
+          {"sql":"SELECT (SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('trading_accounts','trading_risk_profiles','trading_ea_devices','trading_account_snapshots','trading_daily_risk_state','trading_commands','trading_positions','trading_symbol_metadata','trading_open_positions','trading_trade_history','trading_audit_log','trading_consumed_identity_tokens','trading_sessions','trading_rate_limits')) AS expected_table_count, (SELECT COUNT(*) FROM trading_accounts) AS trading_accounts, (SELECT COUNT(*) FROM trading_risk_profiles) AS trading_risk_profiles, (SELECT COUNT(*) FROM trading_ea_devices) AS trading_ea_devices, (SELECT COUNT(*) FROM trading_account_snapshots) AS trading_account_snapshots, (SELECT COUNT(*) FROM trading_daily_risk_state) AS trading_daily_risk_state, (SELECT COUNT(*) FROM trading_commands) AS trading_commands, (SELECT COUNT(*) FROM trading_positions) AS trading_positions, (SELECT COUNT(*) FROM trading_symbol_metadata) AS trading_symbol_metadata, (SELECT COUNT(*) FROM trading_open_positions) AS trading_open_positions, (SELECT COUNT(*) FROM trading_trade_history) AS trading_trade_history, (SELECT COUNT(*) FROM trading_audit_log) AS trading_audit_log, (SELECT COUNT(*) FROM trading_consumed_identity_tokens) AS trading_consumed_identity_tokens, (SELECT COUNT(*) FROM trading_sessions) AS trading_sessions, (SELECT COUNT(*) FROM trading_rate_limits) AS trading_rate_limits"}
           JSON
           )"
-          printf '%s' "$response" | jq -e '.success == true and .result[0].results[0].table_count == 0' >/dev/null
+          printf '%s' "$response" | jq -e '
+            .success == true
+            and (.result[0].results[0] as $r |
+              $r.expected_table_count == 14
+              and ([
+                $r.trading_accounts, $r.trading_risk_profiles, $r.trading_ea_devices,
+                $r.trading_account_snapshots, $r.trading_daily_risk_state, $r.trading_commands,
+                $r.trading_positions, $r.trading_symbol_metadata, $r.trading_open_positions,
+                $r.trading_trade_history, $r.trading_audit_log, $r.trading_consumed_identity_tokens,
+                $r.trading_sessions, $r.trading_rate_limits
+              ] | all(. == 0))
+            )
+          ' >/dev/null
 
-      - name: Apply isolated schema to staging D1 only
+      - name: Apply idempotent isolated schema to staging D1 only
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
