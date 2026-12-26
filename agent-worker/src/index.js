@@ -1378,8 +1378,18 @@ async function runSharedSequence(env, dependencies = {}) {
         "WHERE task.status='queued' AND task.reason NOT LIKE 'MONTHLY_EBOOK_BATCH:%' " +
         "AND ((task.error_code='WAITING_FOR_FREE_QUOTA' AND task.local_date<?) OR (task.error_code LIKE 'PROVIDER_REQUEST_FAILED_5%' AND task.started_at IS NOT NULL AND task.started_at<=strftime('%Y-%m-%dT%H:%M:%SZ','now','-15 minutes'))) " +
         "AND settings.selected_provider='gemini' AND settings.automation_paused=0 AND settings.emergency_stop=0 " +
+        // Drain a user's historical Long Video backlog strictly oldest-first.
+        // A newer pending Long Video cannot be retried while an older one is queued/running.
+        "AND (task.reason NOT LIKE '%LONG_VIDEO%' OR NOT EXISTS (" +
+        "SELECT 1 FROM user_scheduled_tasks older WHERE older.user_id=task.user_id " +
+        "AND older.reason LIKE '%LONG_VIDEO%' AND older.status IN ('queued','running') AND older.created_at<task.created_at)) " +
+        // Even after one backlog item succeeds, do not generate another Long Video for this account on the same local day.
+        "AND (task.reason NOT LIKE '%LONG_VIDEO%' OR NOT EXISTS (" +
+        "SELECT 1 FROM user_scheduled_tasks done_today WHERE done_today.user_id=task.user_id " +
+        "AND done_today.reason LIKE '%LONG_VIDEO%' AND done_today.status='completed' " +
+        "AND date(done_today.finished_at,'+3 hours')=?)) " +
         "AND (?='' OR task.user_id=?) ORDER BY task.created_at ASC LIMIT 1"
-      ).bind(clock.date, batchUserId || "", batchUserId || "").first();
+      ).bind(clock.date, clock.date, batchUserId || "", batchUserId || "").first();
       if (deferredTask) {
         userId = deferredTask.user_id; studio = deferredTask.studio; topic = deferredTask.topic || "";
         task = deferredTask; forceLongVideo = isSequenceLongVideoTask(task);
