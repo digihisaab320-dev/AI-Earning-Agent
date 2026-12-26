@@ -1282,8 +1282,8 @@ test("runSharedSequence completes nine scheduler turns and rotates three account
         },
         async all() {
           if (sql.includes("SELECT settings.user_id FROM user_agent_settings")) {
-            const batchOwner = values[0];
-            const lastUser = values[1];
+            const batchOwner = values[1];
+            const lastUser = values[2];
             return { results: accounts.slice().sort((a, b) => {
               const rank = id => id === batchOwner ? 0 : id === lastUser ? 2 : 1;
               return rank(a) - rank(b) || accounts.indexOf(a) - accounts.indexOf(b);

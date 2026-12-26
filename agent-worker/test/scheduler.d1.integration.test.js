@@ -225,9 +225,9 @@ test("SQLite/D1 integration: transient 5xx cooldown also blocks a fresh cycle un
   assert.equal(cooldown.status, "idle");
   assert.equal(retries, 0);
 
-  db.prepare("UPDATE user_scheduled_tasks SET started_at=strftime('%Y-%m-%dT%H:%M:%SZ','now','-20 minutes'),job_id='transient-long-job' WHERE id='transient-long-task'").run();
   db.prepare("INSERT INTO user_jobs(id,user_id,studio,trigger_type,status,created_at,updated_at) VALUES('transient-long-job','account-A','shorts','daily_schedule','failed',?,?)")
     .run(timestamp, timestamp);
+  db.prepare("UPDATE user_scheduled_tasks SET started_at=strftime('%Y-%m-%dT%H:%M:%SZ','now','-20 minutes'),job_id='transient-long-job' WHERE id='transient-long-task'").run();
   const retried = await runSharedSequence(env, dependencies);
   assert.equal(retried.status, "completed");
   assert.equal(retries, 1);
