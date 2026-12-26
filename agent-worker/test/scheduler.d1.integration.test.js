@@ -254,3 +254,58 @@ test("SQLite/D1 integration: Gumroad optimizer completion persists per account a
   assert.deepEqual(accountB.appliedProductIds, []);
   db.close();
 });
+
+
+test("SQLite/D1 integration: historical Long Video backlog retries oldest-first and only one item per account per local day", async () => {
+  const { db, DB } = createSqliteD1();
+  seedAccounts(db, ["account-A"]);
+  const today = localClock().date;
+  const yesterday = new Date(Date.parse(today + "T00:00:00Z") - 86400000).toISOString().slice(0, 10);
+  const timestamp = new Date().toISOString();
+  db.prepare("UPDATE shared_automation_state SET batch_user_id=? WHERE id=1").run("account-A");
+  for (const [taskId, jobId, offset] of [
+    ["long-backlog-1", "long-job-1", 1],
+    ["long-backlog-2", "long-job-2", 2]
+  ]) {
+    db.prepare("INSERT INTO user_jobs(id,user_id,studio,trigger_type,status,created_at,updated_at) VALUES(?,?,'shorts','daily_schedule','failed',?,?)")
+      .run(jobId, "account-A", timestamp, timestamp);
+    db.prepare(
+      "INSERT INTO user_scheduled_tasks(id,user_id,local_date,studio,topic,reason,priority,status,error_code,job_id,created_at) VALUES(?,? ,?,'shorts',?,'SEQUENCE_V2_STEP:2:LONG_VIDEO',50,'queued','WAITING_FOR_FREE_QUOTA',?,?)"
+    ).run(taskId, "account-A", yesterday, "backlog topic " + offset, jobId, new Date(Date.parse(timestamp) + offset * 1000).toISOString());
+  }
+
+  const retried = [];
+  const env = { DB };
+  const dependencies = {
+    retryUserJob: async (_env, userId, jobId, topic, forceLongVideo) => {
+      retried.push({ userId, jobId, topic, forceLongVideo });
+      if (jobId === "long-job-1" && retried.length === 1) {
+        return { id: jobId, status: "failed", errorCode: "PROVIDER_QUOTA_EXCEEDED" };
+      }
+      return { id: jobId, status: "ready_for_review" };
+    },
+    createUserJob: async () => { throw new Error("fresh sequence must remain blocked while Long Video backlog exists"); }
+  };
+
+  const firstAttempt = await runSharedSequence(env, dependencies);
+  assert.equal(firstAttempt.status, "deferred");
+  assert.equal(retried.length, 1);
+  assert.equal(retried[0].jobId, "long-job-1", "oldest Long Video must be selected first");
+
+  const sameDayAfterQuota = await runSharedSequence(env, dependencies);
+  assert.equal(sameDayAfterQuota.status, "idle");
+  assert.equal(retried.length, 1, "newer backlog item must not consume another provider attempt on the same day");
+
+  // Simulate the next local day: the oldest task becomes eligible again.
+  db.prepare("UPDATE user_scheduled_tasks SET local_date=? WHERE id IN ('long-backlog-1','long-backlog-2')").run(yesterday);
+  const recovered = await runSharedSequence(env, dependencies);
+  assert.equal(recovered.status, "completed");
+  assert.equal(retried.length, 2);
+  assert.equal(retried[1].jobId, "long-job-1", "the same oldest job must resume before the next backlog item");
+
+  const sameDayAfterSuccess = await runSharedSequence(env, dependencies);
+  assert.equal(sameDayAfterSuccess.status, "idle");
+  assert.equal(retried.length, 2, "a second Long Video must wait until the next local day after one succeeds");
+  assert.equal(db.prepare("SELECT status FROM user_scheduled_tasks WHERE id='long-backlog-2'").get().status, "queued");
+  db.close();
+});
