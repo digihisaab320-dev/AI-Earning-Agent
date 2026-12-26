@@ -1414,7 +1414,7 @@ test("scheduler defers transient 5xx retries for 15 minutes so another account c
   assert.ok(retryQuery, "scheduler should query deferred provider failures");
   assert.ok(retryQuery.sql.includes("task.started_at IS NOT NULL"));
   assert.ok(retryQuery.sql.includes("'-15 minutes'"));
-  assert.deepEqual(retryQuery.values, [retryQuery.values[0], "account-A", "account-A"]);
+  assert.deepEqual(retryQuery.values, [retryQuery.values[0], retryQuery.values[0], "account-A", "account-A"]);
   assert.equal(state.active_task_id, null);
 });
 
