@@ -1210,9 +1210,11 @@ async function nextSharedDailyStudio(env, userId, localDate, startingStudio = "p
   const ordered = STUDIO_SEQUENCE.map((_, index) => STUDIO_SEQUENCE[(Math.max(0, start) + index) % STUDIO_SEQUENCE.length]);
   return ordered.find(name => Number(approved.get(name) || 0) < SHARED_DAILY_STUDIO_LIMITS[name] && !pending.has(name)) || null;
 }
-export async function nextSharedDailySequencePosition(env, userId, startingPosition = 0) {
+export async function nextSharedDailySequencePosition(env, userId, startingPosition = 0, excludedJobId = null) {
   // Count generation attempts strictly within the rolling 24-hour window.
   // Each account gets its own product, Short, and long-video allowance.
+  // A rejected item is excluded only while checking its immediate replacement;
+  // earlier rejected attempts still count, preventing unlimited same-day retries.
   const rows = await env.DB.prepare(
     "SELECT CASE WHEN job.studio='product' THEN 'product' " +
     "WHEN job.studio='shorts' AND (json_extract(job.artifact_json,'$.output.videoMode')='long' OR json_extract(job.artifact_json,'$.output.format')='youtube_long' OR task.reason LIKE '%LONG_VIDEO%') THEN 'long' " +
@@ -1220,8 +1222,9 @@ export async function nextSharedDailySequencePosition(env, userId, startingPosit
     "FROM user_jobs job LEFT JOIN user_scheduled_tasks task ON task.job_id=job.id AND task.user_id=job.user_id " +
     "WHERE job.user_id=? AND job.studio IN ('product','shorts') " +
     "AND job.created_at >= strftime('%Y-%m-%dT%H:%M:%SZ','now','-24 hours') " +
+    "AND (? IS NULL OR job.id<>?) " +
     "GROUP BY category"
-  ).bind(userId).all();
+  ).bind(userId, excludedJobId, excludedJobId).all();
   const counts = new Map((rows.results || []).map(row => [row.category, Number(row.total || 0)]));
   const limits = { product: 1, shorts: 1, long: 1 };
   for (let offset = 0; offset < SEQUENCE_STEPS.length; offset++) {
@@ -2627,13 +2630,16 @@ async function handleUserApi(request, env, url, user) {
         const rejectedOutput = rejectedArtifact.output || {};
         const replacementMode = existing.studio === "shorts" && (rejectedOutput.videoMode === "long" || rejectedOutput.format === "youtube_long") ? "long" : existing.studio;
         const replacementStart = replacementMode === "product" ? 0 : replacementMode === "shorts" ? 1 : 2;
-        const replacementPosition = await nextSharedDailySequencePosition(env, user.id, replacementStart);
+        const replacementPosition = await nextSharedDailySequencePosition(env, user.id, replacementStart, match[1]);
         if (replacementPosition === null || SEQUENCE_STEPS[replacementPosition] !== replacementMode) {
           replacementReason = "DAILY_24_HOUR_GENERATION_LIMIT_REACHED";
         } else {
         const avoidPrevious = JSON.stringify({ title: existing.title, summary: existing.summary, topic: rejectedOutput.topic || rejectedOutput.title || "" });
         const replacementJob = {
           id: id(), user_id: user.id, studio: existing.studio,
+          // Long-form jobs are stored in the Shorts studio; preserve the rejected
+          // job's actual mode explicitly so replacement generation cannot become a Short.
+          forceLongVideo: replacementMode === "long",
           triggerType: "daily_schedule", topicHint: "", avoidPrevious, status: "queued", title: "", summary: ""
         };
         await env.DB.prepare("INSERT INTO user_jobs(id,user_id,studio,trigger_type,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?)")
