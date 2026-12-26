@@ -1,0 +1,91 @@
+name: Trading Worker Tests
+on:
+  push:
+    branches: ["feature/**"]
+    paths: ["trading-worker/**", "android-app/**", ".github/workflows/trading-worker-test.yml"]
+  pull_request:
+    branches: [main]
+    paths: ["trading-worker/**", ".github/workflows/trading-worker-test.yml"]
+permissions:
+  contents: read
+jobs:
+  trading-worker-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Syntax check
+        run: npm --prefix trading-worker run check
+      - name: Security tests
+        run: npm --prefix trading-worker test
+      - name: Validate isolated D1 schema
+        run: python3 trading-worker/test/schema_test.py
+
+  android-compile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: android-actions/setup-android@v3
+        with:
+          cmdline-tools-version: 12266719
+          accept-android-sdk-licenses: true
+          packages: "platform-tools platforms;android-35 build-tools;35.0.0"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+      - name: Compile Android Kotlin and run unit tests (no APK)
+        run: gradle --no-daemon -p android-app compileDebugKotlin testDebugUnitTest
+
+  mt5-metaeditor-compile:
+    # Compiler validation only: no broker login, account credentials, or EA execution.
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download and verify official MetaTrader 5 installer
+        shell: pwsh
+        run: |
+          $installer = Join-Path $env:RUNNER_TEMP "mt5setup.exe"
+          $uri = "https://download.mql5.com/cdn/web/metaquotes.software.corp/mt5/mt5setup.exe"
+          Invoke-WebRequest -Uri $uri -OutFile $installer
+          $signature = Get-AuthenticodeSignature -FilePath $installer
+          if ($signature.Status -ne "Valid" -or $signature.SignerCertificate.Subject -notmatch "MetaQuotes") {
+            throw "MetaTrader installer Authenticode signature is not valid or is not from MetaQuotes."
+          }
+          Start-Process -FilePath $installer -ArgumentList @("/auto", '/path:"C:\MT5"') -Wait
+          $editor = Join-Path "C:\MT5" "metaeditor64.exe"
+          if (-not (Test-Path $editor)) {
+            $found = Get-ChildItem "C:\MT5" -Filter "metaeditor64.exe" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+            if (-not $found) { throw "MetaEditor 64-bit executable was not found after installation." }
+            $editor = $found.FullName
+          }
+          "METAEDITOR_PATH=$editor" | Out-File -FilePath $env:GITHUB_ENV -Append
+      - name: Compile monitoring-only EA with MetaEditor
+        shell: pwsh
+        run: |
+          $sourceDir = Join-Path $env:RUNNER_TEMP "MQL5\Experts"
+          New-Item -ItemType Directory -Force -Path $sourceDir | Out-Null
+          $source = Join-Path $sourceDir "TradingMonitorDemo.mq5"
+          Copy-Item "trading-worker/mt5/TradingMonitorDemo.mq5" $source
+          $process = Start-Process -FilePath $env:METAEDITOR_PATH -ArgumentList @("/compile:$source", "/log") -Wait -PassThru
+          $logPath = Join-Path $sourceDir "TradingMonitorDemo.log"
+          if (-not (Test-Path $logPath)) {
+            $logs = Get-ChildItem $sourceDir -Filter "*.log" -ErrorAction SilentlyContinue
+            if ($logs) { $logPath = $logs[0].FullName }
+          }
+          if (-not (Test-Path $logPath)) { throw "MetaEditor did not create a compilation log. Exit code: $($process.ExitCode)" }
+          $log = Get-Content -Path $logPath -Raw
+          Write-Output $log
+          if ($log -notmatch "Result:\s+0 errors, 0 warnings") {
+            throw "MetaEditor did not report zero errors and zero warnings."
+          }
+          if (-not (Test-Path (Join-Path $sourceDir "TradingMonitorDemo.ex5"))) {
+            throw "MetaEditor did not produce the expected EX5 output."
+          }

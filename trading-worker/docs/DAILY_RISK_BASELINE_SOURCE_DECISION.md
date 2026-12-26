@@ -1,0 +1,53 @@
+# Daily-Risk Baseline Source Decision
+
+Date: 2026-12-26
+Scope: isolated Trading Studio staging only. Documentation decision; no runtime, schema, D1, Worker, Android, or execution changes.
+
+## Decision
+
+Do not mark the current first-heartbeat equity as a verified UTC daily opening-equity baseline. Keep the daily-risk endpoint fail-closed (NO_TRADE) until a broker-authoritative and testable source proves the account's equity at the exact UTC day boundary.
+
+## Source assessment
+
+### Exness Trading API
+
+The current Exness Help Center description says the Trading API does not support standard MetaTrader accounts; it requires an Exness trading account and lists account details, market data, and trading operations. This means it is not currently a usable authoritative API source for the project's normal Exness MT5 DEMO account.
+
+Official source: https://get.exness.help/hc/en-us/articles/27866287512476-Exness-API
+
+Reassess only if Exness explicitly confirms in writing that the target MT5 account type can use a read-only API and that the API exposes an authoritative, timestamped account-equity history or exact UTC-boundary snapshot.
+
+### MT5 terminal history
+
+MQL5 HistorySelect(from,to) retrieves orders and deals for a requested period in server time. Deal history can help reconstruct realized transactions, but it does not by itself prove floating P/L and open-position valuation at the exact UTC boundary. Therefore, deal history alone cannot reconstruct exact opening equity.
+
+Official sources:
+- https://www.mql5.com/en/docs/trading/historyselect
+- https://www.mql5.com/en/docs/trading/historydealgetdouble
+
+### Periodic EA heartbeat
+
+The current EA sends current balance/equity and signs the heartbeat with TimeGMT(). The heartbeat interval is at least 35 seconds. This authenticates a current observation; it does not prove the equity at 00:00:00 UTC. A terminal may be offline, disconnected, or delayed at rollover. A first heartbeat after reconnect may therefore miss losses, deposits, withdrawals, commissions, swaps, or floating-P/L changes.
+
+A periodic heartbeat or a sample merely near midnight is not accepted as a verified baseline.
+
+## Required evidence contract before implementation
+
+Any future candidate must prove all of the following:
+
+1. Exact account identity resolved server-side from the paired device and owner-scoped account.
+2. Explicit UTC trading-day key and authoritative timestamp/time-zone semantics.
+3. Exact opening equity in deposit currency, including open-position floating P/L.
+4. Complete handling of realized P/L, commissions, swaps, deposits, withdrawals, credits, and position changes around rollover.
+5. Monotonic source version/event identity, replay protection, and provenance.
+6. Completeness/freshness proof; missing, delayed, ambiguous, or offline-at-rollover evidence must remain unverified.
+7. Reconciliation against the broker's own account statement/history for multiple UTC rollovers on a real DEMO account.
+8. Tests for offline-at-rollover, reconnect after a loss, server-time/UTC mismatch, DST, open positions, deposits/withdrawals, fees/swaps, stale data, replay, and all three account-owner boundaries.
+
+## Safe next action
+
+Before adding a migration or endpoint, obtain written Exness confirmation for a read-only source that supports the target MT5 account type and exact equity history. If unavailable, the system must continue returning NO_TRADE / DAILY_RISK_BASELINE_UNVERIFIED. Do not weaken the gate or infer a baseline from balance, first heartbeat, local midnight, or approximate timestamps.
+
+## Release boundary
+
+This is a research/design record only. It does not authorize schema changes, remote D1 migrations, Worker deployment, PR merge, APK generation/release, recommendations, commands, or live trading. Existing MyEarning studios and production resources remain untouched. Trading execution remains disabled.

@@ -12,6 +12,8 @@ android {
         targetSdk = 35
         versionCode = 35
         versionName = "0.10.25"
+        buildConfigField("String", "TRADING_WORKER_URL", "\"https://myearning-trading-staging.digitalhisaab-app.workers.dev\"")
+        buildConfigField("boolean", "TRADING_STAGING", "true")
     }
     signingConfigs {
         create("release") {
@@ -26,11 +28,13 @@ android {
     }
     buildTypes {
         getByName("release") {
+            buildConfigField("String", "TRADING_WORKER_URL", "\"https://myearning-trading-backend.digitalhisaab-app.workers.dev\"")
+            buildConfigField("boolean", "TRADING_STAGING", "false")
             signingConfig = signingConfigs.getByName("release")
             isMinifyEnabled = false
         }
     }
-    buildFeatures { compose = true }
+    buildFeatures { compose = true; buildConfig = true }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
