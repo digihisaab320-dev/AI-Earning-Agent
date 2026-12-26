@@ -131,7 +131,7 @@ test("SQLite/D1 integration: overlapping scheduler invocations cannot both acqui
 });
 
 
-test("SQLite/D1 integration: quota-deferred task is retried once per local day, not every Cron minute", async () => {
+test("SQLite/D1 integration: quota-deferred long video blocks a fresh cycle and resumes the same job next local day", async () => {
   const accounts = ["account-A"];
   const { db, DB } = createSqliteD1();
   seedAccounts(db, accounts);
@@ -144,35 +144,96 @@ test("SQLite/D1 integration: quota-deferred task is retried once per local day, 
   ).run(yesterday, timestamp);
 
   const observed = [];
+  const retried = [];
   const env = { DB };
   const dependencies = {
     trendEvidence: async () => [{ kind: "evergreen_fallback", topics: ["fresh topic"] }],
-    createUserJob: async (_env, userId, studio, _trigger, _topic, options) => {
-      observed.push({ studio, long: options.forceLongVideo === true });
-      const jobId = "quota-retry-job-" + observed.length;
-      const status = observed.length === 1 ? "failed" : "ready_for_review";
-      const errorCode = status === "failed" ? "PROVIDER_QUOTA_EXCEEDED" : null;
+    createUserJob: async (_env, userId, studio, _trigger, topic, options) => {
+      observed.push({ userId, studio, topic, long: options.forceLongVideo === true });
+      const jobId = "quota-retry-job-1";
       await DB.prepare(
-        "INSERT INTO user_jobs(id,user_id,studio,trigger_type,status,error_code,created_at,updated_at) VALUES(?,?,?,'daily_schedule',?,?,?,?)"
-      ).bind(jobId, userId, studio, status, errorCode, timestamp, timestamp).run();
-      return { id: jobId, status, errorCode };
+        "INSERT INTO user_jobs(id,user_id,studio,trigger_type,status,error_code,created_at,updated_at) VALUES(?,?,?,'daily_schedule','failed','PROVIDER_QUOTA_EXCEEDED',?,?)"
+      ).bind(jobId, userId, studio, timestamp, timestamp).run();
+      return { id: jobId, status: "failed", errorCode: "PROVIDER_QUOTA_EXCEEDED" };
+    },
+    retryUserJob: async (_env, userId, jobId, topic, forceLongVideo) => {
+      retried.push({ userId, jobId, topic, forceLongVideo });
+      await DB.prepare("UPDATE user_jobs SET status='ready_for_review',error_code=NULL,updated_at=? WHERE id=? AND user_id=?")
+        .bind(new Date().toISOString(), jobId, userId).run();
+      return { id: jobId, status: "ready_for_review" };
     }
   };
 
   const first = await runSharedSequence(env, dependencies);
   assert.equal(first.status, "deferred");
   assert.equal(first.reason, "WAITING_FOR_FREE_QUOTA");
-  const deferred = db.prepare("SELECT local_date,error_code,job_id,status FROM user_scheduled_tasks WHERE id='quota-long-task'").get();
+  const deferred = db.prepare("SELECT local_date,error_code,job_id,status,topic,reason FROM user_scheduled_tasks WHERE id='quota-long-task'").get();
   assert.equal(deferred.local_date, today, "quota deferral must consume today's retry slot");
   assert.equal(deferred.error_code, "WAITING_FOR_FREE_QUOTA");
   assert.equal(deferred.job_id, "quota-retry-job-1");
+  assert.equal(deferred.topic, "Long video quota retry");
+  assert.match(deferred.reason, /:LONG_VIDEO$/);
 
-  await runSharedSequence(env, dependencies);
-  assert.equal(observed.filter(item => item.long).length, 1, "same long-video task must not retry again during the same local day");
-  assert.equal(db.prepare("SELECT local_date FROM user_scheduled_tasks WHERE id='quota-long-task'").get().local_date, today);
+  const sameDay = await runSharedSequence(env, dependencies);
+  assert.equal(sameDay.status, "idle");
+  assert.equal(observed.length, 1, "same account must not start a fresh Product/Short cycle while its Long Video waits for quota");
+  assert.equal(retried.length, 0, "same job must not retry again on the same local day");
+
+  db.prepare("UPDATE user_scheduled_tasks SET local_date=? WHERE id='quota-long-task'").run(yesterday);
+  const nextDay = await runSharedSequence(env, dependencies);
+  assert.equal(nextDay.status, "completed");
+  assert.equal(retried.length, 1);
+  assert.deepEqual(retried[0], {
+    userId: "account-A",
+    jobId: "quota-retry-job-1",
+    topic: "Long video quota retry",
+    forceLongVideo: true
+  }, "next local day must resume the same job, topic, and long-video mode");
+  const completed = db.prepare("SELECT status,job_id,error_code,reason FROM user_scheduled_tasks WHERE id='quota-long-task'").get();
+  assert.equal(completed.status, "completed");
+  assert.equal(completed.job_id, "quota-retry-job-1");
+  assert.equal(completed.error_code, null);
+  assert.match(completed.reason, /:LONG_VIDEO$/);
+  assert.equal(db.prepare("SELECT COUNT(*) AS count FROM user_scheduled_tasks WHERE user_id='account-A'").get().count, 1, "no duplicate sequence task may be created");
   db.close();
 });
 
+test("SQLite/D1 integration: transient 5xx cooldown also blocks a fresh cycle until the same task is retryable", async () => {
+  const { db, DB } = createSqliteD1();
+  seedAccounts(db, ["account-A"]);
+  const timestamp = new Date().toISOString();
+  db.prepare("UPDATE shared_automation_state SET batch_user_id=? WHERE id=1").run("account-A");
+  db.prepare(
+    "INSERT INTO user_scheduled_tasks(id,user_id,local_date,studio,topic,reason,priority,status,error_code,started_at,created_at) VALUES('transient-long-task','account-A',?,'shorts','Long video 524 retry','SEQUENCE_V2_STEP:2:LONG_VIDEO',50,'queued','PROVIDER_REQUEST_FAILED_524',?,?)"
+  ).run(localClock().date, timestamp, timestamp);
+
+  let retries = 0;
+  const env = { DB };
+  const dependencies = {
+    retryUserJob: async (_env, userId, jobId, topic, forceLongVideo) => {
+      retries++;
+      assert.equal(userId, "account-A");
+      assert.equal(jobId, "transient-long-job");
+      assert.equal(topic, "Long video 524 retry");
+      assert.equal(forceLongVideo, true);
+      return { id: jobId, status: "ready_for_review" };
+    },
+    createUserJob: async () => { throw new Error("fresh task must not start during retry cooldown"); }
+  };
+
+  const cooldown = await runSharedSequence(env, dependencies);
+  assert.equal(cooldown.status, "idle");
+  assert.equal(retries, 0);
+
+  db.prepare("UPDATE user_scheduled_tasks SET started_at=strftime('%Y-%m-%dT%H:%M:%SZ','now','-20 minutes'),job_id='transient-long-job' WHERE id='transient-long-task'").run();
+  db.prepare("INSERT INTO user_jobs(id,user_id,studio,trigger_type,status,created_at,updated_at) VALUES('transient-long-job','account-A','shorts','daily_schedule','failed',?,?)")
+    .run(timestamp, timestamp);
+  const retried = await runSharedSequence(env, dependencies);
+  assert.equal(retried.status, "completed");
+  assert.equal(retries, 1);
+  assert.equal(db.prepare("SELECT status FROM user_scheduled_tasks WHERE id='transient-long-task'").get().status, "completed");
+  db.close();
+});
 
 test("SQLite/D1 integration: Gumroad optimizer completion persists per account and suppresses repeat analysis", async () => {
   const { db, DB } = createSqliteD1();
