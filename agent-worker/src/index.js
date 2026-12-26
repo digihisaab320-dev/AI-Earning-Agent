@@ -1402,9 +1402,10 @@ async function runSharedSequence(env, dependencies = {}) {
         "SELECT settings.user_id FROM user_agent_settings settings " +
         "JOIN provider_credentials credentials ON credentials.user_id=settings.user_id AND credentials.provider='gemini' " +
         "WHERE settings.selected_provider='gemini' AND settings.automation_paused=0 AND settings.emergency_stop=0 " +
-        "AND NOT EXISTS (SELECT 1 FROM user_scheduled_tasks pending WHERE pending.user_id=settings.user_id AND pending.status='queued' " +
+        "AND NOT EXISTS (SELECT 1 FROM user_scheduled_tasks pending WHERE pending.user_id=settings.user_id AND pending.status IN ('queued','running') " +
         "AND ((pending.error_code='WAITING_FOR_FREE_QUOTA' AND pending.local_date>=?) " +
-        "OR (pending.error_code LIKE 'PROVIDER_REQUEST_FAILED_5%' AND pending.started_at IS NOT NULL AND pending.started_at>strftime('%Y-%m-%dT%H:%M:%SZ','now','-15 minutes')))) " +
+        "OR (pending.error_code LIKE 'PROVIDER_REQUEST_FAILED_5%' AND pending.started_at IS NOT NULL AND pending.started_at>strftime('%Y-%m-%dT%H:%M:%SZ','now','-15 minutes')) " +
+        "OR pending.reason LIKE '%LONG_VIDEO%')) " +
         "ORDER BY CASE WHEN settings.user_id=? THEN 0 WHEN settings.user_id=? THEN 2 ELSE 1 END, settings.updated_at ASC"
       ).bind(clock.date, batchUserId || "", state.last_user_id || "").all();
       if (!(accounts.results || []).length) return { status: "idle", reason: "NO_ACTIVE_GEMINI_ACCOUNTS" };
