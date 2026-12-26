@@ -262,13 +262,14 @@ test("SQLite/D1 integration: historical Long Video backlog retries oldest-first 
   const today = localClock().date;
   const yesterday = new Date(Date.parse(today + "T00:00:00Z") - 86400000).toISOString().slice(0, 10);
   const timestamp = new Date().toISOString();
+  const oldJobTimestamp = new Date(Date.now() - 48 * 60 * 60 * 1000).toISOString();
   db.prepare("UPDATE shared_automation_state SET batch_user_id=? WHERE id=1").run("account-A");
   for (const [taskId, jobId, offset] of [
     ["long-backlog-1", "long-job-1", 1],
     ["long-backlog-2", "long-job-2", 2]
   ]) {
     db.prepare("INSERT INTO user_jobs(id,user_id,studio,trigger_type,status,created_at,updated_at) VALUES(?,?,'shorts','daily_schedule','failed',?,?)")
-      .run(jobId, "account-A", timestamp, timestamp);
+      .run(jobId, "account-A", oldJobTimestamp, oldJobTimestamp);
     db.prepare(
       "INSERT INTO user_scheduled_tasks(id,user_id,local_date,studio,topic,reason,priority,status,error_code,job_id,created_at) VALUES(?,? ,?,'shorts',?,'SEQUENCE_V2_STEP:2:LONG_VIDEO',50,'queued','WAITING_FOR_FREE_QUOTA',?,?)"
     ).run(taskId, "account-A", yesterday, "backlog topic " + offset, jobId, new Date(Date.parse(timestamp) + offset * 1000).toISOString());
