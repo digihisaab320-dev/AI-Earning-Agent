@@ -1,6 +1,6 @@
 # Daily-Risk Baseline Source Decision
 
-Date: 2026-12-26
+Date: 2026-12-27
 Scope: isolated Trading Studio staging only. Documentation decision; no runtime, schema, D1, Worker, Android, or execution changes.
 
 ## Decision
@@ -25,6 +25,19 @@ Official sources:
 - https://www.mql5.com/en/docs/trading/historyselect
 - https://www.mql5.com/en/docs/trading/historydealgetdouble
 
+### MT5 clock functions and UTC rollover
+
+The official MQL5 reference states that TimeGMT() is calculated from the local computer clock and its time-zone/DST settings; it is not a broker-origin UTC timestamp. TimeCurrent() is formed on the trade server but represents the last quote time and can stop advancing when quotes are not arriving. TimeTradeServer() is calculated in the client terminal and depends on the computer's time settings.
+
+Official sources:
+- https://www.mql5.com/en/docs/dateandtime/timegmt
+- https://www.mql5.com/en/docs/dateandtime/timecurrent
+- https://www.mql5.com/en/docs/dateandtime/timetradeserver
+
+The existing EA signs TimeGMT() and the Worker rejects timestamps more than 60 seconds from its own clock. That is a useful freshness/drift guard, but it does not turn the EA timestamp into a broker timestamp or prove that the equity sample was taken exactly at 00:00:00 UTC. The current 35-second minimum heartbeat interval also cannot guarantee a sample at the exact boundary. Do not infer UTC midnight from broker-server offset or terminal-local time.
+
+A future terminal-based candidate would need a separately specified capture event, a trusted clock/attestation strategy, server-side boundary validation, immutable source metadata, and explicit missing-window behavior. Even then, it must be reconciled against the broker's records over multiple DEMO rollovers before it can be considered verified. If the terminal is offline or the sample misses the accepted boundary window, that day's baseline must remain unavailable/unverified.
+
 ### Periodic EA heartbeat
 
 The current EA sends current balance/equity and signs the heartbeat with TimeGMT(). The heartbeat interval is at least 35 seconds. This authenticates a current observation; it does not prove the equity at 00:00:00 UTC. A terminal may be offline, disconnected, or delayed at rollover. A first heartbeat after reconnect may therefore miss losses, deposits, withdrawals, commissions, swaps, or floating-P/L changes.
@@ -42,7 +55,7 @@ Any future candidate must prove all of the following:
 5. Monotonic source version/event identity, replay protection, and provenance.
 6. Completeness/freshness proof; missing, delayed, ambiguous, or offline-at-rollover evidence must remain unverified.
 7. Reconciliation against the broker's own account statement/history for multiple UTC rollovers on a real DEMO account.
-8. Tests for offline-at-rollover, reconnect after a loss, server-time/UTC mismatch, DST, open positions, deposits/withdrawals, fees/swaps, stale data, replay, and all three account-owner boundaries.
+8. Tests for offline-at-rollover, reconnect after a loss, server-time/UTC mismatch, PC clock drift, DST, open positions, deposits/withdrawals, fees/swaps, stale data, replay, and all three account-owner boundaries.
 
 ## Safe next action
 
