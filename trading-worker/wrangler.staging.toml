@@ -21,10 +21,12 @@ binding = "TRADING_DB"
 database_name = "myearning-trading-staging"
 database_id = "REPLACE_WITH_NEW_STAGING_D1_DATABASE_ID"
 
-# Preview uses a distinct issuer/audience namespace.
+# Branch previews use the same isolated staging identity issuer/audience as the
+# dedicated Agent staging Worker, so staging-issued assertions verify correctly.
+# The staging audience remains distinct from production.
 [previews.vars]
-TRADING_TOKEN_ISSUER = "myearning-ai-preview"
-TRADING_TOKEN_AUDIENCE = "xau-trading-staging-preview"
+TRADING_TOKEN_ISSUER = "myearning-ai"
+TRADING_TOKEN_AUDIENCE = "xau-trading-staging"
 
 # Configure TRADING_IDENTITY_HMAC_SECRET with the same staging-only value
 # on both this Trading Worker and the existing Agent Worker.
