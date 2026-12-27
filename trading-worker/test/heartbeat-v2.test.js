@@ -114,8 +114,15 @@ test("v2 heartbeat accepts and atomically stores an explicit complete empty-posi
   assert.equal(payload.positionsComplete, true);
   assert.equal(payload.positionsCount, 0);
   assert.equal(payload.tradingExecutionEnabled, false);
-  assert.equal(db.calls.length, 4);
+  assert.equal(db.calls.length, 5);
   assert.ok(db.calls.some(x => x.sql.includes("DELETE FROM trading_open_positions")));
+  const daily = db.calls.find(x => x.sql.includes("INSERT INTO trading_daily_risk_state"));
+  assert.ok(daily, "daily observation must be part of the heartbeat D1 batch");
+  assert.match(daily.sql, /WHERE \? > 0 AND EXISTS/);
+  assert.match(daily.sql, /last_sequence = \?/);
+  assert.equal(daily.args[0], "account-1");
+  assert.equal(daily.args[1], 1000);
+  assert.equal(daily.args[5], "device-1");
 });
 
 test("v2 heartbeat stores each validated position under the paired account only", async () => {
