@@ -765,6 +765,31 @@ test("daily risk endpoint fails closed before a positive day-start equity baseli
  assert.equal(body.dailyRisk.decision,"NO_TRADE");
  assert.equal(body.dailyRisk.reason,"DAILY_RISK_BASELINE_UNAVAILABLE");
 });
+test("daily risk endpoint never carries yesterday's baseline into the new UTC day",async()=>{
+ const calls=[];
+ const db={prepare(sql){return {bind(...args){return {first:async()=>{
+  calls.push({sql,args});
+  if(sql.includes("trading_sessions"))return {owner_user_id:"user-account-1"};
+  // Simulate the D1 LEFT JOIN for the current UTC day: yesterday's row exists,
+  // but it must not be selected as today's opening-equity baseline.
+  if(sql.includes("d.trading_day_utc = date('now')")) {
+   return {daily_loss_limit_percent:2,trading_day_utc:null,starting_equity:null,current_equity:null,max_daily_loss_percent:null,observed_at:null};
+  }
+  return {daily_loss_limit_percent:2,trading_day_utc:"2026-12-26",starting_equity:500,current_equity:490,
+   max_daily_loss_percent:2,observed_at:new Date().toISOString()};
+ }};}}}};
+ const response=await handleTradingRequest(new Request("https://trading.test/v1/accounts/acct-1/daily-risk",{headers:{authorization:"Bearer "+sessionToken}}),{...env,TRADING_DB:db});
+ assert.equal(response.status,200);
+ const risk=(await response.json()).dailyRisk;
+ assert.equal(risk.decision,"NO_TRADE");
+ assert.equal(risk.reason,"DAILY_RISK_BASELINE_UNAVAILABLE");
+ assert.equal(risk.baselineStatus,"unavailable");
+ const query=calls.find(call=>call.sql.includes("trading_daily_risk_state"));
+ assert.ok(query);
+ assert.match(query.sql,/d\.trading_day_utc = date\('now'\)/);
+ assert.match(query.sql,/a\.owner_user_id = \?/);
+ assert.deepEqual(query.args,["acct-1","user-account-1"]);
+});
 test("daily risk endpoint fails closed when the last signed heartbeat is stale",async()=>{
  const db={prepare(sql){return {bind(){return {first:async()=>sql.includes("trading_sessions")?{owner_user_id:"user-account-1"}:{daily_loss_limit_percent:2,trading_day_utc:"2026-12-23",starting_equity:500,current_equity:500,max_daily_loss_percent:0,observed_at:new Date(Date.now()-120000).toISOString()}};}}}};
  const response=await handleTradingRequest(new Request("https://trading.test/v1/accounts/acct-1/daily-risk",{headers:{authorization:"Bearer "+sessionToken}}),{...env,TRADING_DB:db});
