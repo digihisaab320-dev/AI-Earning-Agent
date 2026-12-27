@@ -21,7 +21,7 @@ async function encryptedDevice() {
   };
 }
 
-function makeDb(device, { replay = false } = {}) {
+function makeDb(device, { replay = false, dailyFailure = false } = {}) {
   const calls = [];
   const db = {
     calls,
@@ -42,8 +42,8 @@ function makeDb(device, { replay = false } = {}) {
         assert.equal((statement.sql.match(/\?/g) || []).length, statement.args.length,
           "SQL bind count mismatch: " + statement.sql);
       }
-      return statements.map((_, i) => ({
-        success: true,
+      return statements.map((statement, i) => ({
+        success: !(dailyFailure && statement.sql.includes("INSERT INTO trading_daily_risk_state")),
         meta: { changes: replay ? 0 : (i === 3 ? 0 : 1) }
       }));
     }
@@ -123,6 +123,16 @@ test("v2 heartbeat accepts and atomically stores an explicit complete empty-posi
   assert.equal(daily.args[0], "account-1");
   assert.equal(daily.args[1], 1000);
   assert.equal(daily.args[5], "device-1");
+});
+
+test("v2 heartbeat fails closed when atomic daily-risk persistence fails", async () => {
+  const device = await encryptedDevice();
+  const db = makeDb(device, { dailyFailure: true });
+  const response = await handleTradingRequest(await requestFor(bodyWith()), { ...env, TRADING_DB: db });
+  assert.equal(response.status, 503);
+  assert.equal((await response.json()).error, "HEARTBEAT_PROCESSING_FAILED");
+  assert.equal(db.calls.length, 5);
+  assert.ok(db.calls.some(x => x.sql.includes("INSERT INTO trading_daily_risk_state")));
 });
 
 test("v2 heartbeat stores each validated position under the paired account only", async () => {
