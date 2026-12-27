@@ -87,3 +87,11 @@ function requireHash(value) {
 function createHmacVector(key, value) {
   return createHmac("sha256", key).update(value, "utf8").digest("hex");
 }
+
+test("Cloudflare branch preview uses the isolated Agent staging identity namespace", () => {
+  const config = readFileSync(new URL("../wrangler.staging.toml", import.meta.url), "utf8");
+  const preview = config.split("[previews.vars]")[1] || "";
+  assert.match(preview, /TRADING_TOKEN_ISSUER = "myearning-ai"/);
+  assert.match(preview, /TRADING_TOKEN_AUDIENCE = "xau-trading-staging"/);
+  assert.doesNotMatch(preview, /xau-trading(?!-staging)/);
+});
