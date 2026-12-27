@@ -250,6 +250,10 @@ jobs:
           SQL=""
           for ID in "${IDS[@]}"; do
             [[ "$ID" =~ ^[0-9a-f-]{36}$ ]] || { echo "Invalid cleanup ID; refusing cleanup."; exit 1; }
+            # Remove Trading sessions and consumed identity-token records before deleting
+            # the synthetic owner. This prevents orphaned test sessions in Trading staging.
+            SQL+="DELETE FROM trading_sessions WHERE owner_user_id='$ID';"
+            SQL+="DELETE FROM trading_consumed_identity_tokens WHERE owner_user_id='$ID';"
             SQL+="DELETE FROM user_sessions WHERE user_id='$ID';"
             SQL+="DELETE FROM user_passphrases WHERE user_id='$ID';"
             SQL+="DELETE FROM user_agent_settings WHERE user_id='$ID';"
