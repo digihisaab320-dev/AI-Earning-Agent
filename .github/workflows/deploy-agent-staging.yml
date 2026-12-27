@@ -20,7 +20,11 @@ jobs:
       run:
         working-directory: agent-worker
     steps:
+      # Pin to the reviewed PR source containing the staging identity endpoint.
+      # This workflow deploys only agent-worker/wrangler.staging.toml resources.
       - uses: actions/checkout@v4
+        with:
+          ref: 82f6836f5bcdb641907e9ea435aee421fba5daa1
 
       - name: Validate staging-only configuration and required secrets
         env:
