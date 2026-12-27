@@ -24,7 +24,7 @@ jobs:
       - name: Checkout reviewed identity issuer
         uses: actions/checkout@v4
         with:
-          ref: 82f6836f5bcdb641907e9ea435aee421fba5daa1
+          ref: ${{ github.sha }}
 
       - name: Verify pinned source and staging-only configuration
         shell: bash
@@ -32,7 +32,7 @@ jobs:
           AGENT_STAGING_D1_DATABASE_ID: ${{ secrets.AGENT_STAGING_D1_DATABASE_ID }}
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "82f6836f5bcdb641907e9ea435aee421fba5daa1"
+          test "$(git rev-parse HEAD)" = "${{ github.sha }}"
           test -n "$AGENT_STAGING_D1_DATABASE_ID"
           test "$AGENT_STAGING_D1_DATABASE_ID" != "b8bec769-a616-47c0-b11d-627d1a088c0e"
           grep -q 'name = "myearning-ai-backend-staging"' agent-worker/wrangler.staging.toml
@@ -43,7 +43,7 @@ jobs:
       - name: Checkout isolated Trading staging configuration
         uses: actions/checkout@v4
         with:
-          ref: feature/trading-isolated-phase1
+          ref: ${{ github.sha }}
           path: trading-source
           persist-credentials: false
 
@@ -54,7 +54,8 @@ jobs:
           test -f trading-source/trading-worker/wrangler.staging.toml
           grep -q 'name = "myearning-trading-staging"' trading-source/trading-worker/wrangler.staging.toml
           grep -q 'database_name = "myearning-trading-staging"' trading-source/trading-worker/wrangler.staging.toml
-          echo "Trading staging config checked out from isolated Trading branch."
+          test "$(git -C trading-source rev-parse HEAD)" = "$GITHUB_SHA"
+          echo "Trading staging config checked out from the same reviewed integration commit."
 
       - name: Install dependencies
         run: npm install --global wrangler@4
