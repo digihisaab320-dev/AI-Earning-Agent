@@ -1,0 +1,9 @@
+name = "myearning-trading-backend"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+[vars]
+TRADING_TOKEN_ISSUER = "myearning-ai"
+TRADING_TOKEN_AUDIENCE = "xau-trading"
+# Configure TRADING_IDENTITY_HMAC_SECRET with wrangler secret put.
+# Create a NEW D1 database and bind it as TRADING_DB before deployment.
+# Never bind the existing myearning-agent database.

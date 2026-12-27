@@ -473,11 +473,15 @@ fun AgentConnectionScreen(back: () -> Unit, reconnect: () -> Unit = {}, refreshP
                 OutlinedButton(
                     enabled = !busy,
                     onClick = { runTask {
-                        api.logout()
+                        val tradingRevoked = api.logout()
                         accountConnected = false
                         configured = false
                         apiKey = ""
-                        "Signed out. Your server-side account data remains saved."
+                        if (tradingRevoked) {
+                            "Signed out. Your server-side account data remains saved."
+                        } else {
+                            "Signed out locally. Trading server revocation could not be confirmed; any copied Trading token may remain valid until its 15-minute expiry."
+                        }
                     } },
                     modifier = Modifier.fillMaxWidth()
                 ) { Text("Sign out") }
