@@ -298,6 +298,17 @@ jobs:
           COUNT=$(printf '%s' "$RESULT" | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const x=JSON.parse(s);const r=x[0]?.results?.[0]||x[0]?.result?.[0]||{};process.stdout.write(String(r.users??''));});")
           test "$COUNT" = "0"
           echo "PASS: no ephemeral staging test accounts remain."
+          OWNER_IDS=""
+          IFS=',' read -ra IDS <<< "$TEST_USER_IDS"
+          for ID in "${IDS[@]}"; do
+            [[ "$ID" =~ ^[0-9a-f-]{36}$ ]] || { echo "Invalid verification ID; refusing query."; exit 1; }
+            OWNER_IDS+="'$ID',"
+          done
+          OWNER_IDS="${OWNER_IDS%,}"
+          TRADING_SESSIONS=$(wrangler d1 execute myearning-trading-staging --remote --config /tmp/wrangler.trading.staging.test.toml --command "SELECT (SELECT COUNT(*) FROM trading_sessions WHERE owner_user_id IN ($OWNER_IDS)) AS sessions,(SELECT COUNT(*) FROM trading_consumed_identity_tokens WHERE owner_user_id IN ($OWNER_IDS)) AS consumed;" --json 2>/dev/null)
+          SESSION_COUNTS=$(printf '%s' "$TRADING_SESSIONS" | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const x=JSON.parse(s);const r=x[0]?.results?.[0]||x[0]?.result?.[0]||{};process.stdout.write(String(r.sessions??'')+','+String(r.consumed??''));});")
+          test "$SESSION_COUNTS" = "0,0"
+          echo "PASS: no temporary Trading sessions or consumed identity-token rows remain."
           if [ -n "${TRADING_TEST_ACCOUNT_ID:-}" ]; then
             TRADING_RESULT=$(wrangler d1 execute myearning-trading-staging --remote --config /tmp/wrangler.trading.staging.test.toml --command "SELECT COUNT(*) AS accounts FROM trading_accounts WHERE id='$TRADING_TEST_ACCOUNT_ID';" --json 2>/dev/null)
             TRADING_COUNT=$(printf '%s' "$TRADING_RESULT" | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const x=JSON.parse(s);const r=x[0]?.results?.[0]||x[0]?.result?.[0]||{};process.stdout.write(String(r.accounts??''));});")
