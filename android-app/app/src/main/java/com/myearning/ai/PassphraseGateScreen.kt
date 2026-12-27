@@ -57,6 +57,7 @@ fun PassphraseGateScreen(onUnlocked: () -> Unit) {
                     "RATE_LIMITED_TRY_LATER" -> "Bahut attempts hue. Thodi der baad try karein."
                     "CREDENTIAL_ENCRYPTION_NOT_CONFIGURED" -> "Server encryption abhi configure nahi hai."
                     "INVALID_API_KEY" -> "Gemini API key valid nahi lag rahi."
+                    "TRADING_SESSION_REVOKE_UNCONFIRMED" -> "Purane account ka Trading session revoke confirm nahi hua. Safety ke liye naya account unlock nahi kiya. Internet check karke dobara sign in karein; purana session revoke retry hoga."
                     "PAID_PROVIDER_DISABLED_ZERO_COST" -> "Sirf Gemini free-tier supported hai."
                     else -> e.message ?: "Request failed."
                 }
@@ -101,25 +102,18 @@ fun PassphraseGateScreen(onUnlocked: () -> Unit) {
                 onClick = {
                     val submitted = passphrase
                     var keyRequired = false
-                    var tradingRevoked = true
                     runTask({
                         val result = api.authenticatePassphrase(endpoint, submitted)
                         keyRequired = !result.optBoolean("providerConfigured")
-                        tradingRevoked = result.optBoolean("previousTradingSessionRevoked", true)
+                        val tradingRevoked = result.optBoolean("previousTradingSessionRevoked", true)
+                        check(tradingRevoked) {
+                            "TRADING_SESSION_REVOKE_UNCONFIRMED"
+                        }
                         AgentSyncScheduler.ensureScheduled(context)
-                        val welcome = if (keyRequired) "First-time setup: add your Gemini API key once."
-                            else "Welcome back. Your workspace is unlocked."
-                        if (tradingRevoked) welcome
-                        else welcome + " Previous account's Trading session revoke could not be confirmed; any copied token may remain valid until its 15-minute expiry."
+                        if (keyRequired) "First-time setup: add your Gemini API key once."
+                        else "Welcome back. Your workspace is unlocked."
                     }, onSuccess = {
                         passphrase = ""
-                        if (!tradingRevoked) {
-                            android.widget.Toast.makeText(
-                                context,
-                                "Previous Trading session revoke could not be confirmed. A copied token may remain valid for up to 15 minutes.",
-                                android.widget.Toast.LENGTH_LONG
-                            ).show()
-                        }
                         if (keyRequired) needsKey = true else {
                             store.markDeviceTrusted()
                             askNotificationPermission()
