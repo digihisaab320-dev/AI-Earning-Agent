@@ -431,6 +431,20 @@ async function deviceHeartbeatV2(request, env) {
         position.side, position.volume, position.openPrice, position.stopLoss, position.openedAt, position.currentPrice, now,
         device.id, device.account_id, body.sequence, now));
     }
+    // Keep the observed (unverified) daily-drawdown row in the same D1
+    // transaction as the accepted heartbeat and complete exposure snapshot.
+    // The accepted-device predicate prevents a rejected/replayed sequence from
+    // advancing the daily state independently of the telemetry it represents.
+    statements.push(env.TRADING_DB.prepare(
+      "INSERT INTO trading_daily_risk_state (account_id, trading_day_utc, starting_equity, current_equity, max_daily_loss_percent, observed_at) " +
+      "SELECT ?, date('now'), ?, ?, 0, ? WHERE ? > 0 AND " + acceptedDevice +
+      " ON CONFLICT(account_id, trading_day_utc) DO UPDATE SET current_equity = excluded.current_equity, " +
+      "max_daily_loss_percent = MAX(trading_daily_risk_state.max_daily_loss_percent, " +
+      "MAX(0, (trading_daily_risk_state.starting_equity - excluded.current_equity) * 100.0 / trading_daily_risk_state.starting_equity)), " +
+      "observed_at = excluded.observed_at"
+    ).bind(device.account_id, body.equity, body.equity, now, body.equity,
+      device.id, device.account_id, body.sequence, now));
+
     const results = await env.TRADING_DB.batch(statements);
     if (!results || results.length !== statements.length || results.some(result => result?.success === false)) {
       return json({ error: "HEARTBEAT_PROCESSING_FAILED" }, 503);
@@ -442,20 +456,11 @@ async function deviceHeartbeatV2(request, env) {
       return json({ error: "HEARTBEAT_PROCESSING_FAILED" }, 503);
     }
 
-    // Daily drawdown tracking remains deliberately unverified. It is not a
-    // permission to trade and this endpoint does not enable any execution path.
-    const daily = await env.TRADING_DB.prepare(
-      "INSERT INTO trading_daily_risk_state (account_id, trading_day_utc, starting_equity, current_equity, max_daily_loss_percent, observed_at) " +
-      "SELECT ?, date('now'), ?, ?, 0, ? WHERE ? > 0 " +
-      "ON CONFLICT(account_id, trading_day_utc) DO UPDATE SET current_equity = excluded.current_equity, " +
-      "max_daily_loss_percent = MAX(trading_daily_risk_state.max_daily_loss_percent, " +
-      "MAX(0, (trading_daily_risk_state.starting_equity - excluded.current_equity) * 100.0 / trading_daily_risk_state.starting_equity)), " +
-      "observed_at = excluded.observed_at"
-    ).bind(device.account_id, body.equity, body.equity, now, body.equity).run();
-    if (daily?.success === false) return json({ error: "HEARTBEAT_PROCESSING_FAILED" }, 503);
+    // This is still a first-heartbeat observation, never a verified UTC
+    // opening-equity baseline and never a permission to trade.
     await env.TRADING_DB.prepare(
       "DELETE FROM trading_daily_risk_state WHERE account_id = ? AND trading_day_utc < date('now', '-90 days')"
-    ).bind(device.account_id).run();
+    ).bind(device.account_id).run().catch(() => undefined);
     return json({
       accepted: true, telemetryVersion: 2, deviceId: device.id,
       positionsCount: telemetry.positions.length, positionsComplete: true,
