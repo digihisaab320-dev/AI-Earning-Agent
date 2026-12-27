@@ -28,6 +28,15 @@ import java.util.UUID
 import java.util.concurrent.Executors
 
 
+internal fun isTradingSessionExpired(expiresAt: String, nowMillis: Long): Boolean {
+    val expiryMillis = try {
+        java.time.Instant.parse(expiresAt).toEpochMilli()
+    } catch (_: Exception) {
+        return false
+    }
+    return expiryMillis <= nowMillis
+}
+
 private class TradingSessionStore(context: Context, private val ownerUserId: String) {
     private val prefs = context.getSharedPreferences("exness_trading_session_v1", Context.MODE_PRIVATE)
     private val alias = "myearning_exness_trading_session_v1"
@@ -45,6 +54,14 @@ private class TradingSessionStore(context: Context, private val ownerUserId: Str
         ownerUserId.isNotBlank() &&
             prefs.getString("owner_user_id", "") == ownerUserId &&
             !prefs.getString("token_enc", null).isNullOrBlank()
+    // An expired opaque session is already rejected by the Worker. Do not make
+    // logout/account switching depend on remotely revoking a credential that
+    // can no longer authenticate. Invalid/missing expiry is NOT treated as expired.
+    fun isExpired(): Boolean {
+        if (!hasStoredSession()) return false
+        val expiry = prefs.getString("expires_at", "") ?: return false
+        return isTradingSessionExpired(expiry, System.currentTimeMillis())
+    }
     fun sessionToken(): String {
         check(ownerUserId.isNotBlank() && prefs.getString("owner_user_id", "") == ownerUserId) { "TRADING_SESSION_ACCOUNT_MISMATCH" }
         val expiry = prefs.getString("expires_at", "") ?: ""
@@ -134,6 +151,9 @@ internal fun revokeTradingSessionForOwner(context: Context, ownerUserId: String)
     if (ownerUserId.isBlank()) return true
     val store = TradingSessionStore(context, ownerUserId)
     if (!store.hasStoredSession()) return true
+    // The Worker enforces the same expiresAt timestamp. Once it has passed,
+    // remote revoke is unnecessary and would fail authentication by design.
+    if (store.isExpired()) return true
     return try {
         ExnessTradingApi(store).revokeSession()
     } catch (_: Exception) {
