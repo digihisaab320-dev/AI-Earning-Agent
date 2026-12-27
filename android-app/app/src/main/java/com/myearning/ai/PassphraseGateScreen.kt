@@ -57,7 +57,7 @@ fun PassphraseGateScreen(onUnlocked: () -> Unit) {
                     "RATE_LIMITED_TRY_LATER" -> "Bahut attempts hue. Thodi der baad try karein."
                     "CREDENTIAL_ENCRYPTION_NOT_CONFIGURED" -> "Server encryption abhi configure nahi hai."
                     "INVALID_API_KEY" -> "Gemini API key valid nahi lag rahi."
-                    "TRADING_SESSION_REVOKE_UNCONFIRMED" -> "Purane account ka Trading session revoke confirm nahi hua. Safety ke liye naya account unlock nahi kiya. Internet check karke dobara sign in karein; purana session revoke retry hoga."
+                    "TRADING_SESSION_REVOKE_UNCONFIRMED" -> "Previous Trading session revoke could not be confirmed. Safety ke liye naya account unlock nahi kiya. Internet check karke dobara sign in karein; purana session revoke retry hoga."
                     "PAID_PROVIDER_DISABLED_ZERO_COST" -> "Sirf Gemini free-tier supported hai."
                     else -> e.message ?: "Request failed."
                 }
