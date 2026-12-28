@@ -59,7 +59,9 @@ test("Android revokes owner-bound Trading sessions before clearing on logout and
   assert.match(connection, /fun clear\(\): Boolean \{\s*val tradingRevoked = clearTradingSession\(\)/);
   assert.match(connection, /private fun clearTradingSession\(\): Boolean \{[\s\S]*?revokeTradingSessionForOwner\(context, ownerId\)/);
   assert.match(connection, /fun logout\(\): Boolean[\s\S]*?remoteLogoutConfirmed = store\.clear\(\) && remoteLogoutConfirmed/);
-  assert.match(screen, /fun revokeSession\(\): Boolean = request\("\/v1\/session\/revoke", "POST"\)\.optBoolean\("ok"\)/);
+  assert.match(screen, /fun revokeSession\(\): Boolean = request\("\/v1\/session\/revoke", "POST", allowExpiredForRevocation = true\)\.optBoolean\("ok"\)/);
+  assert.match(screen, /fun revocationToken\(\): String \{[\s\S]*?return decryptStoredToken\(\)/);
+  assert.match(screen, /val bearer = if \(allowExpiredForRevocation\) store\.revocationToken\(\) else store\.sessionToken\(\)/);
   assert.match(screen, /internal fun revokeTradingSessionForOwner\(context: Context, ownerUserId: String\)/);
   const signOut = readFileSync(new URL("../../android-app/app/src/main/java/com/myearning/ai/AgentConnectionScreen.kt", import.meta.url), "utf8");
   const passphraseGate = readFileSync(new URL("../../android-app/app/src/main/java/com/myearning/ai/PassphraseGateScreen.kt", import.meta.url), "utf8");
