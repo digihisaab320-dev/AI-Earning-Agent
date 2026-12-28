@@ -85,3 +85,17 @@ test("rejects position volumes outside broker min/max or off the broker volume s
     ...valid, positions: [{ ...valid.positions[0], volume: 101 }]
   }).reason, "POSITION_VOLUME_OFF_BROKER_STEP");
 });
+
+
+test("rejects ISO and terminal position timestamps more than 60 seconds in the future", () => {
+  const futureIso = new Date(Date.now() + 120000).toISOString();
+  const futureEpoch = String(Math.floor((Date.now() + 120000) / 1000));
+  assert.equal(validateTelemetryV2({ ...valid, positions: [{ ...valid.positions[0], openedAt: futureIso }] }).reason, "POSITION_OPEN_TIME_IN_FUTURE");
+  assert.equal(validateTelemetryV2({ ...valid, positions: [{ ...valid.positions[0], openedAt: futureEpoch }] }).reason, "POSITION_OPEN_TIME_IN_FUTURE");
+});
+
+test("allows small terminal clock skew and historical position timestamps", () => {
+  const slightFuture = String(Math.floor((Date.now() + 30000) / 1000));
+  assert.equal(validateTelemetryV2({ ...valid, positions: [{ ...valid.positions[0], openedAt: slightFuture }] }).ok, true);
+  assert.equal(validateTelemetryV2({ ...valid, positions: [{ ...valid.positions[0], openedAt: "1609459200" }] }).ok, true);
+});
