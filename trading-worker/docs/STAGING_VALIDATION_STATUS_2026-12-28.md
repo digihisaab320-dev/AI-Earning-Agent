@@ -1,3 +1,33 @@
+# Trading Studio staging validation status — 2026-12-29 latest CI addendum
+
+This is the newest validation record for PR #201. It supersedes the older commit/check references below. It does not authorize merge, production deployment, APK release, or live execution.
+
+## Latest source and automated checks
+
+- PR #201 latest head: `b2f1b7fd91d90c312787b3fa6c4caf6c45f3b1cb`.
+- PR #201 remains Draft, open, and unmerged; GitHub reports mergeable, which is not approval to merge.
+- All five workflow runs on this exact head completed successfully:
+  - Android Content Studios CI — `52410467856` (Android tests).
+  - Trading Worker Tests — `52410467894` (Trading Worker tests, MT5 MetaEditor compile, Android compile).
+  - Agent Worker Tests — `52410467868`.
+  - Trading Android Compile Check — `52410467876`.
+  - Trading Identity Cross-Worker Tests — `52410467875` (Agent issuer to Trading verifier).
+- All seven jobs across these five workflows completed with success.
+- Latest Android logout regression coverage verifies that UI connection state follows persisted local Agent session state and that the sign-out retry path remains available when Trading revocation is not confirmed.
+- This is CI evidence only. It does not prove Android physical-device behavior or a real Exness terminal connection.
+
+## Current release blockers remain unchanged
+
+- Android physical-device QA against staging.
+- Windows Exness MT5 Standard DEMO pairing and heartbeat/reconnect/revoke validation.
+- Broker-verified day-start equity source and independently reconciled daily-loss gate. Until then the daily-risk decision remains fail-closed as `NO_TRADE`.
+- Final production configuration, secrets, migration, rollback, and exact release-diff review.
+- Explicit owner approval before any production merge/deploy or final APK.
+
+No live execution is authorized. Keep `tradingExecutionEnabled=false`.
+
+---
+
 # Trading Studio staging validation status — 2026-12-29 addendum
 
 This addendum supersedes the earlier commit/check-count references below where newer evidence is available. It does not change the release gates or authorize production deployment.
