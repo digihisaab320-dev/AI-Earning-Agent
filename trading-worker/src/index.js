@@ -527,7 +527,7 @@ async function getAccountTelemetry(env, accountId, identity) {
     const positions = positionsResult.results || [];
     return json({
       positions,
-      positionsStale: positions.length === 0 ? true : positions.some(position => !isFresh(position.observed_at)),
+      positionsStale: positions.length === 0 ? !isFresh(symbolMetadata?.observed_at) : positions.some(position => !isFresh(position.observed_at)),
       symbolMetadata: symbolMetadata || null,
       symbolMetadataStale: !symbolMetadata || !isFresh(symbolMetadata.observed_at),
       tradingExecutionEnabled: false
