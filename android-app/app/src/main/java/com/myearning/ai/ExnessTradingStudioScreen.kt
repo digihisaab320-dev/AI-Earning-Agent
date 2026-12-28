@@ -151,6 +151,7 @@ private class ExnessTradingApi(private val store: TradingSessionStore) {
     fun devices(accountId: String) = request("/v1/accounts/$accountId/devices", "GET").optJSONArray("devices") ?: JSONArray()
     fun revokeSession(): Boolean = request("/v1/session/revoke", "POST").optBoolean("ok")
     fun revokeDevice(accountId: String, deviceId: String) = request("/v1/accounts/$accountId/devices/$deviceId/revoke", "POST")
+    fun telemetry(accountId: String) = request("/v1/accounts/$accountId/telemetry", "GET")
     fun snapshot(accountId: String): JSONObject? {
         val response = request("/v1/accounts/$accountId/snapshot", "GET")
         return response.optJSONObject("snapshot")?.apply { put("_snapshot_stale", response.optBoolean("snapshotStale", true)) }
@@ -194,6 +195,7 @@ fun ExnessTradingStudioScreen(back: () -> Unit, agentApi: AgentApiClient, agentC
     var devices by remember(currentOwnerId) { mutableStateOf(listOf<JSONObject>()) }
     var accountSnapshot by remember(currentOwnerId) { mutableStateOf<JSONObject?>(null) }
     var dailyRiskSnapshot by remember(currentOwnerId) { mutableStateOf<JSONObject?>(null) }
+    var accountTelemetry by remember(currentOwnerId) { mutableStateOf<JSONObject?>(null) }
 
     // Ignore queued responses from a previous MyEarning account after an account switch.
     fun postForCurrentOwner(action: () -> Unit) {
@@ -223,6 +225,7 @@ fun ExnessTradingStudioScreen(back: () -> Unit, agentApi: AgentApiClient, agentC
         val dev = chosen?.let { api.devices(it.optString("id")) } ?: JSONArray()
         val snap = chosen?.let { api.snapshot(it.optString("id")) }
         val daily = chosen?.let { api.dailyRisk(it.optString("id")) }
+        val telemetry = chosen?.let { api.telemetry(it.optString("id")) }
         postForCurrentOwner {
             accounts = list
             selectedId = chosen?.optString("id").orEmpty()
@@ -241,6 +244,7 @@ fun ExnessTradingStudioScreen(back: () -> Unit, agentApi: AgentApiClient, agentC
             devices = (0 until dev.length()).mapNotNull { dev.optJSONObject(it) }
             accountSnapshot = snap
             dailyRiskSnapshot = daily
+            accountTelemetry = telemetry
             connected = true; loading = false; message = "Trading account data refreshed. Execution remains disabled."
         }
     }
@@ -297,7 +301,7 @@ fun ExnessTradingStudioScreen(back: () -> Unit, agentApi: AgentApiClient, agentC
                                 val list = (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }
                                 postForCurrentOwner {
                                     accounts = list; selectedId = id
-                                    accountSnapshot = null; dailyRiskSnapshot = null; devices = emptyList(); pairingCode = ""
+                                    accountSnapshot = null; dailyRiskSnapshot = null; accountTelemetry = null; devices = emptyList(); pairingCode = ""
                                     riskPercent = ""; dailyLimit = ""; maxPositions = ""
                                     riskProfileVersion = 0; riskProfileConfirmed = false; riskProfileConfirmedAt = ""
                                     loading = false; message = "Private account created. Waiting for its own MT5 heartbeat."
@@ -321,7 +325,7 @@ fun ExnessTradingStudioScreen(back: () -> Unit, agentApi: AgentApiClient, agentC
                             riskPercent = ""; dailyLimit = ""; maxPositions = ""
                             riskProfileVersion = 0; riskProfileConfirmed = false; riskProfileConfirmedAt = ""
                             runTask { api ->
-                                val risk = api.risk(id); val dev = api.devices(id); val snap = api.snapshot(id); val daily = api.dailyRisk(id)
+                                val risk = api.risk(id); val dev = api.devices(id); val snap = api.snapshot(id); val daily = api.dailyRisk(id); val telemetry = api.telemetry(id)
                                 postForCurrentOwner {
                                     val version = risk.optInt("profileVersion", 1)
                                     val confirmed = risk.optBoolean("confirmed", false)
@@ -336,6 +340,7 @@ fun ExnessTradingStudioScreen(back: () -> Unit, agentApi: AgentApiClient, agentC
                                     devices = (0 until dev.length()).mapNotNull { dev.optJSONObject(it) }
                                     accountSnapshot = snap
                                     dailyRiskSnapshot = daily
+                                    accountTelemetry = telemetry
                                     loading = false; message = "Selected account loaded."
                                 }
                             }
@@ -368,9 +373,43 @@ fun ExnessTradingStudioScreen(back: () -> Unit, agentApi: AgentApiClient, agentC
                                 runTask { api ->
                                     val latest = api.snapshot(selectedId)
                                     val daily = api.dailyRisk(selectedId)
-                                    postForCurrentOwner { accountSnapshot = latest; dailyRiskSnapshot = daily; loading = false; message = "Latest MT5 snapshot and daily risk refreshed." }
+                                    val telemetry = api.telemetry(selectedId)
+                                    postForCurrentOwner { accountSnapshot = latest; dailyRiskSnapshot = daily; accountTelemetry = telemetry; loading = false; message = "Latest MT5 snapshot, positions and daily risk refreshed." }
                                 }
                             }, enabled = !loading) { Text("Refresh account snapshot") }
+                        }
+                    }
+                }
+                item {
+                    Card {
+                        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                            Text("Open MT5 positions • read-only", fontWeight = FontWeight.Bold)
+                            val telemetry = accountTelemetry
+                            if (telemetry == null) {
+                                Text("Position telemetry abhi load nahi hui.")
+                            } else {
+                                if (telemetry.optBoolean("positionsStale", true)) {
+                                    Text("STALE / EMPTY POSITION SNAPSHOT — current exposure confirm nahi hai.", color = MaterialTheme.colorScheme.error)
+                                } else {
+                                    Text("Recent signed MT5 position snapshot.", color = MaterialTheme.colorScheme.primary)
+                                }
+                                val positions = telemetry.optJSONArray("positions") ?: JSONArray()
+                                if (positions.length() == 0) Text("No open positions reported by the latest complete MT5 snapshot.")
+                                for (index in 0 until positions.length()) {
+                                    val position = positions.optJSONObject(index) ?: continue
+                                    Text("#${position.optString("broker_position_id")} • ${position.optString("symbol")} • ${position.optString("side").uppercase()}")
+                                    Text("Volume: ${position.opt("volume")} • Open: ${position.opt("open_price")} • Current: ${position.opt("current_price")}")
+                                    Text("Stop loss: ${position.opt("stop_loss") ?: "Not set"} • Updated: ${position.optString("observed_at")}", style = MaterialTheme.typography.bodySmall)
+                                }
+                                val meta = telemetry.optJSONObject("symbolMetadata")
+                                if (meta == null || telemetry.optBoolean("symbolMetadataStale", true)) {
+                                    Text("Broker quote/contract metadata missing or stale.", color = MaterialTheme.colorScheme.error)
+                                } else {
+                                    Text("Broker quote: Bid ${meta.opt("bid")} • Ask ${meta.opt("ask")} • Spread ${meta.opt("spread_ticks")} ticks")
+                                    Text("Contract: tick size ${meta.opt("tick_size")} • tick value/lot ${meta.opt("tick_value_per_lot")} • volume step ${meta.opt("volume_step")}", style = MaterialTheme.typography.bodySmall)
+                                }
+                            }
+                            Text("Monitoring only. This screen cannot place, modify or close trades; execution remains disabled.", style = MaterialTheme.typography.bodySmall)
                         }
                     }
                 }
