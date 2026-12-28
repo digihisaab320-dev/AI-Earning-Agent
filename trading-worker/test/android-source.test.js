@@ -84,3 +84,18 @@ test("encrypted Trading session preferences are excluded from Android backup and
   assert.match(extractionRules, /<cloud-backup>[\s\S]*?exclude domain="sharedpref" path="exness_trading_session_v1"/);
   assert.match(extractionRules, /<device-transfer>[\s\S]*?exclude domain="sharedpref" path="exness_trading_session_v1"/);
 });
+
+
+const mainActivity = readFileSync(new URL("../../android-app/app/src/main/java/com/myearning/ai/MainActivity.kt", import.meta.url), "utf8");
+
+test("adding Exness Trading Studio preserves all four existing Studio routes", () => {
+  for (const route of ["Book Studio", "Product Studio", "Shorts Studio", "Long Video Studio"]) {
+    assert.ok(mainActivity.includes('"'+route+'"'), "Missing existing route: " + route);
+  }
+  assert.match(mainActivity, /"Book Studio" -> AutonomousStudioScreen\("Book Publishing Studio"/);
+  assert.match(mainActivity, /"Product Studio" -> AutonomousStudioScreen\("Digital Product Studio"/);
+  assert.match(mainActivity, /"Shorts Studio" -> AutonomousStudioScreen\("YouTube Shorts Studio"/);
+  assert.match(mainActivity, /"Long Video Studio" -> AutonomousStudioScreen\("YouTube Long Video Studio"/);
+  assert.match(mainActivity, /"Exness Trading Studio" -> ExnessTradingStudioScreen/);
+  assert.match(mainActivity, /"Studios" -> StudiosScreen\([\s\S]*?\{ page = "Trading" \}\)/);
+});
