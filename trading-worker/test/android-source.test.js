@@ -6,10 +6,14 @@ const screen = readFileSync(new URL("../../android-app/app/src/main/java/com/mye
 
 test("Android pins staging for debug and production for release builds", () => {
   const gradle = readFileSync(new URL("../../android-app/app/build.gradle.kts", import.meta.url), "utf8");
+  assert.match(gradle, /AGENT_WORKER_URL.*myearning-ai-backend-staging\.digitalhisaab-app\.workers\.dev/);
+  assert.match(gradle, /getByName\("release"\)[\s\S]*?AGENT_WORKER_URL.*myearning-ai-backend\.digitalhisaab-app\.workers\.dev/);
   assert.match(gradle, /buildConfigField\("String", "TRADING_WORKER_URL", "\\"https:\/\/myearning-trading-staging\.digitalhisaab-app\.workers\.dev\\""/);
   assert.match(gradle, /getByName\("release"\)[\s\S]*?buildConfigField\("String", "TRADING_WORKER_URL", "\\"https:\/\/myearning-trading-backend\.digitalhisaab-app\.workers\.dev\\""/);
   assert.match(screen, /fun workerUrl\(\): String = BuildConfig\.TRADING_WORKER_URL/);
   const connection = readFileSync(new URL("../../android-app/app/src/main/java/com/myearning/ai/AgentConnection.kt", import.meta.url), "utf8");
+  assert.match(connection, /fun endpoint\(\): String = BuildConfig\.AGENT_WORKER_URL/);
+  assert.match(connection, /endpoint == BuildConfig\.AGENT_WORKER_URL/);
   assert.match(connection, /if \(BuildConfig\.TRADING_STAGING\) "\/v2\/trading\/staging\/identity-token" else "\/v2\/trading\/identity-token"/);
   assert.match(screen, /instanceFollowRedirects = false/);
   assert.doesNotMatch(screen, /fun setWorkerUrl|OutlinedTextField\(workerUrl/);
