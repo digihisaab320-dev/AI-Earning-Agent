@@ -5,10 +5,12 @@ This document records the verified state of the isolated Trading Studio work on 
 ## Reviewed source and CI
 
 - Integration branch: `integration/trading-phase1-main-sync-v2`.
-- Reviewed integration source commit: `e2acda0c04f0fd93429883cd902da92790595356`.
+- Latest reviewed source commit: `989c647518de87e848de1b165e2fcdb249413467`.
 - PR #201 remains Draft and unmerged; production `main` is unchanged by this work.
-- All eight required checks completed successfully on the reviewed source commit: Trading staging Worker build, Trading Worker tests, both Android compile jobs, Android tests, Agent-to-Trading identity verifier, Agent Worker tests, and MetaEditor EA compilation.
+- All eight required checks completed successfully on `989c647`: Trading staging Worker build, Trading Worker tests, both Android compile jobs, Android tests, Agent-to-Trading identity verifier, Agent Worker tests, and MetaEditor EA compilation.
+- The latest commit adds an Android navigation regression test that asserts the four existing Book, Product, Shorts, and Long Video Studio routes remain mapped to their original screens while the Exness Trading Studio route is additive.
 - Android debug configuration pins both Agent and Trading endpoints to staging. Release configuration pins both to the separate production endpoints. Stored Agent endpoint preferences cannot override the build's environment.
+- CI compiles Android source and runs unit tests; it does not claim physical-device QA and does not generate or deliver an APK.
 
 ## Verified isolated staging deployment
 
@@ -21,6 +23,8 @@ GitHub Actions workflow run `52204026906` (Deploy isolated Agent STAGING Worker 
 - Schema migration was skipped because the expected staging schema was already present.
 
 Target: `myearning-ai-backend-staging.digitalhisaab-app.workers.dev`, using `myearning-agent-staging` D1 and `myearning-scene-visuals-staging` R2. Production Agent resources were not deployed or modified.
+
+Cloudflare also reported a PR preview deployment for the Trading staging Worker on commit `989c647`. This is a branch preview, not a production release. The normal staging Worker health response previously confirmed `tradingExecutionEnabled:false`.
 
 ## Verified live three-owner identity integration
 
