@@ -65,7 +65,8 @@ test("Android revokes owner-bound Trading sessions before clearing on logout and
   assert.match(screen, /internal fun revokeTradingSessionForOwner\(context: Context, ownerUserId: String\)/);
   const signOut = readFileSync(new URL("../../android-app/app/src/main/java/com/myearning/ai/AgentConnectionScreen.kt", import.meta.url), "utf8");
   const passphraseGate = readFileSync(new URL("../../android-app/app/src/main/java/com/myearning/ai/PassphraseGateScreen.kt", import.meta.url), "utf8");
-  assert.match(signOut, /val tradingRevoked = api\.logout\(\)[\s\S]*?Trading server revocation could not be confirmed/);
+  assert.match(signOut, /val tradingRevoked = api\.logout\(\)[\s\S]*?if \(tradingRevoked\) \{\s*accountConnected = false[\s\S]*?\} else \{[\s\S]*?Sign-out cleanup is incomplete[\s\S]*?retry Sign out/);
+  assert.doesNotMatch(signOut, /else \{\s*accountConnected = false/);
   assert.match(passphraseGate, /Previous Trading session revoke could not be confirmed/);
   assert.match(connection, /getSharedPreferences\("exness_trading_session_v1", Context\.MODE_PRIVATE\)[\s\S]*?edit\(\)\.clear\(\)\.apply\(\)/);
   assert.match(connection, /deleteEntry\("myearning_exness_trading_session_v1"\)/);
