@@ -99,3 +99,23 @@ test("allows small terminal clock skew and historical position timestamps", () =
   assert.equal(validateTelemetryV2({ ...valid, positions: [{ ...valid.positions[0], openedAt: slightFuture }] }).ok, true);
   assert.equal(validateTelemetryV2({ ...valid, positions: [{ ...valid.positions[0], openedAt: "1609459200" }] }).ok, true);
 });
+
+
+test("rejects broker quotes and position prices that are not aligned to tick size", () => {
+  assert.equal(validateTelemetryV2({ ...valid, symbolMetadata: { ...valid.symbolMetadata, bid: 2500.005 } }).reason, "SYMBOL_PRICE_OFF_TICK");
+  assert.equal(validateTelemetryV2({ ...valid, positions: [{ ...valid.positions[0], openPrice: 2499.505 }] }).reason, "POSITION_PRICE_OFF_TICK");
+  assert.equal(validateTelemetryV2({ ...valid, positions: [{ ...valid.positions[0], currentPrice: 2500.005 }] }).reason, "POSITION_PRICE_OFF_TICK");
+});
+
+test("rejects a stop loss that is not aligned to broker tick size", () => {
+  assert.equal(validateTelemetryV2({ ...valid, positions: [{ ...valid.positions[0], stopLoss: 2498.505 }] }).reason, "POSITION_STOP_LOSS_OFF_TICK");
+});
+
+test("accepts valid multi-decimal tick sizes without floating point false rejection", () => {
+  const payload = {
+    ...valid,
+    symbolMetadata: { ...valid.symbolMetadata, tickSize: 0.25, bid: 2500, ask: 2500.25 },
+    positions: [{ ...valid.positions[0], openPrice: 2499.5, currentPrice: 2500, stopLoss: 2498.5 }]
+  };
+  assert.equal(validateTelemetryV2(payload).ok, true);
+});
