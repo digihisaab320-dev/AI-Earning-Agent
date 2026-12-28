@@ -4,6 +4,12 @@ const MAX_POSITIONS = 50;
 function positive(value) {
   return typeof value === "number" && Number.isFinite(value) && value > 0;
 }
+function alignedToTick(value, tickSize) {
+  const ticks = value / tickSize;
+  if (!Number.isFinite(ticks)) return false;
+  const tolerance = Math.max(1e-6, Number.EPSILON * Math.max(1, Math.abs(ticks)) * 8);
+  return Math.abs(ticks - Math.round(ticks)) <= tolerance;
+}
 function xauUsdSymbol(value) {
   return typeof value === "string" && /^XAUUSD[A-Za-z0-9._-]{0,8}$/i.test(value);
 }
@@ -35,8 +41,13 @@ export function validateTelemetryV2(body = {}) {
     return NO_TRADE("INVALID_SYMBOL_DIGITS");
   }
   if (meta.volumeMin > meta.volumeMax || meta.volumeStep > meta.volumeMax || meta.ask < meta.bid) return NO_TRADE("INVALID_SYMBOL_RANGE");
-  const spreadTicks = Math.ceil(((meta.ask - meta.bid) / meta.tickSize) - 1e-9);
-  if (!Number.isSafeInteger(spreadTicks) || spreadTicks < 0) return NO_TRADE("INVALID_SPREAD_METADATA");
+  if (![meta.bid, meta.ask].every(price => alignedToTick(price, meta.tickSize))) {
+    return NO_TRADE("SYMBOL_PRICE_OFF_TICK");
+  }
+  const rawSpreadTicks = (meta.ask - meta.bid) / meta.tickSize;
+  const spreadTicks = Math.round(rawSpreadTicks);
+  if (!Number.isSafeInteger(spreadTicks) || spreadTicks < 0 ||
+      Math.abs(rawSpreadTicks - spreadTicks) > 1e-6) return NO_TRADE("INVALID_SPREAD_METADATA");
 
   const seen = new Set();
   const positions = [];
@@ -51,9 +62,13 @@ export function validateTelemetryV2(body = {}) {
     for (const field of ["volume", "openPrice", "currentPrice"]) {
       if (!positive(p[field])) return NO_TRADE("POSITION_" + field.replace(/[A-Z]/g, x => "_" + x).toUpperCase() + "_INVALID");
     }
+    if (![p.openPrice, p.currentPrice].every(price => alignedToTick(price, meta.tickSize))) {
+      return NO_TRADE("POSITION_PRICE_OFF_TICK");
+    }
     const hasStopLoss = typeof p.stopLoss === "number" && Number.isFinite(p.stopLoss) && p.stopLoss > 0;
     if (p.stopLoss !== null && p.stopLoss !== undefined &&
         (typeof p.stopLoss !== "number" || !Number.isFinite(p.stopLoss) || p.stopLoss < 0)) return NO_TRADE("POSITION_STOP_LOSS_INVALID");
+    if (hasStopLoss && !alignedToTick(p.stopLoss, meta.tickSize)) return NO_TRADE("POSITION_STOP_LOSS_OFF_TICK");
     if (hasStopLoss && ((p.side === "buy" && p.stopLoss >= p.openPrice) ||
         (p.side === "sell" && p.stopLoss <= p.openPrice))) return NO_TRADE("POSITION_STOP_LOSS_INVALID");
     const volumeSteps = (p.volume - meta.volumeMin) / meta.volumeStep;
