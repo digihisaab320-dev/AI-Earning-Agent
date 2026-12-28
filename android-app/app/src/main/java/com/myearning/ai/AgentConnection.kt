@@ -50,7 +50,7 @@ class AgentConnectionStore(private val context: Context) {
     private val prefs = context.getSharedPreferences("agent_connection", Context.MODE_PRIVATE)
     private val alias = "myearning_agent_access_v1"
 
-    fun endpoint(): String = prefs.getString("endpoint", "") ?: ""
+    fun endpoint(): String = BuildConfig.AGENT_WORKER_URL
     fun isConfigured(): Boolean = endpoint().startsWith("https://") && prefs.contains("token_enc")
 
     // A device remains trusted until app data is removed/reinstalled or another account is signed in.
@@ -65,6 +65,7 @@ class AgentConnectionStore(private val context: Context) {
     fun setEndpoint(endpointInput: String) {
         val endpoint = endpointInput.trim().trimEnd('/')
         require(endpoint.startsWith("https://")) { "Worker URL must use HTTPS." }
+        require(endpoint == BuildConfig.AGENT_WORKER_URL) { "Worker URL does not match this app build environment." }
         prefs.edit().putString("endpoint", endpoint).apply()
     }
 
