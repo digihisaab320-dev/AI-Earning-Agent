@@ -1,3 +1,42 @@
+# Trading Studio staging validation status — 2026-12-29 addendum
+
+This addendum supersedes the earlier commit/check-count references below where newer evidence is available. It does not change the release gates or authorize production deployment.
+
+## Latest reviewed commit and CI
+
+- PR #201 head: `7f500c783940e1dea06faff0f2a08aa57abdf246`.
+- PR #201 remains Draft, open, and unmerged. GitHub currently reports it mergeable; this is not approval to merge.
+- All five workflow runs on this exact head completed successfully:
+  - Agent Worker Tests: `52402350591`.
+  - Agent issuer to Trading verifier: `52402350568`.
+  - Android Content Studios CI: `52402350566`.
+  - Trading Worker Tests, including Android compile and MetaEditor compile jobs: `52402350547`.
+  - Trading Android Compile Check: `52402350583`.
+- The commit adds inclusive risk-profile boundary tests for both 0.01 and 100.
+- Android QA APK workflow is manual-dispatch only; source changes do not automatically create an APK. CI compile jobs do not deliver an APK.
+
+## Additional source audit on this commit
+
+- Identity assertions are HMAC-verified, issuer/audience-bound, short-lived, and one-time via unique JTI consumption. Trading sessions store only token hashes and are revocable.
+- Account, risk-profile, device-list, snapshot, telemetry, and daily-risk reads/writes are scoped to the authenticated owner in SQL.
+- Pairing codes are hashed at rest, expire after five minutes, are rate-limited, and are consumed with a conditional one-time update.
+- Device heartbeats require an active paired device, signed payload, timestamp freshness, and increasing sequence. Telemetry v2 accepts DEMO XAUUSD only and requires a complete positions snapshot.
+- Risk profile updates enforce inclusive 0.01–100 percentage limits, invalidate previous owner confirmation, and keep `enabled=0`. Confirmation also leaves it disabled.
+- The daily-loss baseline remains first-heartbeat-derived and unverified. The endpoint continues to return `NO_TRADE`; this is not broker-certified day-start equity.
+- Static EA review confirms the source remains monitoring-only and its trusted URL allowlist is staging-only. MetaEditor CI compilation is not a live MT5 terminal test.
+
+## Still pending
+
+- Android physical-device QA against staging.
+- Actual Windows Exness Standard DEMO terminal pairing and end-to-end heartbeat/reconnect/revoke validation.
+- A trustworthy broker-verified day-start equity source and independent daily-loss gate validation.
+- Final production configuration, secrets, migration, rollback, and release-diff review.
+- Explicit user approval before any production merge/deploy or final APK.
+
+No live execution is authorized. Keep `tradingExecutionEnabled=false`.
+
+---
+
 # Trading Studio staging validation status — 2026-12-28
 
 This document records the verified state of the isolated Trading Studio work on PR #201. It supersedes older historical deployment notes where they say Agent staging identity exchange is not deployed or has not been live-tested.
