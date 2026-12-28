@@ -80,9 +80,9 @@ const backupRules = readFileSync(new URL("../../android-app/app/src/main/res/xml
 const extractionRules = readFileSync(new URL("../../android-app/app/src/main/res/xml/data_extraction_rules.xml", import.meta.url), "utf8");
 
 test("encrypted Trading session preferences are excluded from Android backup and device transfer", () => {
-  assert.match(backupRules, /exclude domain="sharedpref" path="exness_trading_session_v1"/);
-  assert.match(extractionRules, /<cloud-backup>[\s\S]*?exclude domain="sharedpref" path="exness_trading_session_v1"/);
-  assert.match(extractionRules, /<device-transfer>[\s\S]*?exclude domain="sharedpref" path="exness_trading_session_v1"/);
+  assert.match(backupRules, /exclude domain="sharedpref" path="exness_trading_session_v1.xml"/);
+  assert.match(extractionRules, /<cloud-backup>[\s\S]*?exclude domain="sharedpref" path="exness_trading_session_v1.xml"/);
+  assert.match(extractionRules, /<device-transfer>[\s\S]*?exclude domain="sharedpref" path="exness_trading_session_v1.xml"/);
 });
 
 
