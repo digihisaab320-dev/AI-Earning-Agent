@@ -735,7 +735,7 @@ test("account telemetry read is owner-scoped and returns freshness for positions
  assert.equal(body.tradingExecutionEnabled,false);
  for(const call of calls.filter(call=>call.sql.includes("trading_open_positions")||call.sql.includes("trading_symbol_metadata"))){
   assert.deepEqual(call.args,["acct-1","user-account-1"]);
-  assert.match(call.sql,/a\\.owner_user_id = \\?/);
+  assert.match(call.sql,/a\.owner_user_id = \?/);
  }
 });
 test("empty complete positions snapshot is fresh when its broker heartbeat metadata is fresh",async()=>{
