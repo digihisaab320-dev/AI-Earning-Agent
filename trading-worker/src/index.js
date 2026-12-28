@@ -505,6 +505,35 @@ async function getAccountSnapshot(env, accountId, identity) {
     return json({ snapshot: snapshot || null, snapshotStale, tradingExecutionEnabled: false });
   } catch { return json({ error: "ACCOUNT_SNAPSHOT_READ_FAILED" }, 503); }
 }
+async function getAccountTelemetry(env, accountId, identity) {
+  try {
+    const [positionsResult, symbolMetadata] = await Promise.all([
+      env.TRADING_DB.prepare(
+        "SELECT p.broker_position_id, p.symbol, p.side, p.volume, p.open_price, p.stop_loss, p.opened_at, p.current_price, p.observed_at " +
+        "FROM trading_open_positions p JOIN trading_accounts a ON a.id = p.account_id " +
+        "WHERE p.account_id = ? AND a.owner_user_id = ? ORDER BY p.opened_at DESC LIMIT 50"
+      ).bind(accountId, identity.userId).all(),
+      env.TRADING_DB.prepare(
+        "SELECT m.symbol, m.digits, m.tick_size, m.tick_value_per_lot, m.volume_min, m.volume_step, m.volume_max, m.bid, m.ask, m.spread_ticks, m.observed_at " +
+        "FROM trading_symbol_metadata m JOIN trading_accounts a ON a.id = m.account_id " +
+        "WHERE m.account_id = ? AND a.owner_user_id = ? ORDER BY m.observed_at DESC LIMIT 1"
+      ).bind(accountId, identity.userId).first()
+    ]);
+    const nowMs = Date.now();
+    const isFresh = value => {
+      const observedMs = value ? Date.parse(value) : NaN;
+      return Number.isFinite(observedMs) && observedMs <= nowMs + 60000 && nowMs - observedMs <= 90000;
+    };
+    const positions = positionsResult.results || [];
+    return json({
+      positions,
+      positionsStale: positions.length === 0 ? true : positions.some(position => !isFresh(position.observed_at)),
+      symbolMetadata: symbolMetadata || null,
+      symbolMetadataStale: !symbolMetadata || !isFresh(symbolMetadata.observed_at),
+      tradingExecutionEnabled: false
+    });
+  } catch { return json({ error: "ACCOUNT_TELEMETRY_READ_FAILED" }, 503); }
+}
 async function getDailyRisk(env, accountId, identity) {
   try {
     const row = await env.TRADING_DB.prepare(
@@ -655,6 +684,13 @@ export async function handleTradingRequest(request, env) {
     if (!identity) return json({ error: "UNAUTHORIZED" }, 401);
     if (!env.TRADING_DB) return json({ error: "TRADING_DATABASE_UNAVAILABLE" }, 503);
     return getAccountSnapshot(env, snapshotMatch[1], identity);
+  }
+  const telemetryMatch = /^\\/v1\\/accounts\\/([A-Za-z0-9-]{1,64})\\/telemetry$/.exec(url.pathname);
+  if (telemetryMatch && request.method === "GET") {
+    const identity = await requestIdentity(request, env);
+    if (!identity) return json({ error: "UNAUTHORIZED" }, 401);
+    if (!env.TRADING_DB) return json({ error: "TRADING_DATABASE_UNAVAILABLE" }, 503);
+    return getAccountTelemetry(env, telemetryMatch[1], identity);
   }
   const dailyRiskMatch = /^\/v1\/accounts\/([A-Za-z0-9-]{1,64})\/daily-risk$/.exec(url.pathname);
   if (dailyRiskMatch && request.method === "GET") {
