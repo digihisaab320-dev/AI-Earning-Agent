@@ -966,6 +966,24 @@ test("risk profile update rejects unsafe values without touching the database",a
  }
  assert.equal(touched,false);
 });
+test("risk profile accepts the documented inclusive 0.01 to 100 percent boundaries",async()=>{
+ for(const values of [
+  {riskPercent:0.01,dailyLossLimitPercent:100,maxOpenPositions:1},
+  {riskPercent:100,dailyLossLimitPercent:0.01,maxOpenPositions:3}
+ ]){
+  const db=mockDb();
+  const response=await handleTradingRequest(new Request("https://trading.test/v1/accounts/acct-1/risk-profile",{
+   method:"PUT",headers:{authorization:"Bearer "+sessionToken,"content-type":"application/json"},
+   body:JSON.stringify(values)
+  }),{...env,TRADING_DB:db});
+  assert.equal(response.status,200);
+  const batch=db.calls.find(call=>call.kind==="batch");
+  assert.ok(batch);
+  assert.equal(batch.statements[0].args[0],values.riskPercent);
+  assert.equal(batch.statements[0].args[1],values.dailyLossLimitPercent);
+ }
+});
+
 test("risk profile endpoint rejects unauthenticated access",async()=>{
  const response=await handleTradingRequest(new Request("https://trading.test/v1/accounts/acct-1/risk-profile"),{...env,TRADING_DB:mockDb()});
  assert.equal(response.status,401);
