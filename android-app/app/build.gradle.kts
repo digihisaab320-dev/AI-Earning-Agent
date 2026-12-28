@@ -12,6 +12,7 @@ android {
         targetSdk = 35
         versionCode = 35
         versionName = "0.10.25"
+        buildConfigField("String", "AGENT_WORKER_URL", "\"https://myearning-ai-backend-staging.digitalhisaab-app.workers.dev\"")
         buildConfigField("String", "TRADING_WORKER_URL", "\"https://myearning-trading-staging.digitalhisaab-app.workers.dev\"")
         buildConfigField("boolean", "TRADING_STAGING", "true")
     }
@@ -28,6 +29,7 @@ android {
     }
     buildTypes {
         getByName("release") {
+            buildConfigField("String", "AGENT_WORKER_URL", "\"https://myearning-ai-backend.digitalhisaab-app.workers.dev\"")
             buildConfigField("String", "TRADING_WORKER_URL", "\"https://myearning-trading-backend.digitalhisaab-app.workers.dev\"")
             buildConfigField("boolean", "TRADING_STAGING", "false")
             signingConfig = signingConfigs.getByName("release")
