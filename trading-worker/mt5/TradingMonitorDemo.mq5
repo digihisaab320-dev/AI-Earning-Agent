@@ -8,15 +8,14 @@ input int    InpHeartbeatSeconds = 30;
 input int    InpWebRequestTimeoutMs = 10000;
 
 #define TRUSTED_STAGING_WORKER_BASE_URL "https://myearning-trading-staging.digitalhisaab-app.workers.dev"
-#define TRUSTED_PRODUCTION_WORKER_BASE_URL "https://myearning-trading-backend.digitalhisaab-app.workers.dev"
 #define HEARTBEAT_V1_PATH "/v1/device/heartbeat"
 #define HEARTBEAT_PATH "/v2/device/heartbeat"
 #define PAIR_PATH "/v1/device/pair"
 
 bool IsTrustedWorkerUrl(const string url)
 {
-   // Exact host allowlist only. No wildcard, custom host, HTTP, or URL path is accepted.
-   return (url == TRUSTED_STAGING_WORKER_BASE_URL || url == TRUSTED_PRODUCTION_WORKER_BASE_URL);
+   // Staging-only allowlist during validation. Production is deliberately not accepted.
+   return (url == TRUSTED_STAGING_WORKER_BASE_URL);
 }
 
 bool IsXauUsdSymbol(const string symbol)
