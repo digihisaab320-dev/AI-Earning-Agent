@@ -77,6 +77,16 @@ private class TradingSessionStore(context: Context, private val ownerUserId: Str
         val expiry = prefs.getString("expires_at", "") ?: ""
         val expires = try { java.time.Instant.parse(expiry).toEpochMilli() } catch (_: Exception) { 0L }
         check(expires > System.currentTimeMillis() + 30_000L) { "TRADING_SESSION_EXPIRED" }
+        return decryptStoredToken()
+    }
+    // Used only for the revoke endpoint. The Worker remains authoritative for
+    // expiry/revocation and returns alreadyInactive for expired opaque sessions.
+    // This lets logout recover from a missing or malformed local expiry value.
+    fun revocationToken(): String {
+        check(ownerUserId.isNotBlank() && prefs.getString("owner_user_id", "") == ownerUserId) { "TRADING_SESSION_ACCOUNT_MISMATCH" }
+        return decryptStoredToken()
+    }
+    private fun decryptStoredToken(): String {
         val encoded = prefs.getString("token_enc", null) ?: error("TRADING_SESSION_REQUIRED")
         val bytes = Base64.decode(encoded, Base64.NO_WRAP)
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
@@ -96,7 +106,7 @@ private class TradingSessionStore(context: Context, private val ownerUserId: Str
 }
 
 private class ExnessTradingApi(private val store: TradingSessionStore) {
-    private fun request(path: String, method: String, body: JSONObject? = null, headers: Map<String, String> = emptyMap()): JSONObject {
+    private fun request(path: String, method: String, body: JSONObject? = null, headers: Map<String, String> = emptyMap(), allowExpiredForRevocation: Boolean = false): JSONObject {
         val base = store.workerUrl()
         require(base.startsWith("https://")) { "Set the separate Trading Worker HTTPS URL first." }
         val connection = (URL(base + path).openConnection() as HttpURLConnection).apply {
@@ -105,7 +115,8 @@ private class ExnessTradingApi(private val store: TradingSessionStore) {
             connectTimeout = 15000
             readTimeout = 20000
             setRequestProperty("Accept", "application/json")
-            setRequestProperty("Authorization", "Bearer ${store.sessionToken()}")
+            val bearer = if (allowExpiredForRevocation) store.revocationToken() else store.sessionToken()
+            setRequestProperty("Authorization", "Bearer $bearer")
             headers.forEach { (key, value) -> setRequestProperty(key, value) }
             if (body != null) { doOutput = true; setRequestProperty("Content-Type", "application/json") }
         }
@@ -149,7 +160,7 @@ private class ExnessTradingApi(private val store: TradingSessionStore) {
     fun pair(accountId: String, label: String) =
         request("/v1/accounts/$accountId/device-pairings", "POST", JSONObject().put("label", label))
     fun devices(accountId: String) = request("/v1/accounts/$accountId/devices", "GET").optJSONArray("devices") ?: JSONArray()
-    fun revokeSession(): Boolean = request("/v1/session/revoke", "POST").optBoolean("ok")
+    fun revokeSession(): Boolean = request("/v1/session/revoke", "POST", allowExpiredForRevocation = true).optBoolean("ok")
     fun revokeDevice(accountId: String, deviceId: String) = request("/v1/accounts/$accountId/devices/$deviceId/revoke", "POST")
     fun telemetry(accountId: String) = request("/v1/accounts/$accountId/telemetry", "GET")
     fun snapshot(accountId: String): JSONObject? {
