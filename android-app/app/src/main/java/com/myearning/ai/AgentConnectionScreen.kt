@@ -26,7 +26,7 @@ fun AgentConnectionScreen(back: () -> Unit, reconnect: () -> Unit = {}, refreshP
     val store = remember { AgentConnectionStore(context) }
     val api = remember { AgentApiClient(store) }
     val executor = remember { Executors.newSingleThreadExecutor() }
-    var endpoint by remember { mutableStateOf(store.endpoint().ifBlank { "https://myearning-ai-backend.digitalhisaab-app.workers.dev" }) }
+    var endpoint by remember { mutableStateOf(BuildConfig.AGENT_WORKER_URL) }
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var apiKey by remember { mutableStateOf("") }
