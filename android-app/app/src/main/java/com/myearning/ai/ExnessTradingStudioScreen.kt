@@ -321,7 +321,7 @@ fun ExnessTradingStudioScreen(back: () -> Unit, agentApi: AgentApiClient, agentC
                         Text("Broker: Exness • Standard account")
                         OutlinedButton(onClick = {
                             selectedId = id
-                            accountSnapshot = null; dailyRiskSnapshot = null; devices = emptyList(); pairingCode = ""
+                            accountSnapshot = null; dailyRiskSnapshot = null; accountTelemetry = null; devices = emptyList(); pairingCode = ""
                             riskPercent = ""; dailyLimit = ""; maxPositions = ""
                             riskProfileVersion = 0; riskProfileConfirmed = false; riskProfileConfirmedAt = ""
                             runTask { api ->
