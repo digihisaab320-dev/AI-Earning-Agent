@@ -114,8 +114,14 @@ test("v2 heartbeat accepts and atomically stores an explicit complete empty-posi
   assert.equal(payload.positionsComplete, true);
   assert.equal(payload.positionsCount, 0);
   assert.equal(payload.tradingExecutionEnabled, false);
-  assert.equal(db.calls.length, 5);
+  assert.equal(db.calls.length, 6);
   assert.ok(db.calls.some(x => x.sql.includes("DELETE FROM trading_open_positions")));
+  const accountStatus = db.calls.find(x => x.sql.includes("UPDATE trading_accounts SET trading_symbol"));
+  assert.ok(accountStatus, "accepted v2 heartbeat must mark the paired DEMO account connected");
+  assert.match(accountStatus.sql, /owner_user_id = \\?/);
+  assert.match(accountStatus.sql, /last_sequence = \\?/);
+  assert.match(accountStatus.sql, /status = 'demo_connected'/);
+  assert.deepEqual(accountStatus.args.slice(0, 4), ["XAUUSD.a", accountStatus.args[1], "account-1", "owner-1"]);
   const daily = db.calls.find(x => x.sql.includes("INSERT INTO trading_daily_risk_state"));
   assert.ok(daily, "daily observation must be part of the heartbeat D1 batch");
   assert.match(daily.sql, /WHERE \? > 0 AND EXISTS/);
@@ -131,7 +137,7 @@ test("v2 heartbeat fails closed when atomic daily-risk persistence fails", async
   const response = await handleTradingRequest(await requestFor(bodyWith()), { ...env, TRADING_DB: db });
   assert.equal(response.status, 503);
   assert.equal((await response.json()).error, "HEARTBEAT_PROCESSING_FAILED");
-  assert.equal(db.calls.length, 5);
+  assert.equal(db.calls.length, 6);
   assert.ok(db.calls.some(x => x.sql.includes("INSERT INTO trading_daily_risk_state")));
 });
 
