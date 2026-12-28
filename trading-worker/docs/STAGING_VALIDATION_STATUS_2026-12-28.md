@@ -5,10 +5,10 @@ This document records the current verified state of the isolated Trading Studio 
 ## Verified source and CI
 
 - Reviewed integration branch: `integration/trading-phase1-main-sync-v2`.
-- Reviewed source commit at the time of validation: `784cfc9f422a89b0b93ec97b49034a48e2358a66`.
+- Latest reviewed source commit: `7d3aefca30b07714b406222cb169ca7596508ce6`.
 - PR #201 remains Draft and unmerged. No production `main` update was made.
-- The seven PR checks on that commit completed successfully: Trading Worker tests, both Android compile jobs, Android tests, Agent-to-Trading identity verifier, Agent Worker tests, and MetaEditor EA compilation.
-- A later documentation-only commit may cause these checks to run again; release decisions must use the latest PR head and its own check results.
+- All eight checks on the latest commit completed successfully: Trading staging Worker build, Trading Worker tests, both Android compile jobs, Android tests, Agent-to-Trading identity verifier, Agent Worker tests, and MetaEditor EA compilation.
+- The latest CI also validates the Android Agent endpoint pairing: debug builds pin both Agent and Trading endpoints to staging, release builds pin both to production, and stored endpoint preferences cannot override the build's Agent environment.
 
 ## Verified isolated staging deployment
 
@@ -47,12 +47,12 @@ This is a real Agent staging ↔ Trading staging integration test with synthetic
 - Trading routes do not expose order placement, modification, or closing.
 - The MT5 EA is DEMO-only, XAUUSD-chart-only, monitoring/heartbeat-only, and contains no order-execution calls.
 - The daily-loss baseline is still unverified: the first heartbeat of a UTC day is informational only, and the daily-risk gate remains `NO_TRADE`.
-- Android debug configuration targets the staging Trading Worker. Android release configuration targets the separate production Trading Worker, which has not been deployed as part of this work.
+- Android debug configuration targets both staging Agent and Trading Workers. Android release configuration targets the separate production Agent and Trading Workers, neither of which has been deployed as part of this work.
 - No release APK has been generated or delivered.
 
 ## Remaining release gates
 
-1. Run the latest PR head's full CI and require every check green.
+1. Re-run and require all checks green after this status-document update (the currently reviewed code commit `7d3aefca...` has all eight checks green).
 2. Perform Android device QA against the staging Agent and Trading Workers: authenticated connect, account creation, risk-profile save/owner confirmation, account switching, logout/revoke behavior, stale-data presentation, and existing four-studio regression.
 3. Perform the actual normal Exness Standard DEMO desktop MT5 test: one-time pairing, signed v2 heartbeat, telemetry display, replay/stale rejection, device revoke, and fresh pairing after terminal restart. The current owner has Android-only access, so this gate is pending until a Windows MT5 desktop is available.
 4. Continue to keep daily-loss authorization fail-closed until a trustworthy day-start equity source is designed and validated.
