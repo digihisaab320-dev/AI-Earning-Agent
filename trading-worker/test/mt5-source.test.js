@@ -1,4 +1,3 @@
-  assert.doesNotMatch(ea, /TRUSTED_PRODUCTION_WORKER_BASE_URL|myearning-trading-backend\\.digitalhisaab-app\\.workers\\.dev/);
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -25,6 +24,7 @@ test("MT5 validation monitor accepts only the exact staging Worker host", () => 
   assert.match(ea, /if\(!IsTrustedWorkerUrl\(g_worker_base_url\)\)/);
   assert.doesNotMatch(ea, /StringFind\(g_worker_base_url|workers\.dev\*|http:\/\//);
   assert.match(ea, /exact allowlisted isolated Trading Worker HTTPS host/);
+  assert.doesNotMatch(ea, /TRUSTED_PRODUCTION_WORKER_BASE_URL|myearning-trading-backend\\.digitalhisaab-app\\.workers\\.dev/);
 });
 
 test("MT5 monitor only reports an XAUUSD chart symbol", () => {
