@@ -717,6 +717,44 @@ test("latest account snapshot rejects unauthenticated requests",async()=>{
  const response=await handleTradingRequest(new Request("https://trading.test/v1/accounts/acct-1/snapshot"),{...env,TRADING_DB:mockDb()});
  assert.equal(response.status,401);
 });
+test("account telemetry read is owner-scoped and returns freshness for positions and symbol metadata",async()=>{
+ const calls=[];
+ const positions=[{broker_position_id:"42",symbol:"XAUUSD",side:"buy",volume:0.01,open_price:2300,stop_loss:2290,opened_at:"2026-12-22T00:00:00.000Z",current_price:2301,observed_at:new Date().toISOString()}];
+ const metadata={symbol:"XAUUSD",digits:2,tick_size:0.01,tick_value_per_lot:1,volume_min:0.01,volume_step:0.01,volume_max:100,bid:2300,ask:2300.01,spread_ticks:1,observed_at:new Date().toISOString()};
+ const db={prepare(sql){return {bind(...args){return {
+  all:async()=>{calls.push({kind:"all",sql,args});return {results:positions};},
+  first:async()=>{calls.push({kind:"first",sql,args});if(sql.includes("trading_sessions"))return {owner_user_id:"user-account-1"};if(sql.includes("trading_symbol_metadata"))return metadata;return null;}
+ };}};}};
+ const response=await handleTradingRequest(new Request("https://trading.test/v1/accounts/acct-1/telemetry",{headers:{authorization:"Bearer "+sessionToken}}),{...env,TRADING_DB:db});
+ assert.equal(response.status,200);
+ const body=await response.json();
+ assert.equal(body.positions.length,1);
+ assert.equal(body.positionsStale,false);
+ assert.equal(body.symbolMetadata.symbol,"XAUUSD");
+ assert.equal(body.symbolMetadataStale,false);
+ assert.equal(body.tradingExecutionEnabled,false);
+ for(const call of calls.filter(call=>call.sql.includes("trading_open_positions")||call.sql.includes("trading_symbol_metadata"))){
+  assert.deepEqual(call.args,["acct-1","user-account-1"]);
+  assert.match(call.sql,/a\\.owner_user_id = \\?/);
+ }
+});
+test("account telemetry read marks missing, stale and future-dated telemetry untrusted",async()=>{
+ const stale={broker_position_id:"42",observed_at:new Date(Date.now()-120000).toISOString()};
+ const future={symbol:"XAUUSD",observed_at:new Date(Date.now()+120000).toISOString()};
+ const db={prepare(sql){return {bind(){return {
+  all:async()=>({results:[stale]}),
+  first:async()=>sql.includes("trading_sessions")?{owner_user_id:"user-account-1"}:future
+ };}};}};
+ const response=await handleTradingRequest(new Request("https://trading.test/v1/accounts/acct-1/telemetry",{headers:{authorization:"Bearer "+sessionToken}}),{...env,TRADING_DB:db});
+ const body=await response.json();
+ assert.equal(body.positionsStale,true);
+ assert.equal(body.symbolMetadataStale,true);
+ assert.equal(body.tradingExecutionEnabled,false);
+});
+test("account telemetry read rejects unauthenticated requests",async()=>{
+ const response=await handleTradingRequest(new Request("https://trading.test/v1/accounts/acct-1/telemetry"),{...env,TRADING_DB:mockDb()});
+ assert.equal(response.status,401);
+});
 test("daily risk endpoint exposes first-heartbeat drawdown but keeps the unverified baseline fail-closed",async()=>{
  const calls=[];
  const db={prepare(sql){return {bind(...args){return {first:async()=>{
