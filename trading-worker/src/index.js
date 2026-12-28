@@ -685,7 +685,7 @@ export async function handleTradingRequest(request, env) {
     if (!env.TRADING_DB) return json({ error: "TRADING_DATABASE_UNAVAILABLE" }, 503);
     return getAccountSnapshot(env, snapshotMatch[1], identity);
   }
-  const telemetryMatch = /^\\/v1\\/accounts\\/([A-Za-z0-9-]{1,64})\\/telemetry$/.exec(url.pathname);
+  const telemetryMatch = /^\/v1\/accounts\/([A-Za-z0-9-]{1,64})\/telemetry$/.exec(url.pathname);
   if (telemetryMatch && request.method === "GET") {
     const identity = await requestIdentity(request, env);
     if (!identity) return json({ error: "UNAUTHORIZED" }, 401);
