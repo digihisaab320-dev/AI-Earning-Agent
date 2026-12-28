@@ -473,15 +473,20 @@ fun AgentConnectionScreen(back: () -> Unit, reconnect: () -> Unit = {}, refreshP
                 OutlinedButton(
                     enabled = !busy,
                     onClick = { runTask {
-                        val tradingRevoked = api.logout()
-                        if (tradingRevoked) {
-                            accountConnected = false
-                            configured = false
+                        val signOutConfirmed = api.logout()
+                        val localSessionRemains = store.isConfigured()
+                        accountConnected = localSessionRemains
+                        configured = localSessionRemains
+                        if (!localSessionRemains) {
                             apiKey = ""
-                            "Signed out. Your server-side account data remains saved."
+                            if (signOutConfirmed) {
+                                "Signed out. Your server-side account data remains saved."
+                            } else {
+                                "Signed out on this device, but Agent server logout could not be confirmed. Any remaining Agent session is time-limited and will expire server-side."
+                            }
                         } else {
                             // Keep this account screen available so the owner can retry
-                            // revocation. Do not switch identities while cleanup is pending.
+                            // Trading revocation. Do not switch identities while cleanup is pending.
                             "Sign-out cleanup is incomplete. Keep this account selected and retry Sign out; do not switch accounts until Trading revocation is confirmed. The copied Trading token may remain valid until its 15-minute expiry."
                         }
                     } },
