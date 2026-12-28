@@ -120,7 +120,7 @@ test("v2 heartbeat accepts and atomically stores an explicit complete empty-posi
   assert.ok(accountStatus, "accepted v2 heartbeat must mark the paired DEMO account connected");
   assert.match(accountStatus.sql, /owner_user_id = \?/);
   assert.match(accountStatus.sql, /last_sequence = \?/);
-  assert.match(accountStatus.sql, /status = 'demo_connected'/);
+  assert.match(accountStatus.sql, /THEN 'demo_connected'/);
   assert.equal(accountStatus.args[0], "XAUUSD.a");
   assert.equal(accountStatus.args[2], "account-1");
   assert.equal(accountStatus.args[3], "owner-1");
