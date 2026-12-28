@@ -28,6 +28,16 @@ import java.util.UUID
 import java.util.concurrent.Executors
 
 
+internal fun isTradingHeartbeatFresh(lastHeartbeatAt: String?, nowMillis: Long): Boolean {
+    if (lastHeartbeatAt.isNullOrBlank()) return false
+    val observedMillis = try {
+        java.time.Instant.parse(lastHeartbeatAt).toEpochMilli()
+    } catch (_: Exception) {
+        return false
+    }
+    return observedMillis <= nowMillis + 60_000L && nowMillis - observedMillis <= 90_000L
+}
+
 internal fun isTradingSessionExpired(expiresAt: String, nowMillis: Long): Boolean {
     val expiryMillis = try {
         java.time.Instant.parse(expiresAt).toEpochMilli()
@@ -459,7 +469,18 @@ fun ExnessTradingStudioScreen(back: () -> Unit, agentApi: AgentApiClient, agentC
                             Text("Code 5 minutes mein expire hoga. MT5 demo monitor mein hi use karein.", style = MaterialTheme.typography.bodySmall)
                             devices.forEach { device ->
                                 val deviceId = device.optString("id")
-                                Text(device.optString("device_label") + " • " + device.optString("status") + " • " + device.optString("last_heartbeat_at", "No heartbeat"), style = MaterialTheme.typography.bodySmall)
+                                val deviceStatus = device.optString("status")
+                                val lastHeartbeat = device.optString("last_heartbeat_at").takeIf { it.isNotBlank() }
+                                val heartbeatFresh = isTradingHeartbeatFresh(lastHeartbeat, System.currentTimeMillis())
+                                val displayStatus = when {
+                                    deviceStatus == "revoked" -> "REVOKED"
+                                    deviceStatus == "pending" -> "WAITING FOR PAIRING"
+                                    deviceStatus == "active" && heartbeatFresh -> "ACTIVE • HEARTBEAT FRESH"
+                                    deviceStatus == "active" -> "STALE / OFFLINE • DO NOT TRUST AS CONNECTED"
+                                    else -> deviceStatus.uppercase()
+                                }
+                                Text(device.optString("device_label") + " • " + displayStatus + " • " + (lastHeartbeat ?: "No heartbeat"), style = MaterialTheme.typography.bodySmall,
+                                    color = if (deviceStatus == "active" && !heartbeatFresh) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
                                 if (device.optString("status") != "revoked") {
                                     OutlinedButton(onClick = {
                                         runTask { api ->
