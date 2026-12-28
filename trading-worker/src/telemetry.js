@@ -63,6 +63,10 @@ export function validateTelemetryV2(body = {}) {
     const isoOpenedAt = typeof p.openedAt === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/.test(p.openedAt) && Number.isFinite(Date.parse(p.openedAt));
     const terminalOpenedAt = typeof p.openedAt === "string" && /^\d{10}$/.test(p.openedAt);
     if (!isoOpenedAt && !terminalOpenedAt) return NO_TRADE("POSITION_OPEN_TIME_INVALID");
+    const openedAtMs = isoOpenedAt ? Date.parse(p.openedAt) : Number(p.openedAt) * 1000;
+    if (!Number.isSafeInteger(openedAtMs) || openedAtMs > Date.now() + 60000) {
+      return NO_TRADE("POSITION_OPEN_TIME_IN_FUTURE");
+    }
     positions.push(Object.freeze({
       positionId: p.positionId, symbol: p.symbol, side: p.side,
       volume: p.volume, openPrice: p.openPrice, stopLoss: hasStopLoss ? p.stopLoss : null,
