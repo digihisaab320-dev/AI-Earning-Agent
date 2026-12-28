@@ -317,7 +317,7 @@ fun ExnessTradingStudioScreen(back: () -> Unit, agentApi: AgentApiClient, agentC
                 Card {
                     Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                         Text(account.optString("display_label", "Exness Standard"), fontWeight = FontWeight.Bold)
-                        Text("Status: " + account.optString("status") + " • Symbol: " + account.optString("trading_symbol", "Waiting for MT5 terminal"))
+                        Text("Stored account status (not live connection): " + account.optString("status") + " • Symbol: " + account.optString("trading_symbol", "Waiting for MT5 terminal"))
                         Text("Broker: Exness • Standard account")
                         OutlinedButton(onClick = {
                             selectedId = id
