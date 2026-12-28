@@ -421,7 +421,13 @@ async function deviceHeartbeatV2(request, env) {
         telemetry.symbolMetadata.spreadTicks, now, device.id, device.account_id, body.sequence, now),
       env.TRADING_DB.prepare(
         "DELETE FROM trading_open_positions WHERE account_id = ? AND " + acceptedDevice
-      ).bind(device.account_id, device.id, device.account_id, body.sequence, now)
+      ).bind(device.account_id, device.id, device.account_id, body.sequence, now),
+      env.TRADING_DB.prepare(
+        "UPDATE trading_accounts SET trading_symbol = ?, " +
+        "status = CASE WHEN status = 'pending' THEN 'demo_connected' ELSE status END, updated_at = ? " +
+        "WHERE id = ? AND owner_user_id = ? AND " + acceptedDevice
+      ).bind(telemetry.symbolMetadata.symbol, now, device.account_id, device.owner_user_id,
+        device.id, device.account_id, body.sequence, now)
     ];
     for (const position of telemetry.positions) {
       statements.push(env.TRADING_DB.prepare(
@@ -451,8 +457,8 @@ async function deviceHeartbeatV2(request, env) {
     }
     if (results[0]?.meta?.changes !== 1) return json({ error: "HEARTBEAT_REPLAY_OR_TOO_FREQUENT" }, 409);
     if (results[1]?.meta?.changes !== 1 || results[2]?.meta?.changes !== 1 ||
-        results[3]?.success === false ||
-        results.slice(4).some(result => result?.meta?.changes !== 1)) {
+        results[3]?.success === false || results[4]?.meta?.changes !== 1 ||
+        results.slice(5).some(result => result?.meta?.changes !== 1)) {
       return json({ error: "HEARTBEAT_PROCESSING_FAILED" }, 503);
     }
 
