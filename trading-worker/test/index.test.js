@@ -738,6 +738,19 @@ test("account telemetry read is owner-scoped and returns freshness for positions
   assert.match(call.sql,/a\\.owner_user_id = \\?/);
  }
 });
+test("empty complete positions snapshot is fresh when its broker heartbeat metadata is fresh",async()=>{
+ const metadata={symbol:"XAUUSD",observed_at:new Date().toISOString()};
+ const db={prepare(sql){return {bind(){return {
+  all:async()=>({results:[]}),
+  first:async()=>sql.includes("trading_sessions")?{owner_user_id:"user-account-1"}:metadata
+ };}};}};
+ const response=await handleTradingRequest(new Request("https://trading.test/v1/accounts/acct-1/telemetry",{headers:{authorization:"Bearer "+sessionToken}}),{...env,TRADING_DB:db});
+ assert.equal(response.status,200);
+ const body=await response.json();
+ assert.deepEqual(body.positions,[]);
+ assert.equal(body.positionsStale,false);
+ assert.equal(body.symbolMetadataStale,false);
+});
 test("account telemetry read marks missing, stale and future-dated telemetry untrusted",async()=>{
  const stale={broker_position_id:"42",observed_at:new Date(Date.now()-120000).toISOString()};
  const future={symbol:"XAUUSD",observed_at:new Date(Date.now()+120000).toISOString()};
