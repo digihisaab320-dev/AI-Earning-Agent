@@ -947,6 +947,46 @@ test("stale owner risk confirmation is rejected with conflict",async()=>{
  assert.equal(response.status,409);
  assert.equal((await response.json()).error,"RISK_PROFILE_VERSION_CONFLICT");
 });
+test("risk confirmation rejects client-supplied owner identity before database writes",async()=>{
+ let databaseTouched=false;
+ const db={prepare(){databaseTouched=true;throw new Error("database must not be touched for extra identity fields");}};
+ const response=await handleTradingRequest(new Request("https://trading.test/v1/accounts/acct-1/risk-profile/confirm",{
+  method:"POST",headers:{authorization:"Bearer "+sessionToken,"content-type":"application/json"},
+  body:JSON.stringify({profileVersion:4,ownerUserId:"another-user"})
+ }),{...env,TRADING_DB:db});
+ assert.equal(response.status,400);
+ assert.equal((await response.json()).error,"RISK_PROFILE_CONFIRMATION_INVALID");
+ assert.equal(databaseTouched,false);
+});
+
+test("risk confirmation cannot be applied to an account owned by another identity",async()=>{
+ const calls=[];
+ const db={
+  prepare(sql){return {bind(...args){return {sql,args,first:async()=>{
+   calls.push({kind:"first",sql,args});
+   if(sql.includes("trading_sessions"))return {owner_user_id:"user-account-1"};
+   if(sql.includes("SELECT 1 AS ok FROM trading_accounts"))return null;
+   return null;
+  }};}};},
+  async batch(statements){
+   calls.push({kind:"batch",statements:statements.map(s=>({sql:s.sql,args:s.args}))});
+   return [{success:true,meta:{changes:0}},{success:true,meta:{changes:0}}];
+  }
+ };
+ const response=await handleTradingRequest(new Request("https://trading.test/v1/accounts/other-owner-account/risk-profile/confirm",{
+  method:"POST",headers:{authorization:"Bearer "+sessionToken,"content-type":"application/json"},
+  body:JSON.stringify({profileVersion:4})
+ }),{...env,TRADING_DB:db});
+ assert.equal(response.status,404);
+ assert.equal((await response.json()).error,"ACCOUNT_NOT_FOUND");
+ const batch=calls.find(c=>c.kind==="batch");
+ assert.ok(batch);
+ assert.match(batch.statements[0].sql,/owner_user_id = \\?/);
+ assert.ok(batch.statements[0].args.includes("user-account-1"));
+ assert.match(batch.statements[1].sql,/owner_user_id = \\?/);
+ assert.ok(batch.statements[1].args.includes("user-account-1"));
+});
+
 test("risk profile update rejects unsafe values without touching the database",async()=>{
  let touched=false;
  const db={prepare(sql){if(sql.includes("trading_sessions"))return {bind(){return {first:async()=>({owner_user_id:"user-account-1"})}}};touched=true;throw new Error("risk profile query must not run for invalid values");}};
