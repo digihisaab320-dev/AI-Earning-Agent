@@ -168,6 +168,15 @@ test("v2 heartbeat stores each validated position under the paired account only"
   assert.equal(insert.args[9], position.currentPrice);
 });
 
+test("v2 heartbeat rejects a revoked or inactive device before any telemetry write", async () => {
+  // The active-device lookup returns no row after device revocation.
+  const db = makeDb(null);
+  const response = await handleTradingRequest(await requestFor(bodyWith()), { ...env, TRADING_DB: db });
+  assert.equal(response.status, 401);
+  assert.equal((await response.json()).error, "DEVICE_UNAUTHORIZED");
+  assert.equal(db.calls.length, 0);
+});
+
 test("v2 heartbeat rejects replayed sequence without applying snapshot writes", async () => {
   const device = await encryptedDevice();
   const db = makeDb(device, { replay: true });
