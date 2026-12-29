@@ -133,3 +133,42 @@ This was a live Agent staging ↔ Trading staging integration test using synthet
 Current evidence does not prove Android physical-device end-to-end behavior, real Exness MT5 pairing/heartbeat, broker-certified daily-loss calculation, profitability, trade execution safety, or production readiness.
 
 No step authorizes live trading. Keep `tradingExecutionEnabled=false`.
+
+
+---
+
+# 2026-12-29 sprint audit addendum
+
+## Latest source and checks
+
+- PR #201 remains Draft/open/unmerged; production `main` and production Workers remain unchanged.
+- Source commit `84d5e9a5f648e0f0fba0386942a732d07bce36f4` completed all eight reported checks successfully: Trading Worker tests, Trading Android compile, Android Content Studios tests, separate Trading Android compile, Agent-to-Trading identity integration, Agent Worker tests, MetaEditor compilation, and Cloudflare Trading staging preview build.
+- Added owner-confirmation security regression tests in commit `67c1d7b110ae120d905161ce98ef3923adc92e6e`: client-supplied owner identity is rejected, and a session cannot confirm a risk profile belonging to another owner. Five PR workflows were queued for this commit; do not call this new commit green until all five finish successfully.
+- The latest documentation/configuration-only follow-up commits are `07c9f67`, `cdaf035`, `e142341`, `813c705`, and `254cf8e`. They add tracked staging migration application, explicit staging `migrations_dir`, correct the Agent STAGING identity deployment description, and fix both runtime/preview D1 placeholder replacement. These follow-ups still require CI validation.
+
+## Staging schema migration gap found and corrected in deployment instructions
+
+A focused schema audit found that `trading-worker/schema.sql` creates the base risk-profile table but does not add the versioned owner-confirmation columns. Those columns are introduced by `migrations/0003_owner_confirmed_risk_profile.sql`. The local schema test correctly applies both migrations, but the prior staging deployment command applied only `schema.sql`. Therefore the remote staging risk-profile GET/PUT/confirm endpoints could fail with missing-column errors if migration 0003 had not already been applied.
+
+Corrections committed on the PR branch:
+
+- `.github/workflows/deploy-trading-staging.yml` now applies tracked D1 migrations after the base schema, using Wrangler's migration ledger and `--force`.
+- `wrangler.staging.toml` explicitly sets `migrations_dir = "migrations"` for both runtime and preview D1 bindings.
+- `DEPLOYMENT.md` and `STAGING_BUILD_TRIGGER.md` now document the exact build command including `wrangler d1 migrations apply ... --remote --force`.
+- The manual staging workflow's D1-ID substitution now requires and replaces exactly two placeholders (runtime and preview), verifying both resolve to the exact staging D1 UUID.
+
+Cloudflare's D1 documentation confirms that `wrangler d1 migrations apply` applies only unapplied migrations and records them in the migration ledger; the `migrations_dir` binding option selects the directory. References: https://developers.cloudflare.com/d1/reference/migrations/ and https://developers.cloudflare.com/workers/wrangler/configuration/ .
+
+**Important operator step:** the existing Cloudflare Workers Builds dashboard command is not changed by a GitHub commit. Before relying on a new preview build to update staging schema, its build command must be updated to:
+
+```sh
+node scripts/prepare-staging.mjs && npx wrangler@4 d1 execute myearning-trading-staging --config wrangler.staging.toml --remote --file=schema.sql && npx wrangler@4 d1 migrations apply myearning-trading-staging --config wrangler.staging.toml --remote --force
+```
+
+Do not run a schema migration against production. This step is staging-only and must continue to use the exact dedicated staging D1 UUID. After the build, verify the four columns `profile_version`, `confirmed_version`, `confirmed_at`, and `confirmed_by_owner_user_id` exist in `trading_risk_profiles`, then verify owner-scoped risk-profile GET/PUT/confirm behavior.
+
+## Release boundary remains unchanged
+
+- Daily-loss opening equity is still not broker-certified; the daily-risk gate remains `NO_TRADE`.
+- Physical Android QA and actual Windows Exness Standard DEMO terminal pairing/reconnect/revoke remain pending.
+- No production merge, production deployment, final APK, or live trading is authorized. Keep `tradingExecutionEnabled=false`.
