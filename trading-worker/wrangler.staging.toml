@@ -8,6 +8,7 @@ compatibility_date = "2026-12-01"
 binding = "TRADING_DB"
 database_name = "myearning-trading-staging"
 database_id = "REPLACE_WITH_NEW_STAGING_D1_DATABASE_ID"
+migrations_dir = "migrations"
 
 [vars]
 TRADING_TOKEN_ISSUER = "myearning-ai"
@@ -20,6 +21,7 @@ TRADING_TOKEN_AUDIENCE = "xau-trading-staging"
 binding = "TRADING_DB"
 database_name = "myearning-trading-staging"
 database_id = "REPLACE_WITH_NEW_STAGING_D1_DATABASE_ID"
+migrations_dir = "migrations"
 
 # Branch previews use the same isolated staging identity issuer/audience as the
 # dedicated Agent staging Worker, so staging-issued assertions verify correctly.
