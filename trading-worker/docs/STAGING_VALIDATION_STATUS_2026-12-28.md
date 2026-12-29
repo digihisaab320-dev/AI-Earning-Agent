@@ -4,17 +4,17 @@ This is the newest validation record for PR #201. It supersedes the older commit
 
 ## Latest source and automated checks
 
-- PR #201 latest head: `b2f1b7fd91d90c312787b3fa6c4caf6c45f3b1cb`.
+- PR #201 latest head: `84d5e9a5f648e0f0fba0386942a732d07bce36f4`.
 - PR #201 remains Draft, open, and unmerged; GitHub reports mergeable, which is not approval to merge.
 - All five workflow runs on this exact head completed successfully:
-  - Android Content Studios CI — `52410467856` (Android tests).
-  - Trading Worker Tests — `52410467894` (Trading Worker tests, MT5 MetaEditor compile, Android compile).
-  - Agent Worker Tests — `52410467868`.
-  - Trading Android Compile Check — `52410467876`.
-  - Trading Identity Cross-Worker Tests — `52410467875` (Agent issuer to Trading verifier).
+  - Android Content Studios CI — `52411349364` (Android tests).
+  - Trading Worker Tests — `52411349369` (Trading Worker tests, MT5 MetaEditor compile, Android compile).
+  - Agent Worker Tests — `52411349373`.
+  - Trading Android Compile Check — `52411349390`.
+  - Trading Identity Cross-Worker Tests — `52411349432` (Agent issuer to Trading verifier).
 - All seven jobs across these five workflows completed with success.
 - Latest Android logout regression coverage verifies that UI connection state follows persisted local Agent session state and that the sign-out retry path remains available when Trading revocation is not confirmed.
-- This is CI evidence only. It does not prove Android physical-device behavior or a real Exness terminal connection.
+- Cloudflare also reported a successful Trading STAGING PR-preview deployment for this exact commit (`84d5e9a`). This is a branch preview, not a production deployment. This is CI/deployment evidence only; it does not prove Android physical-device behavior or a real Exness terminal connection.
 
 ## Current release blockers remain unchanged
 
