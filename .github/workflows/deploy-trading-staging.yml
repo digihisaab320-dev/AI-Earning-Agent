@@ -78,10 +78,21 @@ jobs:
           p = Path("wrangler.staging.toml")
           text = p.read_text(encoding="utf-8")
           placeholder = "REPLACE_WITH_NEW_STAGING_D1_DATABASE_ID"
-          if text.count(placeholder) != 1:
-              raise SystemExit("Expected exactly one staging D1 placeholder; refusing to continue.")
+          if text.count(placeholder) != 2:
+              raise SystemExit("Expected exactly two staging D1 placeholders (runtime and preview); refusing to continue.")
           text = text.replace(placeholder, os.environ["STAGING_D1_ID"])
-          if 'name = "myearning-trading-staging"' not in text or 'binding = "TRADING_DB"' not in text:
+          database_ids = [
+              line.split("=", 1)[1].strip().strip('"')
+              for line in text.splitlines()
+              if line.strip().startswith("database_id =")
+          ]
+          if (
+              'name = "myearning-trading-staging"' not in text
+              or 'binding = "TRADING_DB"' not in text
+              or placeholder in text
+              or len(database_ids) != 2
+              or any(value != os.environ["STAGING_D1_ID"] for value in database_ids)
+          ):
               raise SystemExit("Staging Worker identity or D1 binding mismatch.")
           p.write_text(text, encoding="utf-8")
           PY
