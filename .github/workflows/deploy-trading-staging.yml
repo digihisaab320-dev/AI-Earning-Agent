@@ -125,12 +125,12 @@ jobs:
                 $r.trading_account_snapshots, $r.trading_daily_risk_state, $r.trading_commands,
                 $r.trading_positions, $r.trading_symbol_metadata, $r.trading_open_positions,
                 $r.trading_trade_history, $r.trading_audit_log, $r.trading_consumed_identity_tokens,
-                $r.trading_sessions, $r.trading_rate_limits
+                $r.trading_sessions
               ] | all(. == 0))
             )
           ' >/dev/null; then
-            echo "Preflight failed: expected all 14 staging tables to exist and all 14 row counts to be zero."
-            echo "Review the counts/errors printed above. No schema, migration, or Worker deployment was run."
+            echo "Preflight failed: expected all 14 staging tables to exist and all 13 account/telemetry tables to be empty. Rate-limit rows are intentionally allowed."
+            echo "Review the counts/errors printed above. trading_rate_limits is operational throttling state and is excluded from the empty-data gate. No schema, migration, or Worker deployment was run."
             exit 1
           fi
 
