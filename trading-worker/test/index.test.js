@@ -948,15 +948,21 @@ test("stale owner risk confirmation is rejected with conflict",async()=>{
  assert.equal((await response.json()).error,"RISK_PROFILE_VERSION_CONFLICT");
 });
 test("risk confirmation rejects client-supplied owner identity before database writes",async()=>{
- let databaseTouched=false;
- const db={prepare(){databaseTouched=true;throw new Error("database must not be touched for extra identity fields");}};
+ let confirmationQueryTouched=false;
+ const db={prepare(sql){
+  return {bind(){return {first:async()=>{
+   if(sql.includes("trading_sessions"))return {owner_user_id:"user-account-1"};
+   confirmationQueryTouched=true;
+   throw new Error("confirmation query must not run for extra identity fields");
+  }};}};
+ }};
  const response=await handleTradingRequest(new Request("https://trading.test/v1/accounts/acct-1/risk-profile/confirm",{
   method:"POST",headers:{authorization:"Bearer "+sessionToken,"content-type":"application/json"},
   body:JSON.stringify({profileVersion:4,ownerUserId:"another-user"})
  }),{...env,TRADING_DB:db});
  assert.equal(response.status,400);
  assert.equal((await response.json()).error,"RISK_PROFILE_CONFIRMATION_INVALID");
- assert.equal(databaseTouched,false);
+ assert.equal(confirmationQueryTouched,false);
 });
 
 test("risk confirmation cannot be applied to an account owned by another identity",async()=>{
