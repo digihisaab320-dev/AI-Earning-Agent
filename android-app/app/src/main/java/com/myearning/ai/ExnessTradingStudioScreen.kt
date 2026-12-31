@@ -203,6 +203,7 @@ fun ExnessTradingStudioScreen(back: () -> Unit, agentApi: AgentApiClient, agentC
     var riskProfileConfirmed by remember(currentOwnerId) { mutableStateOf(false) }
     var riskProfileConfirmedAt by remember(currentOwnerId) { mutableStateOf("") }
     var pairingCode by remember(currentOwnerId) { mutableStateOf("") }
+    var connectionMode by remember(currentOwnerId) { mutableStateOf("VPS") }
     var devices by remember(currentOwnerId) { mutableStateOf(listOf<JSONObject>()) }
     var accountSnapshot by remember(currentOwnerId) { mutableStateOf<JSONObject?>(null) }
     var dailyRiskSnapshot by remember(currentOwnerId) { mutableStateOf<JSONObject?>(null) }
@@ -520,11 +521,21 @@ fun ExnessTradingStudioScreen(back: () -> Unit, agentApi: AgentApiClient, agentC
                 item {
                     Card {
                         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("MT5 connection location", fontWeight = FontWeight.Bold)
+                            Text("Choose where the Windows MT5 Desktop terminal and monitoring EA will run. The Android app is the monitor; it does not run the EA itself.", style = MaterialTheme.typography.bodySmall)
+                            Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                                RadioButton(selected = connectionMode == "VPS", onClick = { connectionMode = "VPS" }, enabled = !loading)
+                                Text("Windows VPS", modifier = Modifier.weight(1f))
+                                RadioButton(selected = connectionMode == "PC", onClick = { connectionMode = "PC" }, enabled = !loading)
+                                Text("Personal Windows PC", modifier = Modifier.weight(1f))
+                            }
+                            Text(if (connectionMode == "VPS") "MT5 Desktop + EA VPS par run honge; phone se remote desktop ya dashboard use karo." else "MT5 Desktop + EA tumhare Windows PC par run honge; PC ON aur internet connected rehna chahiye.", style = MaterialTheme.typography.bodySmall)
                             Text("MT5 device pairing", fontWeight = FontWeight.Bold)
                             Button(onClick = {
                                 val accountAtPair = selectedId
+                                val selectedMode = connectionMode
                                 runTask { api ->
-                                    val result = api.pair(accountAtPair, "Exness MT5 terminal")
+                                    val result = api.pair(accountAtPair, if (selectedMode == "VPS") "Windows VPS • Exness MT5 terminal" else "Personal Windows PC • Exness MT5 terminal")
                                     postForCurrentOwner {
                                         if (selectedId == accountAtPair) {
                                             pairingCode = result.optString("pairingCode")
