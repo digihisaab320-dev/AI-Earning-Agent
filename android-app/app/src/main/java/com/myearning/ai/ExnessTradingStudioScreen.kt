@@ -228,16 +228,20 @@ fun ExnessTradingStudioScreen(back: () -> Unit, agentApi: AgentApiClient, agentC
             }
         }
     }
-    fun loadAccounts() = runTask { api ->
+    fun loadAccounts() {
+        // Snapshot the selected account on the UI thread; never read Compose state on the worker.
+        val selectedAtStart = selectedId
+        runTask { api ->
         val array = api.accounts()
         val list = (0 until array.length()).mapNotNull { array.optJSONObject(it) }
-        val chosen = list.firstOrNull { it.optString("id") == selectedId } ?: list.firstOrNull()
+        val chosen = list.firstOrNull { it.optString("id") == selectedAtStart } ?: if (selectedAtStart.isBlank()) list.firstOrNull() else null
         val risk = chosen?.let { api.risk(it.optString("id")) }
         val dev = chosen?.let { api.devices(it.optString("id")) } ?: JSONArray()
         val snap = chosen?.let { api.snapshot(it.optString("id")) }
         val daily = chosen?.let { api.dailyRisk(it.optString("id")) }
         val telemetry = chosen?.let { api.telemetry(it.optString("id")) }
         postForCurrentOwner {
+            if (selectedId != selectedAtStart) { loading = false; return@postForCurrentOwner }
             accounts = list
             selectedId = chosen?.optString("id").orEmpty()
             risk?.let {
@@ -257,6 +261,7 @@ fun ExnessTradingStudioScreen(back: () -> Unit, agentApi: AgentApiClient, agentC
             dailyRiskSnapshot = daily
             accountTelemetry = telemetry
             connected = true; loading = false; message = "Trading account data refreshed. Execution remains disabled."
+        }
         }
     }
     fun connectTrading() {
@@ -381,11 +386,18 @@ fun ExnessTradingStudioScreen(back: () -> Unit, agentApi: AgentApiClient, agentC
                                 Text("Updated: ${snap.optString("observed_at")}", style = MaterialTheme.typography.bodySmall)
                             }
                             OutlinedButton(onClick = {
+                                val accountAtRefresh = selectedId
                                 runTask { api ->
-                                    val latest = api.snapshot(selectedId)
-                                    val daily = api.dailyRisk(selectedId)
-                                    val telemetry = api.telemetry(selectedId)
-                                    postForCurrentOwner { accountSnapshot = latest; dailyRiskSnapshot = daily; accountTelemetry = telemetry; loading = false; message = "Latest MT5 snapshot, positions and daily risk refreshed." }
+                                    val latest = api.snapshot(accountAtRefresh)
+                                    val daily = api.dailyRisk(accountAtRefresh)
+                                    val telemetry = api.telemetry(accountAtRefresh)
+                                    postForCurrentOwner {
+                                        if (selectedId == accountAtRefresh) {
+                                            accountSnapshot = latest; dailyRiskSnapshot = daily; accountTelemetry = telemetry
+                                            message = "Latest MT5 snapshot, positions and daily risk refreshed."
+                                        }
+                                        loading = false
+                                    }
                                 }
                             }, enabled = !loading) { Text("Refresh account snapshot") }
                         }
@@ -510,9 +522,16 @@ fun ExnessTradingStudioScreen(back: () -> Unit, agentApi: AgentApiClient, agentC
                         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("MT5 device pairing", fontWeight = FontWeight.Bold)
                             Button(onClick = {
+                                val accountAtPair = selectedId
                                 runTask { api ->
-                                    val result = api.pair(selectedId, "Exness MT5 terminal")
-                                    postForCurrentOwner { pairingCode = result.optString("pairingCode"); loading = false; message = "Pairing code created. Expires in 5 minutes." }
+                                    val result = api.pair(accountAtPair, "Exness MT5 terminal")
+                                    postForCurrentOwner {
+                                        if (selectedId == accountAtPair) {
+                                            pairingCode = result.optString("pairingCode")
+                                            message = "Pairing code created. Expires in 5 minutes."
+                                        }
+                                        loading = false
+                                    }
                                 }
                             }, enabled = !loading) { Text("Generate one-time pairing code") }
                             if (pairingCode.isNotBlank()) Text("Pairing code: $pairingCode", style = MaterialTheme.typography.titleLarge)
@@ -533,13 +552,16 @@ fun ExnessTradingStudioScreen(back: () -> Unit, agentApi: AgentApiClient, agentC
                                     color = if (deviceStatus == "active" && !heartbeatFresh) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
                                 if (device.optString("status") != "revoked") {
                                     OutlinedButton(onClick = {
+                                        val accountAtRevoke = selectedId
                                         runTask { api ->
-                                            api.revokeDevice(selectedId, deviceId)
-                                            val refreshed = api.devices(selectedId)
+                                            api.revokeDevice(accountAtRevoke, deviceId)
+                                            val refreshed = api.devices(accountAtRevoke)
                                             postForCurrentOwner {
-                                                devices = (0 until refreshed.length()).mapNotNull { refreshed.optJSONObject(it) }
+                                                if (selectedId == accountAtRevoke) {
+                                                    devices = (0 until refreshed.length()).mapNotNull { refreshed.optJSONObject(it) }
+                                                    message = "MT5 device revoked. Its heartbeat token is now invalid."
+                                                }
                                                 loading = false
-                                                message = "MT5 device revoked. Its heartbeat token is now invalid."
                                             }
                                         }
                                     }, enabled = !loading) { Text("Revoke this MT5 device") }
