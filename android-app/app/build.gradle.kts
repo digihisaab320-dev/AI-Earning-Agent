@@ -28,6 +28,11 @@ android {
         }
     }
     buildTypes {
+        getByName("debug") {
+            // Keep staging QA installable beside the permanent production app.
+            applicationIdSuffix = ".stagingqa"
+            versionNameSuffix = "-staging-qa"
+        }
         getByName("release") {
             buildConfigField("String", "AGENT_WORKER_URL", "\"https://myearning-ai-backend.digitalhisaab-app.workers.dev\"")
             buildConfigField("String", "TRADING_WORKER_URL", "\"https://myearning-trading-backend.digitalhisaab-app.workers.dev\"")
