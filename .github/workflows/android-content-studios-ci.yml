@@ -38,11 +38,3 @@ jobs:
           gradle-version: "8.9"
       - name: Run Android unit tests
         run: gradle --no-daemon -p android-app testDebugUnitTest
-      - name: Compile debug APK for device QA
-        run: gradle --no-daemon -p android-app assembleDebug
-      - uses: actions/upload-artifact@v4
-        with:
-          name: MyEarning-AI-content-studios-debug-QA
-          path: android-app/app/build/outputs/apk/debug/app-debug.apk
-          if-no-files-found: error
-          retention-days: 3

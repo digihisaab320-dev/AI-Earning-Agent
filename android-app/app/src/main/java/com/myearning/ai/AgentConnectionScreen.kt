@@ -26,7 +26,7 @@ fun AgentConnectionScreen(back: () -> Unit, reconnect: () -> Unit = {}, refreshP
     val store = remember { AgentConnectionStore(context) }
     val api = remember { AgentApiClient(store) }
     val executor = remember { Executors.newSingleThreadExecutor() }
-    var endpoint by remember { mutableStateOf(store.endpoint().ifBlank { "https://myearning-ai-backend.digitalhisaab-app.workers.dev" }) }
+    var endpoint by remember { mutableStateOf(BuildConfig.AGENT_WORKER_URL) }
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var apiKey by remember { mutableStateOf("") }
@@ -473,11 +473,22 @@ fun AgentConnectionScreen(back: () -> Unit, reconnect: () -> Unit = {}, refreshP
                 OutlinedButton(
                     enabled = !busy,
                     onClick = { runTask {
-                        api.logout()
-                        accountConnected = false
-                        configured = false
-                        apiKey = ""
-                        "Signed out. Your server-side account data remains saved."
+                        val signOutConfirmed = api.logout()
+                        val localSessionRemains = store.isConfigured()
+                        accountConnected = localSessionRemains
+                        configured = localSessionRemains
+                        if (!localSessionRemains) {
+                            apiKey = ""
+                            if (signOutConfirmed) {
+                                "Signed out. Your server-side account data remains saved."
+                            } else {
+                                "Signed out on this device, but Agent server logout could not be confirmed. Any remaining Agent session is time-limited and will expire server-side."
+                            }
+                        } else {
+                            // Keep this account screen available so the owner can retry
+                            // Trading revocation. Do not switch identities while cleanup is pending.
+                            "Sign-out cleanup is incomplete. Keep this account selected and retry Sign out; do not switch accounts until Trading revocation is confirmed. The copied Trading token may remain valid until its 15-minute expiry."
+                        }
                     } },
                     modifier = Modifier.fillMaxWidth()
                 ) { Text("Sign out") }

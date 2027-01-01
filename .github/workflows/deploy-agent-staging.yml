@@ -24,7 +24,10 @@ jobs:
       # This workflow deploys only agent-worker/wrangler.staging.toml resources.
       - uses: actions/checkout@v4
         with:
-          ref: 82f6836f5bcdb641907e9ea435aee421fba5daa1
+          ref: ${{ github.sha }}
+
+      - name: Verify workflow-dispatch source commit
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
 
       - name: Validate staging-only configuration and required secrets
         env:

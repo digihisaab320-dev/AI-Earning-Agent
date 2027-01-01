@@ -1,11 +1,8 @@
 name: Build MyEarning AI debug QA APK (current app)
 
 on:
+  # QA APK creation is manual only; Android source changes must not produce an APK automatically.
   workflow_dispatch:
-  push:
-    paths:
-      - 'android-app/**'
-      - '.github/workflows/build-android-apk.yml'
 
 permissions:
   contents: read

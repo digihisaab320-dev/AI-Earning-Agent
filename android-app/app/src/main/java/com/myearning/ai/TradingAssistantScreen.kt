@@ -16,7 +16,7 @@ import java.util.Locale
 import java.util.concurrent.Executors
 
 @Composable
-fun TradingAssistantScreen(back: () -> Unit, openConnection: () -> Unit) {
+fun TradingAssistantScreen(back: () -> Unit, openConnection: () -> Unit, openExnessStudio: () -> Unit) {
     val context = LocalContext.current
     val store = remember { AgentConnectionStore(context) }
     val executor = remember { Executors.newSingleThreadExecutor() }
@@ -85,6 +85,7 @@ fun TradingAssistantScreen(back: () -> Unit, openConnection: () -> Unit) {
             }
             Text("XAUUSD Trading Assistant", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
             Text("Exness MT5 • Read-only market context • Manual execution only", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            OutlinedButton(onClick = openExnessStudio, modifier = Modifier.fillMaxWidth()) { Text("Open separate Exness Trading Studio") }
         }
         item {
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
